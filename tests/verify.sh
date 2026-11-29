@@ -5,6 +5,8 @@
 #
 # Test scripts: tests/offline_render.gd, tests/smoke.gd and every tests/test_*.gd.
 # Each one `extends SceneTree`, prints PASS/FAIL lines and calls quit(1) on any failure.
+# Perf tests (tests/test_*perf*.gd) are timing gates and are left out of the default
+# run (D-273). Their PERF lines are printed whether they pass or fail.
 # Pass explicit script paths (relative to the repo root) to run only those.
 set -u
 cd "$(dirname "$0")/.."
@@ -40,6 +42,7 @@ timeout 300 "$GODOT" --headless --path project --import >/dev/null 2>&1 || true
 if [ "${#scripts[@]}" -eq 0 ]; then
 	scripts=(tests/offline_render.gd tests/smoke.gd)
 	for f in tests/test_*.gd; do
+		case "$f" in tests/test_*perf*.gd) continue ;; esac
 		[ -e "$f" ] && scripts+=("$f")
 	done
 fi
@@ -49,6 +52,7 @@ for s in "${scripts[@]}"; do
 	OUT=$(mktemp)
 	timeout 300 "$GODOT" --headless --audio-driver Dummy --path project -s "../$s" >"$OUT" 2>&1
 	code=$?
+	grep '^PERF ' "$OUT"
 	if [ "$code" -ne 0 ] || grep -q -E '^(FAIL|SCRIPT ERROR|Parse Error)' "$OUT"; then
 		echo "FAILED: $s (exit $code)"
 		grep -E 'FAIL|ERROR|Error' "$OUT" | head -40
