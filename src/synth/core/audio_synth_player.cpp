@@ -109,6 +109,13 @@ void AudioSynthPlayer::sync_master_chain() {
 	}
 }
 
+bool AudioSynthPlayer::_set(const StringName &p_name, const Variant &p_value) {
+	if (p_name == StringName("bus")) {
+		requested_bus = p_value;
+	}
+	return false;
+}
+
 void AudioSynthPlayer::set_configuration(const Ref<SynthConfiguration> &p_config) {
 	configuration = p_config;
 
@@ -116,8 +123,15 @@ void AudioSynthPlayer::set_configuration(const Ref<SynthConfiguration> &p_config
 	stop_all_notes();
 
 	// Set the output bus if specified in the configuration, unless the user
-	// has given the player a bus of their own.
-	if (configuration.is_valid() && get_bus() == configured_bus) {
+	// has given the player a bus of their own. get_bus() reads "Master" for a
+	// bus that does not exist, which can be the one this player took earlier
+	// (since removed: follow on) or one the user set ahead of adding it (keep).
+	AudioServer *server = AudioServer::get_singleton();
+	const StringName current_bus = get_bus();
+	const bool on_master = current_bus == StringName("Master");
+	const bool follows = current_bus == configured_bus || (on_master && server->get_bus_index(configured_bus) < 0);
+	const bool awaits_bus = on_master && !requested_bus.is_empty() && requested_bus != StringName("Master") && requested_bus != configured_bus && server->get_bus_index(requested_bus) < 0;
+	if (configuration.is_valid() && follows && !awaits_bus) {
 		String bus_name = configuration->get_output_bus();
 		// Validate that the bus exists
 		bool bus_found = false;

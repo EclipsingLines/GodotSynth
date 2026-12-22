@@ -21,6 +21,9 @@ private:
 	// The bus this player last took from a configuration. Any other value of
 	// `bus` was set by the user and is left alone.
 	StringName configured_bus = "Master";
+	// The last value written to the `bus` property. get_bus() reads "Master" while the bus
+	// does not exist, so this is the only trace of a bus that is set before it is added.
+	StringName requested_bus;
 
 	// Voice pool management
 	int polyphony = 8; // Default polyphony
@@ -44,6 +47,8 @@ private:
 
 protected:
 	static void _bind_methods();
+	// Only notes writes to `bus` and returns false, so that the engine still applies them.
+	bool _set(const StringName &p_name, const Variant &p_value);
 
 public:
 	AudioSynthPlayer();
