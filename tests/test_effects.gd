@@ -129,6 +129,10 @@ const SEED := 12345
 # +32 dB over a full-scale input: twice the largest gain any parameter range asks for by
 # design (RectifierDistortion: drive 10 x output_gain 2). An unstable filter goes far past it.
 const BOUND := 40.0
+# With default parameters. Healthy effects peak at about 2 or less; the listed ones reach 5 by design
+# (foldback and rectifier make their own level). A new effect louder than this needs an entry here.
+const DEFAULTS_BOUND := 3.0
+const DEFAULTS_BOUND_BY_CLASS := {"FoldbackDistortion": 8.0, "RectifierDistortion": 8.0}
 # -60 dBFS, the level the get_tail_length() formulas themselves decay to.
 const SILENCE := 0.001
 # Allowed past get_tail_length(). The delay formulas count repeats of the delay time, which can
@@ -380,8 +384,9 @@ func check_bounded(cls: String, sr: int) -> void:
 		var r := stereo_peak(render(make(cls, sr, {}, true), kind, sr, 0.5))
 		worst = maxf(worst, maxf(p, r))
 		parts.append("%s %s / %s" % [kind, level_text(p), level_text(r)])
-	check("%s: bounded at defaults @%d" % [cls, sr], worst <= BOUND,
-			"peak process_sample / render: %s; limit %.0f" % [", ".join(parts), BOUND])
+	var limit: float = DEFAULTS_BOUND_BY_CLASS.get(cls, DEFAULTS_BOUND)
+	check("%s: bounded at defaults @%d" % [cls, sr], worst <= limit,
+			"peak process_sample / render: %s; limit %.0f" % [", ".join(parts), limit])
 
 	# Each parameter at both ends of its range.
 	for name in param_names(cls):
@@ -630,6 +635,42 @@ func check_delay_late_input(cls: String, sr: int) -> void:
 	check("%s: echoes input arriving after 1.3 s @%d" % [cls, sr], p != INF and p > SILENCE,
 			"impulse at 1.3 s, delay 0.5 s: echo peak %s in the next 2.5 s" % level_text(p))
 
+# delay_time in seconds: where the first echo of an impulse lands. A reverse delay records a
+# segment of delay_time and then plays it backwards, so sample `at` comes back at 2 * D - at.
+func check_delay_time(cls: String, sr: int) -> void:
+	var names := param_names(cls)
+	var time_name := "delay_time" if names.has("delay_time") else ("base_delay" if names.has("base_delay") else "")
+	if time_name.is_empty():
+		return
+	var p: ModulatedParameter = (ClassDB.instantiate(cls) as SynthAudioEffect).get_parameter(time_name)
+	var seconds := minf(0.25, 0.4 * p.mod_max) # inside every range, and not its default
+	var values := {time_name: seconds, "mix": 1.0}
+	for off: String in ["feedback", "wow_amount", "saturation", "filtering", "crossfade", "polarity"]:
+		if names.has(off):
+			values[off] = 0.0
+	var fx := make(cls, sr, values)
+	var delay := int(seconds * sr)
+	var at := 0
+	var expected := delay
+	if cls == "ReverseDelay":
+		at = delay / 4
+		expected = 2 * delay - at
+	var input := PackedFloat32Array()
+	input.resize(3 * delay)
+	input[at] = 1.0
+	var out := process(fx, input)
+	# The first sample past the input that reaches half the loudest one.
+	var from := at + int(0.0005 * sr)
+	var loudest := peak(out, from)
+	var found := -1
+	if loudest != INF and loudest > SILENCE:
+		for i in range(from, out.size()):
+			if absf(out[i]) >= 0.5 * loudest:
+				found = i
+				break
+	check("%s: first echo arrives after %s @%d" % [cls, time_name, sr], found >= 0 and absi(found - expected) <= int(0.001 * sr),
+			"%s %s s, impulse at %.4f s: echo at %.4f s, expected %.4f s" % [time_name, seconds, float(at) / sr, float(found) / sr, float(expected) / sr])
+
 # The echo of a low sine has to lose at least 12 dB when the high-pass is turned up: at these
 # settings a one-pole high-pass gives more than that. `low` and `high` are the parameter values.
 func check_echo_highpass(cls: String, sr: int, name: String, low: float, high: float, freq: float, extra: Dictionary) -> void:
@@ -825,6 +866,7 @@ func _initialize() -> void:
 				check_filter_hz(cls, sr)
 				check_filter_stability(cls, sr)
 			check_delay_late_input(cls, sr)
+			check_delay_time(cls, sr)
 			check_specific(cls, sr)
 
 	check_modulation_sources()
