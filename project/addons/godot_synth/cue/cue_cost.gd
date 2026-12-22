@@ -1,9 +1,11 @@
 class_name CueCost
 extends RefCounted
-## Upper bounds on what a parsed cue would cost to compile and query, computed
+## Estimates of what a parsed cue would cost to compile and query, computed
 ## from the AST without building any pattern. CueValidator runs it on a program
 ## that has no other errors and reports the E_LIMIT_* diagnostics; the limits
 ## themselves are CueValidator's constants.
+## The piece counts are meant as upper bounds; the work figures are calibrated
+## estimates, which the tests compare with counted steps.
 ##
 ## A pattern is summarised as a Dictionary:
 ##   e   onsets in one cycle

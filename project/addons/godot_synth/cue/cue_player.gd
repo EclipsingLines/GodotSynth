@@ -325,8 +325,8 @@ func get_late_event_count() -> int:
 ## Returns how far ahead the players are now scheduled, in seconds (get_scheduled_ahead()), or 0.0
 ## when refused. A dense cue can fill the players before `seconds` is reached; scheduling stops
 ## there, no note is lost, and later frames schedule the rest. The call takes as long as scheduling
-## that far costs: a small part of the time scheduled for most cues, about half of it for the
-## heaviest cue the limits accept. The 0.1 s limit inside is only on waiting for room in the players.
+## that far costs: a small part of the time scheduled for most cues, up to about a third of it
+## for the heaviest cues the limits accept. The 0.1 s limit inside is only on waiting for room in the players.
 func prebuffer(seconds: float) -> float:
 	if not _playing:
 		push_warning("CuePlayer: prebuffer before play")
