@@ -1,5 +1,6 @@
 #include "va_oscillator_engine.h"
 #include "../core/modulated_parameter.h"
+#include "../core/output_stage.h"
 #include "../core/pitch_helper.h"
 #include "../core/synth_note_context.h"
 #include "va_synth_configuration.h"
@@ -7,6 +8,7 @@
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/templates/pair.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
+#include <limits>
 
 namespace godot {
 
@@ -63,15 +65,27 @@ void VAOscillatorEngine::advance_phases(float phase_increment) {
 	phase += phase_increment;
 	if (phase >= 1.0f) {
 		phase -= 1.0f;
+		// Only above the sample rate, where one step is not enough.
+		if (phase >= 1.0f) {
+			phase -= std::floor(phase);
+		}
 	}
 	sub_phase += phase_increment * 0.5f;
 	if (sub_phase >= 1.0f) {
 		sub_phase -= 1.0f;
+		// Only above the sample rate, where one step is not enough.
+		if (sub_phase >= 1.0f) {
+			sub_phase -= std::floor(sub_phase);
+		}
 	}
 	for (int i = 0; i < WaveHelper::SUPER_SAW_VOICES; i++) {
 		super_phases[i] += phase_increment * WaveHelper::get_super_saw_ratio(i);
 		if (super_phases[i] >= 1.0f) {
 			super_phases[i] -= 1.0f;
+			// Only above the sample rate, where one step is not enough.
+			if (super_phases[i] >= 1.0f) {
+				super_phases[i] -= std::floor(super_phases[i]);
+			}
 		}
 	}
 }
@@ -107,6 +121,7 @@ float VAOscillatorEngine::get_morphed_sample(float morph_position, float pulse_w
 
 void VAOscillatorEngine::set_parameter(const String &name, const Ref<ModulatedParameter> &param) {
 	parameters[name] = param;
+	refresh_note_start_params(parameters);
 
 	ModulatedParameter *ptr = param.is_valid() ? param.ptr() : nullptr;
 	if (name == VASynthConfiguration::PARAM_WAVEFORM) {
@@ -143,12 +158,15 @@ PackedFloat32Array VAOscillatorEngine::process_block(int buffer_size, const Ref<
 }
 
 void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNoteContext> &context, bool use_fast_pitch) {
-	// No note playing (or no context): silence.
-	if (!context.is_valid() || context->get_note() < 0 || context->get_velocity() <= 0.0f) {
+	if (!context.is_valid()) {
 		std::fill(out, out + buffer_size, 0.0f);
 		return;
 	}
 	SynthNoteContext *ctx = context.ptr();
+	// note_on again on the same context is a new note.
+	if (ctx->get_is_note_triggered()) {
+		restart_note();
+	}
 
 	// The sample rate can change after construction (set_sample_rate).
 	sample_rate_inv = 1.0f / sample_rate;
@@ -163,27 +181,47 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 			: 440.0f * std::pow(2.0f, semitones / 12.0f);
 
 	float phase_increment = frequency * sample_rate_inv;
+	// A NaN or infinite pitch would stay in the phase accumulators for good, so
+	// the phases hold still and the whole block is reported as bad (see below).
+	const bool bad_pitch = OutputStage::is_non_finite(phase_increment);
+	if (bad_pitch) {
+		phase_increment = 0.0f;
+	}
 	phase_dt = phase_increment;
 
 	// Calculate time increment per sample
 	double time_increment = 1.0 * sample_rate_inv;
 	double current_time = ctx->get_absolute_time();
 
-	// Parameter values for the first sample. They are then updated every
-	// mod_update_rate samples rather than every sample.
-	cached_morph_position = param_waveform ? param_waveform->get_value(context) : 0.5f;
-	cached_amplitude = param_amplitude ? param_amplitude->get_value(context) : 0.0f;
-	cached_pulse_width = param_pulse_width ? param_pulse_width->get_value(context) : 0.5f;
+	// Parameters are updated every mod_update_rate samples rather than every
+	// sample, and at once when the note is released or a base value changed
+	// (both happen between blocks).
+	const float bases[4] = {
+		param_waveform ? param_waveform->get_base_value() : 0.0f,
+		param_amplitude ? param_amplitude->get_base_value() : 0.0f,
+		param_pitch ? param_pitch->get_base_value() : 0.0f,
+		param_pulse_width ? param_pulse_width->get_base_value() : 0.0f,
+	};
+	bool update_now = ctx->get_is_note_on() != mod_note_on;
+	for (int k = 0; k < 4; k++) {
+		update_now = update_now || bases[k] != mod_bases[k];
+		mod_bases[k] = bases[k];
+	}
 
 	EffectChain *chain = effect_chain.is_valid() ? effect_chain.ptr() : nullptr;
-	const float velocity = ctx->get_velocity();
+	// Velocity 0 and negative notes are silent; the note still runs and ends.
+	const float velocity = ctx->get_note() >= 0.0f && ctx->get_velocity() > 0.0f ? ctx->get_velocity() : 0.0f;
 
 	for (int i = 0; i < buffer_size; i++) {
 		// Update context time for this sample
 		ctx->update_time(current_time);
+		if (ctx->is_note_finished()) {
+			ending.set_ended();
+		}
 
-		// Only update modulation values periodically to save CPU
-		if (i % mod_update_rate == 0) {
+		if (!ending.is_ended() && (update_now || mod_counter == 0)) {
+			update_now = false;
+			mod_note_on = ctx->get_is_note_on();
 			if (param_waveform) {
 				cached_morph_position = param_waveform->get_value(context);
 			}
@@ -193,11 +231,32 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 			if (param_pulse_width) {
 				cached_pulse_width = param_pulse_width->get_value(context);
 			}
+			ending.judge(ctx, param_amplitude, param_amplitude ? cached_amplitude : 0.0f, sample_rate);
+		}
+		mod_counter = mod_counter + 1 < mod_update_rate ? mod_counter + 1 : 0;
+		const float gain = ending.next_gain(ctx);
+
+		// After the note only the effects run. The phases stop where it ended.
+		if (ending.is_ended()) {
+			out[i] = chain ? chain->process_sample(0.0f, context) : 0.0f;
+			current_time += time_increment;
+			continue;
+		}
+
+		// Square and pulse waves turn a NaN phase or pulse width into a steady
+		// -1 that the output check cannot see. Write NaN instead, so the voice
+		// guard silences and counts it like any other bad sample. The effect
+		// chain is not fed.
+		if (bad_pitch || OutputStage::is_non_finite(cached_pulse_width)) {
+			out[i] = std::numeric_limits<float>::quiet_NaN();
+			advance_phases(phase_increment);
+			current_time += time_increment;
+			continue;
 		}
 
 		float sample = get_morphed_sample(cached_morph_position, cached_pulse_width);
 		// Apply amplitude (including ADSR envelope)
-		float output_sample = sample * cached_amplitude * velocity;
+		float output_sample = sample * cached_amplitude * velocity * gain;
 		if (chain) {
 			output_sample = chain->process_sample(output_sample, context);
 		}
@@ -208,14 +267,41 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 		// Increment time for next sample
 		current_time += time_increment;
 	}
+	// The next block starts one sample on, not on this block's last sample.
+	ctx->set_absolute_time(current_time);
+}
+
+void VAOscillatorEngine::restart_note() {
+	ending.reset();
+	mod_counter = 0;
+	mod_note_on = false;
+	cached_morph_position = 0.5f;
+	cached_amplitude = 0.0f;
+	cached_pulse_width = 0.5f;
 }
 
 void VAOscillatorEngine::reset() {
 	reset_phases();
+	restart_note();
 	// No need to reset modulation sources - handled by ModulationContext
 
 	// Reset the effect chain
 	AudioStreamGeneratorEngine::reset();
+}
+
+void VAOscillatorEngine::reset_realtime() {
+	// render() keeps non-finite values out of the phases; this is a fresh start
+	// for the voice all the same.
+	reset_phases();
+	AudioStreamGeneratorEngine::reset_realtime();
+}
+
+void VAOscillatorEngine::note_start() {
+	if (reset_phase_on_note) {
+		reset_phases();
+	}
+	restart_note();
+	AudioStreamGeneratorEngine::note_start();
 }
 
 Ref<AudioStreamGeneratorEngine> VAOscillatorEngine::duplicate() const {
@@ -226,6 +312,7 @@ Ref<AudioStreamGeneratorEngine> VAOscillatorEngine::duplicate() const {
 	new_engine->set_middle_waveform(middle_waveform);
 	new_engine->set_top_waveform(top_waveform);
 	new_engine->set_mod_update_rate(mod_update_rate);
+	new_engine->set_reset_phase_on_note(get_reset_phase_on_note());
 
 	// Copy sample rate
 	new_engine->set_sample_rate(get_sample_rate());

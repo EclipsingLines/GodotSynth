@@ -171,6 +171,7 @@ std::vector<int> ChordOscillatorEngine::apply_inversion(const std::vector<int> &
 
 void ChordOscillatorEngine::set_parameter(const String &name, const Ref<ModulatedParameter> &param) {
 	parameters[name] = param;
+	refresh_note_start_params(parameters);
 }
 
 Ref<ModulatedParameter> ChordOscillatorEngine::get_parameter(const String &name) const {
@@ -195,11 +196,13 @@ PackedFloat32Array ChordOscillatorEngine::process_block(int buffer_size, const R
 		return output_buffer;
 	}
 
-	// If no note is playing, return silence
-	if (context->get_note() < 0 || context->get_velocity() <= 0.0f) {
-		std::fill(output_buffer.ptrw(), output_buffer.ptrw() + buffer_size, 0.0f);
-		return output_buffer;
+	// note_on again on the same context is a new note.
+	if (context->get_is_note_triggered()) {
+		ending.reset();
+		cached_amplitude = 0.0f;
 	}
+	// Velocity 0 and negative notes are silent; the note still runs and ends.
+	const float velocity = context->get_note() >= 0.0f && context->get_velocity() > 0.0f ? context->get_velocity() : 0.0f;
 
 	// Calculate base frequency for the current note
 	float base_frequency = get_frequency_for_note(context->get_note());
@@ -236,14 +239,6 @@ PackedFloat32Array ChordOscillatorEngine::process_block(int buffer_size, const R
 		}
 	}
 
-	float amplitude = 0.0f;
-	if (parameters.has(ChordSynthConfiguration::PARAM_AMPLITUDE)) {
-		Ref<ModulatedParameter> amp_param = parameters[ChordSynthConfiguration::PARAM_AMPLITUDE];
-		if (amp_param.is_valid()) {
-			amplitude = amp_param->get_value(context);
-		}
-	}
-
 	float pulse_width = 0.5f; // Default to 50% duty cycle
 	if (parameters.has(ChordSynthConfiguration::PARAM_PULSE_WIDTH)) {
 		Ref<ModulatedParameter> pw_param = parameters[ChordSynthConfiguration::PARAM_PULSE_WIDTH];
@@ -255,7 +250,6 @@ PackedFloat32Array ChordOscillatorEngine::process_block(int buffer_size, const R
 	// Store these values in the cache
 	cached_chord_type = chord_type_value;
 	cached_inversion = inversion_value;
-	cached_amplitude = amplitude;
 	cached_pulse_width = pulse_width;
 
 	// Convert chord type value to integer index (0 to CHORD_MAX-1)
@@ -361,6 +355,15 @@ PackedFloat32Array ChordOscillatorEngine::process_block(int buffer_size, const R
 	for (int i = 0; i < buffer_size; i++) {
 		// Update context time for this sample
 		context->update_time(current_time);
+		if (context->is_note_finished()) {
+			ending.set_ended();
+		}
+		// After the note only the effects run.
+		if (ending.is_ended()) {
+			output_buffer[i] = effect_chain.is_valid() ? effect_chain->process_sample(0.0f, context) : 0.0f;
+			current_time += time_increment;
+			continue;
+		}
 
 		// Only update modulation values periodically to save CPU
 		if (i % mod_update_rate == 0) {
@@ -369,7 +372,12 @@ PackedFloat32Array ChordOscillatorEngine::process_block(int buffer_size, const R
 				Ref<ModulatedParameter> amp_param = parameters[ChordSynthConfiguration::PARAM_AMPLITUDE];
 				if (amp_param.is_valid()) {
 					cached_amplitude = amp_param->get_value(context);
+					ending.judge(context.ptr(), amp_param.ptr(), cached_amplitude, sample_rate);
+				} else {
+					ending.judge(context.ptr(), nullptr, 0.0f, sample_rate);
 				}
+			} else {
+				ending.judge(context.ptr(), nullptr, 0.0f, sample_rate);
 			}
 
 			// Get the pulse width parameter
@@ -445,7 +453,8 @@ PackedFloat32Array ChordOscillatorEngine::process_block(int buffer_size, const R
 		}
 
 		// Apply amplitude (including ADSR envelope)
-		float output_sample = mixed_sample * cached_amplitude * context->get_velocity();
+		const float gain = ending.next_gain(context.ptr());
+		float output_sample = ending.is_ended() ? 0.0f : mixed_sample * cached_amplitude * velocity * gain;
 
 		// Apply effects if available
 		if (effect_chain.is_valid()) {
@@ -457,6 +466,8 @@ PackedFloat32Array ChordOscillatorEngine::process_block(int buffer_size, const R
 		// Increment time for next sample
 		current_time += time_increment;
 	}
+	// The next block starts one sample on, not on this block's last sample.
+	context->set_absolute_time(current_time);
 
 	return output_buffer;
 }
@@ -468,7 +479,14 @@ void ChordOscillatorEngine::initialize_chord_phases(std::vector<float> &phases, 
 	}
 }
 
+void ChordOscillatorEngine::note_start() {
+	ending.reset();
+	cached_amplitude = 0.0f;
+	AudioStreamGeneratorEngine::note_start();
+}
+
 void ChordOscillatorEngine::reset() {
+	ending.reset();
 	phase = 0.0f;
 	cached_chord_type = 0.0f;
 	cached_inversion = 0.0f;
@@ -500,6 +518,7 @@ Ref<AudioStreamGeneratorEngine> ChordOscillatorEngine::duplicate() const {
 
 	// Copy sample rate
 	new_engine->set_sample_rate(get_sample_rate());
+	new_engine->set_reset_phase_on_note(get_reset_phase_on_note());
 
 	// Copy parameters
 	Dictionary params = get_parameters();

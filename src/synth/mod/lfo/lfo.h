@@ -28,6 +28,9 @@ private:
 	double phase;
 	float pulse_width;
 
+	// The wave at p_phase, always within -1 to 1
+	float wave_value(float p_phase) const;
+
 protected:
 	static void _bind_methods();
 

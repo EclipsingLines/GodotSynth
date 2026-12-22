@@ -146,9 +146,10 @@ float OverdriveDistortion::process_sample(float sample, const Ref<SynthNoteConte
 
 	// Calculate filter coefficients for tone control (uses the effect's sample_rate member)
 
-	// Map tone to filter frequencies
+	// tone opens a low-pass, from dark to bright. The high-pass only blocks DC,
+	// so the level and the low end stay put across the range.
 	float lp_freq = 1000.0f + tone * 15000.0f; // 1kHz to 16kHz
-	float hp_freq = 20.0f + (1.0f - tone) * 980.0f; // 20Hz to 1kHz
+	const float hp_freq = 20.0f;
 
 	float lp_coeff = std::exp(-2.0f * Math::PI * lp_freq / sample_rate);
 	float hp_coeff = std::exp(-2.0f * Math::PI * hp_freq / sample_rate);
@@ -181,14 +182,15 @@ float OverdriveDistortion::process_sample(float sample, const Ref<SynthNoteConte
 		distorted = hard * (1.0f - character_factor) + very_hard * character_factor;
 	}
 
-	// Apply tone control (simple high/low pass filtering)
+	// Apply tone control
 	// Low-pass filter
 	lp_state = lp_state * lp_coeff + distorted * (1.0f - lp_coeff);
 
-	// High-pass filter
+	// High-pass filter: the low-passed signal less what a second low-pass
+	// keeps of it
 	hp_state = hp_state * hp_coeff + lp_state * (1.0f - hp_coeff);
 
-	distorted = hp_state;
+	distorted = lp_state - hp_state;
 
 	// Mix dry/wet
 	float output = input * (1.0f - mix) + distorted * mix;

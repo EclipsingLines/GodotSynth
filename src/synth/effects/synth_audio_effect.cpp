@@ -30,6 +30,7 @@ float SynthAudioEffect::get_sample_rate() const {
 void SynthAudioEffect::add_parameter(const String &p_name, const Ref<ModulatedParameter> &p_param) {
 	parameters[p_name] = p_param;
 	param_cache_count = 0;
+	refresh_note_start_params();
 	parameters_changed();
 }
 
@@ -40,6 +41,26 @@ float SynthAudioEffect::get_parameter_limit(const char *p_name, float p_fallback
 	}
 	// get_value() clamps to mod_min first, so an inverted range returns mod_min.
 	return MAX(param->get_mod_min(), param->get_mod_max());
+}
+
+float SynthAudioEffect::get_parameter_reach(const char *p_name, float p_fallback) const {
+	const Ref<ModulatedParameter> param = get_parameter(p_name);
+	if (param.is_null()) {
+		return p_fallback;
+	}
+	if (param->get_mod_source_ptr()) {
+		return MAX(param->get_mod_min(), param->get_mod_max());
+	}
+	return CLAMP(param->get_base_value(), param->get_mod_min(), param->get_mod_max());
+}
+
+bool SynthAudioEffect::is_modulated(const char *p_name) const {
+	const Ref<ModulatedParameter> param = get_parameter(p_name);
+	return param.is_valid() && param->get_mod_source_ptr() != nullptr;
+}
+
+bool SynthAudioEffect::can_mute_output() const {
+	return is_modulated("output_gain");
 }
 
 SynthAudioEffect::SynthAudioEffect() {
@@ -57,6 +78,23 @@ float SynthAudioEffect::process_sample(float sample, const Ref<SynthNoteContext>
 
 void SynthAudioEffect::reset() {
 	// Base implementation does nothing, to be overridden by derived classes
+}
+
+void SynthAudioEffect::note_start() {
+	for (const Ref<ModulatedParameter> &param : note_start_params) {
+		param->reset_mod_source();
+	}
+}
+
+void SynthAudioEffect::refresh_note_start_params() {
+	note_start_params.clear();
+	const Array values = parameters.values();
+	for (int i = 0; i < values.size(); i++) {
+		Ref<ModulatedParameter> param = values[i];
+		if (param.is_valid()) {
+			note_start_params.push_back(param);
+		}
+	}
 }
 
 bool SynthAudioEffect::is_stereo() const {
@@ -78,6 +116,10 @@ float SynthAudioEffect::get_tail_length() const {
 	return 0.0f;
 }
 
+float SynthAudioEffect::get_echo_gap() const {
+	return get_tail_length();
+}
+
 Ref<SynthAudioEffect> SynthAudioEffect::duplicate() const {
 	// Base implementation - to be overridden by derived classes
 	return nullptr;
@@ -87,6 +129,7 @@ void SynthAudioEffect::set_parameter(const String &name, const Ref<ModulatedPara
 	if (param.is_valid()) {
 		parameters[name] = param;
 		param_cache_count = 0; // Main thread, before playback (see param_cache)
+		refresh_note_start_params();
 		parameters_changed();
 	}
 }

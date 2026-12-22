@@ -55,6 +55,17 @@ public:
 	bool get_invert_mod() const;
 
 	float get_value(const Ref<SynthNoteContext> &context) const;
+	// The value get_value() returns when the source returns p_mod_value.
+	float get_value_for(float p_mod_value) const;
+	// Audio thread: the source without taking a reference.
+	const ModulationSource *get_mod_source_ptr() const { return mod_source.ptr(); }
+
+	// Audio thread: resets the modulation source's state for a new note.
+	void reset_mod_source() {
+		if (mod_source.is_valid()) {
+			mod_source->reset();
+		}
+	}
 
 	// Creates a deep copy of this modulated parameter
 	Ref<ModulatedParameter> duplicate() const;

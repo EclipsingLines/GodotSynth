@@ -3,6 +3,7 @@
 
 #include "../core/synth_note_context.h"
 #include "synth_audio_effect.h"
+#include <cstdint>
 #include <godot_cpp/classes/resource.hpp>
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
@@ -29,7 +30,16 @@ private:
 	std::vector<Ref<SynthAudioEffect>> right_copies;
 	bool stereo_prepared = false;
 
+	// OutputStage::magnitude_bits() peaks since take_levels(): the input first,
+	// then the signal after each effect (both channels in stereo). A saturating
+	// effect can hide a runaway from whoever only sees the end of the chain.
+	std::vector<uint32_t> stage_peaks;
+	// The largest finite value of each since the last reset. An echo rings on
+	// after its input has gone quiet, so this is what an output is compared with.
+	std::vector<uint32_t> stage_highs;
+
 	void rebuild_effect_ptrs();
+	void clear_stage_peaks();
 
 protected:
 	static void _bind_methods();
@@ -39,6 +49,8 @@ public:
 	~EffectChain();
 
 	int get_effect_count() const;
+	// Audio thread.
+	bool is_empty() const { return effect_ptrs.empty(); }
 	void set_effects(const TypedArray<SynthAudioEffect> &p_effects);
 
 	TypedArray<SynthAudioEffect> get_effects() const;
@@ -49,6 +61,14 @@ public:
 	// Get the maximum tail length from all effects in the chain
 	float get_max_tail_length() const;
 
+	// How long the chain as a whole rings after its input stops. The effects are
+	// in series, so their tails (and the waits between their echoes) add up.
+	// Audio thread.
+	float get_tail_length() const;
+	// The longest a sound can stay inside the chain before it next comes out
+	// (SynthAudioEffect::get_echo_gap()). Audio thread.
+	float get_echo_gap() const;
+
 	// Create a duplicate of this effect chain with new effect instances
 	Ref<EffectChain> duplicate() const;
 
@@ -56,8 +76,25 @@ public:
 	void set_sample_rate(float p_sample_rate);
 	float get_sample_rate() const;
 
+	struct Levels {
+		bool processed = false; // Something other than silence went through
+		bool runaway = false; // A finite peak above OutputStage::RUNAWAY_LIMIT
+		bool non_finite = false; // NaN or inf
+		bool steep = false; // An effect's output is over STEEP_GAIN times its largest input
+	};
+	// Audio thread: what the samples since the last call reached between the
+	// effects. Allocates nothing.
+	Levels take_levels();
+
 	float process_sample(const float &sample, const Ref<SynthNoteContext> &context);
 	void reset();
+	// Audio thread: reset() without touching Godot's containers. Clears the
+	// state of every effect in the signal path, including the right-channel
+	// copies. Allocates nothing.
+	void reset_realtime();
+	// Audio thread: SynthAudioEffect::note_start() on every effect in the chain.
+	// For per-voice chains; the master chain has no note starts.
+	void note_start();
 
 	// Main thread: gets the chain ready for process_stereo() (creates the
 	// right-channel copies, which allocates). Call after set_sample_rate().

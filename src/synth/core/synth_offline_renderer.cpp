@@ -1,14 +1,34 @@
 #include "synth_offline_renderer.h"
 #include "audio_stream_generator_engine.h"
+#include "denormal_guard.h"
 #include "engine_factory.h"
+#include "output_stage.h"
+#include "synth_audio_stream_playback.h"
 #include "synth_configuration.h"
 #include "synth_master_bus.h"
 #include "synth_note_context.h"
 #include "synth_voice.h"
+#include <atomic>
 #include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/core/math.hpp>
 #include <vector>
 
 namespace godot {
+
+namespace {
+
+std::atomic<int64_t> offline_non_finite_samples{ 0 };
+
+// Renders one voice into a new buffer. With r_master_flushes, the voice is
+// screened block by block as the live mix does, and the start of every block in
+// which the live mix would flush the master effects is appended to it.
+PackedFloat32Array render_voice(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity, double p_duration, double p_release_at, float p_sample_rate, int p_block_size, std::vector<int64_t> *r_master_flushes);
+
+} // namespace
+
+int64_t SynthOfflineRenderer::get_non_finite_sample_count() {
+	return offline_non_finite_samples.load(std::memory_order_relaxed);
+}
 
 void SynthOfflineRenderer::_bind_methods() {
 	ClassDB::bind_static_method("SynthOfflineRenderer",
@@ -17,11 +37,16 @@ void SynthOfflineRenderer::_bind_methods() {
 	ClassDB::bind_static_method("SynthOfflineRenderer",
 			D_METHOD("render_note_stereo", "config", "note", "velocity", "duration", "release_at", "sample_rate", "block_size"),
 			&SynthOfflineRenderer::render_note_stereo, DEFVAL(-1.0), DEFVAL(44100.0f), DEFVAL(512));
+	ClassDB::bind_static_method("SynthOfflineRenderer", D_METHOD("get_non_finite_sample_count"), &SynthOfflineRenderer::get_non_finite_sample_count);
 }
 
 PackedVector2Array SynthOfflineRenderer::render_note_stereo(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity, double p_duration, double p_release_at, float p_sample_rate, int p_block_size) {
+	const ScopedDenormalGuard denormal_guard;
 	PackedVector2Array output;
-	PackedFloat32Array mono = render_note(p_config, p_note, p_velocity, p_duration, p_release_at, p_sample_rate, p_block_size);
+	std::vector<int64_t> master_flushes;
+	// The guards count blocks, so render no longer ones than the live mix does.
+	p_block_size = MIN(p_block_size, (int)SynthAudioStreamPlayback::MIX_CHUNK);
+	PackedFloat32Array mono = render_voice(p_config, p_note, p_velocity, p_duration, p_release_at, p_sample_rate, p_block_size, &master_flushes);
 	if (mono.is_empty()) {
 		return output;
 	}
@@ -32,6 +57,9 @@ PackedVector2Array SynthOfflineRenderer::render_note_stereo(const Ref<SynthConfi
 	Ref<EffectChain> chain = SynthMasterBus::prepare_chain(p_config->get_master_effect_chain(), p_sample_rate, tail_seconds);
 	bus.swap_chain(chain, tail_seconds, p_sample_rate);
 
+	const float headroom = OutputStage::headroom_to_gain(p_config->get_headroom_db());
+	const bool soft = p_config->get_soft_clip();
+
 	const int64_t total = mono.size();
 	output.resize(total);
 	Vector2 *dst = output.ptrw();
@@ -40,12 +68,30 @@ PackedVector2Array SynthOfflineRenderer::render_note_stereo(const Ref<SynthConfi
 	std::vector<float> right(p_block_size);
 	const double seconds_per_sample = 1.0 / (double)p_sample_rate;
 
+	size_t next_flush = 0;
 	int64_t done = 0;
 	while (done < total) {
-		const int frames = (int)MIN((int64_t)p_block_size, total - done);
-		bus.process(src + done, left.data(), right.data(), frames, (double)done * seconds_per_sample, seconds_per_sample, true);
+		int frames = (int)MIN((int64_t)p_block_size - done % p_block_size, total - done);
+		// A flush can be at a note-off inside a block.
+		if (next_flush < master_flushes.size() && master_flushes[next_flush] > done) {
+			frames = (int)MIN((int64_t)frames, master_flushes[next_flush] - done);
+		}
+		if (next_flush < master_flushes.size() && master_flushes[next_flush] == done) {
+			bus.flush();
+			next_flush++;
+		}
+		const int bad = bus.process(src + done, left.data(), right.data(), frames, (double)done * seconds_per_sample, seconds_per_sample, true);
+		if (bad > 0) {
+			offline_non_finite_samples.fetch_add(bad, std::memory_order_relaxed);
+		}
 		for (int i = 0; i < frames; i++) {
-			dst[done + i] = Vector2(left[i], right[i]);
+			float l = left[i] * headroom;
+			float r = right[i] * headroom;
+			if (soft) {
+				l = OutputStage::soft_clip(l);
+				r = OutputStage::soft_clip(r);
+			}
+			dst[done + i] = Vector2(l, r);
 		}
 		done += frames;
 	}
@@ -54,6 +100,14 @@ PackedVector2Array SynthOfflineRenderer::render_note_stereo(const Ref<SynthConfi
 }
 
 PackedFloat32Array SynthOfflineRenderer::render_note(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity, double p_duration, double p_release_at, float p_sample_rate, int p_block_size) {
+	const ScopedDenormalGuard denormal_guard;
+	// Unguarded: these are the samples exactly as the voice produces them.
+	return render_voice(p_config, p_note, p_velocity, p_duration, p_release_at, p_sample_rate, p_block_size, nullptr);
+}
+
+namespace {
+
+PackedFloat32Array render_voice(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity, double p_duration, double p_release_at, float p_sample_rate, int p_block_size, std::vector<int64_t> *r_master_flushes) {
 	PackedFloat32Array output;
 	ERR_FAIL_COND_V_MSG(p_config.is_null(), output, "SynthOfflineRenderer: config is null.");
 	ERR_FAIL_COND_V_MSG(p_sample_rate <= 0.0f, output, "SynthOfflineRenderer: sample_rate must be positive.");
@@ -78,15 +132,22 @@ PackedFloat32Array SynthOfflineRenderer::render_note(const Ref<SynthConfiguratio
 	float *dst = output.ptrw();
 
 	const double seconds_per_sample = 1.0 / (double)p_sample_rate;
-	bool released = false;
+	// The first sample at or after release_at, as the mixer's note-off frame.
+	int64_t release_frame = -1;
+	if (p_release_at >= 0.0 && p_release_at < p_duration) {
+		release_frame = (int64_t)Math::ceil(p_release_at * (double)p_sample_rate - 1.0e-6);
+	}
 	int64_t written = 0;
 	while (written < total) {
-		const int frames = (int)MIN((int64_t)p_block_size, total - written);
+		// Blocks of p_block_size, split at the note-off like the mixer's.
+		int frames = (int)MIN((int64_t)p_block_size - written % p_block_size, total - written);
+		if (release_frame > written) {
+			frames = (int)MIN((int64_t)frames, release_frame - written);
+		}
 		const double block_start = (double)written * seconds_per_sample;
 
-		if (!released && p_release_at >= 0.0 && block_start >= p_release_at) {
+		if (written == release_frame) {
 			context->note_off(context->get_absolute_time());
-			released = true;
 		}
 
 		PackedFloat32Array block = voice->process_block(frames, block_start);
@@ -98,10 +159,22 @@ PackedFloat32Array SynthOfflineRenderer::render_note(const Ref<SynthConfiguratio
 		for (int i = count; i < frames; i++) {
 			dst[written + i] = 0.0f;
 		}
+		if (r_master_flushes) {
+			bool flush = false;
+			const int bad = voice->screen(dst + written, frames, flush);
+			if (flush) {
+				r_master_flushes->push_back(written);
+			}
+			if (bad > 0) {
+				offline_non_finite_samples.fetch_add(bad, std::memory_order_relaxed);
+			}
+		}
 		written += frames;
 	}
 
 	return output;
 }
+
+} // namespace
 
 } // namespace godot

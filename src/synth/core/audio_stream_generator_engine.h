@@ -1,8 +1,10 @@
 #pragma once
 #include "../effects/effect_chain.h"
+#include <atomic>
 #include <godot_cpp/classes/resource.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
+#include <vector>
 
 namespace godot {
 
@@ -17,6 +19,13 @@ protected:
 	float sample_rate = 44100.0f;
 	Dictionary parameters;
 	Ref<EffectChain> effect_chain;
+	// The engine's parameters, kept flat so note_start() can walk them without
+	// allocating. Every set_parameter() override refreshes it.
+	std::vector<Ref<ModulatedParameter>> note_start_params;
+	// Atomic: a player sets it while the audio thread may be starting a note.
+	std::atomic<bool> reset_phase_on_note{ false };
+
+	void refresh_note_start_params(const Dictionary &p_parameters);
 
 public:
 	AudioStreamGeneratorEngine();
@@ -30,6 +39,23 @@ public:
 	// implement process_block().
 	virtual void render(float *out, int frames, const Ref<SynthNoteContext> &context, bool use_fast_pitch);
 	virtual void reset();
+	// Audio thread: clears the DSP state after the voice produced NaN/inf, so
+	// it can play again. Allocates nothing.
+	virtual void reset_realtime();
+	// Audio thread: the voice was reset without being mixed out, so the next
+	// note has nothing to fade from. For engines that remember their output.
+	virtual void forget_output() {}
+	// Audio thread: EffectChain::take_levels() of the voice's chain.
+	EffectChain::Levels take_effect_levels();
+
+	// Audio thread, when a voice starts a new note: resets the modulation
+	// sources of this engine's and its effects' parameters. Unlike reset(),
+	// effect buffers are kept, so delay tails ring on. Must not allocate.
+	// Engines with oscillator phase also restart it if reset_phase_on_note is set.
+	virtual void note_start();
+
+	void set_reset_phase_on_note(bool p_enabled) { reset_phase_on_note = p_enabled; }
+	bool get_reset_phase_on_note() const { return reset_phase_on_note; }
 
 	void set_sample_rate(float p_sample_rate);
 	float get_sample_rate() const;
@@ -54,11 +80,13 @@ public:
 	// Create a duplicate of this engine
 	virtual Ref<AudioStreamGeneratorEngine> duplicate() const;
 
+	// Audio thread: whether the voice has effects that can ring on after a note.
+	bool has_effects() const { return effect_chain.is_valid() && !effect_chain->is_empty(); }
+
 	// Get the maximum tail length from all effects
 	float get_tail_length() const;
-
-	// Check if this engine has an active tail
-	bool has_active_tail(const Ref<SynthNoteContext> &context) const;
+	// EffectChain::get_echo_gap() of the voice effects, 0 without any.
+	float get_echo_gap() const;
 
 	// Effect chain management
 	void set_effect_chain(const Ref<EffectChain> &p_chain);

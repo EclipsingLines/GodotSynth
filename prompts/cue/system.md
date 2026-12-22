@@ -111,6 +111,17 @@ Scales are written `root[octave]:mode` with octave default 3. The modes are `maj
 - A layer is a line of exactly two spaces plus an expression, inside a state.
 - Keep comments on their own line or after a complete statement.
 
+## Size limits
+
+A cue that would be too heavy to play is rejected when it is loaded. Ordinary game music is far inside these limits:
+
+- At most 512 events in one bar of a state, over all its layers (`E_LIMIT_DENSITY`). Sixteenth or thirty-second hats are fine; do not stack large speed-ups.
+- Keep a state to about a dozen layers and short chains: a state that is too costly to compute is rejected (`E_LIMIT_COMPLEXITY`). Long chains of `sometimes`, `superimpose` or `off`, long events under `struct`, `segment` with a number below 1 and very fast tempos cost the most.
+- Repeat counts and speed-ups stay at or below 1024 (`E_LIMIT_REPEAT`).
+- A `slow()` argument from a signal or `game()` value must stay away from 0, as in `slow(sine.range(1, 4))` (`E_LIMIT_DENSITY`).
+- Use at most one signal or `game()` value as a time factor in a chain: not `fast(sine.range(1, 2)).late(rand)` (`E_LIMIT_RESOLUTION`).
+- At most 128 players: one for each instrument in each state, plus those of fills and stingers (`E_LIMIT_PLAYERS`).
+
 ## Common mistakes
 
 | Wrong | Right | Why |

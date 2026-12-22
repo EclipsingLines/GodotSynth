@@ -2,6 +2,7 @@
 #include "audio_stream_generator_engine.h"
 #include "engine_factory.h"
 #include "modulated_parameter.h"
+#include "output_stage_report.h"
 #include "../effects/effect_chain.h"
 #include "synth_audio_stream_playback.h"
 #include "synth_configuration.h"
@@ -10,7 +11,10 @@
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/variant/callable_method_pointer.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
+#include <utility>
+#include <vector>
 
 namespace godot {
 
@@ -20,6 +24,11 @@ void AudioSynthPlayer::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("get_context"), &AudioSynthPlayer::get_context);
 	ClassDB::bind_method(D_METHOD("get_mixed_frames"), &AudioSynthPlayer::get_mixed_frames);
+	ClassDB::bind_method(D_METHOD("get_late_event_count"), &AudioSynthPlayer::get_late_event_count);
+	ClassDB::bind_method(D_METHOD("get_clipped_sample_count"), &AudioSynthPlayer::get_clipped_sample_count);
+	ClassDB::bind_method(D_METHOD("get_non_finite_sample_count"), &AudioSynthPlayer::get_non_finite_sample_count);
+	ClassDB::bind_method(D_METHOD("is_master_chain_bypassed"), &AudioSynthPlayer::is_master_chain_bypassed);
+	ClassDB::bind_method(D_METHOD("get_free_event_slots"), &AudioSynthPlayer::get_free_event_slots);
 	ClassDB::bind_method(D_METHOD("schedule_note", "note", "velocity", "on_frame", "off_frame", "controls"), &AudioSynthPlayer::schedule_note, DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("schedule_parameter", "name", "value", "frame"), &AudioSynthPlayer::schedule_parameter);
 	ClassDB::bind_method(D_METHOD("schedule_gain_ramp", "gain", "frame", "ramp_frames"), &AudioSynthPlayer::schedule_gain_ramp);
@@ -49,14 +58,14 @@ AudioSynthPlayer::AudioSynthPlayer() :
 
 	// Connect to AudioServer signals to update bus options when they change
 	AudioServer::get_singleton()->connect("bus_layout_changed", Callable(this, "notify_property_list_changed"));
-	AudioServer::get_singleton()->connect("bus_renamed", Callable(this, "notify_property_list_changed"));
+	AudioServer::get_singleton()->connect("bus_renamed", Callable(this, "notify_property_list_changed").unbind(3));
 }
 
 AudioSynthPlayer::~AudioSynthPlayer() {
 	// Disconnect from AudioServer signals
 	if (AudioServer::get_singleton()) {
 		AudioServer::get_singleton()->disconnect("bus_layout_changed", Callable(this, "notify_property_list_changed"));
-		AudioServer::get_singleton()->disconnect("bus_renamed", Callable(this, "notify_property_list_changed"));
+		AudioServer::get_singleton()->disconnect("bus_renamed", Callable(this, "notify_property_list_changed").unbind(3));
 	}
 }
 
@@ -64,8 +73,6 @@ void AudioSynthPlayer::_ready() {
 	// Set the stream when the node enters the tree
 	set_stream(stream);
 
-	// Start playback with explicit volume
-	set_volume_db(0.0); // Ensure volume is at 0 dB (full volume)
 	play();
 
 	// Get the playback interface after starting playback
@@ -77,10 +84,40 @@ void AudioSynthPlayer::_ready() {
 }
 
 void AudioSynthPlayer::_process(double delta) {
+	// A stopped stream drops its notes: they read as finished, also when nothing
+	// plays them again. Not at once, so that Godot can fade the playback out.
+	if (playback.is_valid() && !playback->is_abandoned() && !is_playing() && !get_stream_paused()) {
+		const uint64_t now = Time::get_singleton()->get_ticks_msec();
+		if (stopped_at_msec == 0) {
+			stopped_at_msec = now;
+		} else if (now - stopped_at_msec >= STOP_GRACE_MSEC) {
+			release_playback();
+		}
+	} else {
+		stopped_at_msec = 0;
+	}
+
 	// Try to get the playback interface if it's not already set
-	if (!playback.is_valid() && is_playing()) {
+	if ((!playback.is_valid() || playback->is_abandoned()) && is_playing()) {
 		acquire_playback();
 	}
+}
+
+void AudioSynthPlayer::release_playback() {
+	// Godot mixes a stopped playback once more to fade it out. Under the lock
+	// the audio thread is not mixing, and afterwards the old playback holds no
+	// voice or note, so the pool can be reset.
+	AudioServer *server = AudioServer::get_singleton();
+	server->lock();
+	if (playback.is_valid()) {
+		playback->abandon();
+	}
+	for (int i = 0; i < voice_pool.size(); i++) {
+		if (voice_pool[i].is_valid()) {
+			voice_pool[i]->reset();
+		}
+	}
+	server->unlock();
 }
 
 void AudioSynthPlayer::acquire_playback() {
@@ -88,8 +125,9 @@ void AudioSynthPlayer::acquire_playback() {
 	if (stream_playback.is_valid()) {
 		playback = Ref<SynthAudioStreamPlayback>(Object::cast_to<SynthAudioStreamPlayback>(stream_playback.ptr()));
 		if (playback.is_valid()) {
-			// A new playback starts without a master chain.
+			// A new playback starts without a master chain or output settings.
 			sync_master_chain();
+			sync_output_stage();
 		}
 	}
 }
@@ -107,14 +145,61 @@ void AudioSynthPlayer::sync_master_chain() {
 	}
 }
 
+void AudioSynthPlayer::sync_output_stage() {
+	if (!playback.is_valid()) {
+		return;
+	}
+	if (configuration.is_valid()) {
+		playback->set_output_stage(configuration->get_soft_clip(), configuration->get_headroom_db());
+	} else {
+		playback->set_output_stage(false, 0.0f);
+	}
+}
+
+bool AudioSynthPlayer::_set(const StringName &p_name, const Variant &p_value) {
+	if (p_name == StringName("bus")) {
+		requested_bus = p_value;
+	}
+	return false;
+}
+
+void AudioSynthPlayer::on_configuration_changed() {
+	sync_output_stage();
+	// Engines already in the pool; new ones copy it when they are made.
+	for (int i = 0; i < voice_pool.size(); i++) {
+		const Ref<SynthVoice> &voice = voice_pool[i];
+		if (voice.is_valid() && voice->get_engine().is_valid()) {
+			voice->get_engine()->set_reset_phase_on_note(configuration.is_valid() && configuration->get_reset_phase_on_note());
+		}
+	}
+}
+
 void AudioSynthPlayer::set_configuration(const Ref<SynthConfiguration> &p_config) {
+	const Callable on_changed = callable_mp(this, &AudioSynthPlayer::on_configuration_changed);
+	if (configuration.is_valid() && configuration->is_connected("changed", on_changed)) {
+		configuration->disconnect("changed", on_changed);
+	}
+	const StringName previous_output_bus = configuration.is_valid() ? StringName(configuration->get_output_bus()) : StringName();
 	configuration = p_config;
+	if (configuration.is_valid()) {
+		configuration->connect("changed", on_changed);
+	}
 
 	// Stop all current voices when configuration changes
 	stop_all_notes();
 
-	// Set the output bus if specified in the configuration
-	if (configuration.is_valid()) {
+	// Set the output bus if specified in the configuration, unless the user
+	// has given the player a bus of their own. get_bus() reads "Master" for a
+	// bus that does not exist, which can be the one this player took earlier
+	// (since removed: follow on) or one the user set ahead of adding it (keep).
+	// A saved scene writes the configuration's bus back to `bus`, so a value equal
+	// to the previous configuration's output_bus does not count as the user's.
+	AudioServer *server = AudioServer::get_singleton();
+	const StringName current_bus = get_bus();
+	const bool on_master = current_bus == StringName("Master");
+	const bool follows = current_bus == configured_bus || (on_master && server->get_bus_index(configured_bus) < 0);
+	const bool awaits_bus = on_master && !requested_bus.is_empty() && requested_bus != StringName("Master") && requested_bus != configured_bus && requested_bus != previous_output_bus && server->get_bus_index(requested_bus) < 0;
+	if (configuration.is_valid() && follows && !awaits_bus) {
 		String bus_name = configuration->get_output_bus();
 		// Validate that the bus exists
 		bool bus_found = false;
@@ -125,10 +210,14 @@ void AudioSynthPlayer::set_configuration(const Ref<SynthConfiguration> &p_config
 			}
 		}
 		// If bus not found, default to "Master"
-		set_bus(bus_found ? bus_name : "Master");
+		configured_bus = bus_found ? bus_name : String("Master");
+		set_bus(configured_bus);
+		// Whatever was written to `bus` before is overridden now.
+		requested_bus = StringName();
 	}
 
 	sync_master_chain();
+	sync_output_stage();
 
 	// Reinitialize the voice pool with the new configuration
 	initialize_voice_pool();
@@ -189,31 +278,65 @@ Ref<SynthVoice> AudioSynthPlayer::allocate_voice() {
 		Ref<SynthVoice> voice = voice_pool[next_voice_index];
 		next_voice_index = (next_voice_index + 1) % pool_size;
 
-		if (!voice->is_active()) {
-			voice->reserve();
+		// A voice stolen for a later note can finish its old one first: it is
+		// still taken.
+		if (!voice->is_active() && !voice->is_reserved()) {
+			voice->reserve(++last_taken);
 			return voice;
 		}
 	}
 
-	// All voices are busy: steal the next one in round-robin order. The audio
-	// thread swaps its context when it applies the START_VOICE event, so the
-	// voice is not touched here while it may still be mixing.
-	Ref<SynthVoice> voice = voice_pool[next_voice_index];
-	next_voice_index = (next_voice_index + 1) % pool_size;
-	voice->reserve();
+	// All voices are busy. A voice that only rings out its effects goes before
+	// one that still sounds (its echoes stay, the new note plays into the same
+	// effects), the one that has rung longest first.
+	int ringing = -1;
+	int32_t longest = -1;
+	for (int i = 0; i < pool_size; i++) {
+		const int32_t rung = voice_pool[i]->get_rung_frames();
+		if (rung > longest) {
+			ringing = i;
+			longest = rung;
+		}
+	}
+	if (ringing >= 0) {
+		Ref<SynthVoice> voice = voice_pool[ringing];
+		voice->reserve(++last_taken);
+		return voice;
+	}
+
+	// Otherwise steal the one that was taken longest ago, passing over voices whose
+	// note has not started, unless all of them wait. Going by age keeps the notes
+	// of a chord apart even when the audio thread starts the first ones while the
+	// others are still being handed out. The audio thread swaps the context when it
+	// applies the START_VOICE event, so the voice is not touched here while it may
+	// still be mixing.
+	int oldest = -1;
+	int oldest_waiting = 0;
+	for (int i = 0; i < pool_size; i++) {
+		const int64_t taken = voice_pool[i]->get_taken();
+		if (taken < voice_pool[oldest_waiting]->get_taken()) {
+			oldest_waiting = i;
+		}
+		if (!voice_pool[i]->is_reserved() && (oldest < 0 || taken < voice_pool[oldest]->get_taken())) {
+			oldest = i;
+		}
+	}
+	Ref<SynthVoice> voice = voice_pool[oldest >= 0 ? oldest : oldest_waiting];
+	voice->reserve(++last_taken);
 	return voice;
 }
 
 bool AudioSynthPlayer::ensure_playback() {
 	// AudioStreamPlayer::play() creates a new playback, so re-fetch it after
-	// (re)starting the stream.
-	if (!is_playing()) {
-		set_volume_db(0.0); // Ensure volume is at 0 dB (full volume)
+	// (re)starting the stream. A paused player reports is_playing() == false, and
+	// play() would give it a second, running playback with its clock back at 0.
+	if (!is_playing() && !get_stream_paused()) {
+		release_playback();
 		play();
 		playback.unref();
 	}
 
-	if (!playback.is_valid()) {
+	if (!playback.is_valid() || playback->is_abandoned()) {
 		acquire_playback();
 	}
 
@@ -221,14 +344,6 @@ bool AudioSynthPlayer::ensure_playback() {
 }
 
 Ref<SynthNoteContext> AudioSynthPlayer::prepare_note(Ref<SynthVoice> &r_voice) {
-	if (!configuration.is_valid()) {
-		return nullptr;
-	}
-
-	if (!ensure_playback()) {
-		return nullptr;
-	}
-
 	// Get a voice from the pool
 	Ref<SynthVoice> voice = allocate_voice();
 
@@ -268,16 +383,28 @@ Ref<SynthNoteContext> AudioSynthPlayer::prepare_note(Ref<SynthVoice> &r_voice) {
 }
 
 Ref<SynthNoteContext> AudioSynthPlayer::get_context() {
+	if (!configuration.is_valid() || !ensure_playback()) {
+		return nullptr;
+	}
+
+	std::unique_lock<std::mutex> lock = playback->lock_producers();
+	if (playback->get_free_event_slots() < 1) {
+		playback->count_refused(1);
+		UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, note dropped.");
+		return nullptr;
+	}
+
 	Ref<SynthVoice> voice;
 	Ref<SynthNoteContext> context = prepare_note(voice);
 	if (context.is_null()) {
 		return nullptr;
 	}
 
-	if (!playback->add_voice(voice, context)) {
-		UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, note dropped.");
-		return nullptr;
-	}
+	SynthNoteEvent event;
+	event.type = SynthNoteEvent::START_VOICE;
+	event.voice = voice;
+	event.context = context;
+	playback->push_events_locked(&event, 1);
 
 	return context;
 }
@@ -286,23 +413,39 @@ int64_t AudioSynthPlayer::get_mixed_frames() const {
 	return playback.is_valid() ? playback->get_mixed_frames() : 0;
 }
 
+int64_t AudioSynthPlayer::get_late_event_count() const {
+	return playback.is_valid() ? playback->get_late_event_count() : 0;
+}
+
+int64_t AudioSynthPlayer::get_clipped_sample_count() const {
+	return playback.is_valid() ? playback->get_clipped_sample_count() : 0;
+}
+
+int64_t AudioSynthPlayer::get_non_finite_sample_count() const {
+	return playback.is_valid() ? playback->get_non_finite_sample_count() : 0;
+}
+
+bool AudioSynthPlayer::is_master_chain_bypassed() const {
+	return playback.is_valid() && playback->is_master_chain_bypassed();
+}
+
+int AudioSynthPlayer::get_free_event_slots() const {
+	return playback.is_valid() ? playback->get_free_event_slots() : SynthAudioStreamPlayback::EVENT_QUEUE_SIZE - SynthAudioStreamPlayback::RELEASE_RESERVE;
+}
+
 Ref<SynthNoteContext> AudioSynthPlayer::schedule_note(int p_note, float p_velocity, int64_t p_on_frame, int64_t p_off_frame, const Dictionary &p_controls) {
 	ERR_FAIL_COND_V_MSG(p_on_frame < 0, Ref<SynthNoteContext>(), "AudioSynthPlayer: on_frame must be >= 0.");
 	ERR_FAIL_COND_V_MSG(p_off_frame >= 0 && p_off_frame < p_on_frame, Ref<SynthNoteContext>(), "AudioSynthPlayer: off_frame must be >= on_frame, or -1 for no note-off.");
+	if (OutputStage::reject_non_finite(p_velocity, "velocity")) {
+		return Ref<SynthNoteContext>();
+	}
 
-	Ref<SynthVoice> voice;
-	Ref<SynthNoteContext> context = prepare_note(voice);
-	if (context.is_null()) {
+	if (!configuration.is_valid() || !ensure_playback()) {
 		UtilityFunctions::push_warning("AudioSynthPlayer: cannot schedule a note without a configuration and a playback.");
 		return nullptr;
 	}
 
-	if (!playback->add_voice(voice, context, p_on_frame)) {
-		UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, note dropped.");
-		return nullptr;
-	}
-
-	// Per-note controls go to this voice's own engine parameters, on the note-on frame.
+	std::vector<std::pair<String, float>> controls;
 	Array keys = p_controls.keys();
 	for (int i = 0; i < keys.size(); i++) {
 		Variant key = keys[i];
@@ -315,22 +458,53 @@ Ref<SynthNoteContext> AudioSynthPlayer::schedule_note(int p_note, float p_veloci
 			UtilityFunctions::push_warning("AudioSynthPlayer: control values must be numbers, control skipped.");
 			continue;
 		}
-
-		String name = key;
-		Ref<ModulatedParameter> engine_param = voice->get_engine()->resolve_parameter(name);
-		if (!engine_param.is_valid()) {
-			UtilityFunctions::push_warning("AudioSynthPlayer: unknown control '" + name + "'");
+		const String name = key;
+		// Before the events are counted: a refused control takes no slot.
+		if (OutputStage::reject_non_finite((float)value, name)) {
 			continue;
 		}
+		controls.emplace_back(name, value);
+	}
 
-		SynthNoteEvent event;
-		event.type = SynthNoteEvent::SET_PARAMETER;
-		event.parameter = engine_param;
-		event.value = value;
-		event.frame = p_on_frame;
-		if (!playback->push_event(event)) {
-			UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, control '" + name + "' dropped.");
+	// The whole note or nothing: a note whose note-off did not fit would never end.
+	// Room is checked before a voice is taken.
+	const int needed = (p_off_frame >= 0 ? 3 : 2) + (int)controls.size();
+	std::unique_lock<std::mutex> lock = playback->lock_producers();
+	if (playback->get_free_event_slots() < needed) {
+		playback->count_refused(needed);
+		UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, note dropped.");
+		return nullptr;
+	}
+
+	Ref<SynthVoice> voice;
+	Ref<SynthNoteContext> context = prepare_note(voice);
+	if (context.is_null()) {
+		UtilityFunctions::push_warning("AudioSynthPlayer: cannot create a voice engine, note dropped.");
+		return nullptr;
+	}
+
+	std::vector<SynthNoteEvent> events;
+	events.reserve(needed);
+	SynthNoteEvent event;
+	event.type = SynthNoteEvent::START_VOICE;
+	event.voice = voice;
+	event.context = context;
+	event.frame = p_on_frame;
+	events.push_back(event);
+
+	// Per-note controls go to this voice's own engine parameters, on the note-on frame.
+	for (const std::pair<String, float> &control : controls) {
+		Ref<ModulatedParameter> engine_param = voice->get_engine()->resolve_parameter(control.first);
+		if (!engine_param.is_valid()) {
+			UtilityFunctions::push_warning("AudioSynthPlayer: unknown control '" + control.first + "'");
+			continue;
 		}
+		SynthNoteEvent param_event;
+		param_event.type = SynthNoteEvent::SET_PARAMETER;
+		param_event.parameter = engine_param;
+		param_event.value = control.second;
+		param_event.frame = p_on_frame;
+		events.push_back(param_event);
 	}
 
 	SynthNoteEvent on_event;
@@ -339,24 +513,24 @@ Ref<SynthNoteContext> AudioSynthPlayer::schedule_note(int p_note, float p_veloci
 	on_event.note = p_note;
 	on_event.velocity = p_velocity;
 	on_event.frame = p_on_frame;
-	if (!playback->push_event(on_event)) {
-		UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, note_on dropped.");
-	}
+	events.push_back(on_event);
 
 	if (p_off_frame >= 0) {
 		SynthNoteEvent off_event;
 		off_event.type = SynthNoteEvent::NOTE_OFF;
 		off_event.context = context;
 		off_event.frame = p_off_frame;
-		if (!playback->push_event(off_event)) {
-			UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, note_off dropped.");
-		}
+		events.push_back(off_event);
 	}
 
+	playback->push_events_locked(events.data(), (int)events.size());
 	return context;
 }
 
 void AudioSynthPlayer::schedule_parameter(const String &p_name, float p_value, int64_t p_frame) {
+	if (OutputStage::reject_non_finite(p_value, p_name)) {
+		return;
+	}
 	if (!ensure_playback()) {
 		UtilityFunctions::push_warning("AudioSynthPlayer: cannot schedule a parameter without a playback.");
 		return;
@@ -365,6 +539,7 @@ void AudioSynthPlayer::schedule_parameter(const String &p_name, float p_value, i
 	// Engines in the pool own duplicates of the parameter. The audio thread may
 	// be reading them, so the change is queued at p_frame; the configuration's
 	// base value is left alone (unlike set_parameter()).
+	std::vector<SynthNoteEvent> events;
 	for (int i = 0; i < voice_pool.size(); i++) {
 		const Ref<SynthVoice> &voice = voice_pool[i];
 		if (!voice.is_valid() || !voice->get_engine().is_valid()) {
@@ -379,15 +554,18 @@ void AudioSynthPlayer::schedule_parameter(const String &p_name, float p_value, i
 		event.parameter = engine_param;
 		event.value = p_value;
 		event.frame = p_frame;
-		if (!playback->push_event(event)) {
-			UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, schedule_parameter dropped.");
-			return;
-		}
+		events.push_back(event);
+	}
+	if (!events.empty() && !playback->push_events(events.data(), (int)events.size())) {
+		UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, schedule_parameter dropped.");
 	}
 }
 
 void AudioSynthPlayer::schedule_gain_ramp(float p_gain, int64_t p_frame, int p_ramp_frames) {
 	ERR_FAIL_COND_MSG(p_frame < 0, "AudioSynthPlayer: frame must be >= 0.");
+	if (OutputStage::reject_non_finite(p_gain, "gain")) {
+		return;
+	}
 	if (!ensure_playback()) {
 		UtilityFunctions::push_warning("AudioSynthPlayer: no playback, gain ramp dropped.");
 		return;
@@ -422,18 +600,12 @@ void AudioSynthPlayer::restart_stream() {
 	if (stream.is_null()) {
 		return;
 	}
-	if (is_playing()) {
+	if (is_playing() || get_stream_paused()) {
 		stop();
 	}
-	set_volume_db(0.0);
+	release_playback();
 	play();
 	playback.unref();
-	// The old playback is gone, so voices it was mixing are free again.
-	for (int i = 0; i < voice_pool.size(); i++) {
-		if (voice_pool[i].is_valid()) {
-			voice_pool[i]->reset();
-		}
-	}
 	acquire_playback(); // also re-sends the master chain
 }
 
@@ -457,6 +629,9 @@ bool AudioSynthPlayer::queue_context_event(const Ref<SynthNoteContext> &p_contex
 }
 
 void AudioSynthPlayer::play_note_on_context(const Ref<SynthNoteContext> &p_context, float p_note, float p_velocity) {
+	if (OutputStage::reject_non_finite(p_note, "note") || OutputStage::reject_non_finite(p_velocity, "velocity")) {
+		return;
+	}
 	queue_context_event(p_context, SynthNoteEvent::NOTE_ON, p_note, p_velocity);
 }
 
@@ -476,7 +651,7 @@ void AudioSynthPlayer::stop_all_notes() {
 }
 
 void AudioSynthPlayer::set_parameter(const String &p_name, float p_value) {
-	if (!configuration.is_valid()) {
+	if (!configuration.is_valid() || OutputStage::reject_non_finite(p_value, p_name)) {
 		return;
 	}
 

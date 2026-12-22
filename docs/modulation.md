@@ -18,7 +18,7 @@ The Godot Synth Engine features a powerful modulation system that allows you to 
 - **Velocity Tracking**: Modulate parameters based on note velocity (hardcoded to amplitude)
 - **Keyboard Tracking**: Modulate parameters based on note position
 - **Note Duration**: Modulate parameters based on how long a note has been playing
-- **Articulation**: Freely assignable parameter.
+- **Articulation**: Freely assignable parameter. Articulation 0 to 1 maps to `min_value` to `max_value`, or with `bipolar` 0, 0.5 and 1 give `min_value`, 0 and `max_value`, as for velocity. Values outside 0 to 1 are extrapolated.
 
 ## Modulation Types
 
@@ -34,3 +34,28 @@ The Godot Synth Engine features a powerful modulation system that allows you to 
 Expanding the modulated parameter allows for control of the modulation source and depth.
 
 The white bar in the visualizer indicates the base value, the blue area represents the modulated region.
+
+## Note Starts
+
+Every note starts its envelopes from the attack stage, including a note that takes over a voice still playing or releasing another one. LFOs and note duration modulation follow the note's own time, so they also begin again with each note. Effect buffers are not cleared, so delay tails keep ringing.
+
+Calling `note_on` again on a context that is already playing retriggers that note; it is not a new note, and a sustaining envelope stays in sustain.
+
+## When a Note Ends
+
+The engine decides this from the amplitude it really plays. Envelopes on any other parameter (pitch, filter cutoff, waveform, pulse width) shape the sound but never end a note.
+
+- **After note-off, with an ADSR on the amplitude:** the note ends when the release is over.
+- **After note-off, when the amplitude does not fall silent by itself** (no modulation source, an LFO or another source without a release, or an envelope that comes to rest above silence because of a base value): the note is faded out over 8 ms, for an envelope after its release.
+- **Held at sustain 0:** once attack and decay are over and the amplitude is silent, the note ends and its voice is free. A note with velocity 0 ends at once. A later `note_off()` does nothing, and `note_on()` on the same context does not bring the voice back: take a new context. The end counts as a note-off for the voice's effects too: envelopes on their parameters enter their release, so a feedback envelope that was sustaining falls, and the echoes die sooner than they would under a held key. A note whose amplitude is silent for another reason (a slow attack, a tremolo passing through zero, a base value that a script or cue turned down) is not ended.
+- **A release still running after 5 seconds** is faded out over 8 ms just before the 5 second mark when the voice has no effects. With effects the release plays on past that mark, but counts as ring-out from there on, so the limit for effects below applies: a release that is still audible 10 seconds (plus twice the chain's tail length) after note-off is faded out.
+
+A voice with effects then stays in the mix until their output has been silent (below -80 dB) for longer than a sound can take to come back out of them: the time between two echoes of a delay, added up for delays in series, and the whole tail length for other effects. A delay time that is modulated counts with the top of its range (`mod_max`). So the next echo of a slow delay is not lost, and a voice does not wait much longer than its last echo. When modulation can close a level for a while (the `mix` of a delay, `decay` or `taps` of a `MultiTapDelay`, the `output_gain` of a distortion), echoes can come out unheard, so the voice waits for the chain's whole tail length of silence instead. Other parameters that only shape the sound are not looked at: a filter behind a delay with an LFO on its cutoff, for example, can lose very quiet echoes. An effect that keeps itself going, such as a filter or delay that oscillates, is faded out 5 seconds plus twice the tail length after the note ended (the tail lengths of a chain add up too). Turning feedback or a delay time down during the ring-out does not bring that limit closer. `SynthNoteContext.is_note_finished()` becomes `true` when the voice leaves the mix.
+
+Stopping an `AudioSynthPlayer`'s stream (`stop()`) drops the notes it holds, scheduled ones included: their contexts read as finished, and the next playback has every voice.
+
+When every voice is busy, a new note first takes one that only rings out its effects (the one that has done so longest; its echoes go on), and only then one that is still sounding, the one taken longest ago in a player.
+
+### Engines
+
+An engine tells the context when its note is over, with the context's `update_amplitude()` (after note-off, below 0.001 ends the note) and, if it ends a note that was not released, `start_release()` first. Modulation sources do not do this for it. In C++, `NoteEnding` (`core/note_ending.h`) applies the rules above, as the virtual analog engine does.

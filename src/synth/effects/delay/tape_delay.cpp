@@ -165,10 +165,11 @@ float TapeDelay::process_sample(float sample, const Ref<SynthNoteContext> &conte
 	// Low-pass filter
 	lp_state = lp_state * lp_coeff + delayed_sample * (1.0f - lp_coeff);
 
-	// High-pass filter
+	// High-pass filter: the low-passed signal less what a second low-pass
+	// keeps of it
 	hp_state = hp_state * hp_coeff + lp_state * (1.0f - hp_coeff);
 
-	delayed_sample = hp_state;
+	delayed_sample = lp_state - hp_state;
 
 	// Apply saturation (tape-like distortion)
 	if (saturation > 0.0f) {
@@ -224,33 +225,38 @@ float TapeDelay::get_tail_length() const {
 
 	Ref<ModulatedParameter> delay_param = get_parameter(PARAM_DELAY_TIME);
 	if (delay_param.is_valid()) {
-		delay_time = delay_param->get_base_value();
+		delay_time = get_parameter_reach(PARAM_DELAY_TIME, delay_time);
 	}
 
 	Ref<ModulatedParameter> fb_param = get_parameter(PARAM_FEEDBACK);
 	if (fb_param.is_valid()) {
-		feedback = fb_param->get_base_value();
+		feedback = get_parameter_reach(PARAM_FEEDBACK, feedback);
 	}
 
-	// Calculate tail length based on delay time and feedback
-	// For a delay effect, the tail length depends on how many times the signal
-	// will repeat at an audible level. We use a threshold of -60dB (0.001 amplitude)
+	// Wow and flutter stretch the delay by up to 0.5% of its amount
+	Ref<ModulatedParameter> wow_param = get_parameter(PARAM_WOW_AMOUNT);
+	if (wow_param.is_valid()) {
+		delay_time *= 1.0f + wow_param->get_base_value() * 0.005f;
+	}
 
 	if (feedback < 0.001f) {
 		return delay_time; // Just one repeat
 	}
 
-	// Calculate number of repeats to reach -60dB
-	// Formula: feedback^n < 0.001, solve for n: n = log(0.001)/log(feedback)
-	float repeats = std::log(0.001f) / std::log(feedback);
-	if (repeats < 0) {
-		// If feedback > 1 (which shouldn't happen but just in case),
-		// this would give a negative value, so cap it
-		repeats = 10.0f;
-	}
+	// The filters and the saturation never amplify, so each echo is at least
+	// `feedback` times quieter than the one before: count down to -60dB.
+	const float repeats = std::log(0.001f) / std::log(MIN(feedback, 0.999f));
 
-	// Return total tail length: delay_time * repeats
-	return delay_time * repeats;
+	return delay_time * (1.0f + repeats);
+}
+
+float TapeDelay::get_echo_gap() const {
+	// Wow stretches the delay (see process_sample)
+	return get_parameter_reach(PARAM_DELAY_TIME, 0.5f) * (1.0f + MAX(0.0f, get_parameter_reach(PARAM_WOW_AMOUNT, 0.1f)) * 0.005f);
+}
+
+bool TapeDelay::can_mute_output() const {
+	return is_modulated(PARAM_MIX);
 }
 
 Ref<SynthAudioEffect> TapeDelay::duplicate() const {

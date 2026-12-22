@@ -64,7 +64,8 @@ void AudioStreamGeneratorEngine::set_effect_chain(const Ref<EffectChain> &p_chai
 		Ref<SynthNoteContext> warmup;
 		warmup.instantiate();
 		effect_chain->process_sample(0.0f, warmup);
-		effect_chain->get_max_tail_length();
+		effect_chain->get_tail_length();
+		effect_chain->get_echo_gap();
 
 		effect_chain->reset();
 	}
@@ -80,6 +81,36 @@ void AudioStreamGeneratorEngine::reset() {
 	// Reset effect chain if available
 	if (effect_chain.is_valid()) {
 		effect_chain->reset();
+	}
+}
+
+void AudioStreamGeneratorEngine::reset_realtime() {
+	if (effect_chain.is_valid()) {
+		effect_chain->reset_realtime();
+	}
+}
+
+EffectChain::Levels AudioStreamGeneratorEngine::take_effect_levels() {
+	return effect_chain.is_valid() ? effect_chain.ptr()->take_levels() : EffectChain::Levels();
+}
+
+void AudioStreamGeneratorEngine::note_start() {
+	for (const Ref<ModulatedParameter> &param : note_start_params) {
+		param->reset_mod_source();
+	}
+	if (effect_chain.is_valid()) {
+		effect_chain->note_start();
+	}
+}
+
+void AudioStreamGeneratorEngine::refresh_note_start_params(const Dictionary &p_parameters) {
+	note_start_params.clear();
+	const Array values = p_parameters.values();
+	for (int i = 0; i < values.size(); i++) {
+		Ref<ModulatedParameter> param = values[i];
+		if (param.is_valid()) {
+			note_start_params.push_back(param);
+		}
 	}
 }
 
@@ -99,6 +130,7 @@ float AudioStreamGeneratorEngine::get_sample_rate() const {
 
 void AudioStreamGeneratorEngine::set_parameter(const String &name, const Ref<ModulatedParameter> &param) {
 	parameters[name] = param;
+	refresh_note_start_params(parameters);
 }
 
 Ref<ModulatedParameter> AudioStreamGeneratorEngine::get_parameter(const String &name) const {
@@ -173,28 +205,11 @@ Ref<AudioStreamGeneratorEngine> AudioStreamGeneratorEngine::duplicate() const {
 }
 
 float AudioStreamGeneratorEngine::get_tail_length() const {
-	float max_tail_length = 0.0f;
-
-	// Get the maximum tail length from the effect chain
-	if (effect_chain.is_valid()) {
-		max_tail_length = effect_chain->get_max_tail_length();
-	}
-
-	return max_tail_length;
+	return effect_chain.is_valid() ? effect_chain->get_tail_length() : 0.0f;
 }
 
-bool AudioStreamGeneratorEngine::has_active_tail(const Ref<SynthNoteContext> &context) const {
-	if (!context.is_valid() || !context->is_note_off()) {
-		return false;
-	}
-
-	// Get the time since note off
-	double note_off_time = context->get_note_off_time();
-	double current_time = context->get_absolute_time();
-	double time_since_note_off = current_time - note_off_time;
-
-	// Check if we're still within the tail length
-	return time_since_note_off < get_tail_length();
+float AudioStreamGeneratorEngine::get_echo_gap() const {
+	return effect_chain.is_valid() ? effect_chain->get_echo_gap() : 0.0f;
 }
 
 Dictionary AudioStreamGeneratorEngine::get_parameters() const {
