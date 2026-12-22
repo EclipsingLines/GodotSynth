@@ -4,7 +4,6 @@
 #include "../effects/effect_chain.h"
 #include <algorithm>
 #include <cmath>
-#include <complex>
 #include <godot_cpp/core/class_db.hpp>
 
 namespace godot {
@@ -214,20 +213,21 @@ void ResonatorEngine::fill_string(const Ref<SynthNoteContext> &p_context) {
 	const float velocity = CLAMP(p_context->get_velocity(), 0.0f, 1.0f);
 	const float scale = largest > 1.0e-9f ? velocity / largest : 0.0f;
 
-	// The pluck `p_time` samples into the note, stretched from `length` to the
-	// exact period (Catmull-Rom).
+	// The pluck is scratch[0..length) stretched to the exact period. spline()
+	// reads it at a position within one length of that range (Catmull-Rom).
 	const double stretch = (double)length / period;
-	double start = 0.0;
-	const auto pluck = [&](double p_time) {
-		double u = std::fmod(start + p_time * stretch, (double)length);
-		u = u < 0.0 ? u + (double)length : u;
+	const auto spline = [&](double p_position) {
+		const double u = p_position < 0.0 ? p_position + (double)length : (p_position >= (double)length ? p_position - (double)length : p_position);
 		const int i = (int)u;
 		const float f = (float)(u - (double)i);
-		const float a = scratch[(i + length - 1) % length];
-		const float b = scratch[i % length];
-		const float c = scratch[(i + 1) % length];
-		const float d = scratch[(i + 2) % length];
+		const float a = scratch[i > 0 ? i - 1 : length - 1];
+		const float b = scratch[i < length ? i : 0];
+		const float c = scratch[i + 1 < length ? i + 1 : i + 1 - length];
+		const float d = scratch[i + 2 < length ? i + 2 : (i + 2 - length) % length];
 		return scale * (b + 0.5f * f * (c - a + f * (2.0f * a - 5.0f * b + 4.0f * c - d + f * (3.0f * (b - c) + d - a))));
+	};
+	const auto wrap = [&](double p_position) {
+		return p_position - (double)length * std::floor(p_position / (double)length);
 	};
 
 	// The first sample the line returns at time 0, if the note starts at
@@ -235,10 +235,14 @@ void ResonatorEngine::fill_string(const Ref<SynthNoteContext> &p_context) {
 	const double read_delay = delay.value;
 	const double fraction = read_delay - (double)((int)read_delay - 1);
 	const auto first_read = [&](double p_start) {
-		start = p_start;
 		const double f = fraction;
-		return (float)(pluck(f) * (f - 1.0) * (f - 2.0) * (f - 3.0) / -6.0 + pluck(f - 1.0) * f * (f - 2.0) * (f - 3.0) * 0.5 +
-				pluck(f - 2.0) * f * (f - 1.0) * (f - 3.0) * -0.5 + pluck(f - 3.0) * f * (f - 1.0) * (f - 2.0) / 6.0);
+		// The pluck at f, f - 1, f - 2 and f - 3 samples, for a short period too.
+		const auto at = [&](double p_time) {
+			const double position = p_start + p_time * stretch;
+			return (double)spline(std::fabs(p_time * stretch) < (double)length - 1.0 ? position : wrap(position));
+		};
+		return (float)(at(f) * (f - 1.0) * (f - 2.0) * (f - 3.0) / -6.0 + at(f - 1.0) * f * (f - 2.0) * (f - 3.0) * 0.5 +
+				at(f - 2.0) * f * (f - 1.0) * (f - 3.0) * -0.5 + at(f - 3.0) * f * (f - 1.0) * (f - 2.0) / 6.0);
 	};
 
 	// The note starts where that sample is zero, at the quietest such place,
@@ -255,7 +259,7 @@ void ResonatorEngine::fill_string(const Ref<SynthNoteContext> &p_context) {
 		}
 		before = after;
 	}
-	double zero = 0.0;
+	double start = 0.0;
 	if (crossing >= 0) {
 		double low = (double)crossing - 1.0;
 		double high = (double)crossing;
@@ -264,20 +268,24 @@ void ResonatorEngine::fill_string(const Ref<SynthNoteContext> &p_context) {
 			const double middle = 0.5 * (low + high);
 			((first_read(middle) < 0.0f) == rising ? low : high) = middle;
 		}
-		zero = 0.5 * (low + high);
+		start = 0.5 * (low + high);
 	}
-	start = zero;
 
-	// The read at time n lies `delay` behind the write and returns pluck(n). The
-	// whole line is filled, so a downward bend reads more of the same string.
+	// The read at time n lies `delay` behind the write and returns the pluck at
+	// n. The whole line is filled, so a downward bend reads more of the same
+	// string.
+	double position = wrap(start + (read_delay - 1.0) * stretch);
 	for (int k = 1; k <= LINE_SIZE; k++) {
-		line[LINE_SIZE - k] = pluck(read_delay - (double)k);
+		line[LINE_SIZE - k] = spline(position);
+		position -= stretch;
+		position = position < 0.0 ? position + (double)length : position;
 	}
 	write_index = 0;
 
 	// Run the filters over the periods before the note, to set their state.
 	const int run_in = CLAMP(4 * (int)std::ceil(period), 512, 2 * LINE_SIZE);
-	damping_state = pluck(-(double)run_in - 1.0);
+	position = wrap(start - (double)(run_in + 1) * stretch);
+	damping_state = spline(position);
 	// The DC shelf is too slow to settle in the run-in. What it holds back in
 	// the steady state follows from one period of its input.
 	const double a = dc_coefficient.value;
@@ -286,7 +294,9 @@ void ResonatorEngine::fill_string(const Ref<SynthNoteContext> &p_context) {
 	double weight = std::pow(r, (double)whole); // r^(-1 - n)
 	double sum = 0.0;
 	for (int n = -run_in; n < 0; n++) {
-		filter_loop(pluck((double)n), damping_pole.value, allpass_k.value, allpass_c.value, dc_coefficient.value, dc_depth.value);
+		position += stretch;
+		position = position >= (double)length ? position - (double)length : position;
+		filter_loop(spline(position), damping_pole.value, allpass_k.value, allpass_c.value, dc_coefficient.value, dc_depth.value);
 		if (n >= -whole - 1) {
 			sum += weight * dc_input * (n == -whole - 1 ? period - (double)whole : 1.0);
 			weight /= r;
@@ -319,6 +329,15 @@ void ResonatorEngine::update_string(const Ref<SynthNoteContext> &p_context, bool
 	const float decay_time = read_parameter(RESONATOR_DECAY, p_context);
 	const double share = damping_share(read_parameter(RESONATOR_DAMPING, p_context));
 	const float stiffness = read_parameter(RESONATOR_STIFFNESS, p_context);
+	const float release_time = releasing ? read_parameter(RESONATOR_RELEASE, p_context) : 0.0f;
+
+	// Nothing to recompute for a note that is not being modulated.
+	const float key[5] = { frequency, decay_time, read_parameter(RESONATOR_DAMPING, p_context), stiffness, release_time };
+	if (!p_snap && std::equal(key, key + 5, string_key)) {
+		aim_string();
+		return;
+	}
+	std::copy(key, key + 5, string_key);
 
 	const double period = (double)sample_rate / (double)frequency;
 	const double w = PI_2 / period;
@@ -347,14 +366,17 @@ void ResonatorEngine::update_string(const Ref<SynthNoteContext> &p_context, bool
 	const double corner_share = std::min(DC_WIDEST_SHARE, std::cbrt(DC_LONG_NOTE * (1.0 - share) / ((double)decay_time * (double)frequency)));
 	const double depth = DC_DEPTH * corner_share;
 	const double a = 1.0 - std::exp(-PI_2 * corner_share * (double)frequency / (double)sample_rate);
-	const auto shelf = [&](double p_w) {
-		const std::complex<double> z = std::polar(1.0, -p_w);
-		return (1.0 - depth) + depth * (1.0 - 0.5 * a) * (1.0 - z) / (1.0 - (1.0 - a) * z);
-	};
-	const std::complex<double> at_fundamental = shelf(w);
-	const double dc_delay = -std::arg(at_fundamental) / w;
-	const double dc_group = -(std::arg(shelf(w * 1.0001)) - std::arg(shelf(w * 0.9999))) / (w * 0.0002);
-	const double dc_magnitude = std::abs(at_fundamental);
+	// Its response at the fundamental is re + j im.
+	const double mixed = depth * (1.0 - 0.5 * a);
+	const double denominator = a * a + 4.0 * (1.0 - a) * s;
+	const double re = (1.0 - depth) + mixed * 2.0 * s * (2.0 - a) / denominator;
+	const double im = mixed * a * sin_w / denominator;
+	const double dc_delay = -std::atan2(im, re) / w;
+	// The group delay is minus the derivative of the phase atan2(im, re).
+	const double re_slope = mixed * (2.0 - a) * sin_w * a * a / (denominator * denominator);
+	const double im_slope = mixed * a * (cos_w * denominator - 2.0 * (1.0 - a) * sin_w * sin_w) / (denominator * denominator);
+	const double dc_group = -(im_slope * re - re_slope * im) / (re * re + im * im);
+	const double dc_magnitude = std::sqrt(re * re + im * im);
 
 	double round_trip = period;
 	for (int pass = 0; pass < 3; pass++) {
@@ -402,35 +424,45 @@ void ResonatorEngine::update_string(const Ref<SynthNoteContext> &p_context, bool
 	// most 1 at all frequencies, so a loop gain below 1 is always stable.
 	double total = gain / (pole_magnitude * magnitude * dc_magnitude);
 	if (releasing) {
-		const double release_time = read_parameter(RESONATOR_RELEASE, p_context);
 		const double extra = std::max(0.0, 1.0 / release_time - 1.0 / (double)decay_time);
 		total = std::min(total, 0.999999) * std::exp(-LN_1000 * round_trip * extra / (double)sample_rate);
 	}
 	total = std::min(total, 0.999999);
 
-	const float c = (float)std::sqrt(1.0 - k * k);
 	window_length = (int)period + 8;
+	string_target[0] = (float)length;
+	string_target[1] = (float)total;
+	string_target[2] = (float)pole;
+	string_target[3] = (float)k;
+	string_target[4] = (float)std::sqrt(1.0 - k * k);
+	string_target[5] = (float)a;
+	string_target[6] = (float)depth;
 	if (p_snap) {
-		delay.snap((float)length);
-		loop_gain.snap((float)total);
-		damping_pole.snap((float)pole);
-		allpass_k.snap((float)k);
-		allpass_c.snap(c);
-		dc_coefficient.snap((float)a);
-		dc_depth.snap((float)depth);
+		delay.snap(string_target[0]);
+		loop_gain.snap(string_target[1]);
+		damping_pole.snap(string_target[2]);
+		allpass_k.snap(string_target[3]);
+		allpass_c.snap(string_target[4]);
+		dc_coefficient.snap(string_target[5]);
+		dc_depth.snap(string_target[6]);
 	} else {
-		const float inv = 1.0f / (float)mod_update_rate;
-		delay.aim((float)length, smoothing, inv);
-		// The read position moves at most half a sample per sample: a jump of
-		// octaves becomes a short glide instead of a scan through the line.
-		delay.limit_step(0.5f, (float)mod_update_rate);
-		loop_gain.aim((float)total, smoothing, inv);
-		damping_pole.aim((float)pole, smoothing, inv);
-		allpass_k.aim((float)k, smoothing, inv);
-		allpass_c.aim(c, smoothing, inv);
-		dc_coefficient.aim((float)a, smoothing, inv);
-		dc_depth.aim((float)depth, smoothing, inv);
+		aim_string();
 	}
+}
+
+// One control period's step towards the targets.
+void ResonatorEngine::aim_string() {
+	const float inv = 1.0f / (float)mod_update_rate;
+	delay.aim(string_target[0], smoothing, inv);
+	// The read position moves at most half a sample per sample: a jump of
+	// octaves becomes a short glide instead of a scan through the line.
+	delay.limit_step(0.5f, (float)mod_update_rate);
+	loop_gain.aim(string_target[1], smoothing, inv);
+	damping_pole.aim(string_target[2], smoothing, inv);
+	allpass_k.aim(string_target[3], smoothing, inv);
+	allpass_c.aim(string_target[4], smoothing, inv);
+	dc_coefficient.aim(string_target[5], smoothing, inv);
+	dc_depth.aim(string_target[6], smoothing, inv);
 }
 
 void ResonatorEngine::update_modes(const Ref<SynthNoteContext> &p_context, bool p_snap) {

@@ -99,6 +99,10 @@ private:
 	float dc_output = 0.0f;
 	float damping_state = 0.0f;
 	float allpass_state[ALLPASS_SECTIONS] = {};
+	// What the string's coefficients were last computed from: frequency, decay,
+	// damping, stiffness and release (0 while held); and the values they head for.
+	float string_key[5] = {};
+	float string_target[7] = {};
 	float peak = 0.0f;
 	int window_position = 0;
 	int window_length = 64;
@@ -121,6 +125,7 @@ private:
 	void clear_state();
 	void excite(const Ref<SynthNoteContext> &p_context);
 	void update_string(const Ref<SynthNoteContext> &p_context, bool p_snap);
+	void aim_string();
 	void update_modes(const Ref<SynthNoteContext> &p_context, bool p_snap);
 	void compute_modes(const float *p_key);
 	bool flush_modes();
