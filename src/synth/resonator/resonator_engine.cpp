@@ -214,22 +214,10 @@ void ResonatorEngine::fill_string(const Ref<SynthNoteContext> &p_context) {
 	const float velocity = CLAMP(p_context->get_velocity(), 0.0f, 1.0f);
 	const float scale = largest > 1.0e-9f ? velocity / largest : 0.0f;
 
-	// The note starts at the quietest zero crossing, so there is no step.
-	double start = 0.0;
-	float quietest = 4.0f * largest + 1.0f;
-	for (int i = 0; i < length; i++) {
-		const float before = scratch[(i + length - 1) % length];
-		const float after = scratch[i];
-		const float level = std::fabs(before) + std::fabs(after);
-		if (before * after <= 0.0f && level < quietest) {
-			quietest = level;
-			start = (double)(i + length - 1) + (level > 0.0f ? std::fabs(before) / level : 0.0f);
-		}
-	}
-
 	// The pluck `p_time` samples into the note, stretched from `length` to the
 	// exact period (Catmull-Rom).
 	const double stretch = (double)length / period;
+	double start = 0.0;
 	const auto pluck = [&](double p_time) {
 		double u = std::fmod(start + p_time * stretch, (double)length);
 		u = u < 0.0 ? u + (double)length : u;
@@ -242,9 +230,46 @@ void ResonatorEngine::fill_string(const Ref<SynthNoteContext> &p_context) {
 		return scale * (b + 0.5f * f * (c - a + f * (2.0f * a - 5.0f * b + 4.0f * c - d + f * (3.0f * (b - c) + d - a))));
 	};
 
+	// The first sample the line returns at time 0, if the note starts at
+	// `p_start`: the delay line's own interpolation of the pluck.
+	const double read_delay = delay.value;
+	const double fraction = read_delay - (double)((int)read_delay - 1);
+	const auto first_read = [&](double p_start) {
+		start = p_start;
+		const double f = fraction;
+		return (float)(pluck(f) * (f - 1.0) * (f - 2.0) * (f - 3.0) / -6.0 + pluck(f - 1.0) * f * (f - 2.0) * (f - 3.0) * 0.5 +
+				pluck(f - 2.0) * f * (f - 1.0) * (f - 3.0) * -0.5 + pluck(f - 3.0) * f * (f - 1.0) * (f - 2.0) / 6.0);
+	};
+
+	// The note starts where that sample is zero, at the quietest such place,
+	// so there is no step.
+	int crossing = -1;
+	float quietest = 0.0f;
+	float before = first_read((double)(length - 1));
+	for (int i = 0; i < length; i++) {
+		const float after = first_read((double)i);
+		const float level = std::fabs(before) + std::fabs(after);
+		if (before * after <= 0.0f && (crossing < 0 || level < quietest)) {
+			crossing = i;
+			quietest = level;
+		}
+		before = after;
+	}
+	double zero = 0.0;
+	if (crossing >= 0) {
+		double low = (double)crossing - 1.0;
+		double high = (double)crossing;
+		const bool rising = first_read(low) < 0.0f;
+		for (int pass = 0; pass < 16; pass++) {
+			const double middle = 0.5 * (low + high);
+			((first_read(middle) < 0.0f) == rising ? low : high) = middle;
+		}
+		zero = 0.5 * (low + high);
+	}
+	start = zero;
+
 	// The read at time n lies `delay` behind the write and returns pluck(n). The
 	// whole line is filled, so a downward bend reads more of the same string.
-	const double read_delay = delay.value;
 	for (int k = 1; k <= LINE_SIZE; k++) {
 		line[LINE_SIZE - k] = pluck(read_delay - (double)k);
 	}

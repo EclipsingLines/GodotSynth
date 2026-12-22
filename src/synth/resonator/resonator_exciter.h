@@ -100,14 +100,10 @@ public:
 		const float period = p_sample_rate / p_frequency;
 		float samples = seconds * p_sample_rate;
 		const float longest = p_unit_area ? 0.5f * period : period;
-		if (p_unit_area) {
-			// Where the longest hit (3 ms) does not fit, all are shortened by the
-			// same factor, so a harder hit is still the shorter one.
-			const float fit = longest / (0.003f * p_sample_rate);
-			samples *= fit < 1.0f ? fit : 1.0f;
-		} else {
-			samples = samples > longest ? longest : samples;
-		}
+		// Where the longest hit (3 ms) does not fit, all are shortened by the
+		// same factor, so a harder hit is still the shorter one.
+		const float fit = longest / (0.003f * p_sample_rate);
+		samples *= fit < 1.0f ? fit : 1.0f;
 		burst = samples < 2.0f ? 2 : (int)samples;
 
 		float cutoff = p_frequency + 200.0f * std::pow(2.0f, 6.6f * hardness);

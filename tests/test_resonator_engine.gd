@@ -769,7 +769,10 @@ func test_preset_attack_and_velocity() -> void:
 			var soft := render(sound, note, 0.1, 0.2)
 			var hard := render(sound, note, 0.1, 1.0)
 			worst_start = maxf(worst_start, maxf(absf(soft[0]) / peak(soft), absf(hard[0]) / peak(hard)))
-			if not brightness_of(hard, 2205) > brightness_of(soft, 2205):
+			# On a string by enough to hear, also where a period is shorter
+			# than the longest pick.
+			var margin := 1.05 if sound.mode == STRING else 1.0
+			if not brightness_of(hard, 2205) > margin * brightness_of(soft, 2205):
 				dull.append(note)
 		check("%s starts without a step" % preset, worst_start < 0.08, "first sample at most %.0f %% of the peak" % (100.0 * worst_start))
 		check("%s is brighter when harder, notes 36..96" % preset, dull.is_empty(), "not at %s" % str(dull))
@@ -914,6 +917,18 @@ func test_impacts() -> void:
 	for i in 60:
 		sounder.report(500.0 if i % 2 == 0 else 0.0, 1.0 / 60.0, 40.0, 800.0)
 	check("impact rate limit", count[0] >= 8 and count[0] <= 10, "%d hits in 1 s" % count[0])
+	# A resting 100 kg body whose contacts drop out for a step is not hit when
+	# they come back, nor by the solver's jitter; a real hit on it plays.
+	var support := 100.0 * 9.8 / 60.0
+	for i in 12:
+		sounder._feel(support, 9.8, 0.01, 1.0 / 60.0, 0.5, 10.0)
+	count[0] = 0
+	for impulse in [0.0, support * 1.01, support, support * 1.6, support]:
+		for i in 6:
+			sounder._feel(impulse, 9.8, 0.01, 1.0 / 60.0, 0.5, 10.0)
+	check("impact: a resting weight is not a hit", count[0] == 0, "%d hits" % count[0])
+	sounder._feel(support * 5.0, 9.8, 0.01, 1.0 / 60.0, 0.5, 10.0)
+	check("impact: a hit on a heavy body plays", count[0] == 1, "%d hits" % count[0])
 	sounder.base_note = 24.0
 	sounder.object_size = 10.0
 	check("impact note stays in range", sounder.get_note() == 0.0, "%.2f" % sounder.get_note())
