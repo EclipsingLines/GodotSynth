@@ -66,6 +66,8 @@ context = null                   # Release the context object from memory
 
 Always use a new context for each note, this allows you to do "articulation" on the played notes, you can use tweens, lerps and curves to drive the values in the context.
 
+A released note ends with the release of its amplitude envelope, and a note with sustain 0 ends by itself. See [When a Note Ends](docs/modulation.md#when-a-note-ends).
+
 To start several notes together (for example a chord), queue them so they all start on the same audio block:
 
 ```gdscript
