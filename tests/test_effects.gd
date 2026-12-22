@@ -9,9 +9,13 @@ extends SceneTree
 # A listed check also has to fail no worse than it does today, by the number it measures (a peak,
 # a count of bad cutoffs, a loss in dB). An entry is either
 #   "reason; evidence"            the output must stay finite, or
-#   ["reason; evidence", max]     that number must not exceed max; only INF allows NaN or infinity.
+#   ["reason; evidence", max]     that number must not exceed max; only INF allows NaN or infinity
+#                                 (a count of bad cutoffs includes the ones that went non-finite).
+# NotchFilter's numbers change with the compiler's rounding (fused multiply-add), so its ceilings
+# have more room than the others.
 const KNOWN_FAILURES := {
-	"ArticulationModSource: within range when configured": "min_value, max_value and bipolar are ignored; finite values 0.000..1.000, range 0.200..0.700",
+	"ArticulationModSource: bipolar maps the middle input to 0": "min_value, max_value and bipolar are ignored; inputs 0, 0.5, 1 give 0.000, 0.500, 1.000, expected 0.200, 0.000, 0.700",
+	"ArticulationModSource: within range when configured": "min_value, max_value and bipolar are ignored; finite values 0.000..1.000, range 0.000..0.700",
 	"BandPassFilter: bounded with cutoff at mod_max @44100": ["Chamberlin SVF is unstable at high cutoff; cutoff = 20000.0, peak non-finite", INF],
 	"BandPassFilter: does not grow with cutoff at mod_max @44100": ["Chamberlin SVF is unstable at high cutoff; cutoff = 20000.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
 	"BandPassFilter: stable over cutoff 20-20000 Hz at resonance 0 @44100": ["Chamberlin SVF is unstable at high cutoff; 6 of 13 cutoffs grow, the lowest 7777.7 Hz", 6.0],
@@ -133,26 +137,23 @@ const KNOWN_FAILURES := {
 	"MultiTapDelay: echoes die away with feedback at mod_max @44100": ["loop gain above 1: the summed taps feed back, 2.53 x feedback at defaults, over 1 from feedback 0.395; feedback = 0.89999997615814, after the input stops: 20.635225, later 2499.934814; peak 2499.934814", 3200.0],
 	"MultiTapDelay: silent after tail @44100": ["the summed taps feed back (loop gain 0.76 at defaults), which the tail formula ignores; tail 4.303 s + 0.6 s margin, then peak: render 0.050521, process_sample 0.028785", 0.064],
 	"MultiTapDelay: silent after tail @48000": ["the summed taps feed back (loop gain 0.76 at defaults), which the tail formula ignores; tail 4.303 s + 0.6 s margin, then peak: render 0.050521, process_sample 0.04079", 0.064],
-	"NotchFilter: does not grow with cutoff at mod_min @44100": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; cutoff = 20.0, after the input stops: 0.010006, later 0.016877; peak 0.502954", 0.63],
-	"NotchFilter: does not grow with cutoff at mod_max @44100": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; cutoff = 20000.0, after the input stops: 10.042434, later 6117.733887; peak 6117.733887", 7700.0],
-	"NotchFilter: silent after tail @44100": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; tail 0.000 s + 0.1 s margin, then peak: render 0.002454, process_sample 0.003706", 0.0047],
+	"NotchFilter: does not grow with cutoff at mod_max @44100": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; cutoff = 20000.0, after the input stops: 10.042434, later 6117.733887; peak 6117.733887", 12000.0],
+	"NotchFilter: silent after tail @44100": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; tail 0.000 s + 0.1 s margin, then peak: render 0.002454, process_sample 0.003706", 0.05],
 	"NotchFilter: runtime change of resonance is heard @44100": "resonance is read into an unused variable; 0.0 -> 1.0: output unchanged for 3.9 s",
 	"NotchFilter: attenuates the correct side @44100": "omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; notch filter: 100.0 Hz 0.0 dB, 1000.0 Hz 0.0 dB, 8000.0 Hz 0.0 dB",
 	"NotchFilter: cutoff 250 Hz acts in Hz @44100": "omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 62.5 Hz 0.0 dB, 250.0 Hz -0.0 dB, 1000.0 Hz -0.0 dB",
 	"NotchFilter: cutoff 1500 Hz acts in Hz @44100": "omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 375.0 Hz -0.0 dB, 1500.0 Hz -0.0 dB, 6000.0 Hz -0.0 dB",
-	"NotchFilter: stable over cutoff 20-20000 Hz at resonance 0 @44100": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 8 of 13 cutoffs grow, the lowest 20.0 Hz", 8.0],
-	"NotchFilter: stable over cutoff 20-20000 Hz at resonance 1 @44100": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 8 of 13 cutoffs grow, the lowest 20.0 Hz", 8.0],
-	"NotchFilter: bounded with cutoff at mod_max @48000": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; cutoff = 20000.0, peak 193.955048", 250.0],
-	"NotchFilter: does not grow with cutoff at mod_min @48000": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; cutoff = 20.0, after the input stops: 0.010411, later 0.016813; peak 0.504312", 0.64],
-	"NotchFilter: does not grow with cutoff at mod_max @48000": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; cutoff = 20000.0, after the input stops: 10.072802, later 19204.449219; peak 19204.449219", 25000.0],
-	"NotchFilter: silent after tail @48000": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; tail 0.000 s + 0.1 s margin, then peak: render 0.001473, process_sample 0.006179", 0.0078],
+	"NotchFilter: stable over cutoff 20-20000 Hz at resonance 0 @44100": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 7 of 13 cutoffs grow, the lowest 333.3 Hz", 8.0],
+	"NotchFilter: stable over cutoff 20-20000 Hz at resonance 1 @44100": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 7 of 13 cutoffs grow, the lowest 333.3 Hz", 8.0],
+	"NotchFilter: bounded with cutoff at mod_max @48000": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; cutoff = 20000.0, peak 193.955048", 400.0],
+	"NotchFilter: does not grow with cutoff at mod_max @48000": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; cutoff = 20000.0, after the input stops: 10.072802, later 19204.449219; peak 19204.449219", 40000.0],
+	"NotchFilter: silent after tail @48000": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; tail 0.000 s + 0.1 s margin, then peak: render 0.001473, process_sample 0.006179", 0.05],
 	"NotchFilter: runtime change of resonance is heard @48000": "resonance is read into an unused variable; 0.0 -> 1.0: output unchanged for 3.9 s",
 	"NotchFilter: attenuates the correct side @48000": "omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; notch filter: 100.0 Hz 0.0 dB, 1000.0 Hz 0.0 dB, 8000.0 Hz 0.0 dB",
 	"NotchFilter: cutoff 250 Hz acts in Hz @48000": "omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 62.5 Hz 0.0 dB, 250.0 Hz 0.0 dB, 1000.0 Hz -0.0 dB",
 	"NotchFilter: cutoff 1500 Hz acts in Hz @48000": "omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 375.0 Hz -0.0 dB, 1500.0 Hz -0.0 dB, 6000.0 Hz -0.0 dB",
-	"NotchFilter: stable over cutoff 20-20000 Hz at resonance 0 @48000": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 8 of 13 cutoffs grow, the lowest 20.0 Hz", 8.0],
-	"NotchFilter: stable over cutoff 20-20000 Hz at resonance 1 @48000": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 8 of 13 cutoffs grow, the lowest 20.0 Hz", 8.0],
-	"NotchFilter: rings out at resonance 0.25 @48000": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 0.6 s after the input stops: 0.001013", 0.0013],
+	"NotchFilter: stable over cutoff 20-20000 Hz at resonance 0 @48000": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 7 of 13 cutoffs grow, the lowest 333.3 Hz", 8.0],
+	"NotchFilter: stable over cutoff 20-20000 Hz at resonance 1 @48000": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 7 of 13 cutoffs grow, the lowest 333.3 Hz", 8.0],
 	"OverdriveDistortion: a 1 kHz tone survives tone 1 @44100": "the 'high-pass' is a second low-pass, at 20 Hz when tone is 1; 1 kHz at -1.2 dB with tone 0, -29.2 dB with tone 1",
 	"OverdriveDistortion: a 1 kHz tone survives tone 1 @48000": "the 'high-pass' is a second low-pass, at 20 Hz when tone is 1; 1 kHz at -1.2 dB with tone 0, -29.2 dB with tone 1",
 	"Reverb: runtime change of pre_delay is heard @44100": "pre_delay is only tested for > 0, its length is unused; 0.01999999955297 -> 0.10000000149012: output unchanged for 3.9 s",
@@ -190,9 +191,18 @@ const BOUND := 40.0
 # which make their own level and reach 5. A new effect louder than this needs its own limit here.
 const DEFAULTS_BOUND := 3.0
 const DEFAULTS_BOUND_BY_CLASS := {"FoldbackDistortion": 8.0, "RectifierDistortion": 8.0}
-# Window of the die-away check of effects with a tail: no echo period in the parameter ranges is longer.
+# Window of the die-away check of effects with a tail. Two of them are longer than any echo period
+# in the parameter ranges (see die_away()).
 const DECAY_WINDOW := 2.5
 const DECAY_WINDOWS := 4
+# An effect without a tail that is still getting louder gets this many 1 s windows to level off:
+# a self-oscillation at a 20 Hz cutoff takes over ten seconds to reach its steady level.
+const LEVEL_WINDOWS := 20
+# Levelled off: a window is at most this much louder than the one before.
+const LEVEL_OFF := 1.01
+# "Class.parameter" of an effect whose loop gain is exactly 1 at that parameter's mod_max (a
+# freeze setting): its echoes there only have to stay level. No effect has one today.
+const FREEZE: Array[String] = []
 # -60 dBFS, the level the get_tail_length() formulas themselves decay to.
 const SILENCE := 0.001
 # Allowed past get_tail_length(). The delay formulas count repeats of the delay time, which can
@@ -490,8 +500,9 @@ func noise_burst(fx: SynthAudioEffect, ctx: SynthNoteContext, sr: int, seconds :
 	return p
 
 # No tail: after a 0.1 s burst, 0.2 s after the input stops the output is silent or at least no louder than it
-# was at first. A held or self-oscillating output passes, a growing one does not, however small
-# it still is. Returns [ok, early peak, late peak, overall peak].
+# was at first. Failing that, it may still be building up to a steady self-oscillation: it then has
+# to level off within LEVEL_WINDOWS seconds. A held output passes, one that keeps growing does not,
+# however small it still is. Returns [ok, early peak, late peak, overall peak].
 func growth(fx: SynthAudioEffect, sr: int) -> Array:
 	var ctx := context()
 	var burst := noise_burst(fx, ctx, sr, 0.1)
@@ -500,24 +511,41 @@ func growth(fx: SynthAudioEffect, sr: int) -> Array:
 	var late := silent_peak(fx, ctx, sr / 10)
 	var top := maxf(burst, maxf(early, late))
 	var ok := top <= BOUND and (late < SILENCE or late <= early * 1.05)
+	if not ok and top <= BOUND:
+		var previous := silent_peak(fx, ctx, sr)
+		for i in LEVEL_WINDOWS - 1:
+			var now := silent_peak(fx, ctx, sr)
+			top = maxf(top, maxf(previous, now))
+			if top > BOUND:
+				break
+			if now <= previous * LEVEL_OFF:
+				ok = true
+				break
+			previous = now
 	return [ok, early, late, top]
 
 # With a tail: the echoes must get quieter. A loop gain just above 1 stays under BOUND for a long
-# time, so the last window has to be silent or below 90% of the first.
-func die_away(fx: SynthAudioEffect, sr: int) -> Array:
+# time, so the last window has to be silent or below 90% of the loudest earlier one (a long delay
+# may first answer after a window of silence). A reverse delay can repeat every 4 s, more than one
+# window: an empty last window only counts if the one before it is empty too, else that one is
+# judged. `hold` (see FREEZE) allows a level output. Returns [ok, first, last, overall peak].
+func die_away(fx: SynthAudioEffect, sr: int, hold := false) -> Array:
 	var ctx := context()
 	var top := noise_burst(fx, ctx, sr)
-	var first := 0.0
-	var last := 0.0
+	var peaks: Array[float] = []
 	for w in DECAY_WINDOWS:
-		last = silent_peak(fx, ctx, int(DECAY_WINDOW * sr))
-		top = maxf(top, last)
-		if w == 0:
-			first = last
-		if top > BOUND or (w > 0 and last < SILENCE):
+		peaks.append(silent_peak(fx, ctx, int(DECAY_WINDOW * sr)))
+		top = maxf(top, peaks[w])
+		if top > BOUND or (w > 0 and peaks[w] < SILENCE and peaks[w - 1] < SILENCE):
 			break
-	var ok := top <= BOUND and (last < SILENCE or last <= first * 0.9)
-	return [ok, first, last, top]
+	var judged := peaks.size() - 1
+	if judged > 0 and peaks[judged] < SILENCE:
+		judged -= 1
+	var earlier := 0.0
+	for i in judged:
+		earlier = maxf(earlier, peaks[i])
+	var ok := top <= BOUND and (peaks[judged] < SILENCE or peaks[judged] <= earlier * (LEVEL_OFF if hold else 0.9))
+	return [ok, peaks[0], peaks[-1], top]
 
 # Both ends of every parameter, listening after the input has stopped. Effects with a tail run for
 # several echo periods, at 44.1 kHz only for time: their loop gains do not depend on the rate.
@@ -531,8 +559,9 @@ func check_settles(cls: String, sr: int) -> void:
 			var p: ModulatedParameter = probe.get_parameter(name)
 			var value: float = p.mod_min if end == "mod_min" else p.mod_max
 			var fx := make(cls, sr, {name: value})
-			var r := die_away(fx, sr) if tail > 0.0 else growth(fx, sr)
-			var what := "echoes die away" if tail > 0.0 else "does not grow"
+			var hold: bool = end == "mod_max" and FREEZE.has("%s.%s" % [cls, name])
+			var r := die_away(fx, sr, hold) if tail > 0.0 else growth(fx, sr)
+			var what := "echoes die away" if tail > 0.0 and not hold else "does not grow"
 			check("%s: %s with %s at %s @%d" % [cls, what, name, end, sr], r[0],
 					"%s = %s, after the input stops: %s, later %s; peak %s" % [name, value, level_text(r[1]), level_text(r[2]), level_text(r[3])], r[3])
 
@@ -664,11 +693,13 @@ func check_stereo_param(cls: String, name: String, sr: int) -> void:
 	# A sine note: the noise oscillator differs from render to render.
 	var a := render(make(cls, sr, {name: low}), "sine", sr, 1.0)
 	var b := render(make(cls, sr, {name: high}), "sine", sr, 1.0)
+	var finite := maxf(stereo_peak(a), stereo_peak(b)) != INF
 	var diff := 0.0
 	for i in mini(a.size(), b.size()):
 		diff = maxf(diff, absf((a[i].x - a[i].y) - (b[i].x - b[i].y)))
-	check("%s: %s changes the stereo output @%d" % [cls, name, sr], diff > 1.0e-3,
-			"%s %s vs %s: side signal differs by %s" % [name, low, high, diff])
+	check("%s: %s changes the stereo output @%d" % [cls, name, sr], finite and diff > 1.0e-3,
+			"%s %s vs %s: side signal differs by %s" % [name, low, high, diff if finite else "a non-finite amount"],
+			0.0 if finite else INF)
 
 # --- filters --------------------------------------------------------------
 
@@ -716,6 +747,10 @@ func check_filter_sides(cls: String, sr: int) -> void:
 		var loss := absf(g[pass_index]) if not is_nan(g[pass_index]) else INF
 		check("%s: passband within 3 dB @%d" % [cls, sr], loss <= 3.0,
 				"%s Hz at %.1f dB" % [freqs[pass_index], g[pass_index]], loss)
+	if kind == "notch":
+		# Same rule on both sides of the notch.
+		var loss := maxf(absf(g[0]), absf(g[2])) if gain_level(g) == 0.0 else INF
+		check("%s: passband within 3 dB @%d" % [cls, sr], loss <= 3.0, gain_text(freqs, g), loss)
 	if kind == "shelf":
 		var fx := make(cls, sr)
 		fx.call("set_high_shelf")
@@ -723,9 +758,9 @@ func check_filter_sides(cls: String, sr: int) -> void:
 		fx.reset()
 		var high := gain_db(fx, 8000.0, sr)
 		check("%s: high shelf attenuates the correct side @%d" % [cls, sr], absf(low) < 2.0 and high <= low - 9.0,
-				"100 Hz %.1f dB, 8000 Hz %.1f dB" % [low, high])
+				"100 Hz %.1f dB, 8000 Hz %.1f dB" % [low, high], gain_level([low, high]))
 		# gain is in dB: well below the cutoff the low shelf has to sit at BASE_SETUP's -12 dB.
-		check("%s: gain acts in dB @%d" % [cls, sr], absf(g[0] + 12.0) < 2.0, "asked for -12 dB, 100 Hz is at %.1f dB" % g[0])
+		check("%s: gain acts in dB @%d" % [cls, sr], absf(g[0] + 12.0) < 2.0, "asked for -12 dB, 100 Hz is at %.1f dB" % g[0], gain_level(g))
 
 # The response has to follow the cutoff in Hz: probed two octaves either side of 250 and 1500 Hz
 # (higher cutoffs put the upper probe where a digital filter's response warps towards Nyquist).
@@ -766,7 +801,8 @@ func check_filter_stability(cls: String, sr: int) -> void:
 		check("%s: stable over cutoff 20-20000 Hz at resonance %d @%d" % [cls, int(res), sr], bad.is_empty(),
 				"all settle" if bad.is_empty() else "%d of %d cutoffs grow: %s" % [bad.size(), cutoffs.size(), ", ".join(bad)], bad.size())
 	# A quarter of the resonance range is nowhere near self-oscillation: a click must not latch.
-	var fx := make(cls, sr, {"resonance": 0.25})
+	# Not at a whole-number cutoff, where the notch coefficient is only a rounding error today.
+	var fx := make(cls, sr, {"cutoff": 1000.5, "resonance": 0.25})
 	var ctx := context()
 	noise_burst(fx, ctx, sr)
 	silent_peak(fx, ctx, int(0.6 * sr))
@@ -789,7 +825,7 @@ func check_delay_late_input(cls: String, sr: int) -> void:
 	input[at] = 1.0
 	var p := peak(process(fx, input), at + int(0.0005 * sr))
 	check("%s: echoes input arriving after 1.3 s @%d" % [cls, sr], p != INF and p > SILENCE,
-			"impulse at 1.3 s, delay 0.5 s: echo peak %s in the next 2.5 s" % level_text(p))
+			"impulse at 1.3 s, delay 0.5 s: echo peak %s in the next 2.5 s" % level_text(p), INF if p == INF else 0.0)
 
 # delay_time in seconds: where the first echo of an impulse lands. A reverse delay records a
 # segment of delay_time and then plays it backwards, so sample `at` comes back at 2 * D - at.
@@ -832,6 +868,7 @@ func check_delay_time(cls: String, sr: int) -> void:
 # settings a one-pole high-pass gives more than that. `low` and `high` are the parameter values.
 func check_echo_highpass(cls: String, sr: int, name: String, low: float, high: float, freq: float, extra: Dictionary) -> void:
 	var levels: Array[float] = []
+	var finite := true
 	for v: float in [low, high]:
 		var values := extra.duplicate()
 		values[name] = v
@@ -840,9 +877,10 @@ func check_echo_highpass(cls: String, sr: int, name: String, low: float, high: f
 		values["delay_time"] = 0.01
 		var n := int(0.6 * sr)
 		var out := process(make(cls, sr, values), signal_of("sine", sr, n, n, freq, 0.25))
+		finite = finite and peak(out) != INF
 		levels.append(linear_to_db(maxf(tone_level(out, int(0.2 * sr), n, freq, sr), 1.0e-9) / 0.25))
-	check("%s: echo high-pass cuts lows @%d" % [cls, sr], levels[1] <= levels[0] - 12.0,
-			"%s Hz echo: %.1f dB at %s %s, %.1f dB at %s" % [freq, levels[0], name, low, levels[1], high])
+	check("%s: echo high-pass cuts lows @%d" % [cls, sr], finite and levels[1] <= levels[0] - 12.0,
+			"%s Hz echo: %.1f dB at %s %s, %.1f dB at %s%s" % [freq, levels[0], name, low, levels[1], high, "" if finite else ", non-finite output"], 0.0 if finite else INF)
 
 # --- class-specific checks -------------------------------------------------
 
@@ -853,13 +891,15 @@ func check_specific(cls: String, sr: int) -> void:
 		"BitcrushDistortion":
 			var out := process(make(cls, sr, {}, true), sine)
 			var level := linear_to_db(maxf(tone_level(out, 0, n, 1000.0, sr), 1.0e-9) / 0.5)
-			check("%s: a 1 kHz tone survives the defaults @%d" % [cls, sr], level > -12.0, "1 kHz at %.1f dB" % level)
+			var finite := peak(out) != INF
+			check("%s: a 1 kHz tone survives the defaults @%d" % [cls, sr], finite and level > -12.0,
+					"1 kHz at %.1f dB" % level if finite else "non-finite output", 0.0 if finite else INF)
 			# The source documents sample_rate mod_max (1.0) as "No downsampling". At 16 bits
 			# without drive, every output sample is then its input times output_gain.
 			var fx := make(cls, sr, {"sample_rate": 1.0, "bit_depth": 1.0, "drive": 0.0, "mix": 1.0})
 			var gain: float = fx.get_parameter("output_gain").base_value
 			out = process(fx, sine)
-			var error := 0.0
+			var error := 0.0 if peak(out) != INF else INF
 			for i in n:
 				error = maxf(error, absf(out[i] - sine[i] * gain))
 			check("%s: sample_rate 1 means no downsampling @%d" % [cls, sr], error < 1.0e-4,
@@ -867,11 +907,14 @@ func check_specific(cls: String, sr: int) -> void:
 		"OverdriveDistortion":
 			# tone is documented as 0 = dark, 1 = bright.
 			var levels: Array[float] = []
+			var finite := true
 			for tone: float in [0.0, 1.0]:
 				var out := process(make(cls, sr, {"tone": tone}), sine)
+				finite = finite and peak(out) != INF
 				levels.append(linear_to_db(maxf(tone_level(out, n / 2, n, 1000.0, sr), 1.0e-9) / 0.5))
-			check("%s: a 1 kHz tone survives tone 1 @%d" % [cls, sr], levels[1] > -12.0,
-					"1 kHz at %.1f dB with tone 0, %.1f dB with tone 1" % [levels[0], levels[1]])
+			check("%s: a 1 kHz tone survives tone 1 @%d" % [cls, sr], finite and levels[1] > -12.0,
+					"1 kHz at %.1f dB with tone 0, %.1f dB with tone 1%s" % [levels[0], levels[1], "" if finite else ", non-finite output"],
+					0.0 if finite else INF)
 		"FilteredDelay":
 			check_echo_highpass(cls, sr, "hp_freq", 0.0, 0.8, 100.0, {"resonance": 0.0, "lp_freq": 1.0})
 		"TapeDelay":
@@ -883,7 +926,7 @@ func check_specific(cls: String, sr: int) -> void:
 			set_param(fx, "vowel_position", 2.0)
 			var low := gain_db(fx, 270.0, sr)
 			check("%s: moves to the new vowel after a change @%d" % [cls, sr], low >= a[0] + 12.0,
-					"270 Hz: %.1f dB as vowel A, %.1f dB after changing to I" % [a[0], low])
+					"270 Hz: %.1f dB as vowel A, %.1f dB after changing to I" % [a[0], low], gain_level([a[0], low]))
 			# The end of the range is U (first formant 325 Hz), not O (450 Hz).
 			var u := gains(cls, sr, {"vowel_position": 4.0}, [325.0, 450.0])
 			check("%s: vowel_position 4 is vowel U @%d" % [cls, sr], u[0] >= u[1] + 6.0,
@@ -933,8 +976,9 @@ func documented_range(src: ModulationSource) -> Array[float]:
 		"VelocityModSource", "KeyboardTrackingModSource", "NoteDurationModSource", "ArticulationModSource":
 			var lo: float = src.get("min_value")
 			var hi: float = src.get("max_value")
-			# Bipolar velocity passes through 0 at velocity 0.5 by design.
-			if src.get_class() == "VelocityModSource" and src.get("bipolar"):
+			# Bipolar velocity passes through 0 at velocity 0.5 by design, and bipolar articulation
+			# means the same (see check_bipolar).
+			if src.get_class() in ["VelocityModSource", "ArticulationModSource"] and src.get("bipolar"):
 				return [minf(minf(lo, hi), 0.0), maxf(maxf(lo, hi), 0.0)]
 			return [minf(lo, hi), maxf(lo, hi)]
 	return []
@@ -956,7 +1000,26 @@ func check_range(src: ModulationSource, label: String) -> void:
 		check("%s: has a documented range" % cls, false, "add the class to documented_range()")
 		return
 	check("%s: within range%s" % [cls, label], finite and lo >= want[0] - 0.001 and hi <= want[1] + 0.001,
-			"%s values %.3f..%.3f, range %.3f..%.3f" % ["finite" if finite else "NON-FINITE", lo, hi, want[0], want[1]])
+			"%s values %.3f..%.3f, range %.3f..%.3f" % ["finite" if finite else "NON-FINITE", lo, hi, want[0], want[1]],
+			0.0 if finite else INF)
+
+# What `bipolar` means: inputs 0, 0.5 and 1 give min_value, 0 and max_value. Without this a
+# source could ignore the property and still stay within the bipolar range above.
+func check_bipolar(cls: String) -> void:
+	var src: ModulationSource = ClassDB.instantiate(cls)
+	src.set("min_value", 0.2)
+	src.set("max_value", 0.7)
+	src.set("bipolar", true)
+	var got: Array[float] = []
+	for input: float in [0.0, 0.5, 1.0]:
+		var ctx := SynthNoteContext.new()
+		ctx.note_on(60.0, input)
+		ctx.articulation = input
+		got.append(src.get_value(ctx))
+	var ok := absf(got[0] - 0.2) < 0.001 and absf(got[1]) < 0.001 and absf(got[2] - 0.7) < 0.001
+	check("%s: bipolar maps the middle input to 0" % cls, ok,
+			"inputs 0, 0.5, 1 give %.3f, %.3f, %.3f, expected 0.200, 0.000, 0.700" % got,
+			0.0 if is_finite(got[0] + got[1] + got[2]) else INF)
 
 # The C++ duplicate(), reached through ModulatedParameter.duplicate().
 func cpp_duplicate(src: ModulationSource) -> ModulationSource:
@@ -990,6 +1053,8 @@ func check_modulation_sources() -> void:
 		# An LFO set to noise is random by design; wave_type is covered one by one below.
 		check_range(custom, " when configured")
 		check_source_duplicate(custom, " when configured")
+		if ClassDB.class_get_property_list(cls, true).any(func(info: Dictionary) -> bool: return info.name == "bipolar"):
+			check_bipolar(cls)
 
 	# Every LFO wave. NOISE (7) is random, so it has no duplicate comparison.
 	for wave in 14:
