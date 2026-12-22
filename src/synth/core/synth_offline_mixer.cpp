@@ -1,6 +1,8 @@
 #include "synth_offline_mixer.h"
 #include "audio_stream_generator_engine.h"
 #include "engine_factory.h"
+#include "modulated_parameter.h"
+#include "note_ending.h"
 #include "output_stage_report.h"
 #include "synth_configuration.h"
 #include "synth_voice.h"
@@ -62,6 +64,15 @@ int SynthOfflineMixer::add_track(const Ref<SynthConfiguration> &p_config, int p_
 		track.busy_until.push_back(0);
 	}
 
+	// As NoteEnding will find out while rendering: such a note frees its voice.
+	const Ref<ModulatedParameter> amplitude = track.voices[0]->get_engine()->get_parameter("amplitude");
+	if (amplitude.is_valid() && amplitude->get_mod_source_ptr() && Math::abs(amplitude->get_value_for(0.0f)) < NoteEnding::SILENT_AMPLITUDE) {
+		const float seconds = amplitude->get_mod_source_ptr()->get_time_to_rest_at_zero();
+		if (seconds >= 0.0f) {
+			track.held_frames = (int64_t)(seconds * (float)sample_rate);
+		}
+	}
+
 	track.playback->set_master_effect_chain(p_config->get_master_effect_chain());
 	tracks.push_back(track);
 	return (int)tracks.size() - 1;
@@ -95,7 +106,13 @@ bool SynthOfflineMixer::schedule_note(int p_track, float p_note, float p_velocit
 			}
 		}
 	}
-	track.busy_until[voice_index] = p_off_frame >= 0 ? p_off_frame : INT64_MAX;
+	if (p_off_frame >= 0) {
+		track.busy_until[voice_index] = p_off_frame;
+	} else if (!(p_velocity > 0.0f)) {
+		track.busy_until[voice_index] = p_on_frame;
+	} else {
+		track.busy_until[voice_index] = track.held_frames >= 0 ? p_on_frame + track.held_frames : INT64_MAX;
+	}
 
 	const Ref<SynthVoice> &voice = track.voices[voice_index];
 	Ref<SynthNoteContext> context;

@@ -35,6 +35,8 @@ private:
 		Ref<SynthAudioStreamPlayback> playback;
 		std::vector<Ref<SynthVoice>> voices;
 		std::vector<int64_t> busy_until; // per voice: frame the last scheduled note is released at (INT64_MAX = held)
+		// Frames after which a held note is over by itself (sustain 0); -1 = never.
+		int64_t held_frames = -1;
 		std::vector<SynthNoteEvent> queue; // events not yet handed to the playback
 		size_t queue_head = 0; // queue[0..queue_head) were already pushed
 	};
