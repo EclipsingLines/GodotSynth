@@ -97,16 +97,15 @@ Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note(const Ref<SynthConfig
 	Ref<SynthNoteContext> context;
 	context.instantiate();
 
-	if (!add_voice(voice, context)) {
-		return Ref<SynthNoteContext>();
-	}
-
-	SynthNoteEvent event;
-	event.type = SynthNoteEvent::NOTE_ON;
-	event.context = context;
-	event.note = p_note;
-	event.velocity = p_velocity;
-	if (!push_event(event)) {
+	SynthNoteEvent events[2];
+	events[0].type = SynthNoteEvent::START_VOICE;
+	events[0].voice = voice;
+	events[0].context = context;
+	events[1].type = SynthNoteEvent::NOTE_ON;
+	events[1].context = context;
+	events[1].note = p_note;
+	events[1].velocity = p_velocity;
+	if (!push_events(events, 2)) {
 		return Ref<SynthNoteContext>();
 	}
 
@@ -130,27 +129,21 @@ Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note_at(const Ref<SynthCon
 	Ref<SynthNoteContext> context;
 	context.instantiate();
 
-	if (!add_voice(voice, context, p_on_frame)) {
+	SynthNoteEvent events[3];
+	events[0].type = SynthNoteEvent::START_VOICE;
+	events[0].voice = voice;
+	events[0].context = context;
+	events[0].frame = p_on_frame;
+	events[1].type = SynthNoteEvent::NOTE_ON;
+	events[1].context = context;
+	events[1].note = p_note;
+	events[1].velocity = p_velocity;
+	events[1].frame = p_on_frame;
+	events[2].type = SynthNoteEvent::NOTE_OFF;
+	events[2].context = context;
+	events[2].frame = p_off_frame;
+	if (!push_events(events, p_off_frame >= 0 ? 3 : 2)) {
 		return Ref<SynthNoteContext>();
-	}
-
-	SynthNoteEvent event;
-	event.type = SynthNoteEvent::NOTE_ON;
-	event.context = context;
-	event.note = p_note;
-	event.velocity = p_velocity;
-	event.frame = p_on_frame;
-	if (!push_event(event)) {
-		return Ref<SynthNoteContext>();
-	}
-
-	if (p_off_frame >= 0) {
-		event.type = SynthNoteEvent::NOTE_OFF;
-		event.context = context;
-		event.frame = p_off_frame;
-		if (!push_event(event)) {
-			return Ref<SynthNoteContext>();
-		}
 	}
 
 	return context;
@@ -179,19 +172,55 @@ bool SynthAudioStreamPlayback::queue_gain_ramp(float p_gain, int64_t p_frame, in
 // ---------------------------------------------------------------------------
 
 bool SynthAudioStreamPlayback::push_event(const SynthNoteEvent &p_event) {
-	// Producers are serialised so the queue is safe to use from any
-	// non-audio thread. The audio thread never takes this lock.
-	std::lock_guard<std::mutex> lock(producer_mutex);
+	return push_events(&p_event, 1);
+}
 
-	const uint32_t write = event_write_index.load(std::memory_order_relaxed);
-	const uint32_t read = event_read_index.load(std::memory_order_acquire);
-	if (write - read >= (uint32_t)EVENT_QUEUE_SIZE) {
-		return false; // Full: the audio thread is not draining (stream stopped?)
+bool SynthAudioStreamPlayback::push_events(const SynthNoteEvent *p_events, int p_count, bool p_count_refused) {
+	std::unique_lock<std::mutex> lock = lock_producers();
+
+	bool release = true;
+	for (int i = 0; i < p_count; i++) {
+		release = release && (p_events[i].type == SynthNoteEvent::NOTE_OFF || p_events[i].type == SynthNoteEvent::RELEASE_ALL);
+	}
+	if (p_count > get_free_event_slots(release)) {
+		if (p_count_refused) {
+			count_refused(p_count);
+		}
+		return false; // Full: the audio thread is not draining, or too much is scheduled ahead.
 	}
 
-	event_queue[write & (EVENT_QUEUE_SIZE - 1)] = p_event;
-	event_write_index.store(write + 1, std::memory_order_release);
+	push_events_locked(p_events, p_count);
 	return true;
+}
+
+std::unique_lock<std::mutex> SynthAudioStreamPlayback::lock_producers() {
+	// Producers are serialised so the queue is safe to use from any
+	// non-audio thread. The audio thread never takes this lock.
+	return std::unique_lock<std::mutex>(producer_mutex);
+}
+
+// The audio thread only ever makes more room, so under lock_producers() the answer stays true.
+int SynthAudioStreamPlayback::get_free_event_slots(bool p_release) const {
+	const uint32_t queued = event_write_index.load(std::memory_order_relaxed) - event_read_index.load(std::memory_order_acquire);
+	int room = MIN(EVENT_QUEUE_SIZE - (int)queued, PENDING_EVENT_CAPACITY - outstanding_events.load(std::memory_order_acquire));
+	if (!p_release) {
+		room -= RELEASE_RESERVE;
+	}
+	return MAX(room, 0);
+}
+
+// The caller holds lock_producers() and has checked that p_count events fit.
+void SynthAudioStreamPlayback::push_events_locked(const SynthNoteEvent *p_events, int p_count) {
+	const uint32_t write = event_write_index.load(std::memory_order_relaxed);
+	for (int i = 0; i < p_count; i++) {
+		event_queue[(write + i) & (EVENT_QUEUE_SIZE - 1)] = p_events[i];
+	}
+	outstanding_events.fetch_add(p_count, std::memory_order_relaxed);
+	event_write_index.store(write + p_count, std::memory_order_release);
+}
+
+void SynthAudioStreamPlayback::count_refused(int p_count) {
+	late_events.fetch_add(p_count, std::memory_order_relaxed);
 }
 
 // Audio thread. Applies one event's effect. Master-chain events are handled in
@@ -256,8 +285,8 @@ void SynthAudioStreamPlayback::clear_event(SynthNoteEvent &p_event) {
 // No allocation and no locking: Ref copies only touch reference counts.
 //
 // Late rule: frame == -1 or frame == block_start is on time, not late.
-// 0 <= frame < block_start is applied at the block start and counted. A full
-// pending array drops the event and counts it.
+// 0 <= frame < block_start is applied at the block start and counted. Producers
+// keep outstanding_events within the pending array, so none is dropped here.
 void SynthAudioStreamPlayback::process_events(int64_t p_block_start) {
 	uint32_t read = event_read_index.load(std::memory_order_relaxed);
 	const uint32_t write = event_write_index.load(std::memory_order_acquire);
@@ -272,6 +301,7 @@ void SynthAudioStreamPlayback::process_events(int64_t p_block_start) {
 			event.voice.unref();
 			event.context.unref();
 			event.parameter.unref();
+			outstanding_events.fetch_sub(1, std::memory_order_release);
 			read++;
 			event_read_index.store(read, std::memory_order_release);
 			continue;
@@ -285,9 +315,10 @@ void SynthAudioStreamPlayback::process_events(int64_t p_block_start) {
 			frame = p_block_start;
 		}
 
-		if (pending_count >= PENDING_EVENT_CAPACITY) {
+		if (pending_count >= PENDING_EVENT_CAPACITY) { // Not reachable: see outstanding_events.
 			late_events.fetch_add(1, std::memory_order_relaxed);
 			clear_event(event);
+			outstanding_events.fetch_sub(1, std::memory_order_release);
 			read++;
 			event_read_index.store(read, std::memory_order_release);
 			continue;
@@ -332,6 +363,7 @@ void SynthAudioStreamPlayback::apply_pending_until(int64_t p_frame) {
 	}
 	pending_count -= n;
 	pending_count_published.store(pending_count, std::memory_order_release);
+	outstanding_events.fetch_sub(n, std::memory_order_release);
 }
 
 void SynthAudioStreamPlayback::start_voice(const Ref<SynthVoice> &p_voice, const Ref<SynthNoteContext> &p_context) {

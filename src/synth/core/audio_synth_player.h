@@ -38,7 +38,7 @@ private:
 	// Takes a new playback from the stream after (re)starting it.
 	void acquire_playback();
 	// Allocates a voice and builds a context for a note (everything get_context()
-	// did before queueing the START_VOICE event).
+	// did before queueing the START_VOICE event). Needs a configuration and a playback.
 	Ref<SynthNoteContext> prepare_note(Ref<SynthVoice> &r_voice);
 	bool queue_context_event(const Ref<SynthNoteContext> &p_context, int p_type, float p_note, float p_velocity);
 
@@ -63,13 +63,18 @@ public:
 
 	// Frames the player's playback has mixed (the audio clock). 0 until the playback exists.
 	int64_t get_mixed_frames() const;
-	// Events the current playback applied after their frame, or dropped because too many were
-	// waiting. restart_stream() makes a new playback, so it counts from 0 again.
+	// Events the current playback applied after their frame, or refused because too many were
+	// waiting (a refused note counts all of its events). restart_stream() makes a new playback,
+	// so it counts from 0 again.
 	int64_t get_late_event_count() const;
+	// Events that can be queued now. A note takes 2 (3 with an off_frame) plus one per control,
+	// schedule_parameter() one per voice at most, a gain ramp one.
+	int get_free_event_slots() const;
 	// Allocates a voice now (round robin / stealing at schedule time) and queues, in this order:
 	// START_VOICE at p_on_frame, one SET_PARAMETER at p_on_frame per entry of p_controls,
 	// NOTE_ON at p_on_frame, and NOTE_OFF at p_off_frame when p_off_frame >= 0.
 	// p_controls maps parameter name (String) to value (int or float). Returns null on error.
+	// All or nothing: when the events do not all fit, none is queued and no voice is taken.
 	// The voice is reserved from this call until the note ends, and a per-note control stays on
 	// that voice for later notes until it is overwritten: send a control with every note.
 	Ref<SynthNoteContext> schedule_note(int p_note, float p_velocity, int64_t p_on_frame, int64_t p_off_frame, const Dictionary &p_controls = Dictionary());

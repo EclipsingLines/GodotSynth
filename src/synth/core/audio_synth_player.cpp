@@ -11,6 +11,8 @@
 #include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
+#include <utility>
+#include <vector>
 
 namespace godot {
 
@@ -21,6 +23,7 @@ void AudioSynthPlayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_context"), &AudioSynthPlayer::get_context);
 	ClassDB::bind_method(D_METHOD("get_mixed_frames"), &AudioSynthPlayer::get_mixed_frames);
 	ClassDB::bind_method(D_METHOD("get_late_event_count"), &AudioSynthPlayer::get_late_event_count);
+	ClassDB::bind_method(D_METHOD("get_free_event_slots"), &AudioSynthPlayer::get_free_event_slots);
 	ClassDB::bind_method(D_METHOD("schedule_note", "note", "velocity", "on_frame", "off_frame", "controls"), &AudioSynthPlayer::schedule_note, DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("schedule_parameter", "name", "value", "frame"), &AudioSynthPlayer::schedule_parameter);
 	ClassDB::bind_method(D_METHOD("schedule_gain_ramp", "gain", "frame", "ramp_frames"), &AudioSynthPlayer::schedule_gain_ramp);
@@ -222,14 +225,6 @@ bool AudioSynthPlayer::ensure_playback() {
 }
 
 Ref<SynthNoteContext> AudioSynthPlayer::prepare_note(Ref<SynthVoice> &r_voice) {
-	if (!configuration.is_valid()) {
-		return nullptr;
-	}
-
-	if (!ensure_playback()) {
-		return nullptr;
-	}
-
 	// Get a voice from the pool
 	Ref<SynthVoice> voice = allocate_voice();
 
@@ -269,16 +264,28 @@ Ref<SynthNoteContext> AudioSynthPlayer::prepare_note(Ref<SynthVoice> &r_voice) {
 }
 
 Ref<SynthNoteContext> AudioSynthPlayer::get_context() {
+	if (!configuration.is_valid() || !ensure_playback()) {
+		return nullptr;
+	}
+
+	std::unique_lock<std::mutex> lock = playback->lock_producers();
+	if (playback->get_free_event_slots() < 1) {
+		playback->count_refused(1);
+		UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, note dropped.");
+		return nullptr;
+	}
+
 	Ref<SynthVoice> voice;
 	Ref<SynthNoteContext> context = prepare_note(voice);
 	if (context.is_null()) {
 		return nullptr;
 	}
 
-	if (!playback->add_voice(voice, context)) {
-		UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, note dropped.");
-		return nullptr;
-	}
+	SynthNoteEvent event;
+	event.type = SynthNoteEvent::START_VOICE;
+	event.voice = voice;
+	event.context = context;
+	playback->push_events_locked(&event, 1);
 
 	return context;
 }
@@ -291,23 +298,20 @@ int64_t AudioSynthPlayer::get_late_event_count() const {
 	return playback.is_valid() ? playback->get_late_event_count() : 0;
 }
 
+int AudioSynthPlayer::get_free_event_slots() const {
+	return playback.is_valid() ? playback->get_free_event_slots() : SynthAudioStreamPlayback::EVENT_QUEUE_SIZE - SynthAudioStreamPlayback::RELEASE_RESERVE;
+}
+
 Ref<SynthNoteContext> AudioSynthPlayer::schedule_note(int p_note, float p_velocity, int64_t p_on_frame, int64_t p_off_frame, const Dictionary &p_controls) {
 	ERR_FAIL_COND_V_MSG(p_on_frame < 0, Ref<SynthNoteContext>(), "AudioSynthPlayer: on_frame must be >= 0.");
 	ERR_FAIL_COND_V_MSG(p_off_frame >= 0 && p_off_frame < p_on_frame, Ref<SynthNoteContext>(), "AudioSynthPlayer: off_frame must be >= on_frame, or -1 for no note-off.");
 
-	Ref<SynthVoice> voice;
-	Ref<SynthNoteContext> context = prepare_note(voice);
-	if (context.is_null()) {
+	if (!configuration.is_valid() || !ensure_playback()) {
 		UtilityFunctions::push_warning("AudioSynthPlayer: cannot schedule a note without a configuration and a playback.");
 		return nullptr;
 	}
 
-	if (!playback->add_voice(voice, context, p_on_frame)) {
-		UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, note dropped.");
-		return nullptr;
-	}
-
-	// Per-note controls go to this voice's own engine parameters, on the note-on frame.
+	std::vector<std::pair<String, float>> controls;
 	Array keys = p_controls.keys();
 	for (int i = 0; i < keys.size(); i++) {
 		Variant key = keys[i];
@@ -320,22 +324,48 @@ Ref<SynthNoteContext> AudioSynthPlayer::schedule_note(int p_note, float p_veloci
 			UtilityFunctions::push_warning("AudioSynthPlayer: control values must be numbers, control skipped.");
 			continue;
 		}
+		controls.emplace_back(key, value);
+	}
 
-		String name = key;
-		Ref<ModulatedParameter> engine_param = voice->get_engine()->resolve_parameter(name);
+	// The whole note or nothing: a note whose note-off did not fit would never end.
+	// Room is checked before a voice is taken.
+	const int needed = (p_off_frame >= 0 ? 3 : 2) + (int)controls.size();
+	std::unique_lock<std::mutex> lock = playback->lock_producers();
+	if (playback->get_free_event_slots() < needed) {
+		playback->count_refused(needed);
+		UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, note dropped.");
+		return nullptr;
+	}
+
+	Ref<SynthVoice> voice;
+	Ref<SynthNoteContext> context = prepare_note(voice);
+	if (context.is_null()) {
+		UtilityFunctions::push_warning("AudioSynthPlayer: cannot create a voice engine, note dropped.");
+		return nullptr;
+	}
+
+	std::vector<SynthNoteEvent> events;
+	events.reserve(needed);
+	SynthNoteEvent event;
+	event.type = SynthNoteEvent::START_VOICE;
+	event.voice = voice;
+	event.context = context;
+	event.frame = p_on_frame;
+	events.push_back(event);
+
+	// Per-note controls go to this voice's own engine parameters, on the note-on frame.
+	for (const std::pair<String, float> &control : controls) {
+		Ref<ModulatedParameter> engine_param = voice->get_engine()->resolve_parameter(control.first);
 		if (!engine_param.is_valid()) {
-			UtilityFunctions::push_warning("AudioSynthPlayer: unknown control '" + name + "'");
+			UtilityFunctions::push_warning("AudioSynthPlayer: unknown control '" + control.first + "'");
 			continue;
 		}
-
-		SynthNoteEvent event;
-		event.type = SynthNoteEvent::SET_PARAMETER;
-		event.parameter = engine_param;
-		event.value = value;
-		event.frame = p_on_frame;
-		if (!playback->push_event(event)) {
-			UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, control '" + name + "' dropped.");
-		}
+		SynthNoteEvent param_event;
+		param_event.type = SynthNoteEvent::SET_PARAMETER;
+		param_event.parameter = engine_param;
+		param_event.value = control.second;
+		param_event.frame = p_on_frame;
+		events.push_back(param_event);
 	}
 
 	SynthNoteEvent on_event;
@@ -344,20 +374,17 @@ Ref<SynthNoteContext> AudioSynthPlayer::schedule_note(int p_note, float p_veloci
 	on_event.note = p_note;
 	on_event.velocity = p_velocity;
 	on_event.frame = p_on_frame;
-	if (!playback->push_event(on_event)) {
-		UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, note_on dropped.");
-	}
+	events.push_back(on_event);
 
 	if (p_off_frame >= 0) {
 		SynthNoteEvent off_event;
 		off_event.type = SynthNoteEvent::NOTE_OFF;
 		off_event.context = context;
 		off_event.frame = p_off_frame;
-		if (!playback->push_event(off_event)) {
-			UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, note_off dropped.");
-		}
+		events.push_back(off_event);
 	}
 
+	playback->push_events_locked(events.data(), (int)events.size());
 	return context;
 }
 
@@ -370,6 +397,7 @@ void AudioSynthPlayer::schedule_parameter(const String &p_name, float p_value, i
 	// Engines in the pool own duplicates of the parameter. The audio thread may
 	// be reading them, so the change is queued at p_frame; the configuration's
 	// base value is left alone (unlike set_parameter()).
+	std::vector<SynthNoteEvent> events;
 	for (int i = 0; i < voice_pool.size(); i++) {
 		const Ref<SynthVoice> &voice = voice_pool[i];
 		if (!voice.is_valid() || !voice->get_engine().is_valid()) {
@@ -384,10 +412,10 @@ void AudioSynthPlayer::schedule_parameter(const String &p_name, float p_value, i
 		event.parameter = engine_param;
 		event.value = p_value;
 		event.frame = p_frame;
-		if (!playback->push_event(event)) {
-			UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, schedule_parameter dropped.");
-			return;
-		}
+		events.push_back(event);
+	}
+	if (!events.empty() && !playback->push_events(events.data(), (int)events.size())) {
+		UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, schedule_parameter dropped.");
 	}
 }
 
