@@ -255,6 +255,8 @@ There are two ways to give a `CuePlayer` its cue:
 
 When both are set, `cue` wins. `autoplay` and `load_assigned()` follow that rule, while `load_cue(path)` and `load_source(text)` load exactly what you pass them, whatever the properties say.
 
+Changing `cue` while the game runs has no effect until you call `load_assigned()`. With neither property set, `load_assigned()` keeps the cue that is already loaded.
+
 ```gdscript
 $CuePlayer.load_assigned()                 # the cue property, else cue_path
 $CuePlayer.load_cue("user://my_song.cue")  # any path, also in an exported game
@@ -269,4 +271,4 @@ $CuePlayer.load_source(cue.source)
 - A cue assigned to a `cue` property is exported with its scene. A cue that is only loaded by path has to be selected yourself.
 - Godot does not follow script class names, so also select the `addons/godot_synth` scripts, `godot_synth.gdextension` and `cue/catalog/instruments.json`.
 
-If you export a project that has no `.godot/` folder yet (a fresh clone or a CI job), either run `godot --headless --import` first or keep the plugin enabled. Godot's first scan does not know the `.cue` extension, and without one of those two the export silently leaves the files out.
+If you export a project that has no `.godot/` folder yet (a fresh clone or a CI job), either run `godot --headless --import` first or keep the plugin enabled. Godot's first scan does not know the `.cue` extension, and without one of those two the export silently leaves the files out. With the plugin, the preset's export mode and filters apply to cues as they do in an imported project.
