@@ -363,9 +363,9 @@ func noise_burst(fx: SynthAudioEffect, ctx: SynthNoteContext, sr: int, seconds :
 	return p
 
 # No tail: after a 0.1 s burst, 0.2 s after the input stops the output is silent or at least no louder than it
-# was at first. Failing that, it may still be building up to a steady self-oscillation: it then has
-# to level off within LEVEL_WINDOWS seconds. A held output passes, one that keeps growing does not,
-# however small it still is. Returns [ok, early peak, late peak, overall peak].
+# was at first (5% is allowed, about 27% per second, so slower growth passes here unless it takes
+# the output over BOUND). Failing that, it may still be building up to a steady self-oscillation: it
+# then has to level off within LEVEL_WINDOWS seconds. Returns [ok, early peak, late peak, overall peak].
 func growth(fx: SynthAudioEffect, sr: int) -> Array:
 	var ctx := context()
 	var burst := noise_burst(fx, ctx, sr, 0.1)
@@ -444,6 +444,20 @@ func check_tail(cls: String, sr: int) -> void:
 	var direct := peak(process(make(cls, sr, {}, true), input), from)
 	check("%s: silent after tail @%d" % [cls, sr], maxf(rendered, direct) < SILENCE,
 			"tail %.3f s + %.1f s margin, then peak: render %s, process_sample %s; limit %s" % [tail, margin, level_text(rendered), level_text(direct), str(SILENCE)], maxf(rendered, direct))
+
+# After reset() a used effect has to behave like a new one.
+func check_reset(cls: String, sr: int) -> void:
+	var input := signal_of("noise", sr, int(0.2 * sr), int(1.2 * sr))
+	var used := make(cls, sr)
+	noise_burst(used, context(), sr)
+	used.reset()
+	var again := process(used, input)
+	var fresh := process(make(cls, sr), input)
+	var diff := 0.0
+	for i in input.size():
+		diff = maxf(diff, sample_diff(again[i], fresh[i]))
+	check("%s: reset() clears the state @%d" % [cls, sr], diff == 0.0,
+			"largest difference from a new effect: %s" % level_text(diff))
 
 # Each parameter moved 10% of its range (at least 1 for the stepped and wide ones) toward the
 # farther end: enough that a duplicate() which drops one shows, without leaving the stable region.
@@ -672,6 +686,159 @@ func check_filter_stability(cls: String, sr: int) -> void:
 	var left := silent_peak(fx, ctx, sr / 10)
 	check("%s: rings out at resonance 0.25 @%d" % [cls, sr], left < SILENCE,
 			"0.6 s after the input stops: %s" % level_text(left), left)
+
+# --- filter tuning and stability ------------------------------------------
+
+const TUNING_RATES: Array[int] = [44100, 96000]
+const TUNING_CUTOFFS: Array[float] = [200.0, 1000.0, 5000.0]
+const MODULATION_RATES: Array[int] = [8000, 44100, 192000]
+
+# Gain in dB of a small sine at `freq` once the filter has settled, small enough that no
+# clipper acts.
+func small_gain_db(cls: String, sr: int, values: Dictionary, freq: float) -> float:
+	var n := int(0.5 * sr)
+	var from := int(0.3 * sr)
+	var out := process(make(cls, sr, values), signal_of("sine", sr, n, n, freq, 0.001))
+	if peak(out) == INF:
+		return NAN
+	return linear_to_db(maxf(tone_level(out, from, n, freq, sr), 1.0e-12) / 0.001)
+
+# The cutoff within a few percent: a resonant low, high or band-pass is louder at the cutoff than
+# 5% either side of it (so its peak is within 2.5%), a notch is quieter there, and a shelf is
+# at half its gain there (3% of frequency is about 0.3 dB). The ladder's peak sits below its cutoff
+# until the feedback nears 4 (0.96 of it at resonance 0.8), so it is probed at 0.93.
+func check_cutoff_accuracy(cls: String, sr: int) -> void:
+	var kind: String = FILTER_KIND[cls]
+	if kind == "formant":
+		return # no cutoff
+	for fc in TUNING_CUTOFFS:
+		var values := {"cutoff": fc}
+		if kind == "shelf":
+			var half := small_gain_db(cls, sr, values, fc)
+			check("%s: half its gain at %d Hz @%d" % [cls, int(fc), sr], absf(half + 6.0) < 0.3,
+					"%.2f dB, expected -6" % half)
+			continue
+		if kind != "notch":
+			values["resonance"] = 0.93 if cls == "MoogFilter" else 0.8
+		var g: Array[float] = []
+		for f: float in [0.95 * fc, fc, 1.05 * fc]:
+			g.append(small_gain_db(cls, sr, values, f))
+		var ok := g[1] > g[0] and g[1] > g[2]
+		if kind == "notch":
+			ok = g[1] < -30.0 and g[1] < g[0] - 6.0 and g[1] < g[2] - 6.0
+		check("%s: tuned to %d Hz @%d" % [cls, int(fc), sr], ok,
+				"%.1f, %.1f, %.1f dB at 0.95, 1 and 1.05 times the cutoff" % g)
+
+# Gain at the cutoff, in dB, that each header and docs/effects.md give for a resonance.
+func documented_peak_db(cls: String, resonance: float) -> float:
+	match cls:
+		"MS20Filter":
+			return linear_to_db(1.0 / (sqrt(2.0) * (1.0 - resonance / 0.95)))
+		"MoogFilter":
+			var k := 4.2 * resonance
+			return linear_to_db((1.0 + k) / (4.0 - k))
+	return linear_to_db(0.707 + 10.0 * resonance)
+
+func check_resonance_mapping(cls: String, sr: int) -> void:
+	var kind: String = FILTER_KIND[cls]
+	if kind == "formant":
+		return # no resonance
+	for resonance: float in [0.0, 0.5, 0.9]:
+		var fc := 1000.0
+		var freq := fc
+		var want := 0.0
+		if kind == "notch":
+			# Q = 1 + 9 * resonance at the default bandwidth; -3 dB at the upper edge.
+			var q := 1.0 + 9.0 * resonance
+			var edge := sqrt(1.0 + 1.0 / (4.0 * q * q)) + 1.0 / (2.0 * q)
+			freq = sr / PI * atan(edge * tan(PI * fc / sr))
+			want = -3.01
+		elif kind == "shelf":
+			# The analog low shelf, away from the cutoff, where Q shows.
+			var q := 0.707 + 3.293 * resonance
+			var a := pow(10.0, -12.0 / 40.0)
+			freq = 0.7 * fc
+			var w := tan(PI * freq / sr) / tan(PI * fc / sr)
+			var top := Vector2(a - w * w, sqrt(a) / q * w)
+			var bottom := Vector2(1.0 - a * w * w, sqrt(a) / q * w)
+			want = linear_to_db(a * top.length() / bottom.length())
+		else:
+			want = documented_peak_db(cls, resonance)
+		var got := small_gain_db(cls, sr, {"cutoff": fc, "resonance": resonance}, freq)
+		check("%s: resonance %.1f follows the documented mapping @%d" % [cls, resonance, sr], absf(got - want) < 0.5,
+				"%.2f dB at %.1f Hz, expected %.2f" % [got, freq, want])
+
+# An LFO that moves a parameter across its whole range.
+func swept(low: float, high: float, wave: int, rate: float) -> ModulatedParameter:
+	var lfo := LFO.new()
+	lfo.wave_type = wave
+	lfo.rate = rate
+	var p := ModulatedParameter.new()
+	p.mod_min = low
+	p.mod_max = high
+	p.base_value = 0.5 * (low + high)
+	p.mod_amount = 0.5 * (high - low)
+	p.source = lfo
+	return p
+
+# Noise through a filter whose cutoff and resonance are moved quickly, then silence.
+func modulated_peak(cls: String, sr: int, cutoff: ModulatedParameter, resonance: ModulatedParameter, retrigger := 0) -> float:
+	var fx := make(cls, sr)
+	fx.set_parameter("cutoff", cutoff)
+	fx.set_parameter("resonance", resonance)
+	if cls == "FormantFilter":
+		fx.set_parameter("vowel_position", swept(0.0, 4.0, 1, 173.0))
+	var ctx := context()
+	var n := int(0.4 * sr)
+	var input := signal_of("noise", sr, n / 2, n)
+	var top := 0.0
+	var start := 0
+	for i in n:
+		if retrigger > 0 and i % retrigger == 0:
+			ctx.note_on(60.0, 1.0)
+			start = i
+		ctx.update_time(float(i - start) / float(sr))
+		var y := absf(fx.process_sample(input[i], ctx))
+		if not is_finite(y):
+			return INF
+		top = maxf(top, y)
+	return top
+
+func check_fast_modulation(cls: String, sr: int) -> void:
+	# [label, cutoff, resonance]; LFO waves 0 sine, 1 square, 3 saw.
+	var rows: Array = [
+		["square LFO at 997 Hz, resonance 1", swept(20.0, 20000.0, 1, 997.0), swept(1.0, 1.0, 0, 1.0)],
+		["sine LFO at 211 Hz, resonance square LFO", swept(20.0, 20000.0, 0, 211.0), swept(0.0, 1.0, 1, 331.0)],
+		["saw LFO at 61 Hz, resonance saw LFO", swept(20.0, 20000.0, 3, 61.0), swept(0.0, 1.0, 3, 89.0)],
+	]
+	var envelope := swept(20.0, 20000.0, 0, 1.0)
+	var adsr := ADSR.new()
+	adsr.attack = 0.001
+	adsr.decay = 0.003
+	adsr.sustain_level = 0.0
+	envelope.source = adsr
+	envelope.base_value = 20.0
+	envelope.mod_amount = 19980.0
+	rows.append(["1 ms envelope every 5 ms, resonance 1", envelope, swept(1.0, 1.0, 0, 1.0)])
+	for row: Array in rows:
+		var top := modulated_peak(cls, sr, row[1], row[2], sr / 200 if row[0].begins_with("1 ms") else 0)
+		check("%s: bounded under a %s @%d" % [cls, row[0], sr], top <= BOUND,
+				"peak %s, limit %.0f" % [level_text(top), BOUND], top)
+
+# Finite, very large input must leave the output finite, during it and after it.
+func check_extreme_input(cls: String, sr: int) -> void:
+	for res: float in [0.0, 1.0]:
+		var fx := make(cls, sr, {"resonance": res})
+		var parameters := fx.get_parameters()
+		if parameters.has("drive"):
+			set_param(fx, "drive", res)
+		var ctx := context()
+		var finite := true
+		for amplitude: float in [1.0e12, 1.0e30, 3.0e38]:
+			for i in 600:
+				finite = finite and is_finite(fx.process_sample(amplitude if (i / 7) % 2 == 0 else -amplitude, ctx))
+		finite = finite and is_finite(noise_burst(fx, ctx, sr))
+		check("%s: finite after extreme input at resonance %d @%d" % [cls, int(res), sr], finite, "all finite" if finite else "non-finite output")
 
 # --- delays ---------------------------------------------------------------
 
@@ -955,6 +1122,7 @@ func _initialize() -> void:
 			check_bounded(cls, sr)
 			check_settles(cls, sr)
 			check_tail(cls, sr)
+			check_reset(cls, sr)
 			check_duplicate(cls, sr)
 			check_runtime_change(cls, sr)
 			if is_filter and FILTER_KIND.has(cls):
@@ -964,6 +1132,13 @@ func _initialize() -> void:
 			check_delay_late_input(cls, sr)
 			check_delay_time(cls, sr)
 			check_specific(cls, sr)
+		if is_filter and FILTER_KIND.has(cls):
+			for sr in TUNING_RATES:
+				check_cutoff_accuracy(cls, sr)
+				check_resonance_mapping(cls, sr)
+			for sr in MODULATION_RATES:
+				check_fast_modulation(cls, sr)
+				check_extreme_input(cls, sr)
 
 	check_modulation_sources()
 
