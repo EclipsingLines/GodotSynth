@@ -21,10 +21,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `AudioSynthPlayer.schedule_gain_ramp()` and `SynthOfflineMixer.schedule_gain_ramp()` queue a sample-accurate gain ramp (a step when `ramp_frames` is 0) that fades the stereo output after the master bus, so effect tails fade with it. The initial gain is 1 and the target is clamped to [0, 4] (`tests/test_gain_ramp.gd`)
 - Parameter and control names of the form `fx<i>.<param>` (for example `fx0.cutoff`) address parameter `<param>` of effect `i` (0-based, in chain order) in a voice's effect chain, in `AudioSynthPlayer.set_parameter()`, `schedule_parameter()`, `schedule_note()` controls and the same calls on `SynthOfflineMixer`. `AudioSynthPlayer.has_parameter(name)` reports whether a name resolves (`tests/test_fx_params.gd`)
 - An adaptive cue runtime: `CuePlayer` loads a `.cue`, creates one player per (group, instrument), and drives the conductor from the transport's audio clock (`tests/test_cue_player.gd`)
-- `tools/cue_render.gd`, a headless cue-plus-scenario to WAV renderer; `--analysis <json>` also writes a JSON report that combines the audio and event analysis per section with plain-English summary lines
-- `docs/cue-language.md`, the cue language reference, with its function table generated from `CueLib.FUNCTIONS` and its instrument table generated from the catalog. `tools/cue_reference.gd` regenerates both tables, and `--check` fails when the page is out of date
-- A provider-neutral cue prompt pack under `prompts/cue/`: a system prompt, six request/cue examples and `pack.json`, assembled by `CuePrompt` and printed as one text block by `tools/cue_prompt.gd`
-- A playable adaptive cue demo: the scene `addons/godot_synth/cue/demo/cue_demo.tscn` and `forest_demo.cue` (`tests/test_cue_demo.gd`)
 - `CuePlayer.keep_playing_when_paused` keeps the cue running while the tree is paused (off by default)
 - `CuePlayer.bus` and `CuePlayer.volume_db`, applied to every player of the cue and live when changed
 - `CuePlayer.set_tempo(bpm)` (up to 1000 bpm) and `get_tempo()`; the change starts on a bar line. `SynthTransport` drops tempo segments the audio clock has passed, so changing tempo often does not grow its map
@@ -32,12 +28,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CuePlayer` exposes a loaded cue as properties, `state` and `params/<name>`, so `AnimationPlayer`, `Tween` and the remote inspector can drive it; `CueConductor.start()` takes an optional starting state
 - `CuePlayer.prebuffer(seconds)` schedules further ahead once, before a blocking load, and returns how far it got (also `get_scheduled_ahead()`); `CuePlayer.lookahead` is exported; `get_late_event_count()` (late or refused events) on `AudioSynthPlayer` and, summed over its players, on `CuePlayer`; `AudioSynthPlayer.get_free_event_slots()`
 - `docs/adaptive-music.md`, a quickstart for `CuePlayer`
+- `tools/cue_render.gd`, a headless cue-plus-scenario to WAV renderer; `--analysis <json>` also writes a JSON report that combines the audio and event analysis per section with plain-English summary lines
+- `docs/cue-language.md`, the cue language reference, with its function table generated from `CueLib.FUNCTIONS` and its instrument table generated from the catalog. `tools/cue_reference.gd` regenerates both tables, and `--check` fails when the page is out of date
+- A provider-neutral cue prompt pack under `prompts/cue/`: a system prompt, six request/cue examples and `pack.json`, assembled by `CuePrompt` and printed as one text block by `tools/cue_prompt.gd`
+- A playable adaptive cue demo: the scene `addons/godot_synth/cue/demo/cue_demo.tscn` and `forest_demo.cue` (`tests/test_cue_demo.gd`)
 
 ### Changed
 
 - Saw, square, pulse, sub square and super saw are band-limited (PolyBLEP), so high notes no longer alias. Aliasing at A7 dropped from about −26 dB to below −80 dB. High notes sound slightly cleaner than before.
-- Faster audio path. The mixer no longer allocates per block, voices render straight into a fixed buffer, engines and effects cache their parameter pointers instead of looking them up by name every sample, and effect chains dispatch through raw pointers. In a debug build, a C4 saw renders at about 309× realtime instead of 84×, and with a low-pass filter and ping-pong delay at about 26× instead of 6×.
 - `AudioSynthPlayer` no longer resets `volume_db` to 0 dB when it starts or restarts its stream, and a `bus` you set on the player is no longer overwritten by the configuration's `output_bus`. A player whose `bus` is still `Master` (or the one it took from its previous configuration) follows the configuration as before. A bus saved in a scene now counts as yours; to force `Master` on a player whose configuration names another bus, set `bus` after `configuration`
+- Faster audio path. The mixer no longer allocates per block, voices render straight into a fixed buffer, engines and effects cache their parameter pointers instead of looking them up by name every sample, and effect chains dispatch through raw pointers. In a debug build, a C4 saw renders at about 309× realtime instead of 84×, and with a low-pass filter and ping-pong delay at about 26× instead of 6×.
 
 ### Fixed
 
