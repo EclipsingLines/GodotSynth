@@ -29,10 +29,10 @@ void ADSR::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_release_type"), &ADSR::get_release_type);
 
 	// Expose properties.
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "attack", PROPERTY_HINT_RANGE, "0.00001,5.0,0.00001"), "set_attack", "get_attack");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "decay", PROPERTY_HINT_RANGE, "0.00001,5.0,0.00001"), "set_decay", "get_decay");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "attack", PROPERTY_HINT_RANGE, "0.00001,5.0,0.00001,suffix:s"), "set_attack", "get_attack");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "decay", PROPERTY_HINT_RANGE, "0.00001,5.0,0.00001,suffix:s"), "set_decay", "get_decay");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "sustain_level", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), "set_sustain", "get_sustain");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "release", PROPERTY_HINT_RANGE, "0.00001,5.0,0.00001"), "set_release", "get_release");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "release", PROPERTY_HINT_RANGE, "0.00001,5.0,0.00001,suffix:s"), "set_release", "get_release");
 
 	// Expose curve type properties with enum hints
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "attack_type", PROPERTY_HINT_ENUM, "Linear,Exponential,Logarithmic"), "set_attack_type", "get_attack_type");

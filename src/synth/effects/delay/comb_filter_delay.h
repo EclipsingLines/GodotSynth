@@ -21,6 +21,8 @@ public:
 
 protected:
 	static void _bind_methods();
+	// Shows polarity as a choice in the inspector.
+	void _validate_property(PropertyInfo &p_property) const;
 	int get_line_samples() const override;
 
 public:

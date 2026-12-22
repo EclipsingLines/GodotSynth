@@ -73,4 +73,9 @@
 			</description>
 		</method>
 	</methods>
+	<members>
+		<member name="extra_parameters" type="Dictionary" setter="set_extra_parameters" getter="get_extra_parameters" default="{}">
+			Parameters stored with [method set_parameter] or [method add_parameter] under names the effect does not have itself, saved with the resource. The effect does not act on them. Not shown in the inspector.
+		</member>
+	</members>
 </class>

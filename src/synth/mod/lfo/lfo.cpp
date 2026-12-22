@@ -7,7 +7,7 @@ namespace godot {
 void LFO::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_rate", "rate"), &LFO::set_rate);
 	ClassDB::bind_method(D_METHOD("get_rate"), &LFO::get_rate);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "rate", PROPERTY_HINT_RANGE, "0.01,20.0,0.01"), "set_rate", "get_rate");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "rate", PROPERTY_HINT_RANGE, "0.01,20.0,0.01,suffix:Hz"), "set_rate", "get_rate");
 
 	ClassDB::bind_method(D_METHOD("set_wave_type", "wave_type"), &LFO::set_wave_type);
 	ClassDB::bind_method(D_METHOD("get_wave_type"), &LFO::get_wave_type);

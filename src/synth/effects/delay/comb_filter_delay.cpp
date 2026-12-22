@@ -16,7 +16,7 @@ void CombFilterDelay::_bind_methods() {
 	// Bind parameter accessors
 	ClassDB::bind_method(D_METHOD("set_resonance_base_value", "value"), &CombFilterDelay::set_resonance_base_value);
 	ClassDB::bind_method(D_METHOD("get_resonance_base_value"), &CombFilterDelay::get_resonance_base_value);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "resonance", PROPERTY_HINT_RANGE, "0,1,0.01"),
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "resonance", PROPERTY_HINT_RANGE, "0,0.99,0.01"),
 			"set_resonance_base_value", "get_resonance_base_value");
 	ClassDB::bind_method(D_METHOD("set_resonance_parameter", "param"), &CombFilterDelay::set_resonance_parameter);
 	ClassDB::bind_method(D_METHOD("get_resonance_parameter"), &CombFilterDelay::get_resonance_parameter);
@@ -31,6 +31,17 @@ void CombFilterDelay::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_polarity_parameter"), &CombFilterDelay::get_polarity_parameter);
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "polarity_parameter", PROPERTY_HINT_RESOURCE_TYPE, "ModulatedParameter"),
 			"set_polarity_parameter", "get_polarity_parameter");
+}
+
+void CombFilterDelay::_validate_property(PropertyInfo &p_property) const {
+	if (p_property.name == StringName("delay_time")) {
+		p_property.hint_string = "0.001,0.05,0.0001,suffix:s";
+	}
+	if (p_property.name == StringName("polarity")) {
+		p_property.type = Variant::INT;
+		p_property.hint = PROPERTY_HINT_ENUM;
+		p_property.hint_string = "Positive,Negative";
+	}
 }
 
 CombFilterDelay::CombFilterDelay() {

@@ -73,6 +73,12 @@ void SynthNoteContext::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_has_active_tail", "has_tail"), &SynthNoteContext::set_has_active_tail);
 	ClassDB::bind_method(D_METHOD("get_has_active_tail"), &SynthNoteContext::get_has_active_tail);
 
+	BIND_ENUM_CONSTANT(NOTE_STATE_READY);
+	BIND_ENUM_CONSTANT(NOTE_STATE_ACTIVE);
+	BIND_ENUM_CONSTANT(NOTE_STATE_RELEASING);
+	BIND_ENUM_CONSTANT(NOTE_STATE_RELEASED);
+	BIND_ENUM_CONSTANT(NOTE_STATE_FINISHED);
+
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "absolute_time"), "set_absolute_time", "get_absolute_time");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "note_time"), "set_note_time", "get_note_time");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "note"), "set_note", "get_note");

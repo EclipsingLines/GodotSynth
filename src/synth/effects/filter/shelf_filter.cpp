@@ -8,6 +8,9 @@ void ShelfFilter::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_low_shelf"), &ShelfFilter::set_low_shelf);
 	ClassDB::bind_method(D_METHOD("set_high_shelf"), &ShelfFilter::set_high_shelf);
 	ClassDB::bind_method(D_METHOD("is_low_shelf"), &ShelfFilter::is_low_shelf);
+	ClassDB::bind_method(D_METHOD("set_shelf_type", "type"), &ShelfFilter::set_shelf_type);
+	ClassDB::bind_method(D_METHOD("get_shelf_type"), &ShelfFilter::get_shelf_type);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "shelf_type", PROPERTY_HINT_ENUM, "Low Shelf,High Shelf"), "set_shelf_type", "get_shelf_type");
 }
 
 ShelfFilter::ShelfFilter() {
@@ -109,6 +112,15 @@ void ShelfFilter::set_high_shelf() {
 
 bool ShelfFilter::is_low_shelf() const {
 	return get_filter_type() == FilterType::LOWSHELF;
+}
+
+void ShelfFilter::set_shelf_type(int p_type) {
+	ERR_FAIL_COND_MSG(p_type != 0 && p_type != 1, "ShelfFilter: shelf_type must be 0 (low) or 1 (high).");
+	set_filter_type(p_type == 1 ? FilterType::HIGHSHELF : FilterType::LOWSHELF);
+}
+
+int ShelfFilter::get_shelf_type() const {
+	return is_low_shelf() ? 0 : 1;
 }
 
 Ref<SynthAudioEffect> ShelfFilter::duplicate() const {

@@ -38,14 +38,14 @@ void RectifierDistortion::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "mix_parameter", PROPERTY_HINT_RESOURCE_TYPE, "ModulatedParameter"),
 			"set_mix_parameter", "get_mix_parameter");
 
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "output_gain", PROPERTY_HINT_RANGE, "0,1,0.01"),
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "output_gain", PROPERTY_HINT_RANGE, "0,2,0.01"),
 			"set_output_gain_base_value", "get_output_gain_base_value");
 	ClassDB::bind_method(D_METHOD("set_output_gain_parameter", "param"), &RectifierDistortion::set_output_gain_parameter);
 	ClassDB::bind_method(D_METHOD("get_output_gain_parameter"), &RectifierDistortion::get_output_gain_parameter);
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "output_gain_parameter", PROPERTY_HINT_RESOURCE_TYPE, "ModulatedParameter"),
 			"set_output_gain_parameter", "get_output_gain_parameter");
 
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "mode", PROPERTY_HINT_RANGE, "0,1,0.01"),
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "mode", PROPERTY_HINT_RANGE, "0,2,1"),
 			"set_mode_base_value", "get_mode_base_value");
 	ClassDB::bind_method(D_METHOD("set_mode_parameter", "param"), &RectifierDistortion::set_mode_parameter);
 	ClassDB::bind_method(D_METHOD("get_mode_parameter"), &RectifierDistortion::get_mode_parameter);
@@ -63,6 +63,14 @@ void RectifierDistortion::_bind_methods() {
 	BIND_ENUM_CONSTANT(HALF_WAVE);
 	BIND_ENUM_CONSTANT(FULL_WAVE);
 	BIND_ENUM_CONSTANT(ASYMMETRIC);
+}
+
+void RectifierDistortion::_validate_property(PropertyInfo &p_property) const {
+	if (p_property.name == StringName("mode")) {
+		p_property.type = Variant::INT;
+		p_property.hint = PROPERTY_HINT_ENUM;
+		p_property.hint_string = "Half Wave,Full Wave,Asymmetric";
+	}
 }
 
 RectifierDistortion::RectifierDistortion() {

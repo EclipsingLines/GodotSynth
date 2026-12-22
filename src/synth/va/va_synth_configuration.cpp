@@ -82,14 +82,47 @@ void VASynthConfiguration::_bind_methods() {
 	// Preset property
 	ClassDB::bind_method(D_METHOD("set_preset", "preset"), &VASynthConfiguration::set_preset);
 	ClassDB::bind_method(D_METHOD("get_preset"), &VASynthConfiguration::get_preset);
-	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "preset", PROPERTY_HINT_RESOURCE_TYPE, "VASynthPreset"), "set_preset", "get_preset");
+	// Editor only: a saved preset would be applied over the saved settings.
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "preset", PROPERTY_HINT_RESOURCE_TYPE, "VASynthPreset", PROPERTY_USAGE_EDITOR), "set_preset", "get_preset");
 }
 
 VASynthConfiguration::VASynthConfiguration() {
-	// Only set default preset in the editor
+	// The editor shows the defaults at once; see ensure_parameters() for games.
 	if (Engine::get_singleton()->is_editor_hint()) {
 		Ref<VADefaultPreset> default_preset = memnew(VADefaultPreset);
 		set_preset(default_preset);
+		preset.unref(); // Not one the caller assigned
+	}
+}
+
+void VASynthConfiguration::ensure_parameters() const {
+	if (has_parameters()) {
+		return;
+	}
+	VASynthConfiguration *self = const_cast<VASynthConfiguration *>(this);
+	Ref<VADefaultPreset> default_preset = memnew(VADefaultPreset);
+	const Ref<VAConfigurationPrototype> source = default_preset->get_configuration();
+	// The waveforms and the effect chain may have been set already: parameters only.
+	const char *names[BASE_COUNT] = { PARAM_WAVEFORM, PARAM_AMPLITUDE, PARAM_PITCH, PARAM_PULSE_WIDTH };
+	const Ref<ModulatedParameter> params[BASE_COUNT] = { source->waveform, source->amplitude, source->pitch, source->pulse_width };
+	for (int i = 0; i < BASE_COUNT; i++) {
+		if (has_early_value[i]) {
+			params[i]->set_base_value(early_values[i]);
+		}
+		self->set_parameter(names[i], params[i]);
+	}
+	self->waveform_position = params[0]->get_base_value();
+}
+
+void VASynthConfiguration::set_base_value(int p_index, const char *p_name, float p_value) {
+	if (!has_parameters()) {
+		early_values[p_index] = p_value;
+		has_early_value[p_index] = true;
+		return;
+	}
+	const Ref<ModulatedParameter> param = get_parameter(p_name);
+	if (param.is_valid()) {
+		param->set_base_value(p_value);
 	}
 }
 
@@ -168,11 +201,8 @@ Ref<ModulatedParameter> VASynthConfiguration::get_waveform_parameter() const {
 }
 
 void VASynthConfiguration::set_waveform_base_value(float p_value) {
-	Ref<ModulatedParameter> param = get_waveform_parameter();
-	if (param.is_valid()) {
-		param->set_base_value(p_value);
-		waveform_position = p_value; // Update stored position
-	}
+	set_base_value(0, PARAM_WAVEFORM, p_value);
+	waveform_position = p_value; // Update stored position
 }
 
 float VASynthConfiguration::get_waveform_base_value() const {
@@ -194,10 +224,7 @@ Ref<ModulatedParameter> VASynthConfiguration::get_amplitude_parameter() const {
 }
 
 void VASynthConfiguration::set_amplitude_base_value(float p_value) {
-	Ref<ModulatedParameter> param = get_amplitude_parameter();
-	if (param.is_valid()) {
-		param->set_base_value(p_value);
-	}
+	set_base_value(1, PARAM_AMPLITUDE, p_value);
 }
 
 float VASynthConfiguration::get_amplitude_base_value() const {
@@ -219,10 +246,7 @@ Ref<ModulatedParameter> VASynthConfiguration::get_pitch_parameter() const {
 }
 
 void VASynthConfiguration::set_pitch_base_value(float p_value) {
-	Ref<ModulatedParameter> param = get_pitch_parameter();
-	if (param.is_valid()) {
-		param->set_base_value(p_value);
-	}
+	set_base_value(2, PARAM_PITCH, p_value);
 }
 
 float VASynthConfiguration::get_pitch_base_value() const {
@@ -244,10 +268,7 @@ Ref<ModulatedParameter> VASynthConfiguration::get_pulse_width_parameter() const 
 }
 
 void VASynthConfiguration::set_pulse_width_base_value(float p_value) {
-	Ref<ModulatedParameter> param = get_pulse_width_parameter();
-	if (param.is_valid()) {
-		param->set_base_value(p_value);
-	}
+	set_base_value(3, PARAM_PULSE_WIDTH, p_value);
 }
 
 float VASynthConfiguration::get_pulse_width_base_value() const {
@@ -260,6 +281,7 @@ float VASynthConfiguration::get_pulse_width_base_value() const {
 
 // Preset management
 void VASynthConfiguration::set_preset(const Ref<VASynthPreset> &p_preset) {
+	preset = p_preset;
 	if (p_preset.is_valid()) {
 		Ref<VAConfigurationPrototype> source = p_preset->get_configuration();
 

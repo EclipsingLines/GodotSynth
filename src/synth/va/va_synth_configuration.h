@@ -17,10 +17,20 @@ private:
 	WaveHelper::WaveType middle_waveform = WaveHelper::TRIANGLE;
 	WaveHelper::WaveType top_waveform = WaveHelper::NOISE;
 	float waveform_position = 0.5f;
-	Ref<VASynthPreset> preset;
+	Ref<VASynthPreset> preset; // Last one assigned; not saved
+
+	// In a running game new() has no parameters until something reads them: then
+	// the default preset's are filled in. Loading a resource only sets
+	// properties, so what a file leaves out stays out, as long as it holds any
+	// parameter. Base values set before that are kept for the filling in.
+	enum { BASE_COUNT = 4 };
+	float early_values[BASE_COUNT] = {};
+	bool has_early_value[BASE_COUNT] = {};
+	void set_base_value(int p_index, const char *p_name, float p_value);
 
 protected:
 	static void _bind_methods();
+	virtual void ensure_parameters() const override;
 
 public:
 	// Static parameter name constants

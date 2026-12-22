@@ -15,6 +15,36 @@ void SynthAudioEffect::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_parameter", "name", "param"), &SynthAudioEffect::add_parameter);
 	ClassDB::bind_method(D_METHOD("set_sample_rate", "sample_rate"), &SynthAudioEffect::set_sample_rate);
 	ClassDB::bind_method(D_METHOD("get_sample_rate"), &SynthAudioEffect::get_sample_rate);
+	ClassDB::bind_method(D_METHOD("set_extra_parameters", "parameters"), &SynthAudioEffect::set_extra_parameters);
+	ClassDB::bind_method(D_METHOD("get_extra_parameters"), &SynthAudioEffect::get_extra_parameters);
+	ADD_PROPERTY(PropertyInfo(Variant::DICTIONARY, "extra_parameters", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR), "set_extra_parameters", "get_extra_parameters");
+}
+
+void SynthAudioEffect::_notification(int p_what) {
+	if (p_what == NOTIFICATION_POSTINITIALIZE) {
+		const Array names = parameters.keys();
+		for (int i = 0; i < names.size(); i++) {
+			own_parameter_names.push_back(names[i]);
+		}
+	}
+}
+
+void SynthAudioEffect::set_extra_parameters(const Dictionary &p_parameters) {
+	const Array names = p_parameters.keys();
+	for (int i = 0; i < names.size(); i++) {
+		set_parameter(names[i], p_parameters[names[i]]);
+	}
+}
+
+Dictionary SynthAudioEffect::get_extra_parameters() const {
+	Dictionary extra;
+	const Array names = parameters.keys();
+	for (int i = 0; i < names.size(); i++) {
+		if (!own_parameter_names.has(names[i])) {
+			extra[names[i]] = parameters[names[i]];
+		}
+	}
+	return extra;
 }
 
 void SynthAudioEffect::set_sample_rate(float p_sample_rate) {

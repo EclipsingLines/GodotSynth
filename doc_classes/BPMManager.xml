@@ -25,8 +25,7 @@
 	</methods>
 	<members>
 		<member name="bpm" type="float" setter="set_bpm" getter="get_bpm" default="0.0">
-			Tempo in beats (quarter notes) per minute. 0 until started. Zero or less is ignored.
-			[b]Known issue:[/b] changing it while running emits all events since [method start] again at once; call [method stop] and [method start] to change tempo.
+			Tempo in beats (quarter notes) per minute. 0 until started. Zero or less is ignored. A change while running applies from that moment: each subdivision keeps its count and the part of its interval that has passed, and only what is left runs at the new tempo.
 		</member>
 	</members>
 	<signals>

@@ -23,6 +23,8 @@ private:
 
 protected:
 	static void _bind_methods();
+	// Shows fuzz_type as a choice in the inspector.
+	void _validate_property(PropertyInfo &p_property) const;
 
 public:
 	FuzzDistortion();

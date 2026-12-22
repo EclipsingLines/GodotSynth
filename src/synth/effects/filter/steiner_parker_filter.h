@@ -44,6 +44,10 @@ public:
 	void note_start() override;
 	void reset() override;
 
+	// Low pass, high pass, band pass or notch (FilterType 0..3).
+	void set_filter_type(int p_type);
+	int get_filter_type() const;
+
 	// Drive parameter accessors
 	void set_drive_parameter(const Ref<ModulatedParameter> &param);
 	Ref<ModulatedParameter> get_drive_parameter() const;

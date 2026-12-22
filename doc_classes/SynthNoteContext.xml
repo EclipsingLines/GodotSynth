@@ -20,8 +20,7 @@
 		<method name="get_note_state" qualifiers="const">
 			<return type="int" enum="SynthNoteContext.NoteState" />
 			<description>
-				Returns the current state as a number: 0 ready, 1 active, 2 releasing, 3 released, 4 finished.
-				[b]Known issue:[/b] there are no named constants for these values in scripts; compare with the numbers, or use [method get_note_state_name].
+				Returns the current state, a [enum NoteState] value.
 			</description>
 		</method>
 		<method name="get_note_state_name" qualifiers="const">
@@ -175,4 +174,21 @@
 			Note strength, 0 to 1. Default 1. The voice multiplies its output by it.
 		</member>
 	</members>
+	<constants>
+		<constant name="NOTE_STATE_READY" value="0" enum="NoteState">
+			Not started yet.
+		</constant>
+		<constant name="NOTE_STATE_ACTIVE" value="1" enum="NoteState">
+			Playing.
+		</constant>
+		<constant name="NOTE_STATE_RELEASING" value="2" enum="NoteState">
+			Released and fading out.
+		</constant>
+		<constant name="NOTE_STATE_RELEASED" value="3" enum="NoteState">
+			The amplitude is over; effects may still ring.
+		</constant>
+		<constant name="NOTE_STATE_FINISHED" value="4" enum="NoteState">
+			Over, effect tails included.
+		</constant>
+	</constants>
 </class>

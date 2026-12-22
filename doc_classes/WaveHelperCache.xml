@@ -4,8 +4,7 @@
 		Lookup tables of single waveform cycles, for scripts.
 	</brief_description>
 	<description>
-		The synth engines and LFOs do not use this class. Tables are built on first use. Use one instance from one thread.
-		[b]Known issue:[/b] tables built before a change of resolution keep their old size and [method get_sample] can then read out of bounds; call [method clear_cache] before [method initialize] with a new resolution.
+		The synth engines and LFOs do not use this class. Tables are built on first use. [method initialize] with another resolution or pulse width step discards them. Use one instance from one thread.
 	</description>
 	<tutorials>
 	</tutorials>

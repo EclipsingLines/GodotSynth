@@ -18,8 +18,8 @@ void KeyboardTrackingModSource::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_max_value", "max"), &KeyboardTrackingModSource::set_max_value);
 	ClassDB::bind_method(D_METHOD("get_max_value"), &KeyboardTrackingModSource::get_max_value);
 
-	ADD_PROPERTY(PropertyInfo(Variant::INT, "center_note"), "set_center_note", "get_center_note");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "note_range"), "set_note_range", "get_note_range");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "center_note", PROPERTY_HINT_RANGE, "0,127,1,or_less,or_greater"), "set_center_note", "get_center_note");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "note_range", PROPERTY_HINT_RANGE, "1,127,0.01,or_less,or_greater,suffix:semitones"), "set_note_range", "get_note_range");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "min_value"), "set_min_value", "get_min_value");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "max_value"), "set_max_value", "get_max_value");
 }

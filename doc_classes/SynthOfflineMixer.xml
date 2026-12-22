@@ -81,7 +81,7 @@
 			<param index="4" name="off_frame" type="int" />
 			<param index="5" name="controls" type="Dictionary" default="{}" />
 			<description>
-				Schedules a note on [param track] from [param on_frame] to [param off_frame] (-1 holds it). [param controls] works as in [method AudioSynthPlayer.schedule_note]. A voice is free half a second after its note's off frame, once its release is over. With none free, a voice whose note is over is taken first, otherwise the one released earliest. NaN and infinity are refused. Returns [code]false[/code] on invalid arguments.
+				Schedules a note on [param track] from [param on_frame] to [param off_frame] (-1 holds it). [param controls] works as in [method AudioSynthPlayer.schedule_note]. A voice is free half a second after its note's off frame, once its release is over. With none free, a voice whose note is over is taken first, otherwise the one released earliest. Held notes count as released last, and of equally suitable voices the one taken longest ago goes first, as in [AudioSynthPlayer]. NaN and infinity are refused. Returns [code]false[/code] on invalid arguments.
 			</description>
 		</method>
 		<method name="schedule_parameter">

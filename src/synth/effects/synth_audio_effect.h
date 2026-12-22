@@ -6,6 +6,7 @@
 #include <godot_cpp/classes/resource.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
+#include <godot_cpp/variant/packed_string_array.hpp>
 #include <vector>
 
 namespace godot {
@@ -21,6 +22,11 @@ protected:
 	std::vector<Ref<ModulatedParameter>> note_start_params;
 
 	void refresh_note_start_params();
+
+	// The names the effect's constructor added. Each has a property that saves
+	// it; other names are saved by "extra_parameters".
+	PackedStringArray own_parameter_names;
+	void _notification(int p_what);
 
 	// Sample rate of the voice this effect runs in. Set by EffectChain before
 	// playback (main thread); effects use it for every time-to-samples conversion.
@@ -109,6 +115,10 @@ public:
 	// char * pick this overload automatically.
 	Ref<ModulatedParameter> get_parameter(const char *name) const;
 	Dictionary get_parameters() const;
+
+	// Storage only: the parameters under names the effect does not have itself.
+	void set_extra_parameters(const Dictionary &p_parameters);
+	Dictionary get_extra_parameters() const;
 };
 
 } // namespace godot

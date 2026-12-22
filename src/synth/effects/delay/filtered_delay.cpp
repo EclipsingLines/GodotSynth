@@ -19,7 +19,7 @@ void FilteredDelay::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_delay_time_base_value", "value"), &FilteredDelay::set_delay_time_base_value);
 	ClassDB::bind_method(D_METHOD("get_delay_time_base_value"), &FilteredDelay::get_delay_time_base_value);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "delay_time", PROPERTY_HINT_RANGE, "0,1,0.01"),
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "delay_time", PROPERTY_HINT_RANGE, "0.01,2,0.001,suffix:s"),
 			"set_delay_time_base_value", "get_delay_time_base_value");
 	ClassDB::bind_method(D_METHOD("set_delay_time_parameter", "param"), &FilteredDelay::set_delay_time_parameter);
 	ClassDB::bind_method(D_METHOD("get_delay_time_parameter"), &FilteredDelay::get_delay_time_parameter);
@@ -28,7 +28,7 @@ void FilteredDelay::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_feedback_base_value", "value"), &FilteredDelay::set_feedback_base_value);
 	ClassDB::bind_method(D_METHOD("get_feedback_base_value"), &FilteredDelay::get_feedback_base_value);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "feedback", PROPERTY_HINT_RANGE, "0,1,0.01"),
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "feedback", PROPERTY_HINT_RANGE, "0,0.95,0.01"),
 			"set_feedback_base_value", "get_feedback_base_value");
 	ClassDB::bind_method(D_METHOD("set_feedback_parameter", "param"), &FilteredDelay::set_feedback_parameter);
 	ClassDB::bind_method(D_METHOD("get_feedback_parameter"), &FilteredDelay::get_feedback_parameter);
@@ -46,7 +46,7 @@ void FilteredDelay::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_lp_freq_base_value", "value"), &FilteredDelay::set_lp_freq_base_value);
 	ClassDB::bind_method(D_METHOD("get_lp_freq_base_value"), &FilteredDelay::get_lp_freq_base_value);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lp_freq", PROPERTY_HINT_RANGE, "0,1,0.01"),
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lp_freq", PROPERTY_HINT_RANGE, "0.1,1,0.01"),
 			"set_lp_freq_base_value", "get_lp_freq_base_value");
 	ClassDB::bind_method(D_METHOD("set_lp_freq_parameter", "param"), &FilteredDelay::set_lp_freq_parameter);
 	ClassDB::bind_method(D_METHOD("get_lp_freq_parameter"), &FilteredDelay::get_lp_freq_parameter);
@@ -55,7 +55,7 @@ void FilteredDelay::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_hp_freq_base_value", "value"), &FilteredDelay::set_hp_freq_base_value);
 	ClassDB::bind_method(D_METHOD("get_hp_freq_base_value"), &FilteredDelay::get_hp_freq_base_value);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "hp_freq", PROPERTY_HINT_RANGE, "0,1,0.01"),
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "hp_freq", PROPERTY_HINT_RANGE, "0,0.8,0.01"),
 			"set_hp_freq_base_value", "get_hp_freq_base_value");
 	ClassDB::bind_method(D_METHOD("set_hp_freq_parameter", "param"), &FilteredDelay::set_hp_freq_parameter);
 	ClassDB::bind_method(D_METHOD("get_hp_freq_parameter"), &FilteredDelay::get_hp_freq_parameter);
@@ -64,7 +64,7 @@ void FilteredDelay::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_resonance_base_value", "value"), &FilteredDelay::set_resonance_base_value);
 	ClassDB::bind_method(D_METHOD("get_resonance_base_value"), &FilteredDelay::get_resonance_base_value);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "resonance", PROPERTY_HINT_RANGE, "0,1,0.01"),
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "resonance", PROPERTY_HINT_RANGE, "0,0.9,0.01"),
 			"set_resonance_base_value", "get_resonance_base_value");
 	ClassDB::bind_method(D_METHOD("set_resonance_parameter", "param"), &FilteredDelay::set_resonance_parameter);
 	ClassDB::bind_method(D_METHOD("get_resonance_parameter"), &FilteredDelay::get_resonance_parameter);

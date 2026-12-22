@@ -16,12 +16,20 @@ void ReverseDelay::_bind_methods() {
 	// Bind parameter accessors
 	ClassDB::bind_method(D_METHOD("set_crossfade_base_value", "value"), &ReverseDelay::set_crossfade_base_value);
 	ClassDB::bind_method(D_METHOD("get_crossfade_base_value"), &ReverseDelay::get_crossfade_base_value);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "crossfade_base_value", PROPERTY_HINT_RANGE, "0,1,0.01"),
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "crossfade_base_value", PROPERTY_HINT_RANGE, "0,0.5,0.01"),
 			"set_crossfade_base_value", "get_crossfade_base_value");
 	ClassDB::bind_method(D_METHOD("set_crossfade_parameter", "param"), &ReverseDelay::set_crossfade_parameter);
 	ClassDB::bind_method(D_METHOD("get_crossfade_parameter"), &ReverseDelay::get_crossfade_parameter);
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "crossfade_parameter", PROPERTY_HINT_RESOURCE_TYPE, "ModulatedParameter"),
 			"set_crossfade_parameter", "get_crossfade_parameter");
+}
+
+void ReverseDelay::_validate_property(PropertyInfo &p_property) const {
+	if (p_property.name == StringName("delay_time")) {
+		p_property.hint_string = "0.1,2,0.001,suffix:s";
+	} else if (p_property.name == StringName("feedback")) {
+		p_property.hint_string = "0,0.9,0.01";
+	}
 }
 
 ReverseDelay::ReverseDelay() {

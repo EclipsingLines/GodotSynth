@@ -87,8 +87,9 @@ static func _walk(resource: Resource, path: String, names: Dictionary, snapshot:
 	for name: String in properties:
 		if name in _IGNORED:
 			continue
-		# A float that mirrors a parameter's base value is read from the parameter.
-		if properties[name] == TYPE_FLOAT and (name.ends_with("_base_value") or properties.has(name + "_parameter") or properties.has(name + "_modulation")):
+		# A number that mirrors a parameter's base value is read from the parameter. A
+		# choice (FuzzDistortion.fuzz_type) shows as an int in the property list.
+		if properties[name] in [TYPE_FLOAT, TYPE_INT] and (name.ends_with("_base_value") or properties.has(name + "_parameter") or properties.has(name + "_modulation")):
 			continue
 		var key := path + "/" + name
 		var value: Variant = resource.get(name)
