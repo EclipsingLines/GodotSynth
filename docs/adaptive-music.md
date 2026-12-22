@@ -1,0 +1,107 @@
+---
+layout: custom_default
+title: Adaptive Music Quickstart
+---
+
+# Adaptive Music Quickstart
+
+`CuePlayer` plays a cue: a text file of patterns grouped into states, which your game switches between while the music runs. This page gets one playing; the [cue language reference](cue-language.html) covers everything a cue can say.
+
+## 1. Write and load a cue
+
+Save this as `res://music/forest.cue`:
+
+```cue
+tempo 96
+param danger 0..1 = 0
+
+state calm:
+  s("pad")
+  s("hat*4").gain(0.4)
+
+state fight:
+  s("kick*4")
+  s("~ snare")
+  s("bass*8")
+
+transition calm -> fight on bar fade 0.5
+transition fight -> calm on 2 bars fade 2
+stinger found on beat: s("lead")
+bind pad.lpf <- danger 400..4000
+```
+
+Then load and play it from a script. `CuePlayer` is a node, and it has to be in the tree to play:
+
+```gdscript
+extends Node
+
+var music: CuePlayer
+
+func _ready() -> void:
+    music = CuePlayer.new()
+    add_child(music)
+    for problem: Dictionary in music.load_cue("res://music/forest.cue"):
+        push_warning("%d: %s" % [problem.line, problem.message])
+    if music.is_loaded():
+        music.play()
+```
+
+You can also add a `CuePlayer` node in the editor, set its `cue_path` and turn on `autoplay`. When exporting the game, add `*.cue` to the export preset's non-resource include filter.
+
+## 2. Change state
+
+```gdscript
+music.set_state("fight")   # switches at the next bar line, with the transition's fade
+music.stinger("found")     # a one-off phrase on the next beat
+music.state_changed.connect(func(from: String, to: String) -> void: print(from, " -> ", to))
+```
+
+`state_changed` fires when the music reaches the switch, not when you ask for it.
+
+## 3. Set a parameter
+
+```gdscript
+music.set_param("danger", 0.8)   # clamped to the range the cue declares
+```
+
+A loaded cue also has the properties `state` and `params/<name>`, so `AnimationPlayer` and `Tween` can drive it:
+
+```gdscript
+create_tween().tween_property(music, "params/danger", 1.0, 4.0)
+```
+
+In an animation, type the track path yourself (for example `Music:params/danger`): the editor does not list these properties, because the cue is only loaded while the game runs.
+
+## 4. Tempo and seed
+
+```gdscript
+music.set_tempo(120.0)   # from the next bar line, until the next load
+```
+
+Random choices in a cue (`?`, `choose` and the like) come from its `seed` line. To get another variation, set `override_seed` and `seed_override` before loading.
+
+## 5. Bus and volume
+
+```gdscript
+music.bus = &"Music"
+music.volume_db = -6.0
+```
+
+Both apply to every instrument of the cue and can change while it plays. With `bus` left empty, each instrument uses the bus of its configuration (`Master`).
+
+## 6. Pause
+
+The music follows the `SceneTree`: `get_tree().paused = true` freezes it, and unpausing resumes it where it was. To keep it running under a pause menu, set `keep_playing_when_paused`.
+
+## 7. Loading screens and hitches
+
+The cue is scheduled a little ahead of what you hear (`lookahead`, 0.15 s). If a frame takes longer than that, the notes that should have started in the gap are skipped rather than played all at once. State switches, binds and fades still happen. A long note whose start was missed, such as a pad, is skipped too and returns at its next onset.
+
+Before a load you know will block the main thread, schedule further ahead:
+
+```gdscript
+music.prebuffer(3.0)   # up to 10 seconds
+load_level()
+```
+
+Whatever is already scheduled can no longer change, so a `set_state` or `set_param` right after this takes effect about three seconds later. `get_skipped_note_count()` and `get_late_event_count()` tell you whether the music is missing its deadlines.

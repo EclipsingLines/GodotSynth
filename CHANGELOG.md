@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CuePlayer.override_seed` and `seed_override` give a cue another seed than its file's `seed` line, from the next load
 - `CuePlayer` exposes a loaded cue as properties, `state` and `params/<name>`, so `AnimationPlayer`, `Tween` and the remote inspector can drive it; `CueConductor.start()` takes an optional starting state
 - `CuePlayer.prebuffer(seconds)` schedules further ahead once, before a blocking load; `CuePlayer.lookahead` is exported; `get_late_event_count()` on `AudioSynthPlayer` and, summed over its players, on `CuePlayer`
+- `docs/adaptive-music.md`, a quickstart for `CuePlayer`
 
 ### Changed
 
