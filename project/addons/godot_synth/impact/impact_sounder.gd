@@ -1,8 +1,10 @@
 class_name SynthImpactSounder extends Node
 ## Turns collision impulses into struck-object notes on the resonator engine.
 ##
-## Use impact_body_2d.gd / impact_body_3d.gd on a RigidBody, or call
-## [method report] from your own [code]_integrate_forces[/code].
+## Add it as a child of a RigidBody2D or RigidBody3D: it reads the body's
+## contacts every physics step and leaves the body's own script alone. It turns
+## [code]contact_monitor[/code] on and raises [code]max_contacts_reported[/code]
+## to at least 16. Under any other parent, call [method report] yourself.
 ## Harder hits are louder and brighter; larger objects sound lower and ring
 ## longer. Impacts play without position for now (no panning or distance).
 
@@ -28,10 +30,10 @@ const SOUNDS: Array[Array] = [
 @export_range(0.1, 10.0, 0.01, "or_greater") var object_size: float = 1.0
 ## MIDI note of an object of size 1.
 @export_range(24.0, 96.0, 0.1) var base_note: float = 67.0
-## Impulses below this are silent. 0 uses the body script's default (2D physics
-## works in pixels, so its impulses are far larger than in 3D).
+## Impulses below this are silent. 0 uses the default for the body's dimension
+## (2D physics works in pixels, so its impulses are far larger than in 3D).
 @export var min_impulse: float = 0.0
-## Impulse that plays at full velocity. 0 uses the body script's default.
+## Impulse that plays at full velocity. 0 uses the default.
 @export var full_impulse: float = 0.0
 ## Limit on hits per second, for rattling and sliding objects.
 @export_range(1.0, 60.0, 0.1) var max_hits_per_second: float = 12.0
@@ -42,6 +44,13 @@ const SOUNDS: Array[Array] = [
 ## Voices of the player this node creates.
 @export_range(1, 32) var polyphony: int = 4
 
+# Contacts that already exist when the scene starts are not hits.
+const SETTLE_SECONDS := 0.1
+# Enough for a box in a stack: contacts past the limit are not reported, and
+# which ones are left out changes from step to step.
+const MIN_CONTACTS := 16
+
+var _age := 0.0
 var _clock := 0.0
 var _last_hit := -INF
 var _previous_impulse := 0.0
@@ -53,6 +62,54 @@ func _ready() -> void:
 		player.polyphony = polyphony
 		player.configuration = make_configuration()
 		add_child(player)
+	_watch_contacts(get_parent())
+
+
+func _physics_process(_delta: float) -> void:
+	var body := get_parent()
+	if body is RigidBody2D:
+		var state_2d := PhysicsServer2D.body_get_direct_state((body as RigidBody2D).get_rid())
+		if state_2d == null or (body as RigidBody2D).sleeping:
+			return
+		_watch_contacts(body)
+		var sum_2d := 0.0
+		for i in state_2d.get_contact_count():
+			sum_2d += state_2d.get_contact_impulse(i).length()
+		_feel(sum_2d, state_2d.total_gravity.length(), state_2d.inverse_mass, state_2d.step, 40.0, 800.0)
+	elif body is RigidBody3D:
+		var state_3d := PhysicsServer3D.body_get_direct_state((body as RigidBody3D).get_rid())
+		if state_3d == null or (body as RigidBody3D).sleeping:
+			return
+		_watch_contacts(body)
+		var sum_3d := 0.0
+		for i in state_3d.get_contact_count():
+			sum_3d += state_3d.get_contact_impulse(i).length()
+		_feel(sum_3d, state_3d.total_gravity.length(), state_3d.inverse_mass, state_3d.step, 0.5, 10.0)
+
+
+# Without this the physics server reports no contacts. Only writes what differs:
+# setting max_contacts_reported drops the contacts of the step.
+func _watch_contacts(body: Node) -> void:
+	if body is RigidBody2D or body is RigidBody3D:
+		if not body.get(&"contact_monitor"):
+			body.set(&"contact_monitor", true)
+		if body.get(&"max_contacts_reported") < MIN_CONTACTS:
+			body.set(&"max_contacts_reported", MIN_CONTACTS)
+
+
+# Takes away the impulse that only holds the body up against gravity, so a
+# heavy body does not sound for resting, then looks for a hit. A rise below one
+# step of the body's weight (a speed change under g * step) is the solver's
+# jitter: in a stack it is far above the impulse limits.
+func _feel(impulse: float, gravity: float, inverse_mass: float, step: float, default_min: float, default_full: float) -> void:
+	var support := gravity * step / inverse_mass if inverse_mass > 0.0 else 0.0
+	var excess := maxf(impulse - support, 0.0)
+	_age += step
+	if _age <= SETTLE_SECONDS or excess - _previous_impulse < support:
+		_clock += step
+		_previous_impulse = excess
+		return
+	report(excess, step, default_min, default_full)
 
 
 ## The sound of this object.
@@ -67,12 +124,14 @@ func make_configuration() -> ResonatorSynthConfiguration:
 	return config
 
 
-## The note an object of [member object_size] plays.
+## The note an object of [member object_size] plays, within 0..127.
 func get_note() -> float:
-	return base_note - 12.0 * log(maxf(object_size, 0.01)) / log(2.0)
+	var note := base_note - 12.0 * log(maxf(object_size, 0.01)) / log(2.0)
+	return clampf(note, 0.0, 127.0) if is_finite(note) else clampf(base_note, 0.0, 127.0)
 
 
-## Call once per physics step with the sum of the contact impulses. Only a rise
+## For bodies the node does not read itself: call once per physics step with the
+## sum of the contact impulses. Only a rise
 ## of the impulse is a hit, so a body resting on the floor stays silent.
 func report(impulse: float, step: float, default_min: float, default_full: float) -> void:
 	_clock += step
