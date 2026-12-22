@@ -142,8 +142,6 @@ const KNOWN_FAILURES := {
 	"OverdriveDistortion: a 1 kHz tone survives tone 1 @48000": "the 'high-pass' is a second low-pass, at 20 Hz when tone is 1; 1 kHz at -1.2 dB with tone 0, -29.2 dB with tone 1",
 	"Reverb: runtime change of pre_delay is heard @44100": "pre_delay is only tested for > 0, its length is unused; 0.01999999955297 -> 0.10000000149012: output unchanged for 3.9 s",
 	"Reverb: runtime change of pre_delay is heard @48000": "pre_delay is only tested for > 0, its length is unused; 0.01999999955297 -> 0.10000000149012: output unchanged for 3.9 s",
-	"ReverseDelay: echoes input arriving after 1.3 s @44100": "only records into the part it plays once per 2 s buffer; impulse at 1.3 s, delay 0.5 s: echo peak 0.0 in the next 2.5 s",
-	"ReverseDelay: echoes input arriving after 1.3 s @48000": "only records into the part it plays once per 2 s buffer; impulse at 1.3 s, delay 0.5 s: echo peak 0.0 in the next 2.5 s",
 	"ShelfFilter: runtime change of resonance is heard @44100": "resonance is never read, the slope is fixed; 0.0 -> 1.0: output unchanged for 3.9 s",
 	"ShelfFilter: gain acts in dB @44100": "A should be 10^(gain/40), so the dB gain is doubled; asked for -12 dB, 100 Hz is at -23.7 dB",
 	"ShelfFilter: runtime change of resonance is heard @48000": "resonance is never read, the slope is fixed; 0.0 -> 1.0: output unchanged for 3.9 s",
@@ -910,6 +908,63 @@ func check_long_tail(cls: String, sr: int, values: Dictionary) -> void:
 	check("%s: silent after tail at high feedback @%d" % [cls, sr], left < SILENCE,
 			"tail %.3f s, then peak %s; limit %s" % [tail, level_text(left), str(SILENCE)], left)
 
+# Every sample that goes in comes out backwards, whenever it arrives: clicks at and around the
+# segment edges are all heard, with their full weight shared between at most two echoes.
+func check_reverse_any_time(cls: String, sr: int) -> void:
+	var segment := int(0.1 * sr)
+	var lost: Array[String] = []
+	for at: int in [0, 1, segment / 3, segment - 3, segment - 2, segment - 1, segment, segment + 1,
+			segment + segment / 20, 2 * segment - 2, 2 * segment - 1, 7 * segment / 2]:
+		var fx := make(cls, sr, {"delay_time": 0.1, "feedback": 0.0, "crossfade": 0.25, "mix": 1.0})
+		var input := PackedFloat32Array()
+		input.resize(at + 4 * segment)
+		input[at] = 1.0
+		var out := process(fx, input)
+		var total := 0.0
+		for v in out:
+			total += v
+		if not is_equal_approx(total, 1.0):
+			lost.append("%d: %.3f" % [at, total])
+	check("%s: echoes input arriving at any time @%d" % [cls, sr], lost.is_empty(),
+			"an impulse at every probed position comes back at weight 1" if lost.is_empty() else "weights: %s" % ", ".join(lost))
+	# Backwards: a rising ramp comes back falling.
+	var fx := make(cls, sr, {"delay_time": 0.1, "feedback": 0.0, "crossfade": 0.0, "mix": 1.0})
+	var ramp := PackedFloat32Array()
+	ramp.resize(3 * segment)
+	for i in segment:
+		ramp[i] = float(i) / segment
+	var back := process(fx, ramp)
+	var rising := 0
+	var heard := 0
+	for i in range(segment + segment / 10, 2 * segment - segment / 10):
+		heard += 1 if back[i] > 0.05 else 0
+		rising += 1 if back[i] > back[i - 1] else 0
+	check("%s: plays segments backwards @%d" % [cls, sr], heard > segment / 2 and rising == 0,
+			"%d samples above 0.05, %d rising steps" % [heard, rising])
+
+# A steady sine through changing segment lengths: no step larger than the sine itself makes, at
+# any crossfade, 0 included.
+func check_reverse_no_clicks(cls: String, sr: int) -> void:
+	var n := 2 * sr
+	var input := signal_of("sine", sr, n, n, 440.0, 0.5)
+	for crossfade: float in [0.0, 0.5]:
+		var fx := make(cls, sr, {"delay_time": 0.1337, "feedback": 0.0, "crossfade": crossfade, "mix": 1.0})
+		var time: ModulatedParameter = fx.get_parameter("delay_time")
+		var ctx := context()
+		var last := 0.0
+		var worst := 0.0
+		for i in n:
+			# Jumps longer, shorter, to both ends of the range and back, every 90 ms.
+			if i % int(0.09 * sr) == 0:
+				time.base_value = [0.1337, 0.4, 0.1, 2.0, 0.2113][(i / int(0.09 * sr)) % 5]
+			var y: float = fx.process_sample(input[i], ctx)
+			worst = maxf(worst, absf(y - last))
+			last = y
+		# The sine's own largest step, and what a 2 ms fade adds to it.
+		var limit := 0.5 * TAU * 440.0 / sr + 0.5 / (0.002 * sr) + 0.001
+		check("%s: segments join without a click at crossfade %s @%d" % [cls, crossfade, sr], worst <= limit,
+				"largest step %.4f, limit %.4f" % [worst, limit])
+
 # --- class-specific checks -------------------------------------------------
 
 func check_specific(cls: String, sr: int) -> void:
@@ -918,6 +973,10 @@ func check_specific(cls: String, sr: int) -> void:
 	match cls:
 		"PingPongDelay":
 			check_ping_pong_sides(cls, sr)
+		"ReverseDelay":
+			check_reverse_any_time(cls, sr)
+			check_reverse_no_clicks(cls, sr)
+			check_long_tail(cls, sr, {"delay_time": 0.1, "feedback": 0.9, "crossfade": 0.5, "mix": 1.0})
 		"BitcrushDistortion":
 			var out := process(make(cls, sr, {}, true), sine)
 			var level := linear_to_db(maxf(tone_level(out, 0, n, 1000.0, sr), 1.0e-9) / 0.5)

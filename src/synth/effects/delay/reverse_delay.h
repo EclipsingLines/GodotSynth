@@ -9,19 +9,13 @@ class ReverseDelay : public DelayEffect {
 	GDCLASS(ReverseDelay, DelayEffect)
 
 private:
-	// The effect records into a loop of period_samples (in the inherited delay
-	// line) and plays its first segment_samples backwards. The loop is at least
-	// MIN_PERIOD_SECONDS long: how often a segment is recorded anew is part of
-	// the effect's sound.
-	static constexpr float MIN_PERIOD_SECONDS = 2.0f;
-	int period_samples = 0;
-	int segment_samples = 1; // Latched at each segment start
-	int write_position = 0;
-	int read_position = 0;
-	bool is_recording = true;
-
-	// The sample at p_position of the loop, relative to the delay line
-	float &loop_at(int p_position);
+	// The input is recorded into the inherited delay line, and each segment of
+	// delay_time is played backwards while the next one is recorded.
+	static constexpr float MIN_FADE_SECONDS = 0.002f; // No click at crossfade 0
+	int segment_length = 0; // Latched at each segment start; 0 before the first
+	int previous_length = 0;
+	int position = 0; // In the current segment
+	int fade_length = 1;
 
 public:
 	// Parameter names
@@ -44,6 +38,8 @@ public:
 
 	// Resizes the reverse buffer for the new rate (main thread, before playback)
 	void set_sample_rate(float p_sample_rate) override;
+
+	float get_tail_length() const override;
 
 	// Create a duplicate of this effect
 	Ref<SynthAudioEffect> duplicate() const override;

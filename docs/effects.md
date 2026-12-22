@@ -105,6 +105,8 @@ The delays read whole samples while the delay time holds still and interpolate b
 
 Filtered Delay and Tape Delay send each echo through a low-pass and a high-pass, and their echoes die away at every feedback setting. Filtered Delay's `resonance` boosts and soft clips the echoes you hear but not what is fed back.
 
+Reverse Delay records segments of `delay_time` and plays each one backwards while it records the next, so an echo comes up to two segments after its input. `crossfade` is the share of a segment over which it overlaps the one before (at least 2 ms). A new `delay_time` applies from the next segment.
+
 Multi-Tap Delay keeps at most 5 seconds of signal: a tap set later than that (long base delay, wide spread and many taps together) sounds at 5 seconds.
 
 ### Modulation Effects
