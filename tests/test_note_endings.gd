@@ -245,6 +245,14 @@ func test_tails() -> void:
 	pull(r.playback, 30.0)
 	check("and leaves once the echoes are inaudible", r.context.is_note_finished() and r.playback.get_active_voice_count() == 0, r.context.get_note_state_name())
 
+	# A reverse delay gives a sound back up to two delay times later.
+	var reverse := ReverseDelay.new()
+	reverse.delay_time_parameter.base_value = 1.0
+	reverse.feedback_parameter.base_value = 0.0
+	reverse.mix_parameter.base_value = 1.0
+	r = play(with_effect(enveloped(0.001, 0.02, 1.0, 0.02), reverse), 0.05, 2.5)
+	check("reversed sound is still heard", peak(r.out, 1.8, 2.0) > 0.3, "%f" % peak(r.out, 1.8, 2.0))
+
 	# A dry voice has nothing to wait for.
 	var playback := new_playback()
 	var context := playback.queue_note_at(enveloped(0.001, 0.02, 1.0, 0.02), 45.0, 1.0, 0, frame(0.05))
@@ -262,11 +270,11 @@ func test_tails() -> void:
 	runaway.feedback_parameter.mod_max = 1.0
 	runaway.feedback_parameter.base_value = 1.0
 	sound = with_effect(enveloped(0.001, 0.02, 1.0, 0.02), runaway)
-	r = play(sound, 0.1, 9.0)
-	check("self-sustaining effect: still sounding after 9 s", not ended(r) and peak(r.out, 8.5, 9.0) > 0.3, state(r))
-	var rest := pull(r.playback, 4.0)
+	r = play(sound, 0.1, 5.5)
+	check("self-sustaining effect: still sounding after 5 s", not ended(r) and peak(r.out, 5.0, 5.5) > 0.3, state(r))
+	var rest := pull(r.playback, 1.5)
 	check("self-sustaining effect: voice freed by the limit", r.context.is_note_finished() and r.playback.get_active_voice_count() == 0, r.context.get_note_state_name())
-	check("self-sustaining effect: faded, not cut", max_step(rest, 0.0, 4.0) < 1.05 * max_step(r.out, 8.0, 9.0), "%f against %f" % [max_step(rest, 0.0, 4.0), max_step(r.out, 8.0, 9.0)])
+	check("self-sustaining effect: faded, not cut", max_step(rest, 0.0, 1.5) < 1.05 * max_step(r.out, 4.5, 5.5), "%f against %f" % [max_step(rest, 0.0, 1.5), max_step(r.out, 4.5, 5.5)])
 
 func first_difference(a: Variant, b: Variant) -> int:
 	if a.size() != b.size():

@@ -39,7 +39,7 @@ private:
 	// its tail length (self-oscillation).
 	static constexpr float SILENT_OUTPUT = 1.0e-4f;
 	static constexpr double SILENCE_MARGIN = 0.05; // Seconds on top of the tail length
-	static constexpr double LIMIT_SECONDS = 10.0; // Plus twice the tail length
+	static constexpr double LIMIT_SECONDS = 5.0; // Plus twice the tail length
 	static constexpr double MAX_LIMIT_SECONDS = 600.0;
 	static constexpr double LIMIT_FADE_SECONDS = 0.01;
 	int64_t silent_frames = 0; // Since the last audible sample

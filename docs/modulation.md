@@ -48,9 +48,9 @@ The engine decides this from the amplitude it really plays. Envelopes on any oth
 - **After note-off, with an ADSR on the amplitude:** the note ends when the release is over.
 - **After note-off, when the amplitude does not fall silent by itself** (no modulation source, an LFO or another source without a release, or an envelope that comes to rest above silence because of a base value): the note is faded out over 8 ms, for an envelope after its release.
 - **Held at sustain 0:** once attack and decay are over and the amplitude is silent, the note ends and its voice is free. A note with velocity 0 ends at once. A later `note_off()` does nothing, and `note_on()` on the same context does not bring the voice back: take a new context. A note whose amplitude is silent for another reason (a slow attack, a tremolo passing through zero, a base value that a script or cue turned down) is not ended.
-- **A release longer than 5 seconds** is cut off at 5 seconds.
+- **A release longer than 5 seconds** is cut off at 5 seconds when the voice has no effects.
 
-A voice with effects then stays in the mix until their output has been silent (below -80 dB) for the longest tail length in the chain, so the next echo of a slow delay is never lost. An effect that keeps itself going, such as a filter or delay that oscillates, is faded out 10 seconds plus twice the tail length after the note ended. `SynthNoteContext.is_note_finished()` becomes `true` when the voice leaves the mix.
+A voice with effects then stays in the mix until their output has been silent (below -80 dB) for the longest tail length in the chain, so the next echo of a slow delay is never lost. An effect that keeps itself going, such as a filter or delay that oscillates, is faded out 5 seconds plus twice the tail length after the note ended. `SynthNoteContext.is_note_finished()` becomes `true` when the voice leaves the mix.
 
 ### Engines
 

@@ -42,6 +42,10 @@ public:
 	float process_sample(float sample, const Ref<SynthNoteContext> &context) override;
 	void reset() override;
 
+	// A sound can come back reversed up to twice the delay time later, one delay
+	// more than the delay line this inherits from.
+	float get_tail_length() const override;
+
 	// Resizes the reverse buffer for the new rate (main thread, before playback)
 	void set_sample_rate(float p_sample_rate) override;
 
