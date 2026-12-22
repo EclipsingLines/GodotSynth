@@ -232,6 +232,8 @@ Every diagnostic is `{code, message, line, col, severity}` with 1-based line and
 
 Instruments come from the catalog. The table columns are `name | role | tags | controls | description`. The controls `gain velocity legato` work on every instrument, `lpf hpf lpq` exist only where the preset has that filter, and `attack decay sustain release pan detune` are not available and are reported as `E_UNKNOWN_CONTROL`.
 
+Catalog instruments are level matched with an optional `trim_db` (0 or negative) in `catalog/instruments.json`, which becomes the configuration's `headroom_db`: sustained instruments sit at -19 LUFS on a held note, percussive ones peak at -10 dBFS. The hi-hat has no trim while its preset is silent.
+
 <!-- BEGIN GENERATED: instruments -->
 ```text
 arp | arp | plucky, bright | gain, velocity, legato | Plucky arpeggio voice: pulse, triangle and sine layers, band-pass filter, ping-pong delay.

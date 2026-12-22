@@ -83,6 +83,16 @@ void AudioStreamGeneratorEngine::reset() {
 	}
 }
 
+void AudioStreamGeneratorEngine::reset_realtime() {
+	if (effect_chain.is_valid()) {
+		effect_chain->reset_realtime();
+	}
+}
+
+EffectChain::Levels AudioStreamGeneratorEngine::take_effect_levels() {
+	return effect_chain.is_valid() ? effect_chain.ptr()->take_levels() : EffectChain::Levels();
+}
+
 void AudioStreamGeneratorEngine::note_start() {
 	for (const Ref<ModulatedParameter> &param : note_start_params) {
 		param->reset_mod_source();
