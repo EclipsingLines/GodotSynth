@@ -61,6 +61,14 @@ public:
 	// Get the maximum tail length from all effects in the chain
 	float get_max_tail_length() const;
 
+	// How long the chain as a whole rings after its input stops. The effects are
+	// in series, so their tails (and the waits between their echoes) add up.
+	// Audio thread.
+	float get_tail_length() const;
+	// The longest a sound can stay inside the chain before it next comes out
+	// (SynthAudioEffect::get_echo_gap()). Audio thread.
+	float get_echo_gap() const;
+
 	// Create a duplicate of this effect chain with new effect instances
 	Ref<EffectChain> duplicate() const;
 

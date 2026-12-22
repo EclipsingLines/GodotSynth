@@ -224,12 +224,12 @@ float TapeDelay::get_tail_length() const {
 
 	Ref<ModulatedParameter> delay_param = get_parameter(PARAM_DELAY_TIME);
 	if (delay_param.is_valid()) {
-		delay_time = delay_param->get_base_value();
+		delay_time = get_parameter_reach(PARAM_DELAY_TIME, delay_time);
 	}
 
 	Ref<ModulatedParameter> fb_param = get_parameter(PARAM_FEEDBACK);
 	if (fb_param.is_valid()) {
-		feedback = fb_param->get_base_value();
+		feedback = get_parameter_reach(PARAM_FEEDBACK, feedback);
 	}
 
 	// Calculate tail length based on delay time and feedback
@@ -251,6 +251,11 @@ float TapeDelay::get_tail_length() const {
 
 	// Return total tail length: delay_time * repeats
 	return delay_time * repeats;
+}
+
+float TapeDelay::get_echo_gap() const {
+	// Wow stretches the delay (see process_sample)
+	return get_parameter_reach(PARAM_DELAY_TIME, 0.5f) * (1.0f + MAX(0.0f, get_parameter_reach(PARAM_WOW_AMOUNT, 0.1f)) * 0.005f);
 }
 
 Ref<SynthAudioEffect> TapeDelay::duplicate() const {

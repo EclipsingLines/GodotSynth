@@ -65,6 +65,24 @@ func echo(time: float, feedback: float, mix := 1.0) -> DelayEffect:
 	delay.mix_parameter.base_value = mix
 	return delay
 
+func ping_pong(time: float, feedback: float) -> PingPongDelay:
+	var delay := PingPongDelay.new()
+	delay.get_parameter("delay_time").base_value = time
+	delay.get_parameter("feedback").base_value = feedback
+	delay.get_parameter("mix").base_value = 1.0
+	return delay
+
+# A percussive hit: it ends by itself after 51 ms, also while held.
+func hit() -> VASynthConfiguration:
+	return enveloped(0.001, 0.05, 0.0, 0.05)
+
+func with_effects(sound: VASynthConfiguration, effects: Array) -> VASynthConfiguration:
+	var chain := EffectChain.new()
+	for effect: SynthAudioEffect in effects:
+		chain.add_effect(effect)
+	sound.effect_chain = chain
+	return sound
+
 func frame(seconds: float) -> int:
 	return int(round(seconds * SR))
 
@@ -218,7 +236,7 @@ func test_held_notes_that_stay() -> void:
 				"%f then %f" % [peak(out, 0.3, 0.5), peak(out, 0.6, 0.8)])
 		check(label + ": held note still there", not context.is_note_finished() and playback.get_active_voice_count() == 1, context.get_note_state_name())
 
-	# get_context() without note_on: waiting, not over.
+	# A note that waits for its frame: waiting, not over.
 	var idle := new_playback()
 	var waiting := idle.queue_note_at(enveloped(0.01, 0.01, 0.0, 0.1), 45.0, 1.0, SR)
 	pull(idle, 0.5)
@@ -253,6 +271,40 @@ func test_tails() -> void:
 	r = play(with_effect(enveloped(0.001, 0.02, 1.0, 0.02), reverse), 0.05, 2.5)
 	check("reversed sound is still heard", peak(r.out, 1.8, 2.0) > 0.3, "%f" % peak(r.out, 1.8, 2.0))
 
+	# Delays in series add up, and so does a delay time raised by modulation.
+	var slow := echo(0.5, 0.0)
+	slow.delay_time_parameter.source = VelocityModSource.new()
+	slow.delay_time_parameter.mod_amount = 1.0
+	var chains := {
+		"two 1 s delays": [[echo(1.0, 0.0), echo(1.0, 0.0)], 2.0],
+		"three 0.5 s delays": [[echo(0.5, 0.0), echo(0.5, 0.0), echo(0.5, 0.0)], 1.5],
+		"ping-pong 1 s, delay 0.8 s": [[ping_pong(1.0, 0.0), echo(0.8, 0.0)], 1.8],
+		"delay 0.5 s modulated to 1.5 s": [[slow], 1.5],
+	}
+	for label: String in chains:
+		var at: float = chains[label][1]
+		for off: float in [-1.0, 0.04]:
+			r = play(with_effects(hit(), chains[label][0]), off, at + 0.3)
+			check("%s, %s: the echo is heard" % [label, "held" if off < 0.0 else "released"], peak(r.out, at, at + 0.06) > 0.2, "%f, %s" % [peak(r.out, at, at + 0.06), state(r)])
+
+	# The voice waits for the time between two echoes, not for the whole tail.
+	var cases := {"one echo": [echo(0.5, 0.0), 1.2], "feedback 0.5": [echo(0.5, 0.5), 8.0]}
+	for label: String in cases:
+		var until: float = cases[label][1]
+		var playback_wait := new_playback()
+		var waiting := playback_wait.queue_note_at(with_effect(hit(), cases[label][0]), 45.0, 1.0, 0)
+		var out := pull(playback_wait, until)
+		var last := 0
+		for i in out.size():
+			if absf(out[i].x) >= 1.0e-4:
+				last = i
+		check(label + ": the voice leaves one echo time after the last echo", waiting.is_note_finished() and until - float(last) / SR > 0.55,
+				"last audible %.3f s, %s" % [float(last) / SR, waiting.get_note_state_name()])
+		var early := new_playback()
+		var early_context := early.queue_note_at(with_effect(hit(), cases[label][0]), 45.0, 1.0, 0)
+		pull(early, float(last) / SR + 0.62)
+		check(label + ": and not much later", early_context.is_note_finished() and early.get_active_voice_count() == 0, early_context.get_note_state_name())
+
 	# A dry voice has nothing to wait for.
 	var playback := new_playback()
 	var context := playback.queue_note_at(enveloped(0.001, 0.02, 1.0, 0.02), 45.0, 1.0, 0, frame(0.05))
@@ -275,6 +327,200 @@ func test_tails() -> void:
 	var rest := pull(r.playback, 1.5)
 	check("self-sustaining effect: voice freed by the limit", r.context.is_note_finished() and r.playback.get_active_voice_count() == 0, r.context.get_note_state_name())
 	check("self-sustaining effect: faded, not cut", max_step(rest, 0.0, 1.5) < 1.05 * max_step(r.out, 4.5, 5.5), "%f against %f" % [max_step(rest, 0.0, 1.5), max_step(r.out, 4.5, 5.5)])
+	# The limit can fall on a zero crossing, which hides a cut: try other notes too.
+	for note: float in [46.0, 50.0]:
+		r = play(sound, 0.1, 5.0, 1.0, note)
+		rest = pull(r.playback, 2.0)
+		var whole: PackedVector2Array = r.out + rest
+		check("self-sustaining effect, note %d: faded, not cut" % int(note), r.context.is_note_finished() and max_step(whole, 4.9, 7.0) < 1.05 * max_step(whole, 4.0, 4.9),
+				"%f against %f" % [max_step(whole, 4.9, 7.0), max_step(whole, 4.0, 4.9)])
+
+# Every echo: what a voice puts out is what its effects give for the same dry
+# signal when they are never cut off.
+func test_no_echo_is_lost() -> void:
+	var sparse := MultiTapDelay.new()
+	sparse.get_parameter("base_delay").base_value = 0.6
+	sparse.get_parameter("spread").base_value = 2.0
+	sparse.get_parameter("taps").base_value = 3.0
+	sparse.get_parameter("mix").base_value = 1.0
+	var reverse := ReverseDelay.new()
+	reverse.delay_time_parameter.base_value = 0.7
+	reverse.mix_parameter.base_value = 1.0
+	var filtered := FilteredDelay.new()
+	filtered.get_parameter("mix").base_value = 1.0
+	var tape := TapeDelay.new()
+	tape.get_parameter("mix").base_value = 1.0
+	var comb := CombFilterDelay.new()
+	comb.delay_time_parameter.base_value = 0.05
+	var reverb := Reverb.new()
+	reverb.get_parameter("mix").base_value = 1.0
+	# Feedback that only the modulation brings up.
+	var fed := echo(0.6, 0.0)
+	fed.feedback_parameter.source = VelocityModSource.new()
+	fed.feedback_parameter.mod_amount = 0.7
+	var cases := {
+		"delay with feedback": [echo(0.7, 0.6)],
+		"delay, modulated feedback": [fed],
+		"two delays with feedback": [echo(0.6, 0.5), echo(0.9, 0.4)],
+		"sparse multi-tap": [sparse],
+		"ping-pong": [ping_pong(0.7, 0.6)],
+		"reverse delay": [reverse],
+		"filtered delay": [filtered],
+		"tape delay": [tape],
+		"comb filter": [comb],
+		"reverb behind a delay": [echo(1.2, 0.0), reverb],
+	}
+	const SECONDS := 9.0
+	for label: String in cases:
+		# The dry hit on its own, then through fresh copies of the effects.
+		var dry := SynthOfflineRenderer.render_note_stereo(hit(), 45.0, 1.0, SECONDS, -1.0, SR, 512)
+		var effects: Array = cases[label]
+		var chain := EffectChain.new()
+		for effect: SynthAudioEffect in effects:
+			chain.add_effect(effect.duplicate(true) if effect is Reverb else effect)
+		var voice := play(with_effects(hit(), effects), -1.0, SECONDS)
+		var context := SynthNoteContext.new()
+		context.note_on(45.0, 1.0)
+		chain.set_sample_rate(SR)
+		chain.reset()
+		var worst := 0.0
+		var last := 0.0
+		for i in dry.size():
+			context.update_time(float(i) / SR)
+			var expected := chain.process_sample(dry[i].x, context)
+			if absf(expected) >= 1.0e-3:
+				last = float(i) / SR
+			worst = maxf(worst, absf(expected - voice.out[i].x))
+		check(label + ": no echo is lost", worst < 1.0e-3 and last > 0.0, "differs by %f, heard until %.2f s, voice %s" % [worst, last, state(voice)])
+
+func ready_player(sound: SynthConfiguration, polyphony: int) -> AudioSynthPlayer:
+	var player := AudioSynthPlayer.new()
+	player.configuration = sound
+	player.polyphony = polyphony
+	root.add_child(player)
+	return player
+
+# Waits until the player's audio clock has moved `seconds` on.
+func wait(player: AudioSynthPlayer, seconds: float) -> void:
+	var until := player.get_mixed_frames() + int(seconds * AudioServer.get_mix_rate())
+	var from := Time.get_ticks_msec()
+	while player.get_mixed_frames() < until and Time.get_ticks_msec() - from < 10000:
+		OS.delay_msec(5)
+
+# Ringing voices go before a held note that still sounds.
+func test_stealing() -> void:
+	var sound := with_effect(enveloped(0.001, 0.02, 1.0, 0.02), echo(0.2, 0.6, 0.5))
+	var player := ready_player(sound, 4)
+	var held := player.get_context()
+	held.note_on(57.0, 1.0)
+	var short_notes: Array[SynthNoteContext] = []
+	for i in 12:
+		var context := player.get_context()
+		context.note_on(69.0, 0.5)
+		wait(player, 0.03)
+		context.note_off(context.absolute_time)
+		wait(player, 0.07)
+		short_notes.append(context)
+	check("live: a held note is not stolen while other voices only ring out", not held.is_note_finished() and held.is_note_on(), held.get_note_state_name())
+	check("live: the voice that has rung longest goes first", short_notes[-4].is_note_finished() and not short_notes[-1].is_note_finished() and not short_notes[-2].is_note_finished(),
+			str(short_notes.map(func(c: SynthNoteContext) -> String: return c.get_note_state_name())))
+
+	# Several notes in one go each get a voice of their own.
+	var at_once: Array[SynthNoteContext] = []
+	for i in 3:
+		at_once.append(player.get_context())
+		at_once[i].note_on(60.0 + i, 0.5)
+	wait(player, 0.1)
+	check("live: notes started together take different voices", at_once.all(func(c: SynthNoteContext) -> bool: return c.is_note_on()) and held.is_note_on(),
+			str(at_once.map(func(c: SynthNoteContext) -> String: return c.get_note_state_name())))
+	player.free()
+
+	# A context that has had no note_on yet is waiting, not over.
+	player = ready_player(enveloped(0.5, 0.5, 0.0, 0.1), 2)
+	var idle := player.get_context()
+	wait(player, 0.2)
+	check("a note in the mix that has not started is not ended", not idle.is_note_finished(), idle.get_note_state_name())
+	idle.note_on(60.0, 1.0)
+	wait(player, 0.01)
+	check("and starts when asked to", not idle.is_note_finished() and idle.is_note_on(), idle.get_note_state_name())
+	player.free()
+
+	# Velocity set to 0 while a note is held silences it, it does not end it.
+	var playback := new_playback()
+	var turned := playback.queue_note_at(enveloped(0.01, 0.01, 1.0, 0.1), 45.0, 1.0, 0)
+	pull(playback, 0.1)
+	turned.velocity = 0.0
+	var silent := pull(playback, 0.1)
+	turned.velocity = 1.0
+	var back := pull(playback, 0.1)
+	check("velocity 0 during a held note does not end it", peak(silent, 0.05, 0.1) == 0.0 and peak(back, 0.05, 0.1) > 0.5 and not turned.is_note_finished(),
+			"%f then %f, %s" % [peak(silent, 0.05, 0.1), peak(back, 0.05, 0.1), turned.get_note_state_name()])
+
+# The offline mixer picks voices as the player does.
+func test_mixer_stealing() -> void:
+	# A held note, one with a long release and a short one; then a fourth note.
+	for at: float in [0.3, 1.0]:
+		var outs: Array[PackedVector2Array] = []
+		for pool: int in [3, 4]:
+			var sound := enveloped(0.001, 0.02, 1.0, 3.0)
+			sound.reset_phase_on_note = true
+			var mixer := SynthOfflineMixer.new()
+			mixer.init(SR)
+			var track := mixer.add_track(sound, pool)
+			mixer.schedule_note(track, 45.0, 1.0, 0, -1)
+			mixer.schedule_note(track, 52.0, 1.0, 0, frame(0.1))
+			# Silent, and over at once.
+			mixer.schedule_note(track, 57.0, 0.0, 0, frame(0.1))
+			mixer.schedule_note(track, 64.0, 1.0, frame(at), -1)
+			outs.append(mixer.render(frame(at + 0.3)))
+		var worst := 0.0
+		for i in outs[0].size():
+			worst = maxf(worst, absf(outs[0][i].x - outs[1][i].x))
+		check("mixer at %.1f s: the voice that is over is taken, not one that sounds" % at, worst < 1.0e-5, "differs by %f" % worst)
+
+	# A control that holds the amplitude up keeps a sustain-0 note, and its voice.
+	for how: String in ["control", "earlier control", "schedule_parameter", "later schedule_parameter"]:
+		var outs: Array[PackedVector2Array] = []
+		for pool: int in [2, 3]:
+			var sound := enveloped(0.001, 0.05, 0.0, 0.05)
+			sound.reset_phase_on_note = true
+			var mixer := SynthOfflineMixer.new()
+			mixer.init(SR)
+			var track := mixer.add_track(sound, pool)
+			var controls := {"amplitude": 0.3}
+			if how == "earlier control":
+				mixer.schedule_note(track, 45.0, 1.0, 0, frame(0.1), controls)
+				mixer.schedule_note(track, 45.0, 1.0, 0, -1, {"amplitude": 0.0})
+				mixer.schedule_note(track, 45.0, 1.0, frame(1.0), -1)
+			elif how == "schedule_parameter":
+				mixer.schedule_parameter(track, "amplitude", 0.3, 0)
+				mixer.schedule_note(track, 45.0, 1.0, 0, -1)
+			elif how == "later schedule_parameter":
+				mixer.schedule_note(track, 45.0, 1.0, 0, -1)
+				mixer.schedule_parameter(track, "amplitude", 0.3, 0)
+			else:
+				mixer.schedule_note(track, 45.0, 1.0, 0, -1, controls)
+			# Two more notes: with two voices they must leave the held one alone.
+			mixer.schedule_note(track, 52.0, 1.0, frame(1.5), frame(1.6))
+			mixer.schedule_note(track, 57.0, 1.0, frame(2.5), frame(2.6))
+			outs.append(mixer.render(frame(3.0)))
+		var worst := 0.0
+		for i in outs[0].size():
+			worst = maxf(worst, absf(outs[0][i].x - outs[1][i].x))
+		check("mixer, %s: a note held up above sustain 0 keeps its voice" % how, worst < 1.0e-5 and peak(outs[0], 2.0, 2.4) > 0.2, "differs by %f, %f" % [worst, peak(outs[0], 2.0, 2.4)])
+
+# A release longer than the limit is faded out, not cut.
+func test_release_limit() -> void:
+	var cases := {"release 5 s on a base value": patch(param(0.3, adsr(0.01, 0.01, 1.0, 5.0), 0.5)), "release 8 s": enveloped(0.01, 0.01, 1.0, 8.0)}
+	for label: String in cases:
+		for note: float in [46.0, 50.0]:
+			var r := play(cases[label], 0.5, 6.0, 1.0, note)
+			var last := last_sound(r.out)
+			check("%s, note %d: faded before the limit" % [label, int(note)], ended(r) and last > 5.4 and last < 5.5 and max_step(r.out, 5.4, 5.6) < 1.05 * max_step(r.out, 5.0, 5.4),
+					"step %f against %f, %s" % [max_step(r.out, 5.4, 5.6), max_step(r.out, 5.0, 5.4), state(r)])
+	# With effects the voice outlives the limit and the release is played in full.
+	var r := play(with_effect(enveloped(0.01, 0.01, 1.0, 8.0), echo(0.1, 0.0, 0.3)), 0.5, 7.0)
+	check("release 8 s with an effect is not faded at the limit", peak(r.out, 6.5, 7.0) > 0.1, "%f" % peak(r.out, 6.5, 7.0))
 
 func first_difference(a: Variant, b: Variant) -> int:
 	if a.size() != b.size():
@@ -359,7 +605,15 @@ func _initialize() -> void:
 	test_held_notes_that_stay()
 	test_engine_reported_level()
 	test_tails()
+	test_no_echo_is_lost()
+	test_release_limit()
+	test_mixer_stealing()
 	test_same_sample_everywhere()
 	test_drum_pattern()
+
+# The player only plays inside a running tree, so its checks come last, in the first frame.
+func _process(_delta: float) -> bool:
+	test_stealing()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
 	quit(0 if failures.is_empty() else 1)
+	return true

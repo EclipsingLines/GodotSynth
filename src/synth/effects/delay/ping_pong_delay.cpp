@@ -186,17 +186,17 @@ float PingPongDelay::get_tail_length() const {
     
     Ref<ModulatedParameter> delay_param = get_parameter(PARAM_DELAY_TIME);
     if (delay_param.is_valid()) {
-        delay_time = delay_param->get_base_value();
+        delay_time = get_parameter_reach(PARAM_DELAY_TIME, delay_time);
     }
     
     Ref<ModulatedParameter> fb_param = get_parameter(PARAM_FEEDBACK);
     if (fb_param.is_valid()) {
-        feedback = fb_param->get_base_value();
+        feedback = get_parameter_reach(PARAM_FEEDBACK, feedback);
     }
     
     Ref<ModulatedParameter> offset_param = get_parameter(PARAM_OFFSET);
     if (offset_param.is_valid()) {
-        offset = offset_param->get_base_value();
+        offset = get_parameter_reach(PARAM_OFFSET, offset);
     }
     
     // Calculate the longest delay time (including offset)
@@ -215,6 +215,11 @@ float PingPongDelay::get_tail_length() const {
     
     // Return total tail length: longest_delay * repeats
     return longest_delay * repeats;
+}
+
+float PingPongDelay::get_echo_gap() const {
+	// The longer of the two lines (see step)
+	return get_parameter_reach(PARAM_DELAY_TIME, 0.4f) * (1.0f + MAX(0.0f, get_parameter_reach(PARAM_OFFSET, 0.5f)) * 0.5f);
 }
 
 Ref<SynthAudioEffect> PingPongDelay::duplicate() const {

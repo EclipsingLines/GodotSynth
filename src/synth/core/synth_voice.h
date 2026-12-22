@@ -13,6 +13,12 @@ class SynthVoice : public Resource {
 private:
 	// Written by the main thread (reserve) and the audio thread (start/finish).
 	std::atomic<bool> active{ false };
+	// For the allocator on the main thread, which must not look at `context`:
+	// reservations the audio thread has not started yet (it counts them down),
+	// and, if all the voice still does is ring out its effects, the frames since
+	// its note ended (negative otherwise).
+	std::atomic<int> pending_starts{ 0 };
+	std::atomic<int32_t> rung_frames{ -1 };
 	// Use PitchHelper's polynomial 2^(x/12) instead of std::pow for note pitch.
 	// Constant per voice so the pitch path never changes between blocks.
 	bool fast = true;
@@ -34,11 +40,11 @@ private:
 	bool flush_pending = false; // For the next screen()
 
 	// The voice leaves the mix once what it puts out after its effects has been
-	// below SILENT_OUTPUT for the effects' tail length (the wait for the next
-	// echo), and at the latest when an effect has rung on for far longer than
-	// its tail length (self-oscillation).
+	// below SILENT_OUTPUT for longer than the effects can go between two echoes
+	// (their echo gap), and at the latest when an effect has rung on for far
+	// longer than its tail length (self-oscillation).
 	static constexpr float SILENT_OUTPUT = 1.0e-4f;
-	static constexpr double SILENCE_MARGIN = 0.05; // Seconds on top of the tail length
+	static constexpr double SILENCE_MARGIN = 0.05; // Seconds on top of the echo gap
 	static constexpr double LIMIT_SECONDS = 5.0; // Plus twice the tail length
 	static constexpr double MAX_LIMIT_SECONDS = 600.0;
 	static constexpr double LIMIT_FADE_SECONDS = 0.01;
@@ -77,6 +83,17 @@ public:
 	// True while the voice is only ringing out its effects.
 	bool has_active_tail() const;
 
+	// Main thread: reserved for a note the audio thread has not started yet.
+	bool is_reserved() const {
+		return pending_starts.load(std::memory_order_acquire) > 0;
+	}
+
+	// Main thread, for stealing: how long the voice has only been ringing out,
+	// in frames; negative while it still sounds or has a note waiting.
+	int32_t get_rung_frames() const {
+		return is_reserved() ? -1 : rung_frames.load(std::memory_order_relaxed);
+	}
+
 	Ref<SynthNoteContext> get_context() {
 		// Create a fresh context if needed
 		if (context.is_null()) {
@@ -85,6 +102,7 @@ public:
 			// Reset the existing context
 			context->reset();
 		}
+		rung_frames = -1;
 		active = true;
 		return context;
 	}
@@ -102,6 +120,7 @@ public:
 	// Main thread: mark the voice as taken so the allocator skips it until the
 	// audio thread starts it (see SynthAudioStreamPlayback::start_voice).
 	void reserve() {
+		pending_starts.fetch_add(1, std::memory_order_relaxed);
 		active = true;
 	}
 
@@ -111,6 +130,8 @@ public:
 
 	void reset() {
 		active = false;
+		pending_starts = 0;
+		rung_frames = -1;
 		if (context.is_valid()) {
 			context->reset();
 		}

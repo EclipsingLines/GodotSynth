@@ -248,15 +248,35 @@ Ref<SynthVoice> AudioSynthPlayer::allocate_voice() {
 		Ref<SynthVoice> voice = voice_pool[next_voice_index];
 		next_voice_index = (next_voice_index + 1) % pool_size;
 
-		if (!voice->is_active()) {
+		// A voice stolen for a later note can finish its old one first: it is
+		// still taken.
+		if (!voice->is_active() && !voice->is_reserved()) {
 			voice->reserve();
 			return voice;
 		}
 	}
 
-	// All voices are busy: steal the next one in round-robin order. The audio
-	// thread swaps its context when it applies the START_VOICE event, so the
-	// voice is not touched here while it may still be mixing.
+	// All voices are busy. A voice that only rings out its effects goes before
+	// one that still sounds (its echoes stay, the new note plays into the same
+	// effects), the one that has rung longest first.
+	int ringing = -1;
+	int32_t longest = -1;
+	for (int i = 0; i < pool_size; i++) {
+		const int32_t rung = voice_pool[i]->get_rung_frames();
+		if (rung > longest) {
+			ringing = i;
+			longest = rung;
+		}
+	}
+	if (ringing >= 0) {
+		Ref<SynthVoice> voice = voice_pool[ringing];
+		voice->reserve();
+		return voice;
+	}
+
+	// Otherwise steal the next one in round-robin order. The audio thread swaps
+	// its context when it applies the START_VOICE event, so the voice is not
+	// touched here while it may still be mixing.
 	Ref<SynthVoice> voice = voice_pool[next_voice_index];
 	next_voice_index = (next_voice_index + 1) % pool_size;
 	voice->reserve();

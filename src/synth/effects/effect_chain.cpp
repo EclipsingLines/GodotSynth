@@ -88,6 +88,22 @@ float EffectChain::get_max_tail_length() const {
 	return max_tail_length;
 }
 
+float EffectChain::get_tail_length() const {
+	float tail_length = 0.0f;
+	for (SynthAudioEffect *effect : effect_ptrs) {
+		tail_length += MAX(0.0f, effect->get_tail_length());
+	}
+	return tail_length;
+}
+
+float EffectChain::get_echo_gap() const {
+	float gap = 0.0f;
+	for (SynthAudioEffect *effect : effect_ptrs) {
+		gap += MAX(0.0f, effect->get_echo_gap());
+	}
+	return gap;
+}
+
 Ref<EffectChain> EffectChain::duplicate() const {
 	Ref<EffectChain> new_chain = memnew(EffectChain);
 
