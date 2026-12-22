@@ -88,6 +88,9 @@ func _initialize() -> void:
 	cond1.set_param("depth", -10.0)
 	check("custom range lo", cond1.get_param("depth") == -2.0, "")
 	check("unknown param refused", not cond1.set_param("nope", 0.5) and cond1.get_param("nope") == 0.0, "")
+	var kept: float = cond1.get_param("danger")
+	for value: float in [NAN, INF, -INF]:
+		check("set_param refuses %f" % value, not cond1.set_param("danger", value) and cond1.get_param("danger") == kept, str(cond1.get_param("danger")))
 	var plog := 0
 	for e in cond1.get_log():
 		if e["type"] == "param":

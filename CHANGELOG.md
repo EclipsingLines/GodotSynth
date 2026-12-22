@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SynthAudioEffect.set_sample_rate()` / `EffectChain.set_sample_rate()`
 - `SynthConfiguration.master_effect_chain`: an optional effect chain processed once on the stereo mix of all voices, after the per-voice `effect_chain`. It's off (empty) by default, so existing presets sound the same. `PingPongDelay` and `Reverb` run in true stereo there; other effects run on left and right separately.
 - `Reverb` is registered again, meant for `master_effect_chain` (one instance for the whole mix instead of one per voice)
+- `SynthConfiguration.soft_clip` and `headroom_db`, both off by default: a zero-latency soft clip that leaves low levels untouched and never passes full scale, and an attenuation before the clip stage
+- `AudioSynthPlayer.get_clipped_sample_count()` and `get_non_finite_sample_count()`, also on `SynthAudioStreamPlayback` and `SynthOfflineMixer`
+- `AudioSynthPlayer.is_master_chain_bypassed()` (and the same on `SynthAudioStreamPlayback`) reports that a master effect chain which ran away is being left out
+- An optional `trim_db` per instrument in the cue catalog, set from measured levels, and `tests/test_preset_levels.gd`, which checks every preset and catalog instrument for NaN, clipping and silence
+- A documentation section on the output stage and on limiting the synth bus
 - `SynthOfflineRenderer.render_note_stereo(...)` renders a note through the master chain to a `PackedVector2Array` (x = left, y = right)
 - A physical modelling engine for plucked strings and struck objects: `ResonatorSynthConfiguration` with a string mode (extended Karplus-Strong) and a modal mode (ten resonators with tables for wood, metal, glass, bell, membrane and tube), the presets `NylonStringPreset`, `HarpPreset`, `MarimbaPreset`, `BellPreset` and `GlassPreset`, and notes that end by themselves once they have rung out. `addons/godot_synth/impact/` turns `RigidBody2D`/`RigidBody3D` collisions into notes (`tests/test_resonator_engine.gd`)
 - The ADSR graph in the inspector has drag handles for attack, decay, sustain and release. One drag is one undo step, a right click or Escape cancels it, and the handles don't edit read-only resources
@@ -46,6 +51,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `AudioSynthPlayer` no longer resets `volume_db` to 0 dB when it starts or restarts its stream, and a `bus` you set on the player is no longer overwritten by the configuration's `output_bus`. A player whose `bus` is still `Master` (or the one it took from its previous configuration) follows the configuration as before. A bus saved in a scene now counts as yours; to force `Master` on a player whose configuration names another bus, set `bus` after `configuration`
 - Faster audio path. The mixer no longer allocates per block, voices render straight into a fixed buffer, engines and effects cache their parameter pointers instead of looking them up by name every sample, and effect chains dispatch through raw pointers. In a debug build, a C4 saw renders at about 309× realtime instead of 84×, and with a low-pass filter and ping-pong delay at about 26× instead of 6×.
 - The ADSR and LFO inspectors use the stock property editors below their graphs, so every LFO waveform is offered and the `ModulationSource` resource fields are editable
+- Catalog instruments (`bass`, `lead`, `pad`, `kick`, `snare`, `arp`) are quieter and level matched through their new `trim_db`. The preset classes themselves are unchanged.
+- The clip stage now comes after the output gain, so a gain above 1 can no longer push the output past full scale. At a gain of 1 or less the output is as before.
+- Denormals are flushed to zero while mixing, so long tails end in exact silence. This changes samples only far below audibility.
+- `SynthOfflineRenderer.render_note_stereo()` silences NaN and infinite samples, as the live mix does
+- A change of `SynthConfiguration.reset_phase_on_note` reaches the voices a player already has
 
 ### Fixed
 
@@ -79,6 +89,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A player now holds at most 2048 events that have not been applied yet, and refuses new ones once 1920 are waiting (note-offs may use the rest): `schedule_note()` and `get_context()` return null with a warning. Before, they were accepted and what did not fit was dropped later
 - A dense cue no longer loses notes when a player's queue is full: `CuePlayer` holds them back and sends them on later frames. Of held params and gain ramps only the newest are kept
 - A player whose configuration's bus had been removed stopped following later configurations
+- A NaN or infinite sample from a voice or the master effect chain no longer reaches the output or leaves the chain stuck: it becomes silence and the state that produced it is cleared
+- A voice whose filter runs away no longer stays at full-scale noise, also behind a distortion or another effect that keeps the output in range: it is muted until its next note, and master effects it had already reached are cleared. A master chain that runs away is left out until nothing is playing or a runaway voice is muted. A slow runaway is still loud until it reaches the limit, which can take tens of seconds (see the effects documentation).
+- `CueConductor.set_param()` refuses NaN and infinity and returns `false`
+- `SynthOfflineRenderer.render_note_stereo()` renders in blocks of at most 512 frames, like the live mix, so a larger `block_size` no longer changes when a voice is muted
+- Square, pulse and sub square voices no longer stay silent for good after a NaN pitch, and `FormantFilter` no longer stays silent after a NaN vowel position
+- `set_parameter`, `schedule_parameter`, note controls, `schedule_gain_ramp` and note pitch and velocity refuse NaN and infinity with a warning. A NaN `delay_time`, `offset` or `wow_amount` sent this way could crash the engine.
 
 Planned:
 

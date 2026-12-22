@@ -38,6 +38,11 @@ private:
 	// Sends the configuration's master effect chain (or none) to the playback.
 	// Called whenever the playback or the configuration changes.
 	void sync_master_chain();
+	// Sends the configuration's soft_clip and headroom_db to the playback.
+	void sync_output_stage();
+	// Connected to the configuration's "changed" signal: applies soft_clip,
+	// headroom_db and reset_phase_on_note to the running player.
+	void on_configuration_changed();
 	// Takes a new playback from the stream after (re)starting it.
 	void acquire_playback();
 	// Allocates a voice and builds a context for a note (everything get_context()
@@ -72,6 +77,16 @@ public:
 	// waiting (a refused note counts all of its events). restart_stream() makes a new playback,
 	// so it counts from 0 again.
 	int64_t get_late_event_count() const;
+	// Counters of the current playback (0 until it exists): output samples the
+	// clip stage had to limit, and NaN/inf samples silenced.
+	int64_t get_clipped_sample_count() const;
+	// Bad samples silenced by the output guards: NaN, inf and, in a voice,
+	// anything over OutputStage::RUNAWAY_LIMIT. A bad voice sample counts once,
+	// a bad master bus sample once per channel.
+	int64_t get_non_finite_sample_count() const;
+	// True while the current playback leaves the master effect chain out because
+	// it ran away (see SynthMasterBus); the voices play dry meanwhile.
+	bool is_master_chain_bypassed() const;
 	// Events that can be queued now. A note takes 2 (3 with an off_frame) plus one per control,
 	// schedule_parameter() one per voice at most, a gain ramp one.
 	int get_free_event_slots() const;
