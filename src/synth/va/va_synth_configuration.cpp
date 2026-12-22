@@ -114,6 +114,17 @@ void VASynthConfiguration::ensure_parameters() const {
 	self->waveform_position = params[0]->get_base_value();
 }
 
+void VASynthConfiguration::_validate_property(PropertyInfo &p_property) const {
+	// The number of a parameter that is missing reads 0. Saved, it would become the
+	// base value of the parameter the editor fills in when it loads the file.
+	const char *names[BASE_COUNT] = { PARAM_WAVEFORM, PARAM_AMPLITUDE, PARAM_PITCH, PARAM_PULSE_WIDTH };
+	for (const char *name : names) {
+		if (p_property.name == StringName(name) && has_parameters() && get_parameter(name).is_null()) {
+			p_property.usage &= ~PROPERTY_USAGE_STORAGE;
+		}
+	}
+}
+
 void VASynthConfiguration::set_base_value(int p_index, const char *p_name, float p_value) {
 	if (!has_parameters()) {
 		early_values[p_index] = p_value;

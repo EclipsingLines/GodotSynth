@@ -31,6 +31,7 @@ private:
 protected:
 	static void _bind_methods();
 	virtual void ensure_parameters() const override;
+	void _validate_property(PropertyInfo &p_property) const;
 
 public:
 	// Static parameter name constants

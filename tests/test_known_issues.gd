@@ -96,6 +96,18 @@ func test_new_configuration() -> void:
 		var loaded: VASynthConfiguration = save_and_load(config, extension)
 		check("the preset is not saved (%s)" % extension, loaded.preset == null)
 
+# The base values the .tres file of a configuration has a line for.
+func saved_numbers(config: VASynthConfiguration) -> Array[String]:
+	var path := PATH + "_numbers.tres"
+	ResourceSaver.save(config, path)
+	var numbers: Array[String] = []
+	for line in FileAccess.get_file_as_string(path).get_slice("[resource]", 1).split("\n"):
+		var name := line.get_slice(" = ", 0)
+		if name in ["waveform", "amplitude", "pitch", "pulse_width"]:
+			numbers.append(name)
+	DirAccess.remove_absolute(path)
+	return numbers
+
 # What a file leaves out stays out, as it did when new() had no parameters.
 func test_partial_configuration() -> void:
 	var early := VASynthConfiguration.new()
@@ -117,6 +129,14 @@ func test_partial_configuration() -> void:
 		var loaded: VASynthConfiguration = save_and_load(partial, extension)
 		check("load leaves them out (%s)" % extension, loaded.amplitude_modulation == null and loaded.waveform_modulation == null
 				and loaded.pitch == -5.0, str(loaded.get_parameters().keys()))
+
+	# The editor fills in what a file leaves out, so a number saved for a missing
+	# parameter would change the sound there.
+	var bass := VASynthConfiguration.new()
+	bass.preset = BassPreset.new()
+	check("BassPreset without a pulse width saves none", bass.pulse_width_modulation == null and not "pulse_width" in saved_numbers(bass),
+			str(saved_numbers(bass)))
+	check("a pitch-only configuration saves no other number", saved_numbers(partial) == ["pitch"], str(saved_numbers(partial)))
 
 	# A file as an earlier version wrote it from a script: no line at all for a
 	# parameter it did not have.
