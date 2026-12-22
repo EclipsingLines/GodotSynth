@@ -8,10 +8,28 @@ extends RefCounted
 ## bind conflict and invalid mini-notation modifier as a diagnostic with a stable
 ## code and a 1-based file position.
 
+# Safety limits: a cue past one of them is rejected instead of freezing or
+# crashing the game. docs/cue-language.md says what each one counts and why it
+# has this value.
+const MAX_SOURCE_LENGTH: int = 32768
+const MAX_NESTING: int = 32
+const MAX_DEPTH: int = 128
+const MAX_REPEAT: int = 1024
+const MAX_NUMBER: int = 1000000000
+const MAX_EVENTS_PER_CYCLE: int = 1024
+const MAX_QUERY_WORK: int = 10000
+const MAX_PATTERN_SIZE: int = 20000
+const MAX_TIME_RESOLUTION: int = 100000000
+const MAX_BPM: int = 1000
+const MAX_BEATS: int = 64
+
 ## Returns diagnostics sorted by (line, col, code). Empty when the file is clean.
 static func validate(ast: Dictionary, catalog: Dictionary) -> Array[Dictionary]:
 	var run := _Run.new(catalog)
 	run.run(ast)
+	# Cost is only defined for a program that means something.
+	if not run.diags.any(func(d: Dictionary) -> bool: return d["severity"] == "error"):
+		run.diags.append_array(CueCost.check(ast))
 	var sorted: Array[Dictionary] = []
 	for diagnostic: Dictionary in run.diags:
 		sorted.append(diagnostic)

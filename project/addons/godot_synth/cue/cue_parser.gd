@@ -10,7 +10,18 @@ extends RefCounted
 ## Returns {ok: bool, ast: Variant, diagnostics: Array[Dictionary]}.
 ## ok:  {ok = true,  ast = <program Dictionary>, diagnostics = []}
 ## err: {ok = false, ast = null, diagnostics = [<one E_SYNTAX diagnostic>]}
+## A source past CueValidator's length or nesting limits fails the same way, with
+## E_LIMIT_SOURCE or E_LIMIT_DEPTH, because parsing it could overflow the stack.
 static func parse(source: String) -> Dictionary:
+	if source.length() > CueValidator.MAX_SOURCE_LENGTH:
+		var too_long: Array[Dictionary] = [{
+			"code": "E_LIMIT_SOURCE",
+			"message": "source is longer than %d characters" % CueValidator.MAX_SOURCE_LENGTH,
+			"line": 1,
+			"col": 1,
+			"severity": "error",
+		}]
+		return {"ok": false, "ast": null, "diagnostics": too_long}
 	var text := source.replace("\r", "")
 	if text != "" and not text.ends_with("\n"):
 		text += "\n"
@@ -28,6 +39,10 @@ class _Parser:
 	var pos: int = 0
 	var error: Dictionary = {}
 	var _line_starts: PackedInt32Array = []
+	var _nesting: int = 0
+	# AST height of the expression and of the argument list parsed last.
+	var _height: int = 0
+	var _args_height: int = 0
 
 	func _init(p_text: String) -> void:
 		text = p_text
@@ -404,9 +419,19 @@ class _Parser:
 		return _make_node("quant", word_pos, {"kind": kind, "count": 1})
 
 	func parse_expr() -> Variant:
+		_nesting += 1
+		if _nesting > CueValidator.MAX_NESTING:
+			_fail_limit(pos, "expressions nest deeper than %d levels" % CueValidator.MAX_NESTING)
+			return null
+		var node: Variant = _parse_chain()
+		_nesting -= 1
+		return node
+
+	func _parse_chain() -> Variant:
 		var node: Variant = _parse_primary()
 		if node == null:
 			return null
+		var height := _height
 		while true:
 			var c := _peek()
 			if c == ".":
@@ -423,9 +448,15 @@ class _Parser:
 					break
 			else:
 				break
+			var link_pos := pos
 			node = _parse_link(node)
 			if node == null:
 				return null
+			height = maxi(height, _args_height) + 1
+			if height > CueValidator.MAX_DEPTH:
+				_fail_limit(link_pos, "nesting is deeper than %d levels" % CueValidator.MAX_DEPTH)
+				return null
+		_height = height
 		return node
 
 	func _parse_primary() -> Variant:
@@ -433,6 +464,7 @@ class _Parser:
 			_fail(pos, "expected an expression")
 			return null
 		var c := _peek()
+		_height = 1
 		if _is_ident_start(c):
 			var start := pos
 			var name := _ident()
@@ -442,6 +474,7 @@ class _Parser:
 				var args: Variant = _parse_args()
 				if args == null:
 					return null
+				_height = _args_height + 1
 				return _make_node("call", start, {
 					"name": name,
 					"args": args,
@@ -490,6 +523,8 @@ class _Parser:
 	func _parse_args() -> Variant:
 		pos += 1 # (
 		var args: Array = []
+		var height := 0
+		_args_height = 0
 		if _peek() == ")":
 			pos += 1
 			return args
@@ -498,6 +533,7 @@ class _Parser:
 		if first == null:
 			return null
 		args.append(first)
+		height = _height
 		while true:
 			_ws()
 			var c := _peek()
@@ -508,8 +544,10 @@ class _Parser:
 				if next == null:
 					return null
 				args.append(next)
+				height = maxi(height, _height)
 			elif c == ")":
 				pos += 1
+				_args_height = height
 				return args
 			else:
 				_fail(pos, "expected ',' or ')'")
@@ -527,7 +565,8 @@ class _Parser:
 		if not mini_result["ok"]:
 			var quote_lc := _line_col(quote_pos)
 			var mini_error: Dictionary = mini_result["error"]
-			_fail_at(quote_lc.x, quote_lc.y + 1 + int(mini_error["col"]), str(mini_error["message"]))
+			_fail_at(quote_lc.x, quote_lc.y + 1 + int(mini_error["col"]), str(mini_error["message"]),
+				str(mini_error.get("code", "E_SYNTAX")))
 			return null
 		if pos >= text.length() or text.unicode_at(pos) != 34:
 			_fail(pos, "unterminated string")
@@ -717,11 +756,15 @@ class _Parser:
 			"severity": "error",
 		}
 
-	func _fail_at(line: int, col: int, message: String) -> void:
+	func _fail_limit(offset: int, message: String) -> void:
+		var lc := _line_col(offset)
+		_fail_at(lc.x, lc.y, message, "E_LIMIT_DEPTH")
+
+	func _fail_at(line: int, col: int, message: String, code: String = "E_SYNTAX") -> void:
 		if not error.is_empty():
 			return
 		error = {
-			"code": "E_SYNTAX",
+			"code": code,
 			"message": message,
 			"line": line,
 			"col": col,
