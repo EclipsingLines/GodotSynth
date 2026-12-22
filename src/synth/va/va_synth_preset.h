@@ -120,7 +120,7 @@ public:
 		adsr->set_attack(0.03f);
 		adsr->set_decay(0.15f);
 		adsr->set_sustain(0.0f);
-		adsr->set_release(0.05f);
+		adsr->set_release(0.12f);
 
 		// Amplitude modulation
 		Ref<ModulatedParameter> amp_param = memnew(ModulatedParameter);
@@ -372,7 +372,7 @@ public:
 		adsr->set_attack(0.01f);
 		adsr->set_decay(0.3f);
 		adsr->set_sustain(0.0f);
-		adsr->set_release(0.1f);
+		adsr->set_release(0.25f); // long enough for the second buzz after a tap
 
 		// Amplitude setup
 		Ref<ModulatedParameter> amp_param = memnew(ModulatedParameter);
@@ -384,15 +384,15 @@ public:
 		amp_param->set_mod_amount(1.0f);
 		va_config->amplitude = amp_param;
 
-		// Dissonant pitch movement: a fourth above the note, down a tritone after 120 ms
+		// Dissonant pitch movement: a fourth above the note, down a tritone after 100 ms
 		Ref<ModulatedParameter> pitch_param = memnew(ModulatedParameter);
 		pitch_param->set_base_value(5.0f);
 		pitch_param->set_mod_min(-24.0f);
 		pitch_param->set_mod_max(24.0f);
 
 		Ref<NoteDurationModSource> pitch_mod = memnew(NoteDurationModSource);
-		pitch_mod->set_attack_time(0.24f); // attack == max: one straight ramp
-		pitch_mod->set_max_time(0.24f);
+		pitch_mod->set_attack_time(0.2f); // attack == max: one straight ramp
+		pitch_mod->set_max_time(0.2f);
 		pitch_param->set_mod_source(pitch_mod);
 		pitch_param->set_mod_type(ModulationType::MODULATION_GATE);
 		pitch_param->set_mod_amount(-6.0f);
@@ -409,7 +409,7 @@ public:
 		distortion->set_parameter(ClipDistortion::PARAM_THRESHOLD, threshold);
 
 		Ref<ModulatedParameter> output_gain = memnew(ModulatedParameter);
-		output_gain->set_base_value(0.38f);
+		output_gain->set_base_value(0.27f);
 		distortion->set_parameter(ClipDistortion::PARAM_OUTPUT_GAIN, output_gain);
 
 		Ref<EffectChain> effects = memnew(EffectChain);
@@ -518,7 +518,14 @@ public:
 
 		// Waveform parameter
 		Ref<ModulatedParameter> waveform_param = memnew(ModulatedParameter);
-		waveform_param->set_base_value(0.2);
+		waveform_param->set_base_value(0.25);
+		// Three slow LFOs at unrelated rates (here, the filter's cutoff and its
+		// resonance), so the gusts don't come round again
+		Ref<LFO> texture_lfo = memnew(LFO);
+		texture_lfo->set_rate(0.0573f);
+		texture_lfo->set_wave_type(WaveHelper::SINE);
+		waveform_param->set_mod_source(texture_lfo);
+		waveform_param->set_mod_amount(0.25f);
 		va_config->waveform = waveform_param;
 
 		// Slow attack and release for natural wind
@@ -535,7 +542,7 @@ public:
 		amp_param->set_mod_max(1.0f);
 		amp_param->set_mod_type(ModulationType::MODULATION_ABSOLUTE);
 		amp_param->set_mod_source(adsr);
-		amp_param->set_mod_amount(1.0f);
+		amp_param->set_mod_amount(0.75f);
 
 		va_config->amplitude = amp_param;
 
@@ -558,12 +565,17 @@ public:
 		filter_lfo->set_rate(0.15f);
 		filter_lfo->set_wave_type(WaveHelper::SINE);
 		cutoff->set_mod_source(filter_lfo);
-		cutoff->set_mod_amount(400.0f);
+		cutoff->set_mod_amount(250.0f);
 
 		filter->set_parameter("cutoff", cutoff);
 
 		Ref<ModulatedParameter> resonance = memnew(ModulatedParameter);
-		resonance->set_base_value(0.1f);
+		resonance->set_base_value(0.2f);
+		Ref<LFO> resonance_lfo = memnew(LFO);
+		resonance_lfo->set_rate(0.0927f);
+		resonance_lfo->set_wave_type(WaveHelper::SINE);
+		resonance->set_mod_source(resonance_lfo);
+		resonance->set_mod_amount(0.2f);
 		filter->set_parameter("resonance", resonance);
 
 		// The played note sets how bright the wind is: darker below C4, brighter above
@@ -576,7 +588,7 @@ public:
 		tracking->set_min_value(-1.0f);
 		tracking->set_max_value(1.0f);
 		tone_cutoff->set_mod_source(tracking);
-		tone_cutoff->set_mod_amount(600.0f);
+		tone_cutoff->set_mod_amount(1000.0f);
 		tone_filter->set_parameter("cutoff", tone_cutoff);
 
 		// Add reverb for spaciousness
@@ -852,7 +864,7 @@ public:
 		distortion->set_parameter(ClipDistortion::PARAM_THRESHOLD, threshold);
 
 		Ref<ModulatedParameter> output_gain = memnew(ModulatedParameter);
-		output_gain->set_base_value(0.5f);
+		output_gain->set_base_value(0.354f);
 		distortion->set_parameter(ClipDistortion::PARAM_OUTPUT_GAIN, output_gain);
 
 		Ref<EffectChain> effects = memnew(EffectChain);
@@ -892,7 +904,10 @@ public:
 		adsr->set_attack(0.001f);
 		adsr->set_decay(1.5f);
 		adsr->set_sustain(0.0f);
-		adsr->set_release(0.5f);
+		adsr->set_release(1.0f);
+		// Fast fall first, long quiet end
+		adsr->set_decay_type(ADSR::LOGARITHMIC);
+		adsr->set_release_type(ADSR::LOGARITHMIC);
 
 		// Amplitude setup
 		Ref<ModulatedParameter> amp_param = memnew(ModulatedParameter);
@@ -904,9 +919,9 @@ public:
 		amp_param->set_mod_amount(1.0f);
 		va_config->amplitude = amp_param;
 
-		// Low pitch, two octaves below the note, falling one more
+		// Low pitch, an octave below the note, falling one more
 		Ref<ModulatedParameter> pitch_param = memnew(ModulatedParameter);
-		pitch_param->set_base_value(-24.0f);
+		pitch_param->set_base_value(-12.0f);
 		pitch_param->set_mod_min(-48.0f);
 		pitch_param->set_mod_max(48.0f);
 
@@ -940,7 +955,7 @@ public:
 		// Add distortion for impact
 		Ref<ClipDistortion> distortion = memnew(ClipDistortion);
 		Ref<ModulatedParameter> drive = memnew(ModulatedParameter);
-		drive->set_base_value(0.8f);
+		drive->set_base_value(0.1f); // more drive flattens the envelope
 		distortion->set_parameter(ClipDistortion::PARAM_DRIVE, drive);
 
 		Ref<ModulatedParameter> threshold = memnew(ModulatedParameter);
@@ -948,7 +963,7 @@ public:
 		distortion->set_parameter(ClipDistortion::PARAM_THRESHOLD, threshold);
 
 		Ref<ModulatedParameter> output_gain = memnew(ModulatedParameter);
-		output_gain->set_base_value(0.5f);
+		output_gain->set_base_value(0.8f);
 		distortion->set_parameter(ClipDistortion::PARAM_OUTPUT_GAIN, output_gain);
 
 		// Add reverb for size
@@ -999,7 +1014,10 @@ public:
 		adsr->set_attack(0.001f);
 		adsr->set_decay(0.1f);
 		adsr->set_sustain(0.0f);
-		adsr->set_release(0.3f);
+		adsr->set_release(0.2f);
+		// A crack that falls away at once, then a tail
+		adsr->set_decay_type(ADSR::LOGARITHMIC);
+		adsr->set_release_type(ADSR::LOGARITHMIC);
 
 		// Amplitude setup
 		Ref<ModulatedParameter> amp_param = memnew(ModulatedParameter);
@@ -1027,7 +1045,7 @@ public:
 		// Add distortion for impact
 		Ref<ClipDistortion> distortion = memnew(ClipDistortion);
 		Ref<ModulatedParameter> drive = memnew(ModulatedParameter);
-		drive->set_base_value(1.0f);
+		drive->set_base_value(0.3f);
 		distortion->set_parameter(ClipDistortion::PARAM_DRIVE, drive);
 
 		Ref<ModulatedParameter> threshold = memnew(ModulatedParameter);
@@ -1035,7 +1053,7 @@ public:
 		distortion->set_parameter(ClipDistortion::PARAM_THRESHOLD, threshold);
 
 		Ref<ModulatedParameter> output_gain = memnew(ModulatedParameter);
-		output_gain->set_base_value(0.45f);
+		output_gain->set_base_value(0.8f);
 		distortion->set_parameter(ClipDistortion::PARAM_OUTPUT_GAIN, output_gain);
 
 		// Add reverb for echo

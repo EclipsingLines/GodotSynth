@@ -125,10 +125,31 @@ const ENDS_WITHIN := {
 	"GunShotPreset": 1.5, "BassPreset": 1.0, "LeadSynthPreset": 2.0, "PadSynthPreset": 6.0,
 	"KickDrumPreset": 0.5, "SnareDrumPreset": 1.0, "HiHatPreset": 0.5, "ArpeggiatorPreset": 4.0,
 }
-# UI sounds and one-shots: their peak at note 60 lies in -10..-6 dBFS.
+# UI sounds and one-shots: their peak at note 60 lies in -10..-6 dBFS. The two below are clipped
+# hard enough to be loud for their peak, so theirs lies about 3 dB lower.
 const ONE_SHOTS: Array[String] = ["UIAcceptPreset", "UIDeclinePreset", "UIHoverPreset", "UIConfirmPreset",
 	"UIErrorPreset", "UINotificationPreset", "FootstepPreset", "WaterDropPreset", "LaserBeamPreset",
 	"ExplosionPreset", "GunShotPreset"]
+const PEAK_RANGE := {"UIErrorPreset": [-13.0, -9.0], "LaserBeamPreset": [-13.0, -9.0]}
+# A tap (note-off at 50 ms) on each one-shot: "ends" is the latest time in seconds it may still be
+# above -60 dBFS, and each entry of "levels" is [from, to, lowest, highest]: the RMS of that stretch
+# in dB against the first 40 ms. A lowest says something is still heard there (a tail, a second
+# note), a highest that the sound has fallen by then.
+const TAPS := {
+	"UIAcceptPreset": {"ends": 0.3, "levels": [[0.10, 0.14, -15.0, 6.0]]},
+	"UIDeclinePreset": {"ends": 0.8, "levels": [[0.20, 0.28, -5.0, 9.0]]},
+	"UIHoverPreset": {"ends": 0.15, "levels": [[0.04, 0.06, -14.0, 0.0]]},
+	"UIConfirmPreset": {"ends": 0.6, "levels": [[0.12, 0.20, -10.0, 3.0]]},
+	"UIErrorPreset": {"ends": 0.45, "levels": [[0.12, 0.20, -6.0, 1.0], [0.20, 0.26, -15.0, 0.0]]},
+	"UINotificationPreset": {"ends": 1.1, "levels": [[0.12, 0.20, -14.0, 0.0]]},
+	"FootstepPreset": {"ends": 0.3, "levels": [[0.04, 0.08, -12.0, 0.0], [0.12, 0.16, -80.0, -20.0]]},
+	"WaterDropPreset": {"ends": 0.6, "levels": [[0.08, 0.12, -13.0, -2.0]]},
+	"LaserBeamPreset": {"ends": 0.3, "levels": [[0.04, 0.08, -6.0, 3.0], [0.08, 0.12, -9.0, 1.0]]},
+	# Body, then a tail that falls evenly.
+	"ExplosionPreset": {"ends": 1.6, "levels": [[0.2, 0.4, -5.0, 1.0], [0.6, 0.8, -15.0, -3.0], [0.8, 1.0, -23.0, -9.0]]},
+	# A crack that falls at once, then a tail.
+	"GunShotPreset": {"ends": 0.52, "levels": [[0.16, 0.20, -15.0, -5.0], [0.20, 0.24, -23.0, -9.0]]},
+}
 # [time, Hz] pairs of the pitch movement at note 60, measured with sine waves and no effects.
 # Each window is 30 ms from the time given.
 const MOVEMENT := {
@@ -206,6 +227,14 @@ func median_centroid(cfg: VASynthConfiguration, note: float, t: float, release_a
 	for k in 5:
 		values.append(centroid(SynthOfflineRenderer.render_note(cfg, note, 1.0, t + 0.1, release_at), t))
 	return median(values)
+
+func mean_centroid(cfg: VASynthConfiguration, note: float) -> float:
+	var sum := 0.0
+	for k in 2:
+		var out := SynthOfflineRenderer.render_note(cfg, note, 1.0, 2.7)
+		for i in 12:
+			sum += centroid(out, 1.5 + 0.1 * i) / 24.0
+	return sum
 
 func peak_of(s: PackedFloat32Array) -> float:
 	var peak := 0.0
@@ -315,8 +344,9 @@ func check_character() -> void:
 
 	# Wind: noise well above the subsonic range, brighter for higher notes, moving in gusts.
 	var wind := make_cfg("WindPreset")
-	var low := median_centroid(wind, 36.0, 2.0)
-	var high := median_centroid(wind, 84.0, 2.0)
+	# One window of noise says little: average 24 of them, from 1.5 s to 2.6 s, over two renders.
+	var low := mean_centroid(wind, 36.0)
+	var high := mean_centroid(wind, 84.0)
 	check("WindPreset follows the note in brightness", low > 100.0 and high > 1.15 * low, "%.0f Hz at 36, %.0f Hz at 84" % [low, high])
 	# The gust LFO is at its top 1.7 s into the note and at its bottom at 5 s.
 	var tops: Array[float] = []
@@ -341,7 +371,84 @@ func check_one_shot_level(cls: String, cfg: VASynthConfiguration) -> void:
 	for k in 9:
 		peaks.append(linear_to_db(maxf(peak_of(SynthOfflineRenderer.render_note(cfg, 60.0, 1.0, 1.0)), 1.0e-9)))
 	var db := median(peaks)
-	check(cls + " level", db >= -10.0 and db <= -6.0, "median peak %.2f dBFS" % db)
+	var allowed: Array = PEAK_RANGE.get(cls, [-10.0, -6.0])
+	check(cls + " level", db >= allowed[0] and db <= allowed[1], "median peak %.2f dBFS, want %.0f..%.0f" % [db, allowed[0], allowed[1]])
+
+func level_db(s: PackedFloat32Array, from: float, to: float) -> float:
+	return linear_to_db(maxf(rms(s, int(from * SR), int(to * SR)), 1.0e-9))
+
+# What a short tap gives, and how the level runs over time. Medians of five renders: noise.
+func check_tap(cls: String, cfg: VASynthConfiguration) -> void:
+	var spec: Dictionary = TAPS[cls]
+	var renders: Array[PackedFloat32Array] = []
+	for k in 5:
+		renders.append(SynthOfflineRenderer.render_note(cfg, 60.0, 1.0, 3.0, 0.05))
+	# A tap is as loud at once as a held note ever gets: no slow attack.
+	var full := peak_of(SynthOfflineRenderer.render_note(cfg, 60.0, 1.0, 1.0))
+	var onsets: Array[float] = []
+	var ends: Array[float] = []
+	for out in renders:
+		onsets.append(linear_to_db(maxf(peak_of(out.slice(0, int(0.04 * SR))), 1.0e-9) / maxf(full, 1.0e-9)))
+		var last := 0
+		for i in out.size():
+			if absf(out[i]) > 0.001:
+				last = i
+		ends.append(last / SR)
+	var onset := median(onsets)
+	check(cls + " tap starts at once", onset > -4.0, "first 40 ms peak %.1f dB against a held note's" % onset)
+	var end := median(ends)
+	check(cls + " tap length", end <= spec.ends, "under -60 dBFS after %.2f s, limit %.2f" % [end, spec.ends])
+	for window: Array in spec.levels:
+		var values: Array[float] = []
+		for out in renders:
+			values.append(level_db(out, window[0], window[1]) - level_db(out, 0.0, 0.04))
+		var db := median(values)
+		check("%s tap at %d ms" % [cls, int(window[0] * 1000.0)], db >= window[2] and db <= window[3],
+				"%.1f dB from the start, want %.0f..%.0f" % [db, window[2], window[3]])
+
+# A held explosion falls all the way, without a cliff at the end of the body.
+func check_explosion_decay(cfg: VASynthConfiguration) -> void:
+	var fall: Array[float] = []
+	var cliff: Array[float] = []
+	for k in 5:
+		var out := SynthOfflineRenderer.render_note(cfg, 60.0, 1.0, 2.0, 1.0)
+		fall.append(level_db(out, 1.0, 1.2) - level_db(out, 0.0, 0.2))
+		var worst := 0.0
+		for i in 8:
+			worst = maxf(worst, level_db(out, 0.2 * i, 0.2 * i + 0.2) - level_db(out, 0.2 * i + 0.2, 0.2 * i + 0.4))
+		cliff.append(worst)
+	var down := median(fall)
+	var step := median(cliff)
+	check("ExplosionPreset decays while held", down < -6.0, "%.1f dB after 1 s" % down)
+	check("ExplosionPreset tail is even", step < 12.0, "largest fall in 200 ms %.1f dB" % step)
+	# It is heard as deep: most of the tail lies below 150 Hz.
+	var out := SynthOfflineRenderer.render_note(cfg, 60.0, 1.0, 2.0, 1.0)
+	var deep := 1.0 - share_above(out.slice(int(0.8 * SR)), 8192, 150.0, int(SR))
+	check("ExplosionPreset tail is deep", deep > 0.6, "%.0f%% of the energy below 150 Hz" % (100.0 * deep))
+
+# The wind's level does not come round again with one LFO's period.
+func check_wind_repeat(cfg: VASynthConfiguration) -> void:
+	const RATE := 22050
+	const STEP := RATE / 10
+	const LAG := 67 # 6.7 s, the period of the 0.15 Hz gust
+	var out := SynthOfflineRenderer.render_note(cfg, 60.0, 1.0, 46.0, -1.0, RATE)
+	var levels: Array[float] = []
+	var mean := 0.0
+	for k in 400:
+		var from := 6 * RATE + k * STEP
+		levels.append(linear_to_db(maxf(rms(out, from, from + STEP), 1.0e-9)))
+		mean += levels[k] / 400.0
+	var both := 0.0
+	var first := 0.0
+	var second := 0.0
+	for k in 400 - LAG:
+		var x := levels[k] - mean
+		var y := levels[k + LAG] - mean
+		both += x * y
+		first += x * x
+		second += y * y
+	var r := both / maxf(sqrt(first * second), 1.0e-9)
+	check("WindPreset gusts do not repeat", r < 0.5, "level correlates %.2f with itself 6.7 s later" % r)
 
 # Everything that decides how a configuration sounds, as text.
 func describe(value: Variant) -> String:
@@ -365,7 +472,8 @@ func describe(value: Variant) -> String:
 
 func check_saving(cls: String, cfg: VASynthConfiguration) -> void:
 	var want := describe(cfg)
-	var path := "user://preset_repair.tres"
+	# Runs at the same time must not share the file.
+	var path := "user://preset_repair_%d.tres" % OS.get_process_id()
 	var error := ResourceSaver.save(cfg, path)
 	var loaded: VASynthConfiguration = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
 	check(cls + " survives save and load", error == OK and loaded != null and describe(loaded) == want,
@@ -386,7 +494,10 @@ func check_all_presets() -> void:
 		check_saving(cls, cfg)
 		if cls in ONE_SHOTS:
 			check_one_shot_level(cls, cfg)
+			check_tap(cls, cfg)
 	check_character()
+	check_explosion_decay(make_cfg("ExplosionPreset"))
+	check_wind_repeat(make_cfg("WindPreset"))
 
 func _initialize() -> void:
 	for spec in specs:

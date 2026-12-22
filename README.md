@@ -233,6 +233,8 @@ Small collection of predefined set of parameters, can be used directly or as a s
 
 All of them take their pitch from the note you play; many sound effects sit some octaves above or below it. A resource saved with a preset keeps the values it was saved with, so assign the preset again to pick up changes.
 
+The preset levels are set for one note at a time. Several notes at once add up and can reach the clip stage: turn the configuration down with `headroom_db`, or set `soft_clip` (see [the output stage](docs/effects.md#output-stage)).
+
 > [!WARNING]
 > The current presets are part of the public beta and will most likely change.
 > Do not rely on these for production sounds and always save your own sound resources
