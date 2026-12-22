@@ -434,6 +434,7 @@ int SynthAudioStreamPlayback::_mix(AudioFrame *p_buffer, float p_rate_scale, int
 
 void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames) {
 	if (active_voice_count == 0 && !master_bus.is_ringing()) {
+		master_bus.idle();
 		// Fill with silence
 		for (int i = 0; i < p_frames; i++) {
 			p_buffer[i] = AudioFrame(); // Default constructor creates a silent frame

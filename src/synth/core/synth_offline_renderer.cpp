@@ -3,12 +3,13 @@
 #include "denormal_guard.h"
 #include "engine_factory.h"
 #include "output_stage.h"
+#include "synth_audio_stream_playback.h"
 #include "synth_configuration.h"
 #include "synth_master_bus.h"
 #include "synth_note_context.h"
 #include "synth_voice.h"
-#include <godot_cpp/core/class_db.hpp>
 #include <atomic>
+#include <godot_cpp/core/class_db.hpp>
 #include <vector>
 
 namespace godot {
@@ -42,6 +43,8 @@ PackedVector2Array SynthOfflineRenderer::render_note_stereo(const Ref<SynthConfi
 	const ScopedDenormalGuard denormal_guard;
 	PackedVector2Array output;
 	std::vector<int64_t> master_flushes;
+	// The guards count blocks, so render no longer ones than the live mix does.
+	p_block_size = MIN(p_block_size, (int)SynthAudioStreamPlayback::MIX_CHUNK);
 	PackedFloat32Array mono = render_voice(p_config, p_note, p_velocity, p_duration, p_release_at, p_sample_rate, p_block_size, &master_flushes);
 	if (mono.is_empty()) {
 		return output;

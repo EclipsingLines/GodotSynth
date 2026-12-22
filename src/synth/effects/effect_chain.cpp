@@ -1,6 +1,9 @@
 #include "effect_chain.h"
+#include "../core/output_stage.h"
 #include "../core/synth_note_context.h"
 #include "synth_audio_effect.h"
+#include <algorithm>
+#include <cstring>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
@@ -34,6 +37,7 @@ void EffectChain::rebuild_effect_ptrs() {
 			effect_ptrs.push_back(effect.ptr());
 		}
 	}
+	stage_peaks.assign(effect_ptrs.size() + 1, 0u);
 	// The right-channel copies follow effect_ptrs; redo them if they existed.
 	if (stereo_prepared) {
 		prepare_stereo();
@@ -101,12 +105,58 @@ Ref<EffectChain> EffectChain::duplicate() const {
 	return new_chain;
 }
 
+namespace {
+
+inline void record_peak(uint32_t &r_peak, float p_x) {
+	const uint32_t magnitude = OutputStage::magnitude_bits(p_x);
+	r_peak = magnitude > r_peak ? magnitude : r_peak;
+}
+
+} // namespace
+
 float EffectChain::process_sample(const float &sample, const Ref<SynthNoteContext> &context) {
+	const size_t count = effect_ptrs.size();
+	if (count == 0) {
+		return sample;
+	}
 	float processed_sample = sample;
-	for (SynthAudioEffect *effect : effect_ptrs) {
-		processed_sample = effect->process_sample(processed_sample, context);
+	uint32_t *peaks = stage_peaks.data();
+	record_peak(peaks[0], processed_sample);
+	for (size_t i = 0; i < count; i++) {
+		processed_sample = effect_ptrs[i]->process_sample(processed_sample, context);
+		record_peak(peaks[i + 1], processed_sample);
 	}
 	return processed_sample;
+}
+
+EffectChain::Levels EffectChain::take_levels() {
+	const uint32_t limit = OutputStage::magnitude_bits(OutputStage::RUNAWAY_LIMIT);
+	const uint32_t infinity = 0x7f800000u;
+	Levels levels;
+	// The peak going into the effect, at least full scale.
+	float before = 1.0f;
+	for (size_t i = 0; i < stage_peaks.size(); i++) {
+		const uint32_t bits = stage_peaks[i];
+		stage_peaks[i] = 0;
+		levels.processed = levels.processed || bits != 0;
+		if (bits >= infinity) {
+			levels.non_finite = true;
+			continue;
+		}
+		float peak;
+		std::memcpy(&peak, &bits, sizeof(peak));
+		// The input (index 0) is not an effect's doing.
+		if (i > 0) {
+			levels.runaway = levels.runaway || bits > limit;
+			levels.steep = levels.steep || peak > OutputStage::STEEP_GAIN * before;
+		}
+		before = MAX(peak, 1.0f);
+	}
+	return levels;
+}
+
+void EffectChain::clear_stage_peaks() {
+	std::fill(stage_peaks.begin(), stage_peaks.end(), 0u);
 }
 
 void EffectChain::prepare_stereo() {
@@ -127,19 +177,27 @@ void EffectChain::prepare_stereo() {
 }
 
 void EffectChain::process_stereo(float &left, float &right, const Ref<SynthNoteContext> &context) {
+	if (effect_ptrs.empty()) {
+		return;
+	}
+	uint32_t *peaks = stage_peaks.data();
+	record_peak(peaks[0], left);
+	record_peak(peaks[0], right);
 	for (size_t i = 0; i < effect_ptrs.size(); i++) {
 		SynthAudioEffect *effect = effect_ptrs[i];
 		if (effect->is_stereo()) {
 			effect->process_stereo(left, right, context);
-			continue;
-		}
-		left = effect->process_sample(left, context);
-		if (i < right_copies.size() && right_copies[i].is_valid()) {
-			right = right_copies[i]->process_sample(right, context);
 		} else {
-			// No copy (the effect can't duplicate itself): use the left result.
-			right = left;
+			left = effect->process_sample(left, context);
+			if (i < right_copies.size() && right_copies[i].is_valid()) {
+				right = right_copies[i]->process_sample(right, context);
+			} else {
+				// No copy (the effect can't duplicate itself): use the left result.
+				right = left;
+			}
 		}
+		record_peak(peaks[i + 1], left);
+		record_peak(peaks[i + 1], right);
 	}
 }
 
@@ -155,6 +213,7 @@ void EffectChain::reset() {
 			copy->reset();
 		}
 	}
+	clear_stage_peaks();
 }
 
 void EffectChain::reset_realtime() {
@@ -166,6 +225,7 @@ void EffectChain::reset_realtime() {
 			copy->reset();
 		}
 	}
+	clear_stage_peaks();
 }
 
 } // namespace godot

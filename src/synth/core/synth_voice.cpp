@@ -107,10 +107,21 @@ void SynthVoice::render(float *out, int frames, double p_time) {
 }
 
 int SynthVoice::screen(float *out, int frames, bool &r_flush_master) {
-	r_flush_master = false;
+	r_flush_master = flush_pending;
+	flush_pending = false;
 	bool runaway = false;
 	float peak = 0.0f;
-	const int bad = OutputStage::silence_bad(out, frames, runaway, peak);
+	int bad = OutputStage::silence_bad(out, frames, runaway, peak);
+
+	// Read before reset_realtime() clears them.
+	const EffectChain::Levels levels = engine.is_valid() ? engine->take_effect_levels() : EffectChain::Levels();
+	// A later effect kept the output in range while the signal ran away.
+	const bool hidden = levels.runaway && !runaway;
+	if (levels.runaway || (levels.non_finite && bad == 0)) {
+		runaway = runaway || levels.runaway;
+		bad = bad > 0 ? bad : frames;
+		std::memset(out, 0, sizeof(float) * frames);
+	}
 
 	if (bad > 0) {
 		if (engine.is_valid()) {
@@ -118,13 +129,20 @@ int SynthVoice::screen(float *out, int frames, bool &r_flush_master) {
 			clean_frames = 0;
 		}
 		bad_frames = MIN(bad_frames + frames, BAD_FRAMES_TO_MUTE);
-		if (runaway) {
-			r_flush_master = !muted && last_peak > 1.0f;
+		if (runaway && !muted) {
+			r_flush_master = r_flush_master || last_peak > 1.0f || (hidden && last_peak > 0.0f);
 		}
 		muted = muted || runaway || bad_frames >= BAD_FRAMES_TO_MUTE;
 		last_peak = 0.0f;
+		steep = false;
+		steep_peak = 0.0f;
 	} else {
 		last_peak = peak;
+		// A finished voice in its tail renders no samples: keep the last answer.
+		if (levels.processed) {
+			steep = levels.steep;
+			steep_peak = steep && !muted ? peak : 0.0f;
+		}
 		if (bad_frames > 0 && engine.is_valid()) {
 			clean_frames += frames;
 			if (clean_frames >= (int)engine->get_sample_rate()) {

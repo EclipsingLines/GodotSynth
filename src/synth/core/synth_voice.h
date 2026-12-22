@@ -27,11 +27,20 @@ private:
 	int bad_frames = 0;
 	int clean_frames = 0;
 	float last_peak = 0.0f;
+	// An effect was amplifying steeply (OutputStage::STEEP_GAIN) when the chain
+	// last ran: the next note must not inherit its state.
+	bool steep = false;
+	float steep_peak = 0.0f; // What the voice was sending to the mix then
+	bool flush_pending = false; // For the next screen()
 
 	void clear_bad_state() {
-		if ((muted || bad_frames > 0) && engine.is_valid()) {
+		if ((muted || bad_frames > 0 || steep) && engine.is_valid()) {
 			engine->reset_realtime();
 		}
+		// What went over full scale is still in the master effects.
+		flush_pending = flush_pending || steep_peak > 1.0f;
+		steep = false;
+		steep_peak = 0.0f;
 		muted = false;
 		bad_frames = 0;
 		clean_frames = 0;
@@ -104,12 +113,14 @@ public:
 
 	// Audio thread: checks a block render() just produced, before it is mixed.
 	// NaN, inf and runaway samples (OutputStage::silence_bad) are silenced and
-	// the engine's state is cleared. The voice is muted until its next note at
+	// the engine's state is cleared. The signal between the effects counts too
+	// (EffectChain::take_levels()): the whole block is then bad. The voice is muted until its next note at
 	// the first runaway, or once BAD_FRAMES_TO_MUTE frames of bad blocks have
 	// piled up with less than a second of clean output between them. Returns the
 	// number of bad samples.
-	// Sets r_flush_master when the runaway had already sent samples over full
-	// scale into the mix, so the master effects hold them.
+	// Sets r_flush_master when the master effects hold a runaway's noise: it had
+	// sent samples over full scale into the mix, or a later effect had been
+	// saturating it, or the note now starting cut off a steep climb.
 	int screen(float *out, int frames, bool &r_flush_master);
 
 	// Audio thread: renders `frames` samples into `out` without allocating

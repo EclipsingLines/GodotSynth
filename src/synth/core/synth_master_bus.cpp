@@ -37,6 +37,7 @@ void SynthMasterBus::swap_chain(Ref<EffectChain> &p_chain, float p_tail_seconds,
 	Ref<EffectChain> previous = chain;
 	chain = p_chain;
 	p_chain = previous;
+	idle();
 	tail_frames = (int64_t)(MAX(0.0f, p_tail_seconds) * p_sample_rate);
 	tail_frames_left = 0;
 }
@@ -55,13 +56,23 @@ void SynthMasterBus::flush() {
 	}
 }
 
+void SynthMasterBus::idle() {
+	bypassed = false;
+	bad_frames = 0;
+	clean_seconds = 0.0;
+}
+
+int SynthMasterBus::copy_dry(const float *p_mono, float *r_left, float *r_right, int p_frames) const {
+	for (int i = 0; i < p_frames; i++) {
+		r_left[i] = p_mono[i];
+		r_right[i] = p_mono[i];
+	}
+	return OutputStage::silence_non_finite(r_left, p_frames) + OutputStage::silence_non_finite(r_right, p_frames);
+}
+
 int SynthMasterBus::process(const float *p_mono, float *r_left, float *r_right, int p_frames, double p_start_time, double p_seconds_per_frame, bool p_voices_playing) {
-	if (chain.is_null()) {
-		for (int i = 0; i < p_frames; i++) {
-			r_left[i] = p_mono[i];
-			r_right[i] = p_mono[i];
-		}
-		return OutputStage::silence_non_finite(r_left, p_frames) + OutputStage::silence_non_finite(r_right, p_frames);
+	if (chain.is_null() || bypassed) {
+		return copy_dry(p_mono, r_left, r_right, p_frames);
 	}
 
 	EffectChain *fx = chain.ptr();
@@ -85,9 +96,34 @@ int SynthMasterBus::process(const float *p_mono, float *r_left, float *r_right, 
 
 	// Once per block, not per sample: a source that stays NaN would otherwise
 	// clear the delay lines on every sample.
-	const int bad = OutputStage::silence_non_finite(r_left, p_frames) + OutputStage::silence_non_finite(r_right, p_frames);
-	if (bad > 0) {
-		fx->reset_realtime();
+	const EffectChain::Levels levels = fx->take_levels();
+	int bad = OutputStage::silence_non_finite(r_left, p_frames) + OutputStage::silence_non_finite(r_right, p_frames);
+	if (bad == 0 && !levels.non_finite && !levels.runaway) {
+		if (bad_frames > 0) {
+			clean_seconds += p_frames * p_seconds_per_frame;
+			if (clean_seconds >= 1.0) {
+				bad_frames = 0;
+			}
+		}
+		return 0;
+	}
+
+	fx->reset_realtime();
+	clean_seconds = 0.0;
+	bad_frames = MIN(bad_frames + p_frames, BAD_FRAMES_TO_BYPASS);
+	if (levels.runaway || bad_frames >= BAD_FRAMES_TO_BYPASS) {
+		bypassed = true;
+		tail_frames_left = 0;
+		copy_dry(p_mono, r_left, r_right, p_frames);
+		return 2 * p_frames;
+	}
+	if (bad == 0) {
+		// Only between the effects: what came out is not to be trusted either.
+		for (int i = 0; i < p_frames; i++) {
+			r_left[i] = 0.0f;
+			r_right[i] = 0.0f;
+		}
+		bad = 2 * p_frames;
 	}
 	return bad;
 }

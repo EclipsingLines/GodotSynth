@@ -22,6 +22,16 @@ class SynthMasterBus {
 	int64_t tail_frames = 0;
 	int64_t tail_frames_left = 0;
 
+	// Audio thread: a chain that ran away is left out, the voices passing
+	// through dry, until no voice is playing or the chain is replaced. Bad
+	// blocks add up as they do for a voice (SynthVoice::screen).
+	static constexpr int BAD_FRAMES_TO_BYPASS = 1536;
+	bool bypassed = false;
+	int bad_frames = 0;
+	double clean_seconds = 0.0;
+
+	int copy_dry(const float *p_mono, float *r_left, float *r_right, int p_frames) const;
+
 public:
 	SynthMasterBus();
 
@@ -43,11 +53,17 @@ public:
 	// Audio thread: clears the chain's delay lines and filter states.
 	void flush();
 
+	// Audio thread: no voice is playing and no tail is left. A chain that had
+	// been left out starts again with the next note.
+	void idle();
+
 	// Audio thread: mono voice mix in, stereo out. p_voices_playing restarts
 	// the tail countdown.
 	// NaN/inf output samples become silence; if the chain produced any, it is
-	// reset so it cannot stay stuck. Returns how many samples were silenced,
-	// counted per channel.
+	// reset so it cannot stay stuck. NaN or inf between two effects makes the
+	// whole block bad. A signal over OutputStage::RUNAWAY_LIMIT anywhere in the
+	// chain, or bad blocks that keep coming, resets and bypasses it. Returns how
+	// many samples were silenced or discarded, counted per channel.
 	int process(const float *p_mono, float *r_left, float *r_right, int p_frames, double p_start_time, double p_seconds_per_frame, bool p_voices_playing);
 };
 

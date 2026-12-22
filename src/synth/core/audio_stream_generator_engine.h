@@ -33,6 +33,8 @@ public:
 	// Audio thread: clears the DSP state after the voice produced NaN/inf, so
 	// it can play again. Allocates nothing.
 	virtual void reset_realtime();
+	// Audio thread: EffectChain::take_levels() of the voice's chain.
+	EffectChain::Levels take_effect_levels();
 
 	void set_sample_rate(float p_sample_rate);
 	float get_sample_rate() const;
