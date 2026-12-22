@@ -121,6 +121,16 @@ func test_stall() -> void:
 	check("stall: a hitch right after play() keeps the downbeat", cp._sink.last_contexts.has("a/kick") and cp.transport.origin_frame > _fake, "origin %d, clock %d" % [cp.transport.origin_frame, _fake])
 	drop(cp)
 
+	# Every frame longer than start delay plus lookahead: the start moves once, then the cue runs.
+	cp = make_player("tempo 480\nstate a:\n  s(\"kick*8\")\n")
+	cp.transport.frame_source = _fake_clock
+	cp.play()
+	for i in 5:
+		_fake += CYCLE / 2
+		cp._process(0.0)
+	check("stall: a slow frame rate cannot postpone the start for ever", cp.transport.get_current_cycle() > 0.0 and cp._sink.last_contexts.has("a/kick"), "cycle %f" % cp.transport.get_current_cycle())
+	drop(cp)
+
 # Sits before the players: notified after the CuePlayer and before any of them, so it sees what
 # the CuePlayer itself did, independently of when the mix thread happens to run.
 class PauseProbe extends Node:

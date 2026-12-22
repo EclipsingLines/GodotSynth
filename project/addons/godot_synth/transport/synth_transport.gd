@@ -37,6 +37,7 @@ var running: bool = false
 var _segments: Array[Dictionary] = []
 var _scheduled_to: float = 0.0
 var _drift_warned: bool = false
+var _reanchored: bool = false
 var _drift_timer: float = 0.0
 
 func _init() -> void:
@@ -74,7 +75,7 @@ func set_cps(p_cps: float) -> void:
 	var boundary := ceilf(_scheduled_to)
 	while _segments.size() > 1 and float(_segments[_segments.size() - 1]["start_cycle"]) >= boundary:
 		_segments.pop_back()
-	if float(_segments[0]["start_cycle"]) >= boundary:   # nothing scheduled yet (boundary == 0.0)
+	if float(_segments[0]["start_cycle"]) >= boundary:   # nothing scheduled beyond its start
 		_segments[0]["cps"] = p_cps
 		return
 	if is_equal_approx(float(_segments[_segments.size() - 1]["cps"]), p_cps):
@@ -106,10 +107,12 @@ func now_frame() -> int:
 
 ## Moves cycle 0 to [member start_delay_sec] from now if it has already passed and no window has
 ## been handed out yet (the main thread stalled between [method start] and the first poll), so
-## the first beat is not lost. Returns true if [member origin_frame] changed.
+## the first beat is not lost. Works once per start(): where every frame is longer than the
+## lookahead it would otherwise move the start away forever. Returns true if [member origin_frame] changed.
 func reanchor_if_unscheduled() -> bool:
-	if not running or _scheduled_to > 0.0 or _now_frame() <= origin_frame:
+	if not running or _reanchored or _scheduled_to > 0.0 or _now_frame() <= origin_frame:
 		return false
+	_reanchored = true
 	origin_frame = _now_frame() + roundi(start_delay_sec * float(sample_rate))
 	return true
 
@@ -135,6 +138,7 @@ func start() -> void:
 		AudioServer.unlock()
 	_drift_warned = false
 	_drift_timer = 0.0
+	_reanchored = false
 	running = true
 
 ## Stops every player under [method AudioServer.lock] and stops handing out windows.

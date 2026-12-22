@@ -18,7 +18,7 @@ signal state_changed(from_state: String, to_state: String)
 @export var seed_override: int = 0
 ## How far ahead of the audio clock the cue is scheduled. A frame longer than this loses notes;
 ## a longer lookahead makes set_state(), stingers and params respond later.
-@export_range(0.02, 1.0, 0.01, "suffix:s") var lookahead: float = 0.15:
+@export_range(0.05, 1.0, 0.01, "suffix:s") var lookahead: float = 0.15:
 	set(value):
 		lookahead = value
 		if transport != null:
