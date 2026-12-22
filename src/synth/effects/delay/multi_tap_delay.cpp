@@ -213,8 +213,10 @@ void MultiTapDelay::size_line() {
 	const float delay_limit = get_parameter_limit(PARAM_BASE_DELAY, 1.0f);
 	const float spread_limit = MAX(0.0f, get_parameter_limit(PARAM_SPREAD, 2.0f));
 	const int taps_limit = static_cast<int>(CLAMP(get_parameter_limit(PARAM_TAPS, 8.0f), 2.0f, 64.0f));
-	// The last tap is the longest one (see update_taps)
-	const float longest = delay_limit * (1.0f + (taps_limit - 1) * spread_limit);
+	// The last tap is the longest one (see update_taps). The default ranges
+	// allow 15 s, a 4 MB buffer in every pooled voice, so the line stops at
+	// MAX_LINE_SECONDS and longer taps are read there.
+	const float longest = MIN(MAX_LINE_SECONDS, delay_limit * (1.0f + (taps_limit - 1) * spread_limit));
 	line.set_max_delay(DelayLine::samples_for(longest, sample_rate));
 	tap_bias.resize(taps_limit);
 }

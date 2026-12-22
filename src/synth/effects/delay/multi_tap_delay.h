@@ -13,6 +13,8 @@ class MultiTapDelay : public SynthAudioEffect {
 	GDCLASS(MultiTapDelay, SynthAudioEffect)
 
 private:
+	static constexpr float MAX_LINE_SECONDS = 5.0f;
+
 	DelayLine line;
 	// One per tap the taps parameter allows
 	std::vector<DelayReadBias> tap_bias;
