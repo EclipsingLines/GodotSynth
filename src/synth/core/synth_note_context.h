@@ -32,6 +32,10 @@ public:
 		NOTE_STATE_FINISHED
 	};
 
+	// A release still running this long after note-off is over. NoteEnding fades
+	// the voice out just before.
+	static constexpr double RELEASE_LIMIT_SECONDS = 5.0;
+
 private:
 	int64_t voice_id = 0; ///< Unique identifier for the voice playing this note
 	uint64_t player_id = 0; ///< ObjectID of the AudioSynthPlayer that created this context (0 if none)

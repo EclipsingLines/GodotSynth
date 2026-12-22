@@ -256,8 +256,8 @@ void SynthNoteContext::update_time(double p_absolute_time) {
 	if (note_state == NOTE_STATE_RELEASING) {
 		double time_since_note_off = absolute_time - note_off_time;
 
-		// Force transition to RELEASED if it's been too long (5 seconds)
-		if (time_since_note_off > 5.0) {
+		// Force transition to RELEASED if it's been too long
+		if (time_since_note_off > RELEASE_LIMIT_SECONDS) {
 			_is_fully_released = true;
 			set_note_state(NOTE_STATE_RELEASED);
 		}

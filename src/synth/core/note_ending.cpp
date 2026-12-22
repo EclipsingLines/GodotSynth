@@ -16,12 +16,16 @@ void NoteEnding::judge(SynthNoteContext *p_context, const ModulatedParameter *p_
 
 	if (p_context->is_note_off()) {
 		const bool resting = !source || source->is_release_finished();
+		// Without effects the context ends the note at the release limit
+		// whatever is still sounding, so the fade has to be through by then.
+		const bool out_of_time = !p_context->get_has_active_tail() &&
+				p_context->get_absolute_time() - p_context->get_note_off_time() > SynthNoteContext::RELEASE_LIMIT_SECONDS - 2.0 * FADE_SECONDS;
 		// An envelope that is still releasing is played out, also below
 		// SILENT_AMPLITUDE: effects with gain would make a step of the rest,
 		// and an inverted envelope is silent at note-off and swells afterwards.
 		if (velocity_silent || (resting && silent)) {
 			finish(p_context);
-		} else if (resting && fade_length == 0) {
+		} else if ((resting || out_of_time) && fade_length == 0) {
 			fade_length = (int)(FADE_SECONDS * p_sample_rate);
 			fade_length = fade_length > 0 ? fade_length : 1;
 			fade_left = fade_length;
