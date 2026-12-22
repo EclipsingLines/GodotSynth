@@ -247,7 +247,7 @@ snare | drums | punchy, noisy | gain, velocity, legato, hpf | Snare drum: noise 
 
 ## 9. Safety limits
 
-A game may load any text as a cue, so a cue that would freeze or crash it is rejected with an `E_LIMIT_*` error before anything is compiled or played. The limits are the constants of `CueValidator`.
+A game may load any text as a cue, so a cue that would freeze or bring it down is rejected with an `E_LIMIT_*` error before anything is compiled or played. The limits are the constants of `CueValidator`.
 
 | Limit | Value | Code |
 |---|---|---|
