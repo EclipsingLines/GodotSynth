@@ -92,6 +92,14 @@ private:
 	SynthNoteEvent pending_events[PENDING_EVENT_CAPACITY];
 	int pending_count = 0;
 	std::atomic<int64_t> late_events{ 0 };
+	// Samples the output stage had to limit, and NaN/inf samples silenced.
+	std::atomic<int64_t> clipped_samples{ 0 };
+	std::atomic<int64_t> non_finite_samples{ 0 };
+	// Output stage settings: written by the main thread, read once per chunk.
+	std::atomic<float> headroom_gain{ 1.0f };
+	std::atomic<bool> soft_clip{ false };
+	// master_bus.is_bypassed() as of the last chunk, for the main thread.
+	std::atomic<bool> master_bypassed{ false };
 	std::atomic<int> pending_count_published{ 0 }; // copy of pending_count for the main thread
 	// Events accepted and not yet applied: queued plus pending, without those applied straight
 	// from the queue (see takes_pending_slot()). Producers add, the audio thread subtracts. Keeping it within PENDING_EVENT_CAPACITY means pending_events never overflows.
@@ -123,8 +131,9 @@ private:
 	// Renders one chunk (frames <= MIX_CHUNK) into p_buffer.
 	void mix_chunk(AudioFrame *p_buffer, int p_frames);
 
-	// Applies the output gain to a chunk, advancing a running ramp.
-	void apply_gain(AudioFrame *p_buffer, int p_frames, bool p_silent);
+	// Applies headroom, output gain and the limit (in that order) to a chunk,
+	// advancing a running ramp.
+	void apply_output_stage(AudioFrame *p_buffer, int p_frames, bool p_silent);
 
 	// Helper function to check if a voice has active delay tails
 	bool has_active_tail(const Ref<SynthVoice> &voice) const;
@@ -157,7 +166,16 @@ public:
 	int64_t get_mixed_frames() const;
 	int64_t get_late_event_count() const;
 	int get_pending_event_count() const;
+	int64_t get_clipped_sample_count() const;
+	// A bad voice sample counts once, a bad master sample once per channel
+	// (see AudioSynthPlayer).
+	int64_t get_non_finite_sample_count() const;
 	float get_sample_rate() const;
+	bool is_master_chain_bypassed() const;
+
+	// Main thread: soft clip and headroom (see SynthConfiguration). Takes
+	// effect at the next mixed chunk.
+	void set_output_stage(bool p_soft_clip, float p_headroom_db);
 
 	// Mixes p_frames on the calling thread. Only for a playback that is NOT registered with
 	// the AudioServer (one made with SynthAudioStreamPlayback.new()): it calls _mix directly.

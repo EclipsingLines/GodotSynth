@@ -501,7 +501,7 @@ Ref<AudioStreamGeneratorEngine> ChordOscillatorEngine::duplicate() const {
 
 	// Copy sample rate
 	new_engine->set_sample_rate(get_sample_rate());
-	new_engine->set_reset_phase_on_note(reset_phase_on_note);
+	new_engine->set_reset_phase_on_note(get_reset_phase_on_note());
 
 	// Copy parameters
 	Dictionary params = get_parameters();

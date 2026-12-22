@@ -44,6 +44,9 @@ func note(track: String, note: float, velocity: float, on_frame: int, off_frame:
 		return
 	if origin_frame + on_frame < 0:
 		return
+	if not is_finite(note) or not is_finite(velocity):
+		_warn_non_finite(track)
+		return
 	var player: AudioSynthPlayer = tracks[track]
 	if origin_frame + on_frame < _now(player):
 		skipped_notes += 1
@@ -56,6 +59,10 @@ func param(track: String, name: String, value: float, frame: int) -> void:
 	if not tracks.has(track):
 		_warn_unknown(track)
 		return
+	# The player would refuse it: holding it would also push out an older, good value.
+	if not is_finite(value):
+		_warn_non_finite(track + " " + name)
+		return
 	var player: AudioSynthPlayer = tracks[track]
 	# One event per voice.
 	_submit(player, player.polyphony, origin_frame + frame, false,
@@ -64,6 +71,9 @@ func param(track: String, name: String, value: float, frame: int) -> void:
 func gain_ramp(group: String, gain: float, frame: int, ramp_frames: int) -> void:
 	if not groups.has(group):
 		_warn_unknown(group)
+		return
+	if not is_finite(gain):
+		_warn_non_finite(group + " gain")
 		return
 	for player: AudioSynthPlayer in groups[group]:
 		_submit(player, 1, origin_frame + frame, false,
@@ -127,6 +137,14 @@ func _send_note(player: AudioSynthPlayer, track: String, note_number: int, veloc
 	if ctx != null:
 		sent_notes += 1
 		last_contexts[track] = ctx
+
+## Once per target: a bad value can arrive on every frame.
+func _warn_non_finite(what: String) -> void:
+	var key := "non-finite " + what
+	if _warned.has(key):
+		return
+	_warned[key] = true
+	push_warning("CueLiveSink: NaN or infinity for '" + what + "' ignored")
 
 func _warn_unknown(name: String) -> void:
 	if _warned.has(name):

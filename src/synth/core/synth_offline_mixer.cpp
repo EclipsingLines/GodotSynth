@@ -1,6 +1,7 @@
 #include "synth_offline_mixer.h"
 #include "audio_stream_generator_engine.h"
 #include "engine_factory.h"
+#include "output_stage_report.h"
 #include "synth_configuration.h"
 #include "synth_voice.h"
 #include <godot_cpp/core/class_db.hpp>
@@ -20,6 +21,8 @@ void SynthOfflineMixer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_mixed_frames"), &SynthOfflineMixer::get_mixed_frames);
 	ClassDB::bind_method(D_METHOD("get_track_count"), &SynthOfflineMixer::get_track_count);
 	ClassDB::bind_method(D_METHOD("get_late_event_count"), &SynthOfflineMixer::get_late_event_count);
+	ClassDB::bind_method(D_METHOD("get_clipped_sample_count"), &SynthOfflineMixer::get_clipped_sample_count);
+	ClassDB::bind_method(D_METHOD("get_non_finite_sample_count"), &SynthOfflineMixer::get_non_finite_sample_count);
 }
 
 bool SynthOfflineMixer::init(int p_sample_rate) {
@@ -43,6 +46,7 @@ int SynthOfflineMixer::add_track(const Ref<SynthConfiguration> &p_config, int p_
 	track.config = p_config;
 	track.playback.instantiate();
 	track.playback->set_sample_rate((float)sample_rate);
+	track.playback->set_output_stage(p_config->get_soft_clip(), p_config->get_headroom_db());
 
 	for (int i = 0; i < polyphony; i++) {
 		Ref<AudioStreamGeneratorEngine> engine = EngineFactory::create_engine_from_config(p_config);
@@ -67,6 +71,9 @@ bool SynthOfflineMixer::schedule_note(int p_track, float p_note, float p_velocit
 	ERR_FAIL_INDEX_V_MSG(p_track, (int)tracks.size(), false, "SynthOfflineMixer: invalid track index.");
 	ERR_FAIL_COND_V_MSG(p_on_frame < 0, false, "SynthOfflineMixer: on_frame must be >= 0.");
 	ERR_FAIL_COND_V_MSG(p_off_frame >= 0 && p_off_frame < p_on_frame, false, "SynthOfflineMixer: off_frame is before on_frame.");
+	if (OutputStage::reject_non_finite(p_note, "note") || OutputStage::reject_non_finite(p_velocity, "velocity")) {
+		return false;
+	}
 
 	Track &track = tracks[p_track];
 
@@ -117,6 +124,9 @@ bool SynthOfflineMixer::schedule_note(int p_track, float p_note, float p_velocit
 		}
 
 		const String name = key;
+		if (OutputStage::reject_non_finite((float)value, name)) {
+			continue;
+		}
 		Ref<ModulatedParameter> parameter = voice->get_engine()->resolve_parameter(name);
 		if (parameter.is_null()) {
 			UtilityFunctions::push_warning("SynthOfflineMixer: unknown control '" + name + "'");
@@ -153,6 +163,9 @@ bool SynthOfflineMixer::schedule_note(int p_track, float p_note, float p_velocit
 bool SynthOfflineMixer::schedule_parameter(int p_track, const String &p_name, float p_value, int64_t p_frame) {
 	ERR_FAIL_INDEX_V_MSG(p_track, (int)tracks.size(), false, "SynthOfflineMixer: invalid track index.");
 	ERR_FAIL_COND_V_MSG(p_frame < 0, false, "SynthOfflineMixer: frame must be >= 0.");
+	if (OutputStage::reject_non_finite(p_value, p_name)) {
+		return false;
+	}
 
 	Track &track = tracks[p_track];
 	bool found = false;
@@ -185,6 +198,10 @@ bool SynthOfflineMixer::schedule_parameter(int p_track, const String &p_name, fl
 bool SynthOfflineMixer::schedule_gain_ramp(int p_track, float p_gain, int64_t p_frame, int p_ramp_frames) {
 	ERR_FAIL_INDEX_V_MSG(p_track, (int)tracks.size(), false, "SynthOfflineMixer: invalid track index.");
 	ERR_FAIL_COND_V_MSG(p_frame < 0, false, "SynthOfflineMixer: frame must be >= 0.");
+
+	if (OutputStage::reject_non_finite(p_gain, "gain")) {
+		return false;
+	}
 
 	SynthNoteEvent event;
 	event.type = SynthNoteEvent::GAIN_RAMP;
@@ -269,6 +286,26 @@ int64_t SynthOfflineMixer::get_late_event_count() const {
 		}
 	}
 	return late;
+}
+
+int64_t SynthOfflineMixer::get_clipped_sample_count() const {
+	int64_t count = 0;
+	for (const Track &track : tracks) {
+		if (track.playback.is_valid()) {
+			count += track.playback->get_clipped_sample_count();
+		}
+	}
+	return count;
+}
+
+int64_t SynthOfflineMixer::get_non_finite_sample_count() const {
+	int64_t count = 0;
+	for (const Track &track : tracks) {
+		if (track.playback.is_valid()) {
+			count += track.playback->get_non_finite_sample_count();
+		}
+	}
+	return count;
 }
 
 } // namespace godot
