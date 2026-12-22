@@ -42,6 +42,9 @@ public:
 	// Audio thread: clears the DSP state after the voice produced NaN/inf, so
 	// it can play again. Allocates nothing.
 	virtual void reset_realtime();
+	// Audio thread: the voice was reset without being mixed out, so the next
+	// note has nothing to fade from. For engines that remember their output.
+	virtual void forget_output() {}
 	// Audio thread: EffectChain::take_levels() of the voice's chain.
 	EffectChain::Levels take_effect_levels();
 

@@ -75,6 +75,7 @@ private:
 	int64_t samples = 0; // Since the excitation.
 	double time_origin = 0.0;
 	float frequency = 440.0f;
+	bool cleared = false; // reset_realtime() dropped the note's state.
 	float last_output = 0.0f;
 	float declick = 0.0f; // Fades out what a restarted voice was still playing.
 	float declick_coefficient = 0.0f;
@@ -91,6 +92,10 @@ private:
 	Smoothed damping_pole;
 	Smoothed allpass_k;
 	Smoothed allpass_c;
+	// The DC shelf's pole is 1 - dc_coefficient.
+	Smoothed dc_coefficient;
+	float dc_input = 0.0f;
+	float dc_output = 0.0f;
 	float damping_state = 0.0f;
 	float allpass_state[ALLPASS_SECTIONS] = {};
 	float peak = 0.0f;
@@ -119,6 +124,7 @@ private:
 	void compute_modes(const float *p_key);
 	bool flush_modes();
 	void fill_string(const Ref<SynthNoteContext> &p_context);
+	float filter_loop(float p_value, float p_pole, float p_k, float p_c, float p_dc);
 	float next_string_sample();
 	float next_modal_sample();
 	void finish_note(SynthNoteContext *p_context);
@@ -136,6 +142,9 @@ public:
 	void set_mod_update_rate(int p_rate) { mod_update_rate = CLAMP(p_rate, 1, 64); }
 	int get_mod_update_rate() const { return mod_update_rate; }
 
+	// Resonators of modal mode that still hold a signal.
+	int get_ringing_modes() const;
+
 	virtual void set_parameter(const String &p_name, const Ref<ModulatedParameter> &p_param) override;
 	virtual Ref<ModulatedParameter> get_parameter(const String &p_name) const override;
 	virtual Dictionary get_parameters() const override;
@@ -143,6 +152,8 @@ public:
 	virtual PackedFloat32Array process_block(int buffer_size, const Ref<SynthNoteContext> &context, const bool &use_fast_pitch = true) override;
 	virtual void render(float *out, int frames, const Ref<SynthNoteContext> &context, bool use_fast_pitch) override;
 	virtual void reset() override;
+	virtual void reset_realtime() override;
+	virtual void forget_output() override;
 	virtual void note_start() override;
 	virtual Ref<AudioStreamGeneratorEngine> duplicate() const override;
 };

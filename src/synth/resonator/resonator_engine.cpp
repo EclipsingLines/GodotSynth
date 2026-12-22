@@ -4,6 +4,7 @@
 #include "../effects/effect_chain.h"
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <godot_cpp/core/class_db.hpp>
 
 namespace godot {
@@ -15,6 +16,14 @@ constexpr double PI_2 = 6.283185307179586;
 constexpr float SILENCE = 2.0e-5f; // About -94 dB: the note has rung out.
 constexpr double MIN_FREQUENCY = 8.0;
 constexpr float SMOOTHING_SECONDS = 0.002f;
+// The string loop's DC shelf: DC_GAIN at 0 Hz, 1 well above the corner, which
+// is this share of the note's frequency. DC loses a fifth per period. A full DC
+// blocker (gain 0) would lead so much near 0 Hz that the loop would gain a slow
+// swing of a few Hz, which outlasts a short release.
+constexpr float DC_GAIN = 0.8f;
+constexpr double DC_CORNER_SHARE = 0.05;
+// Highest note number; higher, negative and NaN notes are held to 0..127.
+constexpr float MAX_NOTE = 127.0f;
 
 // The damping parameter as the share of extra loss: partial k of a note decays
 // in decay / (1 + share * (k^2 - 1)) seconds, so the fundamental keeps `decay`.
@@ -32,6 +41,7 @@ void ResonatorEngine::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_parameter", "name", "param"), &ResonatorEngine::set_parameter);
 	ClassDB::bind_method(D_METHOD("get_parameter", "name"), &ResonatorEngine::get_parameter);
 	ClassDB::bind_method(D_METHOD("get_parameters"), &ResonatorEngine::get_parameters);
+	ClassDB::bind_method(D_METHOD("get_ringing_modes"), &ResonatorEngine::get_ringing_modes);
 	// Resource.duplicate() copies properties only; this is the engine's own copy.
 	ClassDB::bind_method(D_METHOD("clone"), &ResonatorEngine::duplicate);
 
@@ -94,6 +104,8 @@ void ResonatorEngine::clear_state() {
 	std::fill(mode_x, mode_x + RESONATOR_MODES, 0.0f);
 	std::fill(mode_y, mode_y + RESONATOR_MODES, 0.0f);
 	damping_state = 0.0f;
+	dc_input = 0.0f;
+	dc_output = 0.0f;
 	write_index = 0;
 	window_position = 0;
 	peak = 0.0f;
@@ -102,6 +114,7 @@ void ResonatorEngine::clear_state() {
 void ResonatorEngine::note_start() {
 	sounding = false;
 	started = false;
+	cleared = false;
 	declick = last_output;
 	// Every note starts from rest (and with the same noise), so there is nothing
 	// extra to do for reset_phase_on_note.
@@ -112,15 +125,54 @@ void ResonatorEngine::reset() {
 	clear_state();
 	sounding = false;
 	started = false;
-	last_output = 0.0f;
-	declick = 0.0f;
+	cleared = false;
+	forget_output();
 	AudioStreamGeneratorEngine::reset();
 }
 
-// Fills the delay line with one period of the exciter: the pluck.
+void ResonatorEngine::reset_realtime() {
+	clear_state();
+	sounding = false;
+	cleared = true; // render() ends the note: nothing is left to ring out.
+	forget_output();
+	AudioStreamGeneratorEngine::reset_realtime();
+}
+
+void ResonatorEngine::forget_output() {
+	last_output = 0.0f;
+	declick = 0.0f;
+}
+
+int ResonatorEngine::get_ringing_modes() const {
+	int count = 0;
+	for (int m = 0; m < RESONATOR_MODES; m++) {
+		if (mode_x[m] != 0.0f || mode_y[m] != 0.0f) {
+			count++;
+		}
+	}
+	return count;
+}
+
+// The filters of the string loop, in loop order: damping, stiffness, DC.
+float ResonatorEngine::filter_loop(float p_value, float p_pole, float p_k, float p_c, float p_dc) {
+	damping_state = p_value + p_pole * (damping_state - p_value);
+	float value = damping_state;
+	for (int i = 0; i < ALLPASS_SECTIONS; i++) {
+		const float passed = p_k * value + p_c * allpass_state[i];
+		allpass_state[i] = p_c * value - p_k * allpass_state[i];
+		value = passed;
+	}
+	const float blocked = value - dc_input + dc_output - p_dc * dc_output;
+	dc_input = value;
+	dc_output = blocked;
+	return DC_GAIN * value + (1.0f - DC_GAIN) * (1.0f - 0.5f * p_dc) * blocked;
+}
+
+// Fills the delay line and the loop's filters as if the string had been
+// swinging with the exciter's period all along: the pluck.
 void ResonatorEngine::fill_string(const Ref<SynthNoteContext> &p_context) {
-	// One pass of the loop: the period less the delay of the loop's filters.
-	const int length = CLAMP((int)std::lround(delay.value), 2, LINE_SIZE - 1);
+	const double period = (double)sample_rate / (double)frequency;
+	const int length = CLAMP((int)std::lround(period), 2, LINE_SIZE - 1);
 	const int burst = MIN(exciter.get_burst_length(), length);
 	for (int i = 0; i < length; i++) {
 		scratch[i] = i < burst ? exciter.next_raw() : 0.0f;
@@ -156,12 +208,62 @@ void ResonatorEngine::fill_string(const Ref<SynthNoteContext> &p_context) {
 	const float velocity = CLAMP(p_context->get_velocity(), 0.0f, 1.0f);
 	const float scale = largest > 1.0e-9f ? velocity / largest : 0.0f;
 
-	// Repeat the period through the whole line, so a downward bend reads more of
-	// the same string and not silence.
-	for (int k = 0; k < LINE_SIZE; k++) {
-		line[LINE_MASK - k] = scratch[length - 1 - (k % length)] * scale;
+	// The note starts at the quietest zero crossing, so there is no step.
+	double start = 0.0;
+	float quietest = 4.0f * largest + 1.0f;
+	for (int i = 0; i < length; i++) {
+		const float before = scratch[(i + length - 1) % length];
+		const float after = scratch[i];
+		const float level = std::fabs(before) + std::fabs(after);
+		if (before * after <= 0.0f && level < quietest) {
+			quietest = level;
+			start = (double)(i + length - 1) + (level > 0.0f ? std::fabs(before) / level : 0.0f);
+		}
+	}
+
+	// The pluck `p_time` samples into the note, stretched from `length` to the
+	// exact period (Catmull-Rom).
+	const double stretch = (double)length / period;
+	const auto pluck = [&](double p_time) {
+		double u = std::fmod(start + p_time * stretch, (double)length);
+		u = u < 0.0 ? u + (double)length : u;
+		const int i = (int)u;
+		const float f = (float)(u - (double)i);
+		const float a = scratch[(i + length - 1) % length];
+		const float b = scratch[i % length];
+		const float c = scratch[(i + 1) % length];
+		const float d = scratch[(i + 2) % length];
+		return scale * (b + 0.5f * f * (c - a + f * (2.0f * a - 5.0f * b + 4.0f * c - d + f * (3.0f * (b - c) + d - a))));
+	};
+
+	// The read at time n lies `delay` behind the write and returns pluck(n). The
+	// whole line is filled, so a downward bend reads more of the same string.
+	const double read_delay = delay.value;
+	for (int k = 1; k <= LINE_SIZE; k++) {
+		line[LINE_SIZE - k] = pluck(read_delay - (double)k);
 	}
 	write_index = 0;
+
+	// Run the filters over the periods before the note, to set their state.
+	const int run_in = CLAMP(4 * (int)std::ceil(period), 512, 2 * LINE_SIZE);
+	damping_state = pluck(-(double)run_in - 1.0);
+	// The DC shelf is too slow to settle in the run-in. What it holds back in
+	// the steady state follows from one period of its input.
+	const double a = dc_coefficient.value;
+	const double r = 1.0 - a;
+	const int whole = (int)period;
+	double weight = std::pow(r, (double)whole); // r^(-1 - n)
+	double sum = 0.0;
+	for (int n = -run_in; n < 0; n++) {
+		filter_loop(pluck((double)n), damping_pole.value, allpass_k.value, allpass_c.value, dc_coefficient.value);
+		if (n >= -whole - 1) {
+			sum += weight * dc_input * (n == -whole - 1 ? period - (double)whole : 1.0);
+			weight /= r;
+		}
+	}
+	const double held_next = a * sum / (1.0 - std::pow(r, period));
+	const double held = (held_next - a * dc_input) / r;
+	dc_output = (float)(dc_input - held);
 }
 
 void ResonatorEngine::excite(const Ref<SynthNoteContext> &p_context) {
@@ -170,6 +272,7 @@ void ResonatorEngine::excite(const Ref<SynthNoteContext> &p_context) {
 	clear_state();
 	sounding = true;
 	started = true;
+	cleared = false;
 	releasing = ctx->is_note_off();
 	samples = 0;
 	time_origin = ctx->get_note_on_time();
@@ -196,8 +299,8 @@ void ResonatorEngine::update_string(const Ref<SynthNoteContext> &p_context, bool
 	// Stiffness: all-pass sections that delay low partials more than high ones.
 	// Their delay at DC is kept to a fraction of the period.
 	const double longest = CLAMP(period / 16.0, 1.0, 12.0);
-	const double dc_delay = 1.0 + (double)stiffness * (longest - 1.0);
-	const double k = (1.0 - dc_delay) / (1.0 + dc_delay);
+	const double slowest = 1.0 + (double)stiffness * (longest - 1.0);
+	const double k = (1.0 - slowest) / (1.0 + slowest);
 	const double allpass_delay = ALLPASS_SECTIONS * (1.0 - 2.0 * std::atan2(k * sin_w, 1.0 + k * cos_w) / w);
 	const double allpass_group = ALLPASS_SECTIONS * (1.0 - k * k) / (1.0 + 2.0 * k * cos_w + k * k);
 
@@ -208,9 +311,21 @@ void ResonatorEngine::update_string(const Ref<SynthNoteContext> &p_context, bool
 	double pole_delay = 0.0;
 	double pole_group = 0.0;
 	double gain = 0.0;
+	// The DC shelf: a one-pole high-pass (pole 1 - a) next to a share that passes.
+	// It leads a little at the fundamental, so the line is made that much longer.
+	const double a = 1.0 - std::exp(-PI_2 * DC_CORNER_SHARE * (double)frequency / (double)sample_rate);
+	const auto shelf = [&](double p_w) {
+		const std::complex<double> z = std::polar(1.0, -p_w);
+		return (double)DC_GAIN + (1.0 - (double)DC_GAIN) * (1.0 - 0.5 * a) * (1.0 - z) / (1.0 - (1.0 - a) * z);
+	};
+	const std::complex<double> at_fundamental = shelf(w);
+	const double dc_delay = -std::arg(at_fundamental) / w;
+	const double dc_group = -(std::arg(shelf(w * 1.0001)) - std::arg(shelf(w * 0.9999))) / (w * 0.0002);
+	const double dc_magnitude = std::abs(at_fundamental);
+
 	double round_trip = period;
 	for (int pass = 0; pass < 3; pass++) {
-		round_trip = period - pole_delay + pole_group;
+		round_trip = period - pole_delay + pole_group - dc_delay + dc_group;
 		gain = std::exp(-LN_1000 * round_trip / ((double)sample_rate * (double)decay_time));
 		const double kept = std::max(std::pow(gain, share), 1.0e-3);
 		const double q = (1.0 / (kept * kept) - 1.0) / (4.0 * s);
@@ -219,10 +334,14 @@ void ResonatorEngine::update_string(const Ref<SynthNoteContext> &p_context, bool
 		pole_group = (pole * cos_w - pole * pole) / (1.0 - 2.0 * pole * cos_w + pole * pole);
 	}
 	const double pole_magnitude = (1.0 - pole) / std::sqrt(1.0 - 2.0 * pole * cos_w + pole * pole);
+	// The note decays, and the pole delays a decaying sine more than a steady
+	// one: tune for the decaying one, or short damped low notes go flat.
+	const double decaying = std::min(pole * std::exp(LN_1000 / ((double)sample_rate * (double)decay_time)), 0.9999);
+	const double tuning_delay = std::atan2(decaying * sin_w, 1.0 - decaying * cos_w) / w;
 
 	// Fractional delay: third-order Lagrange. Correct for its own phase delay at
 	// the fundamental and measure its magnitude there.
-	const double wanted = period - pole_delay - allpass_delay;
+	const double wanted = period - tuning_delay - allpass_delay - dc_delay;
 	double length = wanted;
 	double magnitude = 1.0;
 	for (int pass = 0; pass < 2; pass++) {
@@ -248,7 +367,7 @@ void ResonatorEngine::update_string(const Ref<SynthNoteContext> &p_context, bool
 
 	// Make up the filters' loss at the fundamental. Every filter has a gain of at
 	// most 1 at all frequencies, so a loop gain below 1 is always stable.
-	double total = gain / (pole_magnitude * magnitude);
+	double total = gain / (pole_magnitude * magnitude * dc_magnitude);
 	if (releasing) {
 		const double release_time = read_parameter(RESONATOR_RELEASE, p_context);
 		const double extra = std::max(0.0, 1.0 / release_time - 1.0 / (double)decay_time);
@@ -264,6 +383,7 @@ void ResonatorEngine::update_string(const Ref<SynthNoteContext> &p_context, bool
 		damping_pole.snap((float)pole);
 		allpass_k.snap((float)k);
 		allpass_c.snap(c);
+		dc_coefficient.snap((float)a);
 	} else {
 		const float inv = 1.0f / (float)mod_update_rate;
 		delay.aim((float)length, smoothing, inv);
@@ -274,6 +394,7 @@ void ResonatorEngine::update_string(const Ref<SynthNoteContext> &p_context, bool
 		damping_pole.aim((float)pole, smoothing, inv);
 		allpass_k.aim((float)k, smoothing, inv);
 		allpass_c.aim(c, smoothing, inv);
+		dc_coefficient.aim((float)a, smoothing, inv);
 	}
 }
 
@@ -367,16 +488,9 @@ float ResonatorEngine::next_string_sample() {
 			line[(read - 3) & LINE_MASK] * (f * f1 * f2 * (1.0f / 6.0f));
 
 	const float pole = damping_pole.next();
-	damping_state = out + pole * (damping_state - out);
-	float value = damping_state;
-
 	const float k = allpass_k.next();
 	const float c = allpass_c.next();
-	for (int i = 0; i < ALLPASS_SECTIONS; i++) {
-		const float passed = k * value + c * allpass_state[i];
-		allpass_state[i] = c * value - k * allpass_state[i];
-		value = passed;
-	}
+	float value = filter_loop(out, pole, k, c, dc_coefficient.next());
 
 	value *= loop_gain.next();
 	// A guard for extreme modulation; a normal note stays within 1. Tiny values
@@ -385,6 +499,8 @@ float ResonatorEngine::next_string_sample() {
 	if (std::fabs(value) < 1.0e-15f) {
 		value = 0.0f;
 		damping_state = 0.0f;
+		dc_input = 0.0f;
+		dc_output = 0.0f;
 	}
 	line[write_index] = value;
 	write_index = (write_index + 1) & LINE_MASK;
@@ -462,10 +578,16 @@ void ResonatorEngine::render(float *out, int frames, const Ref<SynthNoteContext>
 		return;
 	}
 	SynthNoteContext *ctx = context.ptr();
-	const bool playable = !ctx->is_note_ready() && ctx->get_note() >= 0.0f;
-	if (playable && (ctx->get_is_note_triggered() || (!started && !ctx->is_note_finished()))) {
+	// Every note is played, so that it rings out and frees its voice.
+	const float raw_note = ctx->get_note();
+	const float note = raw_note > 0.0f ? MIN(raw_note, MAX_NOTE) : 0.0f; // NaN: 0.
+	if (!ctx->is_note_ready() && (ctx->get_is_note_triggered() || (!started && !ctx->is_note_finished()))) {
 		excite(context);
 		ctx->set_is_note_triggered(false);
+	}
+	if (cleared && started) {
+		cleared = false;
+		finish_note(ctx);
 	}
 
 	EffectChain *chain = effect_chain.is_valid() ? effect_chain.ptr() : nullptr;
@@ -488,17 +610,17 @@ void ResonatorEngine::render(float *out, int frames, const Ref<SynthNoteContext>
 				const bool first = samples == 0;
 				releasing = ctx->is_note_off();
 
-				const float semitones = ctx->get_note() - 69.0f + read_parameter(RESONATOR_PITCH, context);
+				const float semitones = note - 69.0f + read_parameter(RESONATOR_PITCH, context);
 				const float hertz = use_fast_pitch ? 440.0f * PitchHelper::fast_pitch_extended(semitones)
 												   : 440.0f * std::pow(2.0f, semitones / 12.0f);
 				// Range: see docs/engines.md.
 				const double highest = mode == MODE_STRING ? sample_rate / 10.0 : sample_rate * 0.45;
-				const double lowest = mode == MODE_STRING ? MAX(MIN_FREQUENCY, (double)sample_rate / (LINE_SIZE - 8)) : MIN_FREQUENCY;
+				const double lowest = mode == MODE_STRING ? MAX(MIN_FREQUENCY, (double)sample_rate / (LINE_SIZE - 64)) : MIN_FREQUENCY;
 				// Written so that a NaN note lands on the lowest frequency.
 				frequency = (float)(hertz > lowest ? MIN((double)hertz, highest) : lowest);
 
 				if (first) {
-					exciter.start(ctx->get_note(), sample_rate, frequency, CLAMP(ctx->get_velocity(), 0.0f, 1.0f),
+					exciter.start(note, sample_rate, frequency, CLAMP(ctx->get_velocity(), 0.0f, 1.0f),
 							read_parameter(RESONATOR_BRIGHTNESS, context), read_parameter(RESONATOR_NOISE, context),
 							mode == MODE_MODAL);
 				}
@@ -527,6 +649,7 @@ void ResonatorEngine::render(float *out, int frames, const Ref<SynthNoteContext>
 				// An envelope that has decayed to nothing leaves nothing to hear.
 				if (enveloped && params[RESONATOR_AMPLITUDE]->get_mod_type() == MODULATION_ABSOLUTE &&
 						!params[RESONATOR_AMPLITUDE]->get_invert_mod() && amplitude_envelope->get_sustain() <= 0.0f &&
+						params[RESONATOR_AMPLITUDE]->get_mod_min() <= 0.0f &&
 						ctx->get_note_time() > amplitude_envelope->get_attack() + amplitude_envelope->get_decay() + 0.02f) {
 					finish_note(ctx);
 				}
