@@ -46,16 +46,16 @@ A player follows later changes to both properties (and to `reset_phase_on_note`)
 
 ### Broken voices and values
 
-A filter pushed past its stable range, for example the low-pass of the `bass` preset with a cutoff of 16000 Hz, grows without limit. Each voice is checked before it is mixed:
+An effect pushed into growth, for example a delay whose `feedback` range was raised past 1, grows without limit. Each voice is checked before it is mixed:
 
 - NaN and infinite samples become silence, and the voice's oscillators and effects are reset.
 - A sample above 100,000,000 (+160 dBFS), at the end of the voice's effect chain or between two of its effects, means the voice has run away. The whole block becomes silence and the voice stays muted until its next note. NaN or infinity between two effects silences the block as well. If the climb had already reached the master chain, the master effects are cleared, which also cuts the tails of other notes.
 - A new note on a voice whose effect was putting out more than 1,000 times (+60 dB) the loudest input it had been given (a ringing echo does not count against it) starts with that voice's effects cleared, so a stolen voice does not carry a climb into the next note.
 - A voice that keeps producing NaN or infinite samples (about 35 ms of blocks, with less than a second of clean output between them) is muted the same way.
 
-A muted note still ends and frees its voice as usual. Stable patches stay far below the limit: a filter with a +24 dB shelf peaks around 250.
+A muted note still ends and frees its voice as usual. Stable patches stay far below the limit: a filter with a +24 dB shelf peaks around 16, three in a row around 4,000.
 
-**A runaway is only caught once it reaches the limit, and until then it can be at full scale for a long time.** How long depends on how unstable the filter is at that setting. For a `NotchFilter` at 440 Hz it is about 2 seconds. Close to the edge of stability the climb is much slower: at 600 Hz the note is muted after about 30 seconds, and at 300 Hz after about 44 seconds, having been above -1 dBFS for 14 and 31 of them. Other settings can be slower still.
+**A runaway is only caught once it reaches the limit, and until then it can be at full scale for a long time.** How long depends on how fast it grows. A `DelayEffect` with a 10 ms delay and a feedback of 1.1 climbs about 80 dB a second and is muted after about 2 seconds. Close to the edge of stability the climb is much slower: at 1.01 it takes about 20 seconds, most of them above full scale. The filters are stable over their whole parameter range.
 
 The master chain is checked in the same way. NaN or infinite samples reset it. A runaway, or bad samples that keep coming, also leave the chain out: the voices play without the master effects until nothing is playing, a voice that ran away is muted (which also clears the chain), or a new configuration is applied. `AudioSynthPlayer.is_master_chain_bypassed()` returns `true` meanwhile.
 
@@ -92,6 +92,31 @@ The limiter only sees what the players deliver: it cannot undo clipping inside o
 - Formant Filter: Simulates vocal formants
 - Moog Filter: Classic Moog ladder filter emulation
 - MS20 Filter: Korg MS-20 style filter
+- Steiner-Parker Filter: resonant low-pass with a drive stage
+- Shelf Filter: low or high shelf (`set_low_shelf()`, `set_high_shelf()`)
+
+#### Filter parameters
+
+`cutoff` is in Hz, from 20 to 20,000, and never goes above 0.49 of the sample rate. All filters stay stable while their parameters are modulated. A parameter that jumps is followed over about half a millisecond, so it does not click.
+
+`resonance` runs from 0 to 1. What it sets depends on the filter:
+
+| Filter | Resonance sets | 0 | 0.5 | 1 | Self-oscillation |
+|--------|----------------|---|-----|---|------------------|
+| Low, high, band pass, Steiner-Parker | Q = 0.707 + 10 r | Q 0.707 (flat) | Q 5.7 | Q 10.7 | never |
+| Notch | Q = (1 + 9 r) / (2 bandwidth) | Q 1 | Q 5.5 | Q 10 | never |
+| Shelf | Q = 0.707 + 3.293 r | Q 0.707 | Q 2.35 | Q 4 | never |
+| MS20 | 1/Q = 1.414 (1 - r / 0.95) | Q 0.707 | Q 1.5 | oscillates | from r = 0.95 |
+| Moog | ladder feedback k = 4.2 r | -12 dB at cutoff | +4 dB at cutoff | oscillates | from r = 0.952 |
+
+The Q values in the notch column are for the default `bandwidth` of 0.5.
+
+- For the low, high and band pass, MS20 and Steiner-Parker filters the gain at the cutoff is Q. Low and high pass keep a passband level of 1. The band pass peaks at Q, so it is 3 dB down at its center with no resonance and 20 dB up at full resonance.
+- The notch is silent at the cutoff and at level 1 away from it. More `bandwidth` makes it wider, more `resonance` narrower.
+- A shelf sits at `gain` dB (-24 to +24) on one side, at 0 dB on the other, and at half of it at the cutoff. Q above 0.707 adds a bump and a dip around the step.
+- A self-oscillating MS20 or Moog filter is held by a soft clipper, at about 0.4 (MS20, up to 0.6 at high cutoffs) and 0.2 (Moog) peak at full resonance. It starts from any input, at about the cutoff frequency.
+- The Moog filter's passband stays at 1 at every resonance. Its peak sits slightly under the cutoff at medium resonance (4% under at 0.8). `oversampling` (1 to 4) lowers the aliasing of a driven filter and costs some level above about a quarter of the sample rate.
+- The formant filter only uses `vowel_position` (0 to 4: A, E, I, O, U).
 
 ### Delay Effects
 

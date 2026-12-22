@@ -13,7 +13,7 @@ namespace godot {
 // 1 / Q = 1.414 * (1 - resonance / 0.95): Q = 0.707 (flat) at 0, 1.5 at 0.5,
 // 13 at 0.9. The gain at the cutoff is Q, the passband is 1. Self-oscillation
 // starts at resonance 0.95, at the cutoff; the clipper holds it (about 0.4 peak
-// at resonance 1) and lowers the peak of loud signals. Saturation drives a
+// at resonance 1, 0.6 at high cutoffs) and lowers the peak of loud signals. Saturation drives a
 // second clipper on the input, tanh(x * saturation) / saturation.
 class MS20Filter : public FilterEffect {
 	GDCLASS(MS20Filter, FilterEffect)
