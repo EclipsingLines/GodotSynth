@@ -47,10 +47,6 @@ const KNOWN_FAILURES := {
 	"Reverb: runtime change of pre_delay is heard @48000": "pre_delay is only tested for > 0, its length is unused; 0.01999999955297 -> 0.10000000149012: output unchanged for 3.9 s",
 	"ReverseDelay: echoes input arriving after 1.3 s @44100": "only records into the part it plays once per 2 s buffer; impulse at 1.3 s, delay 0.5 s: echo peak 0.0 in the next 2.5 s",
 	"ReverseDelay: echoes input arriving after 1.3 s @48000": "only records into the part it plays once per 2 s buffer; impulse at 1.3 s, delay 0.5 s: echo peak 0.0 in the next 2.5 s",
-	"ShelfFilter: runtime change of resonance is heard @44100": "resonance is never read, the slope is fixed; 0.0 -> 1.0: output unchanged for 3.9 s",
-	"ShelfFilter: gain acts in dB @44100": "A should be 10^(gain/40), so the dB gain is doubled; asked for -12 dB, 100 Hz is at -23.7 dB",
-	"ShelfFilter: runtime change of resonance is heard @48000": "resonance is never read, the slope is fixed; 0.0 -> 1.0: output unchanged for 3.9 s",
-	"ShelfFilter: gain acts in dB @48000": "A should be 10^(gain/40), so the dB gain is doubled; asked for -12 dB, 100 Hz is at -23.7 dB",
 	"TapeDelay: echo high-pass cuts lows @44100": "the 'high-pass' is a second low-pass; at defaults a 1 kHz echo is 19 dB down; 40.0 Hz echo: -7.0 dB at filtering 0.0, -0.1 dB at 1.0",
 	"TapeDelay: echo high-pass cuts lows @48000": "the 'high-pass' is a second low-pass; at defaults a 1 kHz echo is 19 dB down; 40.0 Hz echo: -7.0 dB at filtering 0.0, -0.1 dB at 1.0",
 }

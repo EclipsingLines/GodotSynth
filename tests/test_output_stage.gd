@@ -563,10 +563,11 @@ func test_hot_signals_untouched() -> void:
 		for i in count:
 			var shelf := ShelfFilter.new()
 			shelf.get_parameter("cutoff").base_value = 2000.0
-			shelf.get_parameter("gain").base_value = 24.0
+			shelf.get_parameter("gain").mod_max = 48.0
+			shelf.get_parameter("gain").base_value = 48.0
 			chain.add_effect(shelf)
 		cfg.effect_chain = chain
-		patches["%d shelves at +24 dB" % count] = cfg
+		patches["%d shelves at +48 dB" % count] = cfg
 	var resonant := make_config(1.0, SQUARE)
 	var filter := low_pass(440.0)
 	filter.get_parameter("resonance").base_value = 1.0

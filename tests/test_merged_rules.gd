@@ -77,8 +77,8 @@ func boost() -> ShelfFilter:
 	var shelf := ShelfFilter.new()
 	var gain := ModulatedParameter.new()
 	gain.mod_min = -24.0
-	gain.mod_max = 24.0
-	gain.base_value = 24.0
+	gain.mod_max = 48.0
+	gain.base_value = 48.0
 	shelf.set_parameter("gain", gain)
 	return shelf
 
