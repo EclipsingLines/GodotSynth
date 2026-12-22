@@ -18,7 +18,7 @@ The Godot Synth Engine features a powerful modulation system that allows you to 
 - **Velocity Tracking**: Modulate parameters based on note velocity (hardcoded to amplitude)
 - **Keyboard Tracking**: Modulate parameters based on note position
 - **Note Duration**: Modulate parameters based on how long a note has been playing
-- **Articulation**: Freely assignable parameter.
+- **Articulation**: Freely assignable parameter. Articulation 0 to 1 maps to `min_value` to `max_value`, or with `bipolar` 0, 0.5 and 1 give `min_value`, 0 and `max_value`, as for velocity. Values outside 0 to 1 are extrapolated.
 
 ## Modulation Types
 

@@ -14,6 +14,11 @@ const char *BitcrushDistortion::PARAM_OUTPUT_GAIN = "output_gain";
 const char *BitcrushDistortion::PARAM_BIT_DEPTH = "bit_depth";
 const char *BitcrushDistortion::PARAM_SAMPLE_RATE = "sample_rate";
 
+// The rate the signal is resampled to is CRUSH_RATE_MIN * CRUSH_RATE_SPAN^sample_rate
+// in Hz: 750 Hz at 0, 6 kHz at 0.5, 48 kHz just below 1. At 1 nothing is held.
+static constexpr double CRUSH_RATE_MIN = 750.0;
+static constexpr double CRUSH_RATE_SPAN = 64.0;
+
 void BitcrushDistortion::_bind_methods() {
 	// Bind base value accessors
 	ClassDB::bind_method(D_METHOD("set_bit_depth_base_value", "value"), &BitcrushDistortion::set_bit_depth_base_value);
@@ -67,7 +72,7 @@ void BitcrushDistortion::_bind_methods() {
 BitcrushDistortion::BitcrushDistortion() {
 	// Initialize state
 	sample_hold = 0.0f;
-	sample_counter = 0;
+	hold_phase = 1.0;
 
 	// Create default parameters
 	Ref<ModulatedParameter> drive_param = memnew(ModulatedParameter);
@@ -95,7 +100,7 @@ BitcrushDistortion::BitcrushDistortion() {
 	set_parameter(PARAM_BIT_DEPTH, bit_depth_param);
 
 	Ref<ModulatedParameter> sample_rate_param = memnew(ModulatedParameter);
-	sample_rate_param->set_base_value(0.5f); // Half sample rate
+	sample_rate_param->set_base_value(0.5f); // Resampled at 6 kHz
 	sample_rate_param->set_mod_min(0.0f); // Extreme downsampling
 	sample_rate_param->set_mod_max(1.0f); // No downsampling
 	set_parameter(PARAM_SAMPLE_RATE, sample_rate_param);
@@ -114,7 +119,7 @@ float BitcrushDistortion::process_sample(float sample, const Ref<SynthNoteContex
 	float mix = 1.0f; // Default: 100% wet
 	float output_gain = 0.7f; // Default: 70% output gain
 	float bit_depth = 0.5f; // Default: 8 bits
-	float rate_amount = 0.5f; // Default: half sample rate (PARAM_SAMPLE_RATE, 0-1)
+	float rate_amount = 0.5f; // Default: 6 kHz (PARAM_SAMPLE_RATE, 0-1)
 
 	Ref<ModulatedParameter> drive_param = get_parameter(PARAM_DRIVE);
 	if (drive_param.is_valid()) {
@@ -150,23 +155,26 @@ float BitcrushDistortion::process_sample(float sample, const Ref<SynthNoteContex
 	// Calculate the number of possible values
 	float steps = powf(2.0f, bit_depth_value) - 1.0f;
 
-	// Apply sample rate reduction (rate_amount is 0-1, where 0 is extreme reduction)
-	// Map rate_amount to a hold length of 1 to sample_rate / 2 samples
-	float rate_reduction = 1.0f + rate_amount * rate_amount * (sample_rate / 2.0f - 1.0f);
+	// Sample rate reduction: how much of one held value's time each sample is.
+	// Counting in time keeps the hold the same length at every mix rate.
+	double step = 1.0;
+	if (rate_amount < 1.0f) {
+		const double crush_rate = CRUSH_RATE_MIN * std::pow(CRUSH_RATE_SPAN, static_cast<double>(MAX(rate_amount, 0.0f)));
+		step = MIN(crush_rate / sample_rate, 1.0);
+	}
 
 	float input = sample;
 
 	// Apply drive
 	float amplified = input * scaled_drive;
 
-	// Only update the output when the counter reaches zero
-	if (sample_counter <= 0) {
+	// Take a new value when the held one's time is up (1e-9: rounding of the sum)
+	if (hold_phase >= 1.0 - 1.0e-9) {
 		// Apply bit reduction
 		sample_hold = roundf(amplified * steps) / steps;
-		sample_counter = static_cast<int>(rate_reduction);
-	} else {
-		sample_counter--;
+		hold_phase = MAX(hold_phase - 1.0, 0.0);
 	}
+	hold_phase += step;
 
 	float distorted = sample_hold;
 
@@ -180,7 +188,7 @@ float BitcrushDistortion::process_sample(float sample, const Ref<SynthNoteContex
 void BitcrushDistortion::reset() {
 	// Reset internal state
 	sample_hold = 0.0f;
-	sample_counter = 0;
+	hold_phase = 1.0;
 }
 
 float BitcrushDistortion::get_tail_length() const {

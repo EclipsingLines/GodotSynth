@@ -76,6 +76,42 @@ func estimate_f0(s: PackedFloat32Array, from: int, to: int) -> float:
 			return SR / float(lag)
 	return 0.0
 
+# Energy of the first `n` samples from `lo` Hz up to Nyquist, as a share of all of it (DFT).
+func share_above(s: PackedFloat32Array, n: int, lo: float, sr: int) -> float:
+	var total := 0.0
+	var high := 0.0
+	for k in range(1, n / 2):
+		var c := 2.0 * cos(TAU * k / n)
+		var s1 := 0.0
+		var s2 := 0.0
+		for i in n:
+			var s0 := s[i] + c * s1 - s2
+			s2 = s1
+			s1 = s0
+		var power := s1 * s1 + s2 * s2 - c * s1 * s2
+		total += power
+		if float(k) * sr / n >= lo:
+			high += power
+	return high / maxf(total, 1.0e-20)
+
+# A single hit of a closed hi-hat: about as loud as the other drums, mostly high, and short.
+func check_closed_hat(cfg: VASynthConfiguration) -> void:
+	for sr: int in [44100, 48000]:
+		var hit := SynthOfflineRenderer.render_note(cfg, 60.0, 1.0, 0.5, -1.0, sr)
+		var peak := 0.0
+		for v in hit:
+			peak = maxf(peak, absf(v))
+		var last := 0
+		for i in hit.size():
+			if absf(hit[i]) > peak * 0.01:
+				last = i
+		var db := linear_to_db(maxf(peak, 1.0e-9))
+		check("hi-hat level @%d" % sr, db > -10.0 and db < -2.0, "peak %.2f dBFS" % db)
+		var high := share_above(hit, 2048, 3000.0, sr)
+		check("hi-hat spectrum @%d" % sr, high > 0.8, "%.0f%% of the energy above 3 kHz" % (100.0 * high))
+		var ms := 1000.0 * last / sr
+		check("hi-hat length @%d" % sr, ms > 40.0 and ms < 150.0, "-40 dB after %.0f ms" % ms)
+
 func _initialize() -> void:
 	for spec in specs:
 		var cls: String = spec.cls
@@ -105,22 +141,11 @@ func _initialize() -> void:
 
 		# 3. Audible through the whole chain at note 60. Today the three low-pass presets (bass,
 		# pad, kick) sit behind a 20 Hz low-pass and are near silent (about -70 dBFS).
-		# The hi-hat's bitcrush (untouched by GS-045) holds one sample for 0.125 s at its default
-		# sample-rate parameter, while the hat envelope decays in 0.1 s, so its full chain is
-		# silent whatever the cutoff. Disable that hold in the test's own copy to measure the
-		# filter, and pin the full chain's actual (silent) level so the mismatch stays visible.
-		var audio_cfg := cfg
-		if cls == "HiHatPreset":
-			var raw := SynthOfflineRenderer.render_note(cfg, 60.0, 1.0, spec.dur)
-			var raw_level := rms(raw, 0, raw.size())
-			check(cls + " full chain is silent (bitcrush sample hold)", raw_level < 0.001, "rms %.4f" % raw_level)
-			audio_cfg = make_cfg(cls)
-			var crush: SynthAudioEffect = audio_cfg.effect_chain.get_effects()[1]
-			var crush_rate: ModulatedParameter = crush.get_parameter("sample_rate")
-			crush_rate.base_value = 0.0
-		var audio := SynthOfflineRenderer.render_note(audio_cfg, 60.0, 1.0, spec.dur)
+		var audio := SynthOfflineRenderer.render_note(cfg, 60.0, 1.0, spec.dur)
 		var level := rms(audio, 0, audio.size())
 		check(cls + " is audible", all_finite(audio) and level > 0.01, "rms %.4f over %.1f s" % [level, spec.dur])
+		if cls == "HiHatPreset":
+			check_closed_hat(cfg)
 
 		# 4. Pitch: note 60 sounds near 261.6 Hz. Measured with the effect chain removed, so the
 		# band-pass filters of lead and arp cannot hide the fundamental. Today the note comes out

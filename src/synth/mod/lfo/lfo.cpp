@@ -36,6 +36,16 @@ LFO::LFO() :
 LFO::~LFO() {
 }
 
+float LFO::wave_value(float p_phase) const {
+	const float value = WaveHelper::get_wave_sample(p_phase, wave_type, pulse_width);
+	if (wave_type != WaveHelper::SUPER_SAW) {
+		return value;
+	}
+	// The stacked saws are scaled by 1/sqrt(n), for level in the oscillators.
+	// Divide by sqrt(n) again so the sum stays within -1 to 1.
+	return value / std::sqrt(static_cast<float>(WaveHelper::get_super_saw_count(pulse_width)));
+}
+
 float LFO::get_value(const Ref<SynthNoteContext> &context) const {
 	if (!context.is_valid()) {
 		return 0.0f;
@@ -43,12 +53,12 @@ float LFO::get_value(const Ref<SynthNoteContext> &context) const {
 
 	double time = context->get_note_time();
 	double calculated_phase = fmod(time * rate + phase_offset, 1.0);
-	return amplitude * WaveHelper::get_wave_sample(static_cast<float>(calculated_phase), wave_type, pulse_width);
+	return amplitude * wave_value(static_cast<float>(calculated_phase));
 }
 
 float LFO::process(float time) {
 	phase = fmod(time * rate + phase_offset, 1.0);
-	return amplitude * WaveHelper::get_wave_sample(static_cast<float>(phase), wave_type, pulse_width);
+	return amplitude * wave_value(static_cast<float>(phase));
 }
 
 void LFO::reset() {
