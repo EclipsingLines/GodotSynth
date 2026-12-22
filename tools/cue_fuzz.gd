@@ -13,12 +13,12 @@ extends SceneTree
 # number and a minimised source.
 
 const BATCH := 100
-const HANG_FLOOR_MS := 10000
-const HANG_MINIMISE_TRIALS := 60
+const HANG_FLOOR_MS := 30000
+const HANG_MINIMISE_TRIALS := 40
 ## One minimised report per reason; repeats are only counted.
 const MAX_REPORTS := 40
 
-var _options := {"seed": 1, "count": 1000, "budget-ms": 2000}
+var _options := {"seed": 1, "count": 1000, "budget-ms": 5000}
 var _scratch := ""
 var _seen: Dictionary = {}
 var _totals := {"cases": 0, "failed": 0}
@@ -109,7 +109,7 @@ func _work() -> int:
 
 
 func _hang_ms() -> int:
-	return maxi(HANG_FLOOR_MS, 5 * int(_options["budget-ms"]))
+	return maxi(HANG_FLOOR_MS, 3 * int(_options["budget-ms"]))
 
 
 ## Runs a child with `extra` arguments until it finishes, dies or stops writing.

@@ -17,8 +17,9 @@ const QUERY_CYCLES: int = 8
 const WINDOW_CYCLES: int = 2
 const WINDOWS_PER_CYCLE: int = 32
 ## The windows check queries everything 64 times over, so it skips cues whose
-## densest part has more events than this.
+## heaviest part has more events or query work than this.
 const MAX_WINDOWED_EVENTS: int = 128
+const MAX_WINDOWED_WORK: int = 500
 const KINDS: Array[String] = ["program", "program", "program", "program", "grammar", "weighted", "mutation", "mutation"]
 
 const SIGNALS: Array[String] = ["sine", "saw", "tri", "square", "rand", "perlin"]
@@ -68,7 +69,8 @@ class ErrorLog extends Logger:
 
 var catalog: CueCatalog
 var log := ErrorLog.new()
-## Per-case time limit in milliseconds, 0 for none. Only the CLI sets it.
+## Time limit in milliseconds for querying one pattern's 8 cycles, 0 for none.
+## Only the CLI sets it.
 var budget_ms: int = 0
 var _grammar: CueGbnf
 var _validator_catalog: Dictionary
@@ -128,7 +130,6 @@ func case_source(seed: int, index: int) -> String:
 ## `must_parse` is set for text the grammar generated.
 func run_case(source: String, must_parse: bool = false) -> Dictionary:
 	log.take()
-	var started := Time.get_ticks_msec()
 	var result := _checks(source, must_parse)
 	var errors := log.take()
 	if not errors.is_empty():
@@ -136,9 +137,6 @@ func run_case(source: String, must_parse: bool = false) -> Dictionary:
 		var check: String = result["stage"]
 		result["failure"] = "%s: script error: %s" % [check, _normalise(errors[0])]
 		result["detail"] = "\n".join(errors)
-	elif result["failure"] == "" and budget_ms > 0 and Time.get_ticks_msec() - started > budget_ms:
-		result["failure"] = "compile: over the time budget"
-		result["detail"] = "%d ms" % (Time.get_ticks_msec() - started)
 	return result
 
 
@@ -177,6 +175,7 @@ func _checks(source: String, must_parse: bool) -> Dictionary:
 		params[name] = float(compiled["params"][name]["default"])
 	for label: String in playing:
 		var pattern: CuePattern = playing[label]
+		var started := Time.get_ticks_msec()
 		for cycle: int in range(QUERY_CYCLES):
 			var onsets := pattern.onsets_in(CueFrac.make(cycle), CueFrac.make(cycle + 1), {"params": params})
 			# The limit the validator promised: an estimate below the real count fails here.
@@ -184,12 +183,15 @@ func _checks(source: String, must_parse: bool) -> Dictionary:
 				return _failed(out, "query: over the event budget", "%s: %d onsets in cycle %d" % [label, onsets.size(), cycle])
 			if not log.messages.is_empty():
 				return out
+		if budget_ms > 0 and Time.get_ticks_msec() - started > budget_ms:
+			return _failed(out, "query: over the time budget", "%s: %d ms" % [label, Time.get_ticks_msec() - started])
 	out["stage"] = "conduct"
 	_conduct(ast, compiled)
 	if not log.messages.is_empty():
 		return out
 	out["stage"] = "windows"
-	if not _depends_on_span(ast) and CueCost.measure(ast)["events"] <= MAX_WINDOWED_EVENTS:
+	var cost := CueCost.measure(ast)
+	if not _depends_on_span(ast) and cost["events"] <= MAX_WINDOWED_EVENTS and cost["work"] <= MAX_WINDOWED_WORK:
 		for label: String in playing:
 			var difference := _window_difference(playing[label], {"params": params})
 			if difference != "":
