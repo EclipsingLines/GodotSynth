@@ -307,14 +307,26 @@ func _construct(name: String, args: Array) -> Dictionary:
 			var out := _continuous(args[0]["v"], 1.0, args[0]["neg"])
 			out["r"] = 1.0
 			out["d"] = args[0]["d"] + 1
+			# A patterned count is queried first: one value per event of it.
+			var count: Dictionary = args[0]
+			out["e"] = maxf(count["e"], 1.0)
+			out["q"] = maxf(count["q"], 1.0)
+			out["w"] = count["w"] + out["e"]
+			out["s"] = count["s"] + 1.0
+			out["p"] = count["p"]
+			out["l"] = count["l"]
 			return _checked(out)
 		"run":
 			var k := _count(floorf(args[0]["v"]), "run() length")
 			_build(k)
-			var out := _leaf(k)
-			out["w"] = k + args[0]["w"]
-			out["s"] = k + args[0]["s"]
-			out["p"] = maxf(k, 1.0) * args[0]["p"]
+			# A patterned count builds one run per event of it, at each query.
+			var count: Dictionary = args[0]
+			var runs := maxf(count["e"], 1.0)
+			var out := _leaf(k * maxf(count["q"], 1.0))
+			out["q"] = maxf(count["q"], 1.0)
+			out["w"] = count["w"] + runs * (k + 1.0)
+			out["s"] = k + count["s"]
+			out["p"] = maxf(k, 1.0) * count["p"]
 			out["v"] = k
 			out["lo"] = 1.0
 			out["d"] = args[0]["d"] + 1
