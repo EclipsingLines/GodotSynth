@@ -19,6 +19,7 @@ extends RefCounted
 ##   c   extra factor from signal or game() values used as times, 1 if none
 ##   gv, gn  the written number that cuts time finest, and into how many parts
 ##   rv  the value that has the denominator r
+##   u   how much denser the work of its busiest stretch is than the average
 ##   d   nesting depth, through lets
 ##   l   longest event in cycles (struct and segment query their source over it)
 ##   mn, mx  range of the numeric values (INF, -INF: no values)
@@ -313,7 +314,7 @@ func _count(value: float, what: String) -> float:
 static func _leaf(events: float = 1.0) -> Dictionary:
 	var haps := minf(events, 1.0)
 	return {"e": events, "h": haps, "q": haps, "w": 1.0, "pw": 1.0, "s": 1.0, "b": 0.0,
-		"g": 1.0, "c": 1.0, "gv": 0.0, "gn": 0.0, "rv": 0.0, "d": 1, "l": 1.0, "mn": INF, "mx": -INF, "r": 1.0, "lo": INF, "snd": false}
+		"g": 1.0, "c": 1.0, "gv": 0.0, "gn": 0.0, "rv": 0.0, "u": 1.0, "d": 1, "l": 1.0, "mn": INF, "mx": -INF, "r": 1.0, "lo": INF, "snd": false}
 
 
 func _number(value: float) -> Dictionary:
@@ -419,6 +420,7 @@ func _stack(parts: Array) -> Dictionary:
 	for part: Dictionary in parts:
 		for key: String in ["e", "h", "q", "w", "pw", "s", "b"]:
 			out[key] += part[key]
+		out["u"] = maxf(out["u"], part["u"])
 		_beside_grid(out, part)
 	return _checked(out)
 
@@ -434,6 +436,7 @@ func _alternate(parts: Array) -> Dictionary:
 		out["pw"] = maxf(out["pw"], part["pw"] + 2.0)
 		out["s"] += part["s"]
 		out["b"] += part["b"]
+		out["u"] = maxf(out["u"], part["u"])
 		_beside_grid(out, part)
 	# cat() moves every hap it returns to the cycle that was asked for.
 	_per_hap(out)
@@ -446,17 +449,23 @@ func _sequence(parts: Array, slots: float, weighted: bool = false) -> Dictionary
 	var out := _leaf(0.0)
 	_values(out, parts)
 	var widest := 0.0
+	var densest := 0.0
+	var total := 0.0
 	for part: Dictionary in parts:
 		for key: String in ["e", "h", "w", "s", "b"]:
 			out[key] += part[key]
 		out["w"] += 1.0
 		out["q"] = maxf(out["q"], part["q"])
 		widest = maxf(widest, part["pw"])
+		densest = maxf(densest, part["w"] * part["u"])
+		total += part["w"]
 		_beside_grid(out, part)
 	out["pw"] = widest + 2.0 + (3.0 * parts.size() if weighted else 0.0)
 	# Each hap is moved and sped up into its slot: cat() then fast(), or
 	# compress() in a weighted sequence.
 	_per_hap(out, 2.0)
+	if total > 0.0:
+		out["u"] = maxf(1.0, minf(densest * parts.size() / total, HUGE))
 	out["g"] *= maxf(slots, 1.0)
 	if not weighted and not parts.is_empty():
 		out["l"] /= parts.size()
@@ -553,11 +562,10 @@ func _struct(sum: Dictionary, bools: Dictionary) -> Dictionary:
 	# for each. Each hap of the result is an intersection on top of that.
 	out["w"] = bools["w"] + haps * (sum["pw"] + 1.0) \
 			+ sum["w"] * maxf(voices * maxf(bools["l"], 1.0), haps * bools["l"]) + 2.0 * out["h"]
-	# A small query is charged a whole cycle of the source even for a short
-	# event: the source's haps can all lie in that stretch of the cycle, and a
-	# small query is repeated there (per window, or per hap that samples it). A
-	# source of one hap a cycle has nothing to be uneven about.
-	var span: float = maxf(bools["l"], 1.0) if sum["h"] > 1.0 else bools["l"]
+	# A small query repeats over one stretch of the cycle (per window, or per
+	# hap that samples it), so it is charged the source's busiest stretch of
+	# that length: the average times u, but never more than the whole source.
+	var span: float = minf(maxf(bools["l"], 1.0), bools["l"] * sum["u"])
 	out["pw"] = bools["pw"] + voices * (sum["pw"] + sum["w"] * span
 			+ sum["h"] * minf(bools["l"], 1.0) + 1.0)
 	out["s"] += bools["s"]
@@ -983,6 +991,7 @@ func _higher_order(link: Dictionary, out: Dictionary) -> Dictionary:
 		return out
 	var result := out.duplicate()
 	result["d"] = maxi(out["d"], int(changed["d"]) + 1)
+	result["u"] = maxf(out["u"], changed["u"])
 	_values(result, [out, changed])
 	result["d"] = maxi(out["d"], int(changed["d"]) + 1)
 	result["l"] = maxf(out["l"], changed["l"])
