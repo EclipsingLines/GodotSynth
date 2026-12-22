@@ -282,7 +282,7 @@ static func _eval_call(node: Dictionary, ctx: Dictionary) -> Variant:
 		return CuePattern.silence()
 
 	if receiver is Callable:
-		if kind == "method":
+		if kind == "method" or bool(entry.get("also_method", false)):
 			var receiver_transform: Callable = receiver
 			var captured_name := name
 			var captured_argv := argv
