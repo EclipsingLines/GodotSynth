@@ -663,11 +663,16 @@ static func _sometimes_apply(recv: CuePattern, argv: Array, ctx: Dictionary, sit
 	if default_p < 0.0:
 		p = argv[0]
 		t = argv[1]
-	if not (p is float or p is int):
-		return _kind_error(ctx, recv, "sometimesBy")
 	if not (t is Callable):
 		return _kind_error(ctx, recv, "sometimesBy")
-	return _sometimes_by(recv, float(p), t, int(ctx["seed"]), site)
+	var seed := int(ctx["seed"])
+	if p is CuePattern:
+		var p_pat: CuePattern = p
+		return CuePattern.patternify_inner(p_pat, func(v: Variant) -> CuePattern:
+			return _sometimes_by(recv, float(v), t, seed, site))
+	if not (p is float or p is int):
+		return _kind_error(ctx, recv, "sometimesBy")
+	return _sometimes_by(recv, float(p), t, seed, site)
 
 static func _sometimes_by(recv: CuePattern, p: float, t: Callable, seed: int, site: int) -> CuePattern:
 	var kept := recv.degrade_by(p, seed, site, false)
@@ -680,11 +685,16 @@ static func _some_cycles_apply(recv: CuePattern, argv: Array, ctx: Dictionary, s
 	if default_p < 0.0:
 		p = argv[0]
 		t = argv[1]
-	if not (p is float or p is int):
-		return _kind_error(ctx, recv, "someCyclesBy")
 	if not (t is Callable):
 		return _kind_error(ctx, recv, "someCyclesBy")
-	return _some_cycles_by(recv, float(p), t, int(ctx["seed"]), site)
+	var seed := int(ctx["seed"])
+	if p is CuePattern:
+		var p_pat: CuePattern = p
+		return CuePattern.patternify_inner(p_pat, func(v: Variant) -> CuePattern:
+			return _some_cycles_by(recv, float(v), t, seed, site))
+	if not (p is float or p is int):
+		return _kind_error(ctx, recv, "someCyclesBy")
+	return _some_cycles_by(recv, float(p), t, seed, site)
 
 static func _some_cycles_by(recv: CuePattern, p: float, t: Callable, seed: int, site: int) -> CuePattern:
 	var changed := t.call(recv)
