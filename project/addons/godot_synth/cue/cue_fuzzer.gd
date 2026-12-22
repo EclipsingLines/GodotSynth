@@ -593,7 +593,12 @@ func _mini(kind: String, depth: int) -> String:
 func _numeric(depth: int) -> String:
 	if depth <= 0 or _chance(0.6):
 		return _number()
-	match _rng.randi_range(0, 5):
+	match _rng.randi_range(0, 6):
+		6:
+			var voices := PackedStringArray()
+			for i: int in range(_rng.randi_range(2, 12)):
+				voices.append(_pick(SIGNALS))
+			return "stack(%s)" % ", ".join(voices)
 		0:
 			return "\"%s\"" % _mini("num", 1)
 		1:

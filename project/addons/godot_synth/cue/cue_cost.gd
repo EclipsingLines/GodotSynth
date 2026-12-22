@@ -467,8 +467,10 @@ func _apply(link: Dictionary, sum: Dictionary) -> Dictionary:
 			_patterned(link, 0, out, sum["w"])
 		"struct", "mask":
 			var bools: Dictionary = args[0]
-			var slots: float = bools["e"] * maxf(sum["q"], 1.0)
-			out["e"] = slots if name == "struct" else sum["e"] + slots
+			# Each voice of the rhythm that covers an event's start repeats it.
+			var voices: float = maxf(bools["q"], 1.0)
+			out["e"] = bools["e"] * maxf(sum["q"], 1.0) if name == "struct" else sum["e"] * voices
+			out["q"] = maxf(sum["q"], 1.0) * voices
 			if name == "struct":
 				# The source is queried over the whole of each event of the rhythm.
 				out["w"] += bools["w"] + maxf(bools["e"], 1.0) * sum["w"] * maxf(bools["l"], 1.0)

@@ -155,6 +155,9 @@ func _test_limits() -> void:
 		_state("s(\"hat*%d\")" % v.MAX_EVENTS_PER_CYCLE), _state("s(\"hat*%d\")" % (v.MAX_EVENTS_PER_CYCLE + 1)))
 	_limit("events across layers", "E_LIMIT_DENSITY",
 		"state a:\n  s(\"hat*256\")\n  s(\"hat*256\")\n", "state a:\n  s(\"hat*256\")\n  s(\"hat*257\")\n")
+	var voices := "stack(%s)" % ", ".join(["sine", "sine", "sine", "sine", "sine", "sine", "sine", "sine"])
+	_limit("events through a polyphonic mask", "E_LIMIT_DENSITY",
+		_state("s(\"hat*64\").mask(%s)" % voices), _state("s(\"hat*65\").mask(%s)" % voices))
 	_limit("events of a stinger", "E_LIMIT_DENSITY",
 		head + "stinger x: s(\"hat\").ply(512)\n", head + "stinger x: s(\"hat\").ply(513)\n")
 	_limit("query work", "E_LIMIT_COMPLEXITY",
