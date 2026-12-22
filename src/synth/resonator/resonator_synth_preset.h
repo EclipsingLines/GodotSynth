@@ -74,7 +74,7 @@ protected:
 
 public:
 	virtual Ref<ConfigurationPrototype> get_configuration() override {
-		return build({ ResonatorEngine::MODE_STRING, 0.9f, 5.0f, 0.22f, 0.4f, 0.5f, 0.2f, 0.4f, 0.0f, 0.0f, 0.3f });
+		return build({ ResonatorEngine::MODE_STRING, 0.55f, 5.0f, 0.22f, 0.4f, 0.5f, 0.2f, 0.4f, 0.0f, 0.0f, 0.3f });
 	}
 };
 
