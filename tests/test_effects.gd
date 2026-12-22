@@ -117,10 +117,6 @@ const KNOWN_FAILURES := {
 	"MoogFilter: cutoff 1500 Hz acts in Hz @48000": "stage coefficient is not 1 - exp(-2 PI fc / fs); correcting only that passes thanks to the wrong feedback; 29 dB below the passband at the cutoff; 375.0 Hz -12.7 dB, 1500.0 Hz -46.0 dB, 6000.0 Hz -92.2 dB",
 	"MoogFilter: stable over cutoff 20-20000 Hz at resonance 1 @48000": ["feedback changes sign at resonance 0.139: latches from 0.25, grows without limit from 0.3; 13 of 13 cutoffs grow, the lowest 20.0 Hz", 13.0],
 	"MoogFilter: rings out at resonance 0.25 @48000": ["feedback changes sign at resonance 0.139: latches from 0.25, grows without limit from 0.3; 0.6 s after the input stops: 2.702305", 3.4],
-	"MultiTapDelay: echoes die away with decay at mod_max @44100": ["loop gain above 1: the summed taps feed back, 2.53 x feedback at defaults, over 1 from feedback 0.395; decay = 0.94999998807907, after the input stops: 0.800995, later 3.834465; peak 3.834465", 4.8],
-	"MultiTapDelay: echoes die away with feedback at mod_max @44100": ["loop gain above 1: the summed taps feed back, 2.53 x feedback at defaults, over 1 from feedback 0.395; feedback = 0.89999997615814, after the input stops: 20.635225, later 2499.934814; peak 2499.934814", 3200.0],
-	"MultiTapDelay: silent after tail @44100": ["the summed taps feed back (loop gain 0.76 at defaults), which the tail formula ignores; tail 4.303 s + 0.6 s margin, then peak: render 0.050521, process_sample 0.028785", 0.064],
-	"MultiTapDelay: silent after tail @48000": ["the summed taps feed back (loop gain 0.76 at defaults), which the tail formula ignores; tail 4.303 s + 0.6 s margin, then peak: render 0.050521, process_sample 0.04079", 0.064],
 	"NotchFilter: does not grow with cutoff at mod_max @44100": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; cutoff = 20000.0, after the input stops: 10.042434, later 6117.733887; peak 6117.733887", 12000.0],
 	"NotchFilter: silent after tail @44100": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; tail 0.000 s + 0.1 s margin, then peak: render 0.002454, process_sample 0.003706", 0.05],
 	"NotchFilter: runtime change of resonance is heard @44100": "resonance is read into an unused variable; 0.0 -> 1.0: output unchanged for 3.9 s",
@@ -963,6 +959,19 @@ func check_reverse_no_clicks(cls: String, sr: int) -> void:
 		check("%s: segments join without a click at crossfade %s @%d" % [cls, crossfade, sr], worst <= limit,
 				"largest step %.4f, limit %.4f" % [worst, limit])
 
+# Every tap, feedback and decay at its largest at once: the loop must still die away. And the
+# tail reported for long taps counts them at the line's end, where they are read.
+func check_multi_tap_loop(cls: String, sr: int) -> void:
+	var worst := {"base_delay": 0.05, "spread": 0.1, "taps": 8.0, "decay": 0.95, "feedback": 0.9, "mix": 1.0}
+	var r := die_away(make(cls, sr, worst), sr)
+	check("%s: dies away with taps, decay and feedback at mod_max @%d" % [cls, sr], r[0],
+			"after the input stops: %s, later %s; peak %s" % [level_text(r[1]), level_text(r[2]), level_text(r[3])], r[3])
+	check_long_tail(cls, sr, {"base_delay": 0.1, "spread": 0.5, "taps": 8.0, "decay": 0.95, "feedback": 0.9, "mix": 1.0})
+	# Taps set to as late as 15 s are read at the 5 s the line holds.
+	var long := {"base_delay": 1.0, "spread": 2.0, "taps": 8.0, "feedback": 0.0}
+	var tail := make(cls, sr, long).get_tail_length()
+	check("%s: tail stops at the line's length @%d" % [cls, sr], tail <= 5.01 and tail >= 4.99, "%.3f s" % tail)
+
 # --- class-specific checks -------------------------------------------------
 
 func check_specific(cls: String, sr: int) -> void:
@@ -971,6 +980,8 @@ func check_specific(cls: String, sr: int) -> void:
 	match cls:
 		"PingPongDelay":
 			check_ping_pong_sides(cls, sr)
+		"MultiTapDelay":
+			check_multi_tap_loop(cls, sr)
 		"ReverseDelay":
 			check_reverse_any_time(cls, sr)
 			check_reverse_no_clicks(cls, sr)

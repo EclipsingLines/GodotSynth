@@ -72,6 +72,22 @@ void MultiTapDelay::_bind_methods() {
 			"set_decay_parameter", "get_decay_parameter");
 }
 
+// The taps are summed and fed back, so the loop gain is feedback times the sum
+// of the tap levels, which can be far above 1. Up to LOOP_KNEE it is exactly
+// that, as it always was. Above it, the rest of the feedback range is spread
+// from LOOP_KNEE to LOOP_MAX. Returns the gain for the summed taps.
+static float tap_feedback(float p_feedback, float p_level_sum) {
+	static constexpr float LOOP_KNEE = 0.8f;
+	static constexpr float LOOP_MAX = 0.95f;
+	const float amount = MIN(std::fabs(p_feedback), 1.0f);
+	if (amount * p_level_sum <= LOOP_KNEE) {
+		return p_feedback;
+	}
+	const float knee = LOOP_KNEE / p_level_sum;
+	const float loop = LOOP_KNEE + (LOOP_MAX - LOOP_KNEE) * (amount - knee) / (1.0f - knee);
+	return std::copysign(loop / p_level_sum, p_feedback);
+}
+
 MultiTapDelay::MultiTapDelay() {
 	// Create default parameters
 	Ref<ModulatedParameter> base_delay_param = memnew(ModulatedParameter);
@@ -185,6 +201,7 @@ float MultiTapDelay::process_sample(float sample, const Ref<SynthNoteContext> &c
 
 	float input = sample;
 	float output = 0.0f;
+	float level_sum = 0.0f;
 
 	// Process each tap
 	for (size_t t = 0; t < taps.size(); t++) {
@@ -193,10 +210,11 @@ float MultiTapDelay::process_sample(float sample, const Ref<SynthNoteContext> &c
 
 		// Read delayed sample and add to output
 		output += line.read_linear(read_delay) * taps[t].level;
+		level_sum += taps[t].level;
 	}
 
 	// Write to delay buffer with feedback
-	line.push(input + output * feedback);
+	line.push(input + output * tap_feedback(feedback, level_sum));
 
 	// Mix dry and wet signals
 	return input * (1.0f - mix) + output * mix;
@@ -239,6 +257,7 @@ float MultiTapDelay::get_tail_length() const {
 	float feedback = 0.3f; // Default: 30%
 	float spread = 0.5f; // Default: 50% spread
 	int num_taps = 4; // Default: 4 taps
+	float decay = 0.7f; // Default: 70% decay
 
 	Ref<ModulatedParameter> base_delay_param = get_parameter(PARAM_BASE_DELAY);
 	if (base_delay_param.is_valid()) {
@@ -261,22 +280,46 @@ float MultiTapDelay::get_tail_length() const {
 		num_taps = std::max(2, num_taps);
 	}
 
-	// Calculate the longest tap delay time
-	float longest_tap = base_delay * (1.0f + ((num_taps - 1) * spread));
+	Ref<ModulatedParameter> decay_param = get_parameter(PARAM_DECAY);
+	if (decay_param.is_valid()) {
+		decay = decay_param->get_base_value();
+	}
+	num_taps = MIN(num_taps, static_cast<int>(tap_bias.size()));
 
-	// Calculate tail length based on longest tap and feedback
-	if (feedback < 0.001f) {
-		return longest_tap; // Just one repeat
+	// The line can be shorter than the longest tap, which then reads at its end
+	const float line_seconds = line.get_max_delay() / sample_rate;
+	const float longest_tap = MIN(base_delay * (1.0f + (num_taps - 1) * spread), line_seconds);
+
+	float level_sum = 0.0f;
+	for (int i = 0; i < num_taps; i++) {
+		level_sum += std::pow(decay, i);
+	}
+	const double gain = std::fabs(tap_feedback(feedback, level_sum));
+	if (gain < 0.001 || base_delay <= 0.0f) {
+		return longest_tap; // Just one pass
 	}
 
-	// Calculate number of repeats to reach -60dB
-	float repeats = std::log(0.001f) / std::log(feedback);
-	if (repeats < 0) {
-		repeats = 10.0f;
+	// The echoes die away as exp(-rate * t), where the taps, each weighted by
+	// exp(rate * its delay), make up a loop gain of exactly 1. Bisect for it.
+	double low = 0.0;
+	double high = std::log(1.0 / gain) / MIN(base_delay, line_seconds);
+	for (int step = 0; step < 50; step++) {
+		const double rate = 0.5 * (low + high);
+		double loop = 0.0;
+		for (int i = 0; i < num_taps; i++) {
+			const double time = MIN(base_delay * (1.0f + i * spread), line_seconds);
+			loop += gain * std::pow(decay, i) * std::exp(rate * time);
+		}
+		if (loop < 1.0) {
+			low = rate;
+		} else {
+			high = rate;
+		}
 	}
 
-	// Return total tail length: longest_tap * repeats
-	return longest_tap * repeats;
+	// The first pass, which the taps together can make level_sum times as loud
+	// as the input, then the decay to -60 dB
+	return longest_tap + static_cast<float>(std::log(1000.0 * MAX(level_sum, 1.0f)) / MAX(low, 1.0e-3));
 }
 
 Ref<SynthAudioEffect> MultiTapDelay::duplicate() const {
