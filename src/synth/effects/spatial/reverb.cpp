@@ -370,6 +370,11 @@ float Reverb::get_tail_length() const {
     return passes * average_late_seconds + 1327.0f / DELAY_TUNING_RATE + pre_delay;
 }
 
+float Reverb::get_echo_gap() const {
+    // The pre-delay comes before anything is heard, also when it is modulated.
+    return get_tail_length() + MAX(0.0f, get_parameter_reach(PARAM_PRE_DELAY, 0.02f));
+}
+
 Ref<SynthAudioEffect> Reverb::duplicate() const {
     Ref<Reverb> new_reverb = memnew(Reverb);
     

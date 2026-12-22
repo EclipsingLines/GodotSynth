@@ -84,10 +84,40 @@ void AudioSynthPlayer::_ready() {
 }
 
 void AudioSynthPlayer::_process(double delta) {
+	// A stopped stream drops its notes: they read as finished, also when nothing
+	// plays them again. Not at once, so that Godot can fade the playback out.
+	if (playback.is_valid() && !playback->is_abandoned() && !is_playing() && !get_stream_paused()) {
+		const uint64_t now = Time::get_singleton()->get_ticks_msec();
+		if (stopped_at_msec == 0) {
+			stopped_at_msec = now;
+		} else if (now - stopped_at_msec >= STOP_GRACE_MSEC) {
+			release_playback();
+		}
+	} else {
+		stopped_at_msec = 0;
+	}
+
 	// Try to get the playback interface if it's not already set
-	if (!playback.is_valid() && is_playing()) {
+	if ((!playback.is_valid() || playback->is_abandoned()) && is_playing()) {
 		acquire_playback();
 	}
+}
+
+void AudioSynthPlayer::release_playback() {
+	// Godot mixes a stopped playback once more to fade it out. Under the lock
+	// the audio thread is not mixing, and afterwards the old playback holds no
+	// voice or note, so the pool can be reset.
+	AudioServer *server = AudioServer::get_singleton();
+	server->lock();
+	if (playback.is_valid()) {
+		playback->abandon();
+	}
+	for (int i = 0; i < voice_pool.size(); i++) {
+		if (voice_pool[i].is_valid()) {
+			voice_pool[i]->reset();
+		}
+	}
+	server->unlock();
 }
 
 void AudioSynthPlayer::acquire_playback() {
@@ -248,18 +278,51 @@ Ref<SynthVoice> AudioSynthPlayer::allocate_voice() {
 		Ref<SynthVoice> voice = voice_pool[next_voice_index];
 		next_voice_index = (next_voice_index + 1) % pool_size;
 
-		if (!voice->is_active()) {
-			voice->reserve();
+		// A voice stolen for a later note can finish its old one first: it is
+		// still taken.
+		if (!voice->is_active() && !voice->is_reserved()) {
+			voice->reserve(++last_taken);
 			return voice;
 		}
 	}
 
-	// All voices are busy: steal the next one in round-robin order. The audio
-	// thread swaps its context when it applies the START_VOICE event, so the
-	// voice is not touched here while it may still be mixing.
-	Ref<SynthVoice> voice = voice_pool[next_voice_index];
-	next_voice_index = (next_voice_index + 1) % pool_size;
-	voice->reserve();
+	// All voices are busy. A voice that only rings out its effects goes before
+	// one that still sounds (its echoes stay, the new note plays into the same
+	// effects), the one that has rung longest first.
+	int ringing = -1;
+	int32_t longest = -1;
+	for (int i = 0; i < pool_size; i++) {
+		const int32_t rung = voice_pool[i]->get_rung_frames();
+		if (rung > longest) {
+			ringing = i;
+			longest = rung;
+		}
+	}
+	if (ringing >= 0) {
+		Ref<SynthVoice> voice = voice_pool[ringing];
+		voice->reserve(++last_taken);
+		return voice;
+	}
+
+	// Otherwise steal the one that was taken longest ago, passing over voices whose
+	// note has not started, unless all of them wait. Going by age keeps the notes
+	// of a chord apart even when the audio thread starts the first ones while the
+	// others are still being handed out. The audio thread swaps the context when it
+	// applies the START_VOICE event, so the voice is not touched here while it may
+	// still be mixing.
+	int oldest = -1;
+	int oldest_waiting = 0;
+	for (int i = 0; i < pool_size; i++) {
+		const int64_t taken = voice_pool[i]->get_taken();
+		if (taken < voice_pool[oldest_waiting]->get_taken()) {
+			oldest_waiting = i;
+		}
+		if (!voice_pool[i]->is_reserved() && (oldest < 0 || taken < voice_pool[oldest]->get_taken())) {
+			oldest = i;
+		}
+	}
+	Ref<SynthVoice> voice = voice_pool[oldest >= 0 ? oldest : oldest_waiting];
+	voice->reserve(++last_taken);
 	return voice;
 }
 
@@ -268,11 +331,12 @@ bool AudioSynthPlayer::ensure_playback() {
 	// (re)starting the stream. A paused player reports is_playing() == false, and
 	// play() would give it a second, running playback with its clock back at 0.
 	if (!is_playing() && !get_stream_paused()) {
+		release_playback();
 		play();
 		playback.unref();
 	}
 
-	if (!playback.is_valid()) {
+	if (!playback.is_valid() || playback->is_abandoned()) {
 		acquire_playback();
 	}
 
@@ -539,14 +603,9 @@ void AudioSynthPlayer::restart_stream() {
 	if (is_playing() || get_stream_paused()) {
 		stop();
 	}
+	release_playback();
 	play();
 	playback.unref();
-	// The old playback is gone, so voices it was mixing are free again.
-	for (int i = 0; i < voice_pool.size(); i++) {
-		if (voice_pool[i].is_valid()) {
-			voice_pool[i]->reset();
-		}
-	}
 	acquire_playback(); // also re-sends the master chain
 }
 

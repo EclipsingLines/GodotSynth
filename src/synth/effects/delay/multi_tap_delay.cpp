@@ -262,22 +262,22 @@ float MultiTapDelay::get_tail_length() const {
 
 	Ref<ModulatedParameter> base_delay_param = get_parameter(PARAM_BASE_DELAY);
 	if (base_delay_param.is_valid()) {
-		base_delay = base_delay_param->get_base_value();
+		base_delay = get_parameter_reach(PARAM_BASE_DELAY, base_delay);
 	}
 
 	Ref<ModulatedParameter> fb_param = get_parameter(PARAM_FEEDBACK);
 	if (fb_param.is_valid()) {
-		feedback = fb_param->get_base_value();
+		feedback = get_parameter_reach(PARAM_FEEDBACK, feedback);
 	}
 
 	Ref<ModulatedParameter> spread_param = get_parameter(PARAM_SPREAD);
 	if (spread_param.is_valid()) {
-		spread = spread_param->get_base_value();
+		spread = get_parameter_reach(PARAM_SPREAD, spread);
 	}
 
 	Ref<ModulatedParameter> taps_param = get_parameter(PARAM_TAPS);
 	if (taps_param.is_valid()) {
-		num_taps = static_cast<int>(taps_param->get_base_value());
+		num_taps = static_cast<int>(get_parameter_reach(PARAM_TAPS, num_taps));
 		num_taps = std::max(2, num_taps);
 	}
 
@@ -321,6 +321,18 @@ float MultiTapDelay::get_tail_length() const {
 	// The first pass, which the taps together can make level_sum times as loud
 	// as the input, then the decay to -60 dB
 	return longest_tap + static_cast<float>(std::log(1000.0 * MAX(level_sum, 1.0f)) / MAX(low, 1.0e-3));
+}
+
+float MultiTapDelay::get_echo_gap() const {
+	// From the input to the first tap, or from one tap to the next (see
+	// update_taps), however many taps there are.
+	return get_parameter_reach(PARAM_BASE_DELAY, 0.3f) * MAX(1.0f, get_parameter_reach(PARAM_SPREAD, 0.5f));
+}
+
+bool MultiTapDelay::can_mute_output() const {
+	// The taps' levels and number too: a later tap that is turned down
+	// for a while leaves a longer silence between the ones that are heard.
+	return is_modulated(PARAM_MIX) || is_modulated(PARAM_DECAY) || is_modulated(PARAM_TAPS);
 }
 
 Ref<SynthAudioEffect> MultiTapDelay::duplicate() const {

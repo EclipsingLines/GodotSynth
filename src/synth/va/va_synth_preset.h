@@ -516,20 +516,13 @@ public:
 		adsr->set_sustain(0.7f);
 		adsr->set_release(3.0f);
 
-		// Amplitude setup with LFO modulation for gusts
+		// The amplitude follows the envelope, so the wind dies away with its release
 		Ref<ModulatedParameter> amp_param = memnew(ModulatedParameter);
 		amp_param->set_base_value(0.0f);
 		amp_param->set_mod_min(0.0f);
 		amp_param->set_mod_max(0.8f);
 		amp_param->set_mod_type(ModulationType::MODULATION_ABSOLUTE);
 		amp_param->set_mod_source(adsr);
-		amp_param->set_mod_amount(1.0f);
-
-		// Add LFO for wind gusts
-		Ref<LFO> amp_lfo = memnew(LFO);
-		amp_lfo->set_rate(0.3f); // Slow modulation
-		amp_lfo->set_wave_type(WaveHelper::SINE);
-		amp_param->set_mod_source(amp_lfo);
 		amp_param->set_mod_amount(0.3f);
 
 		va_config->amplitude = amp_param;

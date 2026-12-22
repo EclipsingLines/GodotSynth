@@ -65,6 +65,8 @@ Calls that send a value to the audio thread (`set_parameter`, `schedule_paramete
 
 The synth also switches denormal numbers off while it mixes, so that long delay and reverb tails decay to exact silence.
 
+How long a voice stays in the mix to ring out its effects is described under [When a Note Ends](modulation.md#when-a-note-ends).
+
 ### A limiter for the sum of your players
 
 The clip stage works on one player at a time. Several players together can still exceed full scale, and Godot's limiter is the tool for that. Route the players to their own bus (`output_bus` on the configuration) and put an `AudioEffectHardLimiter` on it, either in the editor's Audio panel or from a script:

@@ -229,4 +229,13 @@ float ReverseDelay::get_crossfade_base_value() const {
 	}
 	return 0.0f;
 }
+
+float ReverseDelay::get_echo_gap() const {
+	// Two segments, each with its crossfade into the next
+	const float delay_time = get_parameter_reach(PARAM_DELAY_TIME, 1.0f);
+	const float crossfade = get_parameter_reach(PARAM_CROSSFADE, 0.1f);
+	const float fade = MIN(MAX(0.002f, crossfade * delay_time), 0.5f * delay_time);
+	return 2.0f * (delay_time + fade);
+}
+
 } // namespace godot

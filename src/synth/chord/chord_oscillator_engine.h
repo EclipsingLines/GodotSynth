@@ -1,6 +1,7 @@
 #pragma once
 #include "../core/audio_stream_generator_engine.h"
 #include "../core/modulated_parameter.h"
+#include "../core/note_ending.h"
 #include "../core/wave_helper.h"
 #include <vector>
 
@@ -46,6 +47,8 @@ private:
 	float cached_detune;
 	float cached_output_gain;
 
+	NoteEnding ending;
+
 	// Debug mode - when true, only plays the root note (no chord)
 	bool root_note_only;
 
@@ -77,6 +80,7 @@ public:
 	// Override base methods
 	virtual PackedFloat32Array process_block(int buffer_size, const Ref<SynthNoteContext> &context, const bool &use_fast_pitch = true) override;
 	virtual void reset() override;
+	virtual void note_start() override;
 
 	// Create a duplicate of this engine
 	virtual Ref<AudioStreamGeneratorEngine> duplicate() const override;

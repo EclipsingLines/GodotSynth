@@ -84,6 +84,7 @@ public:
 	void set_sample_rate(float p_sample_rate) override;
 
 	float get_tail_length() const override;
+	float get_echo_gap() const override;
 	Ref<SynthAudioEffect> duplicate() const override;
 
 	// Parameter accessors

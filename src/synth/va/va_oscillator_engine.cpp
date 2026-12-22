@@ -158,12 +158,15 @@ PackedFloat32Array VAOscillatorEngine::process_block(int buffer_size, const Ref<
 }
 
 void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNoteContext> &context, bool use_fast_pitch) {
-	// No note playing (or no context): silence.
-	if (!context.is_valid() || context->get_note() < 0 || context->get_velocity() <= 0.0f) {
+	if (!context.is_valid()) {
 		std::fill(out, out + buffer_size, 0.0f);
 		return;
 	}
 	SynthNoteContext *ctx = context.ptr();
+	// note_on again on the same context is a new note.
+	if (ctx->get_is_note_triggered()) {
+		restart_note();
+	}
 
 	// The sample rate can change after construction (set_sample_rate).
 	sample_rate_inv = 1.0f / sample_rate;
@@ -190,21 +193,35 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 	double time_increment = 1.0 * sample_rate_inv;
 	double current_time = ctx->get_absolute_time();
 
-	// Parameter values for the first sample. They are then updated every
-	// mod_update_rate samples rather than every sample.
-	cached_morph_position = param_waveform ? param_waveform->get_value(context) : 0.5f;
-	cached_amplitude = param_amplitude ? param_amplitude->get_value(context) : 0.0f;
-	cached_pulse_width = param_pulse_width ? param_pulse_width->get_value(context) : 0.5f;
+	// Parameters are updated every mod_update_rate samples rather than every
+	// sample, and at once when the note is released or a base value changed
+	// (both happen between blocks).
+	const float bases[4] = {
+		param_waveform ? param_waveform->get_base_value() : 0.0f,
+		param_amplitude ? param_amplitude->get_base_value() : 0.0f,
+		param_pitch ? param_pitch->get_base_value() : 0.0f,
+		param_pulse_width ? param_pulse_width->get_base_value() : 0.0f,
+	};
+	bool update_now = ctx->get_is_note_on() != mod_note_on;
+	for (int k = 0; k < 4; k++) {
+		update_now = update_now || bases[k] != mod_bases[k];
+		mod_bases[k] = bases[k];
+	}
 
 	EffectChain *chain = effect_chain.is_valid() ? effect_chain.ptr() : nullptr;
-	const float velocity = ctx->get_velocity();
+	// Velocity 0 and negative notes are silent; the note still runs and ends.
+	const float velocity = ctx->get_note() >= 0.0f && ctx->get_velocity() > 0.0f ? ctx->get_velocity() : 0.0f;
 
 	for (int i = 0; i < buffer_size; i++) {
 		// Update context time for this sample
 		ctx->update_time(current_time);
+		if (ctx->is_note_finished()) {
+			ending.set_ended();
+		}
 
-		// Only update modulation values periodically to save CPU
-		if (i % mod_update_rate == 0) {
+		if (!ending.is_ended() && (update_now || mod_counter == 0)) {
+			update_now = false;
+			mod_note_on = ctx->get_is_note_on();
 			if (param_waveform) {
 				cached_morph_position = param_waveform->get_value(context);
 			}
@@ -214,6 +231,16 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 			if (param_pulse_width) {
 				cached_pulse_width = param_pulse_width->get_value(context);
 			}
+			ending.judge(ctx, param_amplitude, param_amplitude ? cached_amplitude : 0.0f, sample_rate);
+		}
+		mod_counter = mod_counter + 1 < mod_update_rate ? mod_counter + 1 : 0;
+		const float gain = ending.next_gain(ctx);
+
+		// After the note only the effects run. The phases stop where it ended.
+		if (ending.is_ended()) {
+			out[i] = chain ? chain->process_sample(0.0f, context) : 0.0f;
+			current_time += time_increment;
+			continue;
 		}
 
 		// Square and pulse waves turn a NaN phase or pulse width into a steady
@@ -229,7 +256,7 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 
 		float sample = get_morphed_sample(cached_morph_position, cached_pulse_width);
 		// Apply amplitude (including ADSR envelope)
-		float output_sample = sample * cached_amplitude * velocity;
+		float output_sample = sample * cached_amplitude * velocity * gain;
 		if (chain) {
 			output_sample = chain->process_sample(output_sample, context);
 		}
@@ -240,10 +267,22 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 		// Increment time for next sample
 		current_time += time_increment;
 	}
+	// The next block starts one sample on, not on this block's last sample.
+	ctx->set_absolute_time(current_time);
+}
+
+void VAOscillatorEngine::restart_note() {
+	ending.reset();
+	mod_counter = 0;
+	mod_note_on = false;
+	cached_morph_position = 0.5f;
+	cached_amplitude = 0.0f;
+	cached_pulse_width = 0.5f;
 }
 
 void VAOscillatorEngine::reset() {
 	reset_phases();
+	restart_note();
 	// No need to reset modulation sources - handled by ModulationContext
 
 	// Reset the effect chain
@@ -261,6 +300,7 @@ void VAOscillatorEngine::note_start() {
 	if (reset_phase_on_note) {
 		reset_phases();
 	}
+	restart_note();
 	AudioStreamGeneratorEngine::note_start();
 }
 

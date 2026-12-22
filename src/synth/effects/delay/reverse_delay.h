@@ -36,6 +36,9 @@ public:
 	float process_sample(float sample, const Ref<SynthNoteContext> &context) override;
 	void reset() override;
 
+	// A reversed sound can take twice as long as a plain echo to come out.
+	float get_echo_gap() const override;
+
 	// Resizes the reverse buffer for the new rate (main thread, before playback)
 	void set_sample_rate(float p_sample_rate) override;
 

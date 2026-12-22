@@ -43,6 +43,26 @@ float SynthAudioEffect::get_parameter_limit(const char *p_name, float p_fallback
 	return MAX(param->get_mod_min(), param->get_mod_max());
 }
 
+float SynthAudioEffect::get_parameter_reach(const char *p_name, float p_fallback) const {
+	const Ref<ModulatedParameter> param = get_parameter(p_name);
+	if (param.is_null()) {
+		return p_fallback;
+	}
+	if (param->get_mod_source_ptr()) {
+		return MAX(param->get_mod_min(), param->get_mod_max());
+	}
+	return CLAMP(param->get_base_value(), param->get_mod_min(), param->get_mod_max());
+}
+
+bool SynthAudioEffect::is_modulated(const char *p_name) const {
+	const Ref<ModulatedParameter> param = get_parameter(p_name);
+	return param.is_valid() && param->get_mod_source_ptr() != nullptr;
+}
+
+bool SynthAudioEffect::can_mute_output() const {
+	return is_modulated("output_gain");
+}
+
 SynthAudioEffect::SynthAudioEffect() {
 	// Initialize base audio effect
 }
@@ -94,6 +114,10 @@ void SynthAudioEffect::process_stereo(float &left, float &right, const Ref<Synth
 float SynthAudioEffect::get_tail_length() const {
 	// Base implementation returns 0 (no tail)
 	return 0.0f;
+}
+
+float SynthAudioEffect::get_echo_gap() const {
+	return get_tail_length();
 }
 
 Ref<SynthAudioEffect> SynthAudioEffect::duplicate() const {
