@@ -5,6 +5,9 @@ extends Node
 ## Emitted when the audio clock passes a state switch point (not when set_state was called).
 signal state_changed(from_state: String, to_state: String)
 
+## The cue to load as a resource. When both this and cue_path are set, this one wins.
+@export var cue: CueFile
+## A res://, user:// or absolute path, read as a plain file. Used when cue is empty.
 @export_file("*.cue") var cue_path: String = ""
 @export var autoplay: bool = false
 
@@ -31,6 +34,14 @@ func load_cue(path: String) -> Array[Dictionary]:
 	var source := file.get_as_text()
 	file.close()
 	return load_source(source)
+
+## Loads cue if it is set, else cue_path. With neither, does nothing and returns [].
+func load_assigned() -> Array[Dictionary]:
+	if cue != null:
+		return load_source(cue.source)
+	if cue_path != "":
+		return load_cue(cue_path)
+	return []
 
 func load_source(source: String) -> Array[Dictionary]:
 	_unload()
@@ -212,8 +223,8 @@ func _process(_delta: float) -> void:
 		state_changed.emit(a["from"], a["to"])
 
 func _ready() -> void:
-	if autoplay and cue_path != "":
-		var ds := load_cue(cue_path)
+	if autoplay and (cue != null or cue_path != ""):
+		var ds := load_assigned()
 		if _loaded:
 			play()
 		elif not ds.is_empty():
