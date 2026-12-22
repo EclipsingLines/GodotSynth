@@ -24,10 +24,6 @@ const KNOWN_FAILURES := {
 	"BandPassFilter: does not grow with cutoff at mod_max @48000": ["Chamberlin SVF is unstable at high cutoff; cutoff = 20000.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
 	"BandPassFilter: stable over cutoff 20-20000 Hz at resonance 0 @48000": ["Chamberlin SVF is unstable at high cutoff; 4 of 13 cutoffs grow, the lowest 10000.0 Hz", 4.0],
 	"BandPassFilter: stable over cutoff 20-20000 Hz at resonance 1 @48000": ["Chamberlin SVF is unstable at high cutoff; 1 of 13 cutoffs grow, the lowest 20000.0 Hz", 1.0],
-	"BitcrushDistortion: a 1 kHz tone survives the defaults @44100": "hold runs from 1 to sr/2 samples (up to 0.5 s) by sample_rate, and is one sample too long; 1 kHz at -69.6 dB",
-	"BitcrushDistortion: sample_rate 1 means no downsampling @44100": ["hold runs from 1 to sr/2 samples (up to 0.5 s) by sample_rate, and is one sample too long; largest difference from input * output_gain: 0.349998", 0.44],
-	"BitcrushDistortion: a 1 kHz tone survives the defaults @48000": "hold runs from 1 to sr/2 samples (up to 0.5 s) by sample_rate, and is one sample too long; 1 kHz at -77.6 dB",
-	"BitcrushDistortion: sample_rate 1 means no downsampling @48000": ["hold runs from 1 to sr/2 samples (up to 0.5 s) by sample_rate, and is one sample too long; largest difference from input * output_gain: 0.35", 0.44],
 	"FilteredDelay: echoes die away with delay_time at mod_min @44100": ["resonance gain inside the feedback loop (0.6 x 1.9 = 1.14 at defaults); fix together with the high-pass; delay_time = 0.00999999977648, after the input stops: 0.313611, later 0.288257; peak 0.566086", 0.71],
 	"FilteredDelay: echoes die away with feedback at mod_max @44100": ["resonance gain inside the feedback loop (0.6 x 1.9 = 1.14 at defaults); fix together with the high-pass; feedback = 0.94999998807907, after the input stops: 0.407237, later 0.466752; peak 0.466752", 0.59],
 	"FilteredDelay: echoes die away with hp_freq at mod_min @44100": ["resonance gain inside the feedback loop (0.6 x 1.9 = 1.14 at defaults); fix together with the high-pass; hp_freq = 0.0, after the input stops: 0.02849, later 0.038873; peak 0.249997", 0.32],
@@ -941,6 +937,31 @@ func check_specific(cls: String, sr: int) -> void:
 				error = maxf(error, absf(out[i] - sine[i] * gain))
 			check("%s: sample_rate 1 means no downsampling @%d" % [cls, sr], error < 1.0e-4,
 					"largest difference from input * output_gain: %s" % level_text(error), error)
+			# The crush rate is 750 * 64^sample_rate Hz, so a value is held for the same time at
+			# every mix rate: count the values taken from a rising ramp in one second.
+			for setting: float in [0.0, 0.5, 0.9]:
+				var held := make(cls, sr, {"sample_rate": setting, "bit_depth": 1.0, "drive": 0.0, "mix": 1.0})
+				var ramp := PackedFloat32Array()
+				ramp.resize(sr)
+				for i in sr:
+					ramp[i] = 0.9 * float(i) / float(sr)
+				out = process(held, ramp)
+				var values := 1
+				var shortest := sr
+				var longest := 0
+				var last := 0
+				for i in range(1, out.size()):
+					if out[i] != out[i - 1]:
+						if values > 1:
+							shortest = mini(shortest, i - last)
+							longest = maxi(longest, i - last)
+						last = i
+						values += 1
+				var rate := 750.0 * pow(64.0, setting)
+				var length := float(sr) / rate
+				check("%s: sample_rate %s holds for 1/%d s @%d" % [cls, setting, roundi(rate), sr],
+						absf(values - rate) <= 2.0 and shortest >= floori(length) and longest <= ceili(length),
+						"%d values in 1 s (expected %.0f), held %d to %d samples (expected %.2f)" % [values, rate, shortest, longest, length])
 		"OverdriveDistortion":
 			# tone is documented as 0 = dark, 1 = bright.
 			var levels: Array[float] = []

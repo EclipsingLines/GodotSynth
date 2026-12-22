@@ -67,6 +67,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `AudioSynthPlayer.stop_all_notes()` (and stopping the player) did nothing; it now releases every playing voice
 - `AudioSynthPlayer.set_parameter()` only changed notes started afterwards; it now also reaches voices that are already playing, applied on the audio thread
 - `SUB_SQUARE` output a constant DC level instead of a square an octave below the note
+- `BitcrushDistortion` held a value for up to half a second (one tone at -70 dB at the defaults), and one sample too long. `sample_rate` now sets a resampling rate of 750 Hz to 48 kHz on an exponential scale, with 1 leaving the signal alone. `HiHatPreset` and the `hat` instrument were silent and now sound
 - `SUPER_SAW` did not detune: its saws now run at 0, ±8, ±16 and ±24 cents, which gives the usual moving, chorused sound. Presets using it sound different (as intended).
 - The `NOISE` waveform repeated a cached 4096-sample cycle instead of being random
 - The inspector can edit a `ModulatedParameter`'s base value again, within `mod_min`..`mod_max`

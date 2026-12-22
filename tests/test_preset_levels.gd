@@ -23,8 +23,6 @@ const TOLERANCE_DB := 0.5
 # Known failures, "<name>/<check>". Each prints XFAIL while it fails and FAIL once
 # it passes, so that the entry gets removed.
 const KNOWN_FAILURES := {
-	"HiHatPreset/not silent": "the bitcrush holds one sample longer than the hat decays",
-	"hat/not silent": "the bitcrush holds one sample longer than the hat decays",
 	"BassPreset/no clipping": "over full scale at C4; under it at the catalog note C2",
 }
 
@@ -95,10 +93,6 @@ func _initialize() -> void:
 		check(inst + "/has a level class", percussive or SUSTAINED.has(inst), "add it to SUSTAINED or PERCUSSIVE")
 		var note: int = catalog.default_note(inst)
 		var total := measure(inst, catalog.create_configuration(inst), note, percussive)
-		if inst == "hat":
-			# No trim until it makes a sound.
-			check("hat has no trim", catalog.trim_db(inst) == 0.0, str(catalog.trim_db(inst)))
-			continue
 		if percussive:
 			check(inst + "/on peak target", absf(total.peak_dbfs - PERCUSSIVE_PEAK_DBFS) <= TOLERANCE_DB,
 					"%.2f dBFS, target %.1f, trim %.1f" % [total.peak_dbfs, PERCUSSIVE_PEAK_DBFS, catalog.trim_db(inst)])

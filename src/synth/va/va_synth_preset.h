@@ -1599,6 +1599,17 @@ public:
 		bit_depth->set_base_value(0.7f);
 		distortion->set_parameter(BitcrushDistortion::PARAM_BIT_DEPTH, bit_depth);
 
+		// Resampled at about 32 kHz: a little metallic grit that keeps the top end
+		Ref<ModulatedParameter> crush_rate = memnew(ModulatedParameter);
+		crush_rate->set_base_value(0.9f);
+		distortion->set_parameter(BitcrushDistortion::PARAM_SAMPLE_RATE, crush_rate);
+
+		// The high-passed noise and the drive are loud: bring the hit to the other drums' level
+		Ref<ModulatedParameter> output_gain = memnew(ModulatedParameter);
+		output_gain->set_base_value(0.1f);
+		output_gain->set_mod_max(1.5f);
+		distortion->set_parameter(BitcrushDistortion::PARAM_OUTPUT_GAIN, output_gain);
+
 		Ref<EffectChain> effects = memnew(EffectChain);
 		effects->add_effect(filter);
 		effects->add_effect(distortion);
