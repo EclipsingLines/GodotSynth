@@ -60,7 +60,7 @@ public:
 
 	// Audio thread, when the voice this effect runs in starts a new note: resets
 	// the parameters' modulation sources. The effect's buffers are kept.
-	void note_start();
+	virtual void note_start();
 
 	// Stereo processing, used by the master effect chain. Effects that return
 	// true from is_stereo() implement process_stereo() themselves (ping-pong

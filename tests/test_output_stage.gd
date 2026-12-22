@@ -752,8 +752,7 @@ func test_every_effect_recovers() -> void:
 	var tested: Array[String] = []
 	var broken: Array[String] = []
 	for cls: String in names:
-		# MS20Filter gives NaN with its default parameters.
-		if not ClassDB.can_instantiate(cls) or cls == "MS20Filter":
+		if not ClassDB.can_instantiate(cls):
 			continue
 		var used := chain_of(ClassDB.instantiate(cls))
 		var fresh := chain_of(ClassDB.instantiate(cls))
