@@ -46,7 +46,11 @@ signal state_changed(from_state: String, to_state: String)
 			_process_mode_before = process_mode
 			process_mode = Node.PROCESS_MODE_ALWAYS
 		else:
-			process_mode = _process_mode_before
+			process_mode = (_process_mode_before if _process_mode_before >= 0 else Node.PROCESS_MODE_INHERIT) as ProcessMode
+## The process_mode to return to, -1 when none was recorded. Stored so that duplicate() and a
+## saved scene keep it: declared after keep_playing_when_paused, it is applied after that setter,
+## which on a copy only sees the ALWAYS that was copied first.
+@export_storage var _process_mode_before: int = -1
 
 var catalog: CueCatalog
 var transport: SynthTransport
@@ -57,12 +61,13 @@ var diagnostics: Array[Dictionary] = []   # of the last load (errors and warning
 
 ## The most prebuffer() schedules ahead: each player queues only so many events at once.
 const MAX_PREBUFFER_SEC := 10.0
+## The highest tempo set_tempo() accepts, in beats per minute.
+const MAX_TEMPO_BPM := 1000.0
 
 var _sink: CueLiveSink
 var _loaded: bool = false
 var _playing: bool = false
 var _log_seen: int = 0
-var _process_mode_before: ProcessMode = Node.PROCESS_MODE_INHERIT
 var _state_preset: String = ""        # "state" written while stopped
 var _param_presets: Dictionary = {}   # "params/<name>" written while stopped
 var _announce: Array[Dictionary] = []    # {cycle, from, to}: switches the clock has not passed yet
@@ -220,12 +225,13 @@ func get_param(name: String) -> float:
 
 ## Changes the tempo, in beats per minute of the cue's own time signature. It takes effect at the
 ## next bar line after what has already been scheduled, and lasts until the next load.
+## Refuses values that are not above 0 and at most MAX_TEMPO_BPM.
 func set_tempo(bpm: float) -> bool:
 	if not _loaded or transport == null or conductor == null:
 		push_warning("CuePlayer: set_tempo before load")
 		return false
-	if not (bpm > 0.0 and is_finite(bpm)):
-		push_warning("CuePlayer: tempo must be a positive number, got %f" % bpm)
+	if not (bpm > 0.0 and bpm <= MAX_TEMPO_BPM):   # also false for NaN
+		push_warning("CuePlayer: tempo must be above 0 and at most %d, got %f" % [int(MAX_TEMPO_BPM), bpm])
 		return false
 	transport.set_cps(bpm / 60.0 / float(conductor.beats_per_bar))
 	return true
@@ -292,6 +298,9 @@ func get_late_event_count() -> int:
 func prebuffer(seconds: float) -> bool:
 	if not _playing:
 		push_warning("CuePlayer: prebuffer before play")
+		return false
+	if not is_finite(seconds):
+		push_warning("CuePlayer: prebuffer needs a finite number of seconds, got %f" % seconds)
 		return false
 	_pump(clampf(seconds, 0.0, MAX_PREBUFFER_SEC))
 	return true
