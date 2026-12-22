@@ -65,6 +65,8 @@ This builds the debug DLL with SCons, imports the project headlessly, and runs `
 - **Audio-thread code** (anything called from the playback's mix) must not allocate, lock a mutex or call into Godot objects in the per-sample or per-block path. Hand data between threads through preallocated lock-free queues.
 - **Class reference:** `doc_classes/*.xml`, checked by `tests/test_class_docs.gd`. For a new class, or a new member: register it, build, run `godot --headless --path project --doctool .. --gdextension-docs`,
   fill in the empty descriptions (every member for effects, modulation sources and configurations) and add the class to `[icons]` in `godot_synth.gdextension`.
+  In `git diff doc_classes`, revert the long `default="{ ... Object(ModulatedParameter ..."` that doctool adds to `parameters` in `SynthConfiguration.xml`.
+  Describe what a setting is meant to do; put a current defect in its own `[b]Known issue:[/b]` line, and remove that line with the fix.
 - Update CHANGELOG.md (Keep a Changelog format) for user-visible changes.
 
 ## Godot 4 rules
