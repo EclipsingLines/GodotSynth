@@ -12,7 +12,7 @@ func _get_recognized_extensions() -> PackedStringArray:
 	return PackedStringArray(["cue"])
 
 func _handles_type(type: StringName) -> bool:
-	return type == &"Resource"
+	return type == &"Resource" or type == &"CueFile"
 
 func _get_resource_type(path: String) -> String:
 	return "Resource" if path.get_extension().to_lower() == "cue" else ""
