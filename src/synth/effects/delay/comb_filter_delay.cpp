@@ -34,10 +34,6 @@ void CombFilterDelay::_bind_methods() {
 }
 
 CombFilterDelay::CombFilterDelay() {
-	// Initialize with a default buffer size (MAX_COMB_SECONDS at the current sample rate)
-	buffer_position = 0;
-	comb_buffer.resize(static_cast<size_t>(MAX_COMB_SECONDS * sample_rate), 0.0f);
-
 	// Create default parameters
 	Ref<ModulatedParameter> delay_time_param = memnew(ModulatedParameter);
 	delay_time_param->set_base_value(0.01f); // 10ms delay (good for comb filtering)
@@ -110,14 +106,6 @@ float CombFilterDelay::process_sample(float sample, const Ref<SynthNoteContext> 
 		polarity = polarity_param->get_value(context);
 	}
 
-	// Calculate delay in samples at the current sample rate
-	int delay_samples = static_cast<int>(delay_time * sample_rate);
-	if (delay_samples < 1)
-		delay_samples = 1;
-	if (delay_samples >= comb_buffer.size()) {
-		delay_samples = comb_buffer.size() - 1;
-	}
-
 	// Determine polarity sign (positive or negative comb filter)
 	float polarity_sign = (polarity >= 0.5f) ? -1.0f : 1.0f;
 
@@ -126,14 +114,8 @@ float CombFilterDelay::process_sample(float sample, const Ref<SynthNoteContext> 
 
 	float input = sample;
 
-	// Calculate read position with wraparound
-	int read_pos = buffer_position - delay_samples;
-	if (read_pos < 0) {
-		read_pos += comb_buffer.size();
-	}
-
 	// Read delayed sample
-	float delayed_sample = comb_buffer[read_pos];
+	float delayed_sample = line.read_linear(comb_bias.apply(delay_time * sample_rate));
 
 	// Calculate comb filtered output
 	// For positive comb: input + delayed_sample
@@ -141,27 +123,27 @@ float CombFilterDelay::process_sample(float sample, const Ref<SynthNoteContext> 
 	float comb_output = input + polarity_sign * delayed_sample;
 
 	// Write to delay buffer with feedback
-	comb_buffer[buffer_position] = input + delayed_sample * effective_feedback;
-
-	// Increment and wrap buffer position
-	buffer_position = (buffer_position + 1) % comb_buffer.size();
+	line.push(input + delayed_sample * effective_feedback);
 
 	// Mix dry and wet signals
 	return input * (1.0f - mix) + comb_output * mix;
 }
 
 void CombFilterDelay::reset() {
-	// Clear comb buffer
-	std::fill(comb_buffer.begin(), comb_buffer.end(), 0.0f);
-	buffer_position = 0;
+	line.clear();
+	comb_bias.reset();
+}
+
+int CombFilterDelay::get_line_samples() const {
+	return DelayLine::samples_for(get_parameter_limit(PARAM_DELAY_TIME, 0.05f), sample_rate);
 }
 
 void CombFilterDelay::set_sample_rate(float p_sample_rate) {
-	DelayEffect::set_sample_rate(p_sample_rate);
+	SynthAudioEffect::set_sample_rate(p_sample_rate);
 
 	// Main thread only, before playback: reallocating here is allowed
-	comb_buffer.assign(static_cast<size_t>(MAX_COMB_SECONDS * sample_rate), 0.0f);
-	buffer_position = 0;
+	line.set_max_delay(get_line_samples());
+	CombFilterDelay::reset();
 }
 
 Ref<SynthAudioEffect> CombFilterDelay::duplicate() const {
