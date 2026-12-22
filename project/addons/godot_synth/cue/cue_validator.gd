@@ -40,10 +40,10 @@ class _Run:
 
 	var diags: Array[Dictionary] = []
 	var lets: Dictionary = {}
-	var let_nodes: Dictionary = {}
 	var let_uses: Dictionary = {}
 	var let_cols: Dictionary = {}
 	var let_lines: Dictionary = {}
+	var let_info: Dictionary = {}
 	var states: Dictionary = {}
 	var params: Dictionary = {}
 	var stingers: Dictionary = {}
@@ -175,10 +175,10 @@ class _Run:
 		var expr: Variant = node.get("expr", {})
 		var kind := _expr(expr)
 		lets[name] = kind
-		let_nodes[name] = expr
 		let_uses[name] = 0
 		let_cols[name] = int(node.get("name_col", _node_col(node)))
 		let_lines[name] = _node_line(node)
+		let_info[name] = _info(expr)
 		_warn_n_without_scale(expr)
 
 	func _check_playing_expr(node: Variant, playing: Array[Dictionary]) -> void:
@@ -475,7 +475,7 @@ class _Run:
 			return
 		var infos: Array[Dictionary] = []
 		for expr: Dictionary in playing:
-			infos.append(_info(expr, {}))
+			infos.append(_info(expr))
 		for bind: Dictionary in binds:
 			var inst := String(bind.get("inst", ""))
 			var control := String(bind.get("control", ""))
@@ -491,7 +491,9 @@ class _Run:
 					inst, control,
 				], _node_line(bind), _node_col(bind))
 
-	func _info(node: Variant, seen_lets: Dictionary) -> Dictionary:
+	## The instruments and controls an expression plays. Lets are looked up, not
+	## walked again: each was summarised when it was declared.
+	func _info(node: Variant) -> Dictionary:
 		var info := {"insts": {}, "controls": {}}
 		if not (node is Dictionary):
 			return info
@@ -499,10 +501,8 @@ class _Run:
 		match String(expr.get("type", "")):
 			"name":
 				var name := String(expr.get("name", ""))
-				if let_nodes.has(name) and not seen_lets.has(name):
-					var next_seen := seen_lets.duplicate()
-					next_seen[name] = true
-					return _info(let_nodes[name], next_seen)
+				if let_info.has(name):
+					return let_info[name]
 				return info
 			"call":
 				var call_name := String(expr.get("name", ""))
@@ -510,7 +510,7 @@ class _Run:
 				if call_name == "s":
 					var receiver: Variant = expr.get("receiver")
 					if receiver is Dictionary:
-						_merge_info(info, _info(receiver, seen_lets))
+						_merge_info(info, _info(receiver))
 					for arg: Variant in args:
 						if arg is Dictionary \
 								and String((arg as Dictionary).get("type", "")) == "string":
@@ -521,11 +521,11 @@ class _Run:
 					return info
 				if call_name == "stack" or call_name == "cat" or call_name == "seq":
 					for arg: Variant in args:
-						_merge_info(info, _info(arg, seen_lets))
+						_merge_info(info, _info(arg))
 					return info
 				var receiver: Variant = expr.get("receiver")
 				if receiver is Dictionary:
-					_merge_info(info, _info(receiver, seen_lets))
+					_merge_info(info, _info(receiver))
 				if control_names.has(call_name):
 					(info["controls"] as Dictionary)[call_name] = true
 				if CueLib.FUNCTIONS.has(call_name):
@@ -535,7 +535,7 @@ class _Run:
 						if arg_kinds.is_empty():
 							break
 						if String(arg_kinds[min(i, arg_kinds.size() - 1)]) == "transform":
-							var transform_info := _info(args[i], seen_lets)
+							var transform_info := _info(args[i])
 							_merge_controls(info, transform_info)
 				return info
 		return info

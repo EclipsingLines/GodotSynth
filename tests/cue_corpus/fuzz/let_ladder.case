@@ -1,0 +1,38 @@
+// expect: ok
+// Lets that each use the one before twice. The bind makes the validator walk them
+// for conflicts, which used to take exponential time.
+param p = 0
+let w0 = s("pad")
+let w1 = cat(w0, w0)
+let w2 = cat(w1, w1)
+let w3 = cat(w2, w2)
+let w4 = cat(w3, w3)
+let w5 = cat(w4, w4)
+let w6 = cat(w5, w5)
+let w7 = cat(w6, w6)
+let w8 = cat(w7, w7)
+let w9 = cat(w8, w8)
+let w10 = cat(w9, w9)
+let w11 = cat(w10, w10)
+let w12 = cat(w11, w11)
+let w13 = cat(w12, w12)
+let w14 = cat(w13, w13)
+let w15 = cat(w14, w14)
+let w16 = cat(w15, w15)
+let w17 = cat(w16, w16)
+let w18 = cat(w17, w17)
+let w19 = cat(w18, w18)
+let w20 = cat(w19, w19)
+let w21 = cat(w20, w20)
+let w22 = cat(w21, w21)
+let w23 = cat(w22, w22)
+let w24 = cat(w23, w23)
+let w25 = cat(w24, w24)
+let w26 = cat(w25, w25)
+let w27 = cat(w26, w26)
+let w28 = cat(w27, w27)
+let w29 = cat(w28, w28)
+let w30 = cat(w29, w29)
+state st0:
+  w30
+bind pad.lpf <- p
