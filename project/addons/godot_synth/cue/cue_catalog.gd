@@ -1,6 +1,6 @@
 class_name CueCatalog
 extends RefCounted
-## The instrument catalog of the cue language (D-239): the built-in instruments of
+## The instrument catalog of the cue language: the built-in instruments of
 ## catalog/instruments.json, and over them the project's own catalog ([method load_project]).
 ##
 ## An instrument is either a "preset" (a built-in VASynthPreset class) or a "config" (a saved
@@ -15,12 +15,19 @@ const NAME_PATTERN := "^[a-zA-Z][a-zA-Z0-9_]*$"
 const MAX_TRIM_DB := 24.0
 ## Scheduler-level controls: every instrument accepts them, they are never mapped to a target.
 const BASE_CONTROLS: Array[String] = ["gain", "velocity", "legato"]
+## Keys of an instrument's entry. Others are reported and ignored.
+const ENTRY_KEYS: Array[String] = ["preset", "config", "role", "tags", "description", "polyphony",
+		"default_note", "trim_db", "controls"]
 
 ## Problems found by from_dict (empty when the catalog is well formed).
 var errors: Array[String] = []
+## What from_dict ignored or cannot be used as written, in entries that still work: unknown keys and
+## control names. Unlike [member errors], these do not stop a cue from loading.
+var warnings: Array[String] = []
 ## Why the last [method create_configuration] returned null, or "".
 var last_error: String = ""
 var _inst: Dictionary = {}       # name -> normalised entry (below)
+var _dead: Dictionary = {}       # name -> {control: message}: targets the sound does not have
 
 static var _reported: String = ""   # the project catalog problems already warned about
 
@@ -31,7 +38,7 @@ static func load_default() -> CueCatalog:
 ## The default catalog with the project's own catalog merged over it: new names are added, and a
 ## name that exists is replaced as a whole. With the project setting empty, the same as
 ## [method load_default]. What is wrong with the project catalog is warned about once and left out;
-## [member errors] holds only problems of the default catalog.
+## [member errors] and [member warnings] hold only problems of the default catalog.
 static func load_project() -> CueCatalog:
 	var cat := load_default()
 	var path := project_catalog_path()
@@ -41,7 +48,7 @@ static func load_project() -> CueCatalog:
 	var own := load_file(path)
 	for name: String in own._inst:
 		cat._inst[name] = own._inst[name]
-	var report := "\n".join(PackedStringArray(own.errors))
+	var report := "\n".join(PackedStringArray(own.errors + own.warnings))
 	if not report.is_empty() and report != _reported:
 		push_warning("CueCatalog: problems in the project catalog %s:\n%s" % [path, report])
 	_reported = report
@@ -104,6 +111,9 @@ static func from_dict(d: Dictionary) -> CueCatalog:
 			cat.errors.append(name + ": the entry must be an object")
 			continue
 		var entry: Dictionary = raw
+		for key: String in entry:
+			if not key in ENTRY_KEYS:
+				cat.warnings.append("%s: unknown key '%s'" % [name, key])
 		if entry.has("preset") == entry.has("config"):
 			if entry.has("preset"):
 				cat.errors.append(name + ": has both preset and config, use one of them")
@@ -127,6 +137,12 @@ static func from_dict(d: Dictionary) -> CueCatalog:
 		else:
 			var control_dict: Dictionary = raw_controls
 			for control: String in control_dict:
+				if control in BASE_CONTROLS:
+					cat.warnings.append("%s.%s: every instrument has '%s' itself, a catalog cannot map it" % [name, control, control])
+					continue
+				# Kept: a bind can still name it.
+				if not control in CueLib.CONTROL_METHODS:
+					cat.warnings.append("%s.%s: the language has no '%s' control, so no pattern can set it" % [name, control, control])
 				var normalised: Dictionary = cat._normalise_control(name, control, control_dict[control])
 				if not normalised.is_empty():
 					controls[control] = normalised
@@ -252,7 +268,7 @@ func map_controls(name: String, hap_value: Dictionary) -> Dictionary:
 		return mapped
 	var controls: Dictionary = _inst[name]["controls"]
 	for control: String in controls:
-		if not hap_value.has(control):
+		if not hap_value.has(control) or is_dead_control(name, control):
 			continue
 		var v: Variant = hap_value[control]
 		if not (v is int or v is float):
@@ -305,7 +321,44 @@ func create_configuration(name: String) -> SynthConfiguration:
 	# effect, so it changes the level and nothing else (live and offline alike). A saved patch
 	# keeps its own headroom, and the setter holds the sum to the property's range.
 	cfg.headroom_db = cfg.headroom_db - trim_db(name)
+	_find_dead_controls(name, cfg)
 	return cfg
+
+## True if the sound of the last [method create_configuration] does not have the control's target.
+## Patterns and binds leave such a control out. It stays listed, so a cue that names it still loads.
+func is_dead_control(name: String, control: String) -> bool:
+	return _dead.has(name) and (_dead[name] as Dictionary).has(control)
+
+## The W_CATALOG diagnostics of loading a cue that plays [param instruments], once their
+## configurations are created: [member warnings], then each control that does nothing.
+func load_warnings(instruments: PackedStringArray) -> Array[Dictionary]:
+	var messages: Array[String] = warnings.duplicate()
+	var seen: Dictionary = {}
+	for name: String in instruments:
+		if _dead.has(name) and not seen.has(name):
+			seen[name] = true
+			messages.append_array((_dead[name] as Dictionary).values())
+	var out: Array[Dictionary] = []
+	for message: String in messages:
+		out.append({"code": "W_CATALOG", "message": message, "line": 0, "col": 0, "severity": "warning"})
+	return out
+
+# Asked anew for every configuration: the patch on disk may have changed since the last one.
+func _find_dead_controls(name: String, cfg: SynthConfiguration) -> void:
+	_dead.erase(name)
+	if control_names(name).is_empty():
+		return
+	var source := config_path(name) if not config_path(name).is_empty() else String(_inst[name]["preset"])
+	var dead: Dictionary = {}
+	var player := AudioSynthPlayer.new()
+	player.configuration = cfg
+	for control: String in control_names(name):
+		var target := control_target(name, control)
+		if not player.has_parameter(target):
+			dead[control] = "%s.%s does nothing: %s has no parameter '%s'" % [name, control, source, target]
+	player.free()
+	if not dead.is_empty():
+		_dead[name] = dead
 
 func _preset_configuration(name: String) -> SynthConfiguration:
 	var preset_name: String = _inst[name]["preset"]

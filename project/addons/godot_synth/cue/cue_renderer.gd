@@ -249,6 +249,10 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog) ->
 				return _failure(diagnostics)
 			var index: int = mixer.add_track(config, catalog.polyphony(instrument))
 			offline.register_track(group, instrument, index)
+	var played := PackedStringArray()
+	for group: Variant in group_keys:
+		played.append_array(scan[group])
+	diagnostics.append_array(catalog.load_warnings(played))
 
 	var transport := SynthTransport.new()
 	transport.sample_rate = sample_rate

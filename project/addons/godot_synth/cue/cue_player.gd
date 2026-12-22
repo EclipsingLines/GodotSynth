@@ -161,6 +161,12 @@ func load_source(source: String) -> Array[Dictionary]:
 			add_child(p)
 			players[g + "/" + inst] = p
 			_sink.register_player(g, inst, p)
+	var played := PackedStringArray()
+	for group: Variant in scan:
+		played.append_array(scan[group])
+	for warning: Dictionary in catalog.load_warnings(played):
+		validated.append(warning)
+		push_warning("CuePlayer: " + String(warning["message"]))
 	transport = SynthTransport.new()
 	transport.lookahead_sec = lookahead
 	add_child(transport)

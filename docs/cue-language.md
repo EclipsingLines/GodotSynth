@@ -226,6 +226,7 @@ Every diagnostic is `{code, message, line, col, severity}` with 1-based line and
 | `E_LIMIT_SOURCE` `E_LIMIT_DEPTH` `E_LIMIT_REPEAT` `E_LIMIT_NUMBER` `E_LIMIT_DENSITY` `E_LIMIT_COMPLEXITY` `E_LIMIT_RESOLUTION` `E_LIMIT_PLAYERS` `E_LIMIT_TEMPO` | The cue is past a safety limit (section 10). |
 | `W_N_WITHOUT_SCALE` | `n()` is used without `scale()`. |
 | `W_UNUSED_LET` | A let is never used. |
+| `W_CATALOG` | Given when a cue is loaded or rendered, not by `cue_check`: a control of an instrument it plays has a `target` the sound does not have, or a catalog of your own given as `CuePlayer.catalog` or `--catalog` has an unknown key or control name. |
 
 `tools/cue_check.gd` prints one JSON line per file, and `tools/cue_render.gd` renders a cue plus a scenario to WAV.
 
@@ -281,7 +282,7 @@ The file holds `version` (1) and `instruments`. An instrument's name starts with
 | Key | Default | Meaning |
 |---|---|---|
 | `preset` | | A built-in `VASynthPreset` class, such as `"PadSynthPreset"`. An entry has either `preset` or `config`. |
-| `config` | | A `res://` or `uid://` path of a saved `SynthConfiguration` (virtual analog, resonator or chord). Every player loads its own copy from the file, so a cue changes neither the file nor your own nodes. |
+| `config` | | A `res://` or `uid://` path of a saved `SynthConfiguration` (virtual analog or resonator), in a file of its own: a resource saved inside a scene is not supported. Every player loads its own copy from the file, so a cue changes neither the file nor your own nodes. |
 | `role` | `""` | What the instrument is for, such as `bass` or `drums`. |
 | `tags` | `[]` | Words that describe the sound. |
 | `description` | `""` | One sentence, shown in the prompt table. |
@@ -294,12 +295,16 @@ A control is an object:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `target` | | A parameter of the sound: one of the engine's (`pitch`, `pulse_width`, a resonator's `decay` or `release`, a chord's `detune`) or `fx<i>.<name>` for effect `i` of the voice effect chain, such as `fx0.cutoff`. |
+| `target` | | A parameter of the sound: one of the engine's (`pitch`, `pulse_width`, a resonator's `decay` or `release`) or `fx<i>.<name>` for effect `i` of the voice effect chain, such as `fx0.cutoff`. |
 | `lo`, `hi` | | The range a cue writes. Values outside it are clamped. |
 | `curve` | `"linear"` | `"linear"` or `"log"` (with `lo` above 0). |
 | `out_lo`, `out_hi` | `lo`, `hi` | The parameter values that `lo` and `hi` give. |
 
-A control sets the parameter's base value, so it replaces what the patch saved there, and the parameter's modulation still applies on top. Problems in the project catalog are warned about once, and the built-in instruments keep working. A patch that cannot be loaded stops a cue that plays it from loading, with an `E_CATALOG` diagnostic that says why. `CueCatalog.load_project().validate_presets()` loads every instrument and lists what is wrong, including control targets a sound does not have.
+A control sets the parameter's base value, so it replaces what the patch saved there, and the parameter's modulation still applies on top.
+
+A control whose `target` the sound does not have is left out of patterns and binds, and loading a cue that plays the instrument says so once (`W_CATALOG`). Unknown keys of an entry are ignored with a warning. So is a control named `gain`, `velocity` or `legato`. A control with a name the language does not have is warned about too: no pattern can set it, though a `bind` can.
+
+Problems in the project catalog are warned about once, and the built-in instruments keep working. A patch that cannot be loaded stops a cue that plays it from loading, with an `E_CATALOG` diagnostic that says why. `CueCatalog.load_project().validate_presets()` loads every instrument and lists what is wrong, including control targets a sound does not have.
 
 ## 9. Using and exporting cue files
 

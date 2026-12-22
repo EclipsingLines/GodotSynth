@@ -35,10 +35,12 @@ func _add_project_catalog() -> void:
 	var preset := get_export_preset()
 	if catalog_path.is_empty() or preset == null or not FileAccess.file_exists(catalog_path):
 		return
+	var catalog: CueCatalog = CatalogScript.load_file(catalog_path)
+	for message: String in _missing_patches(catalog):
+		push_warning(message)
 	var mode := preset.get_export_filter()
 	if mode != EditorExportPreset.EXPORT_SELECTED_SCENES and mode != EditorExportPreset.EXPORT_SELECTED_RESOURCES:
 		return   # the other modes take every resource, the catalog and the patches among them
-	var catalog: CueCatalog = CatalogScript.load_file(catalog_path)
 	var needed: Dictionary = {}
 	for name: String in catalog.instrument_names():
 		_collect(catalog.config_path(name), needed)
@@ -53,6 +55,15 @@ func _add_project_catalog() -> void:
 	else:
 		add_file(catalog_path, _with_res_paths(catalog_path), false)
 
+# One warning for each instrument whose patch is not there to export.
+static func _missing_patches(catalog: CueCatalog) -> PackedStringArray:
+	var out := PackedStringArray()
+	for name: String in catalog.instrument_names():
+		var path := catalog.config_path(name)
+		if not path.is_empty() and not FileAccess.file_exists(_resolve(path)):
+			out.append("CueCatalog: %s: patch '%s' does not exist, so the export lacks it" % [name, path])
+	return out
+
 func _export_file(path: String, _type: String, _features: PackedStringArray) -> void:
 	if path == _rewrite_path:
 		skip()
@@ -62,7 +73,7 @@ func _export_end() -> void:
 	_rewrite_path = ""
 
 # The catalog's bytes, with every "uid://" config turned into its path.
-func _with_res_paths(catalog_path: String) -> PackedByteArray:
+static func _with_res_paths(catalog_path: String) -> PackedByteArray:
 	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(catalog_path))
 	if not data is Dictionary or not (data as Dictionary).get("instruments") is Dictionary:
 		return FileAccess.get_file_as_bytes(catalog_path)   # broken: as it is, the game reports it
@@ -75,14 +86,14 @@ func _with_res_paths(catalog_path: String) -> PackedByteArray:
 				entry["config"] = resolved
 	return JSON.stringify(data, "\t", false).to_utf8_buffer()
 
-func _resolve(path: String) -> String:
+static func _resolve(path: String) -> String:
 	if not path.begins_with("uid://"):
 		return path
 	var id := ResourceUID.text_to_id(path)
 	return ResourceUID.get_id_path(id) if ResourceUID.has_id(id) else ""
 
 # Adds the file a res:// or uid:// path names, and everything it depends on.
-func _collect(path: String, out: Dictionary) -> void:
+static func _collect(path: String, out: Dictionary) -> void:
 	path = _resolve(path)
 	if path.is_empty() or out.has(path) or not FileAccess.file_exists(path):
 		return

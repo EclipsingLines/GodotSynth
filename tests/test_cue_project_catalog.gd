@@ -9,6 +9,7 @@ const RendererScript = preload("res://addons/godot_synth/cue/cue_renderer.gd")
 const CheckerScript = preload("res://addons/godot_synth/cue/cue_checker.gd")
 const EditorCheckScript = preload("res://addons/godot_synth/cue/cue_editor_check.gd")
 const PromptScript = preload("res://addons/godot_synth/cue/cue_prompt.gd")
+const ExportScript = preload("res://addons/godot_synth/cue/cue_export_plugin.gd")
 
 const DIR := "res://_tmp_cue_project_catalog"
 const PATCH := DIR + "/patch.tres"
@@ -146,7 +147,7 @@ func _run() -> void:
 	# 1. Nothing changes with the setting empty.
 	use_project_catalog("")
 	var empty := CatalogScript.load_project()
-	check("empty setting: the default catalog", empty.errors.is_empty() and empty.to_prompt_table() == plain.to_prompt_table(), empty.to_prompt_table())
+	check("empty setting: the default catalog", empty.errors.is_empty() and empty.warnings.is_empty() and empty.to_prompt_table() == plain.to_prompt_table(), empty.to_prompt_table())
 	check("empty setting: a patch name is unknown", not CheckerScript.default_catalog().has("mine"))
 
 	# 2. Merge and replace.
@@ -161,7 +162,8 @@ func _run() -> void:
 	})
 	use_project_catalog(CATALOG)
 	var cat := CatalogScript.load_project()
-	check("project catalog loads", cat.errors.is_empty() and cat.validate_presets().is_empty(), str(cat.errors) + str(cat.validate_presets()))
+	check("project catalog loads", cat.errors.is_empty() and cat.warnings.is_empty() and CatalogScript.load_file(CATALOG).warnings.is_empty()
+			and cat.validate_presets().is_empty(), str(cat.errors) + str(cat.validate_presets()))
 	check("new names are added", cat.has_instrument("mine") and cat.has_instrument("bell") and cat.has_instrument("bass"), str(cat.instrument_names()))
 	check("a replaced name is replaced as a whole", cat.config_path("lead") == PATCH and cat.role("lead") == ""
 			and cat.control_names("lead").is_empty() and cat.polyphony("lead") == 4 and cat.default_note("lead") == 60
@@ -251,6 +253,10 @@ func _run() -> void:
 
 	_errors(plain)
 	_controls(cat, plain)
+	_dead_controls()
+	_unknown_keys()
+	_editor_check()
+	_export(uid)
 	_setting()
 
 func _errors(plain: CueCatalog) -> void:
@@ -343,7 +349,135 @@ func _controls(cat: CueCatalog, plain: CueCatalog) -> void:
 	check("a mapped decay rings longer", energy(long, RATE / 2) > 4.0 * energy(short, RATE / 2),
 			"%f %f" % [energy(short, RATE / 2), energy(long, RATE / 2)])
 
+# A control whose target the sound does not have: said once at load, then left out.
+func _dead_controls() -> void:
+	var lpf := {"lpf": {"target": "fx0.cutoff", "lo": 20, "hi": 20000}}
+	write_catalog({
+		"mine": {"config": BELL, "controls": {"lpf": lpf["lpf"], "decay": {"target": "decay", "lo": 0.05, "hi": 10.0}}},
+		"built": {"preset": "LeadSynthPreset", "controls": {"hpf": {"target": "nothing", "lo": 20, "hi": 20000}}},
+		"there": {"config": PATCH, "controls": lpf},
+	}, DIR + "/dead.json")
+	var cat := CatalogScript.load_file(DIR + "/dead.json")
+	var expected := "mine.lpf does nothing: " + BELL + " has no parameter 'fx0.cutoff'"
+	var note := "state a:\n  s(\"mine*8\").lpf(300).decay(0.3)\nstate b:\n  s(\"mine\")\n"
+	var bind := "param q 0..1 = 0\nstate a:\n  s(\"mine\")\nbind mine.lpf <- q 100..900\n"
+	var player = PlayerScript.new()
+	player.catalog = cat
+	root.add_child(player)
+	for source: Array in [["note", note], ["bind", bind]]:
+		for turn: int in [1, 2]:
+			var label := "dead target, %s, load %d" % [source[0], turn]
+			var diagnostics: Array = player.load_source(source[1])
+			check(label + ": loads with one warning", player.is_loaded() and codes(diagnostics) == ["W_CATALOG"]
+					and String(diagnostics[0]["message"]) == expected, str(diagnostics))
+			var result: Dictionary = RendererScript.render(source[1], {"duration_cycles": 2.0}, cat)
+			check(label + ": the renderer says it once", result["ok"] and codes(result["diagnostics"]) == ["W_CATALOG"]
+					and String(result["diagnostics"][0]["message"]) == expected, str(result["diagnostics"]))
+			var targets: Array = []
+			for event: Dictionary in result["events"]:
+				targets.append_array((event.get("controls", {}) as Dictionary).keys())
+				if event["type"] == "param":
+					targets.append(event["name"])
+			check(label + ": offline sends nothing to it", not "fx0.cutoff" in targets
+					and (source[0] == "bind" or "decay" in targets), str(targets))
+			var recording := CueRecordingSink.new()
+			player.conductor.sink = recording
+			player.conductor.scheduler.sink = recording
+			player.conductor.start()
+			if source[0] == "bind":
+				player.conductor.set_param("q", 1.0)
+			player.conductor.process_window(0.0, 1.0)
+			targets = []
+			for event: Dictionary in recording.events:
+				targets.append_array((event.get("controls", {}) as Dictionary).keys())
+				if event["type"] == "param":
+					targets.append(event["name"])
+			check(label + ": live sends nothing to it", not recording.events.is_empty() and not "fx0.cutoff" in targets
+					and (source[0] == "bind" or "decay" in targets), str(targets))
+	player.load_source("state a:\n  s(\"built\")\n")
+	check("dead target of a preset names the preset", player.diagnostics.size() == 1 and String(player.diagnostics[0]["message"])
+			== "built.hpf does nothing: LeadSynthPreset has no parameter 'nothing'", str(player.diagnostics))
+	var working: Array = player.load_source("state a:\n  s(\"there\").lpf(300)\n")
+	check("a patch with the effect has no warning and keeps the control", player.is_loaded() and working.is_empty()
+			and cat.map_controls("there", {"lpf": 300.0}) == {"fx0.cutoff": 300.0}, str(working))
+	player.free()
+	# The patch is asked again: one that gained the effect gets its control back.
+	ResourceSaver.save(ResonatorSynthConfiguration.new(), DIR + "/grows.tres")
+	write_catalog({"grows": {"config": DIR + "/grows.tres", "controls": lpf}}, DIR + "/grows.json")
+	var grows := CatalogScript.load_file(DIR + "/grows.json")
+	grows.create_configuration("grows")
+	var was_dead := grows.is_dead_control("grows", "lpf")
+	var cfg := ResonatorSynthConfiguration.new()
+	var chain := EffectChain.new()
+	chain.add_effect(LowPassFilter.new())
+	cfg.effect_chain = chain
+	ResourceSaver.save(cfg, DIR + "/grows.tres")
+	grows.create_configuration("grows")
+	check("a changed patch is checked again", was_dead and not grows.is_dead_control("grows", "lpf"))
+
+func _unknown_keys() -> void:
+	var target := {"target": "fx0.cutoff", "lo": 20, "hi": 20000}
+	write_catalog({"x": {"preset": "BassPreset", "polyphny": 2, "controls": {"cutoff": target, "gain": target,
+			"velocity": target, "legato": target, "lpf": target}}}, DIR + "/unknown.json")
+	var cat := CatalogScript.load_file(DIR + "/unknown.json")
+	var text := "\n".join(PackedStringArray(cat.warnings))
+	for expected: String in ["x: unknown key 'polyphny'", "x.cutoff: the language has no 'cutoff' control",
+			"x.gain: every instrument has 'gain'", "x.velocity: every instrument has 'velocity'",
+			"x.legato: every instrument has 'legato'"]:
+		check("warned: " + expected, expected in text, text)
+	check("the entry stays usable", cat.errors.is_empty() and cat.has_instrument("x") and cat.warnings.size() == 5
+			and Array(cat.control_names("x")) == ["cutoff", "lpf"], str(cat.errors) + str(cat.control_names("x")))
+	var player = PlayerScript.new()
+	player.catalog = cat
+	var diagnostics: Array = player.load_source("param p = 0\nstate a:\n  s(\"x\")\nbind x.cutoff <- p\n")
+	check("an explicit catalog loads and says why", player.is_loaded() and diagnostics.size() == 5
+			and codes(diagnostics).count("W_CATALOG") == 5, str(diagnostics))
+	player.free()
+	use_project_catalog(DIR + "/unknown.json")
+	var project := CatalogScript.load_project()
+	check("project catalog warnings are reported with its problems", project.has_instrument("x") and project.warnings.is_empty()
+			and "unknown key 'polyphny'" in CatalogScript._reported, CatalogScript._reported)
+
+func _editor_check() -> void:
+	var path := DIR + "/own.cue"
+	write(path, "state a:\n  s(\"own\")\n")
+	var paths := PackedStringArray([path])
+	var first := DIR + "/first.json"
+	var second := DIR + "/second.json"
+	write_catalog({"own": {"preset": "BassPreset"}}, first)
+	write_catalog({"other": {"preset": "BassPreset"}}, second)
+	var editor = EditorCheckScript.new()
+	use_project_catalog(first)
+	check("editor: the instrument is there", editor.check_paths(paths).is_empty())
+	use_project_catalog(second)
+	check("editor: another catalog path is checked", editor.check_paths(paths).size() == 1)
+	check("editor: an unchanged state is not repeated", editor.check_paths(paths).is_empty())
+	write_catalog({"own": {"preset": "BassPreset"}}, second)
+	check("editor: fixed content is checked", editor.check_paths(paths).is_empty())
+	write_catalog({}, second)
+	check("editor: removed instrument is reported", editor.check_paths(paths).size() == 1)
+	use_project_catalog("")
+	check("editor: an emptied setting is checked", editor.check_paths(paths).size() == 1)
+
+func _export(uid: String) -> void:
+	var path := DIR + "/export.json"
+	write_catalog({"a": {"config": uid}, "b": {"config": BELL}, "c": {"preset": "BassPreset"}}, path)
+	var written: Dictionary = JSON.parse_string(ExportScript._with_res_paths(path).get_string_from_utf8())["instruments"]
+	check("export: uid configs become paths", written["a"]["config"] == PATCH and written["b"]["config"] == BELL
+			and written["c"] == {"preset": "BassPreset"}, str(written))
+	write(path, "{ nope")
+	check("export: a broken catalog is kept as it is", ExportScript._with_res_paths(path).get_string_from_utf8() == "{ nope")
+	var files: Dictionary = {}
+	ExportScript._collect(uid, files)
+	check("export: a patch brings its external files", files.has(PATCH) and files.has(CHAIN), str(files.keys()))
+	write_catalog({"a": {"config": uid}, "c": {"preset": "BassPreset"}, "gone": {"config": DIR + "/gone.tres"},
+			"nouid": {"config": "uid://nothinghere"}}, path)
+	var missing: PackedStringArray = ExportScript._missing_patches(CatalogScript.load_file(path))
+	check("export: missing patches are named", missing.size() == 2 and "gone: patch '" + DIR + "/gone.tres' does not exist" in missing[0]
+			and "nouid: patch 'uid://nothinghere'" in missing[1], str(missing))
+
 func _setting() -> void:
+	check("the setting's name", CatalogScript.PROJECT_SETTING == "godot_synth/cue/project_catalog", CatalogScript.PROJECT_SETTING)
 	ProjectSettings.set_setting(CatalogScript.PROJECT_SETTING, null)
 	CatalogScript.register_project_setting()
 	var info: Dictionary = {}

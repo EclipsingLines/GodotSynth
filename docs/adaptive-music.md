@@ -62,7 +62,7 @@ music.state_changed.connect(func(from: String, to: String) -> void: print(from, 
 
 A cue can play any sound you have made, not only the built-in instruments.
 
-1. In the inspector, save the sound's configuration (`VASynthConfiguration`, `ResonatorSynthConfiguration` or `ChordSynthConfiguration`) as a resource, for example `res://sounds/choir.tres`.
+1. In the inspector, save the sound's configuration (`VASynthConfiguration` or `ResonatorSynthConfiguration`) as a resource, for example `res://sounds/choir.tres`.
 2. Write a project catalog, `res://music/instruments.json`:
 
 ```json

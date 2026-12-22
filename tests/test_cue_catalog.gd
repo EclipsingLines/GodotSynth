@@ -68,20 +68,20 @@ func _initialize() -> void:
 	# Log curve and out range through from_dict (no ClassDB needed).
 	var custom = CatalogScript.from_dict({"version": 1, "instruments": {"x": {
 		"preset": "BassPreset", "role": "bass", "tags": ["t"], "description": "d", "polyphony": 99, "default_note": 40,
-		"controls": {"c": {"target": "fx0.cutoff", "lo": 20, "hi": 20000, "curve": "log", "out_lo": 0.0, "out_hi": 1.0}}}}})
-	check("custom catalog is clean", custom.errors.is_empty(), str(custom.errors))
+		"controls": {"lpf": {"target": "fx0.cutoff", "lo": 20, "hi": 20000, "curve": "log", "out_lo": 0.0, "out_hi": 1.0}}}}})
+	check("custom catalog is clean", custom.errors.is_empty() and custom.warnings.is_empty(), str(custom.errors + custom.warnings))
 	check("polyphony clamps to 32", custom.polyphony("x") == 32, str(custom.polyphony("x")))
-	check("log: lo -> 0", near(custom.map_control_value("x", "c", 20.0), 0.0), "")
-	check("log: hi -> 1", near(custom.map_control_value("x", "c", 20000.0), 1.0), "")
-	check("log: geometric mean -> 0.5", near(custom.map_control_value("x", "c", 632.455532), 0.5), str(custom.map_control_value("x", "c", 632.455532)))
-	check("log: below lo clamps to 0", near(custom.map_control_value("x", "c", 1.0), 0.0), "")
+	check("log: lo -> 0", near(custom.map_control_value("x", "lpf", 20.0), 0.0), "")
+	check("log: hi -> 1", near(custom.map_control_value("x", "lpf", 20000.0), 1.0), "")
+	check("log: geometric mean -> 0.5", near(custom.map_control_value("x", "lpf", 632.455532), 0.5), str(custom.map_control_value("x", "lpf", 632.455532)))
+	check("log: below lo clamps to 0", near(custom.map_control_value("x", "lpf", 1.0), 0.0), "")
 
 	# Malformed input is reported, never crashes.
 	var bad1 = CatalogScript.from_dict({"version": 2, "instruments": {}})
 	check("wrong version is an error", not bad1.errors.is_empty() and bad1.instrument_names().is_empty(), str(bad1.errors))
 	var bad2 = CatalogScript.from_dict({"version": 1, "instruments": {"y": {"role": "bass"}}})
 	check("missing preset is an error", not bad2.errors.is_empty() and not bad2.has_instrument("y"), str(bad2.errors))
-	var bad3 = CatalogScript.from_dict({"version": 1, "instruments": {"z": {"preset": "BassPreset", "controls": {"c": {"target": "fx0.cutoff", "lo": 5, "hi": 5}}}}})
+	var bad3 = CatalogScript.from_dict({"version": 1, "instruments": {"z": {"preset": "BassPreset", "controls": {"lpf": {"target": "fx0.cutoff", "lo": 5, "hi": 5}}}}})
 	check("empty control range is an error", not bad3.errors.is_empty(), str(bad3.errors))
 	var bad4 = CatalogScript.load_file("res://does/not/exist.json")
 	check("missing file is an error", not bad4.errors.is_empty() and bad4.instrument_names().is_empty(), "")
