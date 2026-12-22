@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="UIConfirmPreset" inherits="VASynthPreset" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Interface sound for confirming, with a little reverb.
+	</brief_description>
+	<description>
+		Assign it to [member VASynthConfiguration.preset].
+		It plays two notes: the played note and, after 80 ms, a fifth (7 semitones) above it.
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

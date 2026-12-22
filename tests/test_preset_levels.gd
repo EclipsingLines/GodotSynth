@@ -20,14 +20,13 @@ const SUSTAINED_LUFS := -19.0
 const PERCUSSIVE_PEAK_DBFS := -10.0
 const TOLERANCE_DB := 0.5
 # The noise oscillator is random, and where a render starts in its sequence depends on every
-# render before it: the peak of one noise hit varies by several dB, so take the median.
-const HITS := 31
+# render before it: the peak of one noise hit varies by several dB, so take the median of
+# enough hits that it barely depends on that (within about 0.2 dB for the hat).
+const HITS := 301
 
 # Known failures, "<name>/<check>". Each prints XFAIL while it fails and FAIL once
 # it passes, so that the entry gets removed.
-const KNOWN_FAILURES := {
-	"BassPreset/no clipping": "over full scale at C4; under it at the catalog note C2",
-}
+const KNOWN_FAILURES := {}
 
 var failures: Array[String] = []
 var known_seen: Array[String] = []
@@ -66,7 +65,8 @@ func median_hit_peak(cfg: SynthConfiguration, note: int) -> float:
 	var peaks: Array[float] = []
 	for k in HITS:
 		var peak := 0.0
-		for v in SynthOfflineRenderer.render_note_stereo(cfg, note, 1.0, 2.0, 0.125):
+		# A drum hit peaks in its first tenth of a second.
+		for v in SynthOfflineRenderer.render_note_stereo(cfg, note, 1.0, 0.4, 0.125):
 			peak = maxf(peak, maxf(absf(v.x), absf(v.y)))
 		peaks.append(linear_to_db(maxf(peak, 1.0e-9)))
 	peaks.sort()

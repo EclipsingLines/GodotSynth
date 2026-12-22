@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="BassPreset" inherits="VASynthPreset" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Sustained bass with a low-pass filter envelope and mild overdrive.
+	</brief_description>
+	<description>
+		Assign it to [member VASynthConfiguration.preset].
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

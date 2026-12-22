@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ResonatorEngine" inherits="AudioStreamGeneratorEngine" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Internal engine for plucked strings and struck objects, one per voice.
+	</brief_description>
+	<description>
+		Internal: the player and renderers use it; game code should not need to. Configure sounds with [ResonatorSynthConfiguration].
+		In string mode it is an extended Karplus-Strong string, in modal mode ten resonators. A note ends by itself once it has rung out.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="clone" qualifiers="const">
+			<return type="AudioStreamGeneratorEngine" />
+			<description>
+				Returns a copy of the engine with copies of its parameters and effect chain.
+			</description>
+		</method>
+		<method name="get_mod_update_rate" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of samples between coefficient updates.
+			</description>
+		</method>
+		<method name="get_mode" qualifiers="const">
+			<return type="int" enum="ResonatorEngine.Mode" />
+			<description>
+				Returns the mode.
+			</description>
+		</method>
+		<method name="get_parameter" qualifiers="const">
+			<return type="ModulatedParameter" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Returns the parameter stored under [param name], or [code]null[/code].
+			</description>
+		</method>
+		<method name="get_parameters" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns the name to [ModulatedParameter] dictionary.
+			</description>
+		</method>
+		<method name="get_ringing_modes" qualifiers="const">
+			<return type="int" />
+			<description>
+				Number of the ten resonators of modal mode that still hold a signal.
+			</description>
+		</method>
+		<method name="set_mod_update_rate">
+			<return type="void" />
+			<param index="0" name="rate" type="int" />
+			<description>
+				Sets the number of samples between coefficient updates, 1 to 64.
+			</description>
+		</method>
+		<method name="set_mode">
+			<return type="void" />
+			<param index="0" name="mode" type="int" enum="ResonatorEngine.Mode" />
+			<description>
+				Selects string or modal mode and silences the engine if the mode changes.
+			</description>
+		</method>
+		<method name="set_parameter">
+			<return type="void" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="param" type="ModulatedParameter" />
+			<description>
+				Stores [param param] under [param name]. Not safe on an engine the audio thread is using.
+			</description>
+		</method>
+	</methods>
+	<constants>
+		<constant name="MODE_STRING" value="0" enum="Mode">
+			A plucked string.
+		</constant>
+		<constant name="MODE_MODAL" value="1" enum="Mode">
+			A struck object.
+		</constant>
+	</constants>
+</class>

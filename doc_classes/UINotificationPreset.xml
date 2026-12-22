@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="UINotificationPreset" inherits="VASynthPreset" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Notification sound with a ping-pong delay.
+	</brief_description>
+	<description>
+		Assign it to [member VASynthConfiguration.preset].
+		It plays two notes: an octave above the played note and, after 100 ms, a major third (4 semitones) higher.
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

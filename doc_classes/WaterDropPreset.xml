@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="WaterDropPreset" inherits="VASynthPreset" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Short sine drop with reverb, for water.
+	</brief_description>
+	<description>
+		Assign it to [member VASynthConfiguration.preset].
+		The pitch chirps upwards, from one to two octaves above the played note, in 80 ms.
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

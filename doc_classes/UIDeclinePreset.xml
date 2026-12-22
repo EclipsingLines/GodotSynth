@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="UIDeclinePreset" inherits="VASynthPreset" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Interface sound for declining: a sine wave that falls an octave.
+	</brief_description>
+	<description>
+		Assign it to [member VASynthConfiguration.preset]. The pitch slides down an octave over the first 0.25 s and stays there.
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

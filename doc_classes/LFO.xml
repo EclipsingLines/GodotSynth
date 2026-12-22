@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="LFO" inherits="ModulationSource" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Low-frequency oscillator. Output within -amplitude to +amplitude.
+	</brief_description>
+	<description>
+		The phase is derived from the note's clock, so it restarts with every note. Parameters in a master effect chain run on the mix's own clock instead.
+		Each voice has its own copy. Settings changed here reach voices built afterwards.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="process">
+			<return type="float" />
+			<param index="0" name="time" type="float" />
+			<description>
+				Returns the output at [param time] seconds, without a note context.
+			</description>
+		</method>
+		<method name="reset">
+			<return type="void" />
+			<description>
+				Resets the stored phase of [method process].
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="amplitude" type="float" setter="set_amplitude" getter="get_amplitude" default="1.0">
+			Peak output, 0 to 1. Default 1.
+		</member>
+		<member name="phase_offset" type="float" setter="set_phase_offset" getter="get_phase_offset" default="0.0">
+			Start phase as a fraction of a cycle. Default 0. Whole cycles are discarded.
+		</member>
+		<member name="pulse_width" type="float" setter="set_pulse_width" getter="get_pulse_width" default="0.5">
+			0.01 to 0.99, default 0.5. Duty cycle for square and pulse; shapes most other waveforms.
+		</member>
+		<member name="rate" type="float" setter="set_rate" getter="get_rate" default="1.0">
+			Cycles per second (Hz). Default 1. Minimum 0.01; the inspector offers up to 20.
+		</member>
+		<member name="wave_type" type="int" setter="set_wave_type" getter="get_wave_type" enum="WaveHelper.WaveType" default="0">
+			Waveform. Default 0. Values: 0 Sine, 1 Square, 2 Triangle, 3 Saw, 4 Log Saw, 5 Exp Saw, 6 Pulse, 7 Noise, 8 Super Saw, 9 Sub Square, 10 Pulse Train, 11 Sine Fold, 12 Additive, 13 Sync Saw.
+		</member>
+	</members>
+</class>

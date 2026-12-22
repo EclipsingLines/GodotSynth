@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="FootstepPreset" inherits="VASynthPreset" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Short noise thud meant as a footstep, with a low-pass filter and reverb.
+	</brief_description>
+	<description>
+		Assign it to [member VASynthConfiguration.preset].
+		Under the noise is a low sine that starts two octaves below the played note and falls by 5 semitones.
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

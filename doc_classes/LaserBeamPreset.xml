@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="LaserBeamPreset" inherits="VASynthPreset" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Zap meant as a laser, with a band-pass filter and clipping.
+	</brief_description>
+	<description>
+		Assign it to [member VASynthConfiguration.preset].
+		The pitch falls from two octaves above the played note down to it in 0.15 s, and the filter closes with it.
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

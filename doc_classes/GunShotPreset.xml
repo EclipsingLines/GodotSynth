@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="GunShotPreset" inherits="VASynthPreset" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Sharp noise burst for a gunshot, with clipping and reverb.
+	</brief_description>
+	<description>
+		Assign it to [member VASynthConfiguration.preset].
+		Under the noise is a thump that starts an octave below the played note and falls by 8 semitones.
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

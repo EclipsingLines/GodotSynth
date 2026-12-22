@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="UIAcceptPreset" inherits="VASynthPreset" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Short interface sound for accepting: a sine wave that rises an octave.
+	</brief_description>
+	<description>
+		Assign it to [member VASynthConfiguration.preset]. The pitch slides up an octave over the first 0.1 s and stays there.
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthAudioEffect" inherits="Resource" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Base class of the audio effects.
+	</brief_description>
+	<description>
+		An effect processes one sample at a time and keeps its settings as [ModulatedParameter] resources under names such as [code]cutoff[/code] or [code]mix[/code]. These are the names used in [code]fx&lt;i&gt;.&lt;param&gt;[/code].
+		Every voice runs its own copy of a voice chain effect. Changing an effect's properties affects copies made afterwards, not the ones already playing.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="add_parameter">
+			<return type="void" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="param" type="ModulatedParameter" />
+			<description>
+				Stores [param param] under [param name]. Main thread only, before playback.
+			</description>
+		</method>
+		<method name="get_parameter" qualifiers="const">
+			<return type="ModulatedParameter" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Returns the parameter stored under [param name], or [code]null[/code].
+			</description>
+		</method>
+		<method name="get_parameters" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns the name to [ModulatedParameter] dictionary.
+			</description>
+		</method>
+		<method name="get_sample_rate" qualifiers="const">
+			<return type="float" />
+			<description>
+				Sample rate in Hz. Default 44100.
+			</description>
+		</method>
+		<method name="get_tail_length" qualifiers="const">
+			<return type="float" />
+			<description>
+				Seconds the effect keeps sounding after its input stops, estimated from its parameters. 0 for effects without a tail.
+			</description>
+		</method>
+		<method name="process_sample">
+			<return type="float" />
+			<param index="0" name="sample" type="float" />
+			<param index="1" name="context" type="SynthNoteContext" />
+			<description>
+				Processes one mono [param sample] using modulation values for [param context].
+			</description>
+		</method>
+		<method name="reset">
+			<return type="void" />
+			<description>
+				Clears delay lines and filter memory. Not safe on an effect the audio thread is using.
+			</description>
+		</method>
+		<method name="set_parameter">
+			<return type="void" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="param" type="ModulatedParameter" />
+			<description>
+				Like [method add_parameter], but ignores a [code]null[/code] parameter.
+			</description>
+		</method>
+		<method name="set_sample_rate">
+			<return type="void" />
+			<param index="0" name="sample_rate" type="float" />
+			<description>
+				Sets the sample rate in Hz. Delay based effects reallocate and clear their buffers. Main thread only, before playback.
+			</description>
+		</method>
+	</methods>
+</class>

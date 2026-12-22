@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ADSR" inherits="ModulationSource" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Attack, decay, sustain, release envelope. Output 0 to 1.
+	</brief_description>
+	<description>
+		Times follow the note's clock. The level rises to 1 over [member attack], falls to [member sustain_level] over [member decay], holds while the note is held and falls to 0 over [member release] from wherever it was at note-off. Every new note starts the envelope from the attack, also on a voice that is still playing or releasing another note. A release still running 5 seconds after note-off is faded out on a voice without effects; with effects it plays on, but only for a limited time.
+		Each voice has its own copy. Settings changed here reach voices built afterwards.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="reset">
+			<return type="void" />
+			<description>
+				Returns the envelope to the off stage.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="attack" type="float" setter="set_attack" getter="get_attack" default="0.1">
+			Seconds from 0 to 1. Default 0.1. Minimum 0.00001; the inspector offers up to 5.
+		</member>
+		<member name="attack_type" type="int" setter="set_attack_type" getter="get_attack_type" enum="ADSR.CurveType" default="0">
+			Shape of the attack: a [enum CurveType]. Default linear.
+		</member>
+		<member name="decay" type="float" setter="set_decay" getter="get_decay" default="0.3">
+			Seconds from 1 to the sustain level. Default 0.3. Minimum 0.00001.
+		</member>
+		<member name="decay_type" type="int" setter="set_decay_type" getter="get_decay_type" enum="ADSR.CurveType" default="0">
+			Shape of the decay: a [enum CurveType]. Default linear.
+		</member>
+		<member name="release" type="float" setter="set_release" getter="get_release" default="0.5">
+			Seconds from the level at note-off to 0. Default 0.5. Minimum 0.00001. See the note above about releases over 5 seconds.
+		</member>
+		<member name="release_type" type="int" setter="set_release_type" getter="get_release_type" enum="ADSR.CurveType" default="0">
+			Shape of the release: a [enum CurveType]. Default linear.
+		</member>
+		<member name="sustain_level" type="float" setter="set_sustain" getter="get_sustain" default="0.7">
+			Level held after the decay, 0 to 1. Default 0.7.
+		</member>
+	</members>
+	<constants>
+		<constant name="ATTACK" value="0" enum="Stage">
+			Rising stage.
+		</constant>
+		<constant name="DECAY" value="1" enum="Stage">
+			Falling to the sustain level.
+		</constant>
+		<constant name="SUSTAIN" value="2" enum="Stage">
+			Holding.
+		</constant>
+		<constant name="RELEASE" value="3" enum="Stage">
+			Falling to 0 after note-off.
+		</constant>
+		<constant name="OFF" value="4" enum="Stage">
+			Silent.
+		</constant>
+		<constant name="LINEAR" value="0" enum="CurveType">
+			Progress is used as it is.
+		</constant>
+		<constant name="EXPONENTIAL" value="1" enum="CurveType">
+			Progress squared: slow start, fast end.
+		</constant>
+		<constant name="LOGARITHMIC" value="2" enum="CurveType">
+			Square root of progress: fast start, slow end.
+		</constant>
+	</constants>
+</class>

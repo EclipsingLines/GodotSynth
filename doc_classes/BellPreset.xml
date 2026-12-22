@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="BellPreset" inherits="ResonatorSynthPreset" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Struck bell with a long ring.
+	</brief_description>
+	<description>
+		Assign it to [member ResonatorSynthConfiguration.preset]. Modal mode, material 3 (bell), a decay of 8 s. The played note is the bell's prime; its hum sounds an octave below.
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

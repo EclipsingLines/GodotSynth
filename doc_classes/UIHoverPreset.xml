@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="UIHoverPreset" inherits="VASynthPreset" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Very short, quiet interface sound for hovering.
+	</brief_description>
+	<description>
+		Assign it to [member VASynthConfiguration.preset].
+		It sounds an octave above the played note and rises by 2 semitones.
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

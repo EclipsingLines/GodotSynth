@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="WindPreset" inherits="VASynthPreset" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Noise meant as wind, with a low-pass filter and reverb.
+	</brief_description>
+	<description>
+		Assign it to [member VASynthConfiguration.preset].
+		Three slow [LFO]s at unrelated rates move the filter, its resonance and the noise, so the gusts do not repeat. Hold the note for as long as the wind should blow.
+		The sound has no pitch: a higher note only makes the wind a little brighter.
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

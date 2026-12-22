@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ModulationEffect" inherits="SynthAudioEffect" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Base class of [Chorus], [Flanger] and [Phaser].
+	</brief_description>
+	<description>
+		Each has one low-frequency oscillator that sweeps the effect. In a master effect chain the two channels are processed separately, with the sweep of the right one offset by [code]stereo_phase[/code]; in a voice chain the effect is mono. Changes of its settings are smoothed, except [code]rate[/code], which takes effect at once without a click.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_indexed_parameter" qualifiers="const">
+			<return type="ModulatedParameter" />
+			<param index="0" name="index" type="int" />
+			<description>
+				Returns the parameter at [param index]. It backs the [code]*_parameter[/code] properties of the subclasses.
+			</description>
+		</method>
+		<method name="set_indexed_parameter">
+			<return type="void" />
+			<param index="0" name="index" type="int" />
+			<param index="1" name="param" type="ModulatedParameter" />
+			<description>
+				Sets the parameter at [param index]. It backs the [code]*_parameter[/code] properties of the subclasses.
+			</description>
+		</method>
+	</methods>
+</class>
