@@ -274,12 +274,14 @@ func _pump() -> void:
 	var w := transport.poll_window()
 	if not w.is_empty():
 		conductor.process_window(w.from_cycle, w.to_cycle)
+		# _log_seen counts all entries ever recorded; the conductor drops old ones.
 		var log := conductor.get_log()
-		while _log_seen < log.size():
-			var e: Dictionary = log[_log_seen]
-			_log_seen += 1
+		var dropped := conductor.get_log_dropped()
+		for i in range(maxi(0, _log_seen - dropped), log.size()):
+			var e: Dictionary = log[i]
 			if e["type"] == "switch":
 				_announce.append({"cycle": e["cycle"], "from": e["from"], "to": e["to"]})
+		_log_seen = dropped + log.size()
 
 func _process(_delta: float) -> void:
 	if not _playing:

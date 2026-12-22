@@ -70,6 +70,7 @@ func _run() -> void:
 	test_tempo()
 	test_seed()
 	test_properties()
+	test_bounded_log()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
 	quit(0 if failures.is_empty() else 1)
 
@@ -380,4 +381,28 @@ func test_properties() -> void:
 	check("props: writing the pending state again changes nothing", cp.get_pending_state() == "a" and cp.conductor.get_pending_cycle() == switch_at and cp.conductor.get_log().size() == entries, "%f -> %f" % [switch_at, cp.conductor.get_pending_cycle()])
 	cp.load_source("state z:\n  s(\"kick\")\n")
 	check("props: the list follows the loaded cue", property_names(cp) == ["state"] and cp.get("params/p") == null, str(property_names(cp)))
+	drop(cp)
+
+func test_bounded_log() -> void:
+	var cp = make_player("tempo 480\nparam p 0..1 = 0\nstate a:\n  s(\"kick\")\nstate b:\n  s(\"hat\")\n")
+	cp.transport.frame_source = _fake_clock
+	_switches.clear()
+	cp.state_changed.connect(_on_state_changed)
+	cp.play()
+	cp._process(0.0)
+	var largest := 0
+	for i in 10000:
+		cp.set_param("p", float(i % 100) / 100.0)
+		largest = maxi(largest, cp.conductor.get_log().size())
+	check("log: bounded however often a param is set", largest <= 1024, "%d entries" % largest)
+	var last: Dictionary = cp.conductor.get_log().back()
+	check("log: the newest entries are kept", last["type"] == "param" and last["value"] == 0.99, str(last))
+
+	# The player reads the log by position, so it must still find switches after entries were dropped.
+	for bar in range(1, 7):
+		cp.set_state("b" if bar % 2 == 1 else "a")
+		for i in 700:
+			cp.set_param("p", 0.5)
+		at_cycle(cp, float(bar) + 0.1)
+	check("log: every switch is still announced", _switches == ["b", "a", "b", "a", "b", "a"], str(_switches))
 	drop(cp)

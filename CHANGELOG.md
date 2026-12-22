@@ -66,6 +66,7 @@ Planned:
 - `CuePlayer`: after a frame stall longer than the lookahead, the missed notes no longer all fire at once. State switches, binds and gain ramps still apply; notes whose start has passed are skipped, including held notes (they return at their next onset). A hitch between `play()` and the first frame no longer costs the first beat. `get_skipped_note_count()` reports the skips
 - `CuePlayer` under a paused `SceneTree`: its players are now paused and resumed together under one audio lock (one at a time they could drift a mix block apart and stay there), and `play()` while paused no longer starts the music. The transport is not shifted: its clock stops with the players
 - Scheduling on a paused `AudioSynthPlayer` started a second, running playback and reset its `get_mixed_frames()` clock; `restart_stream()` now also replaces a paused playback
+- The cue conductor's log grew without limit when a param was set every frame. It now keeps the newest entries, 1024 at most (`CueConductor.log_limit`; offline rendering keeps everything)
 
 ## [v0.96] - 2026-11-09
 
