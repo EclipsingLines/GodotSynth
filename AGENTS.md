@@ -63,6 +63,8 @@ This builds the debug DLL with SCons, imports the project headlessly, and runs `
   - Parameters are prefixed `p_`. Properties are `set_x`/`get_x` pairs, exposed with `ClassDB::bind_method(D_METHOD(...))` plus `ADD_PROPERTY`.
 - Modulation sources implement `get_value(const Ref<SynthNoteContext>&) const`, `reset()` and `duplicate()`. Effect parameters should be `ModulatedParameter`s so they can take modulation.
 - **Audio-thread code** (anything called from the playback's mix) must not allocate, lock a mutex or call into Godot objects in the per-sample or per-block path. Hand data between threads through preallocated lock-free queues.
+- **Class reference:** `doc_classes/*.xml`, checked by `tests/test_class_docs.gd`. For a new class, or a new member: register it, build, run `godot --headless --path project --doctool .. --gdextension-docs`,
+  fill in the empty descriptions (every member for effects, modulation sources and configurations) and add the class to `[icons]` in `godot_synth.gdextension`.
 - Update CHANGELOG.md (Keep a Changelog format) for user-visible changes.
 
 ## Godot 4 rules

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An in-editor class reference: press F1 or Ctrl+click a class in the script editor to read about it, its properties and methods, with units, ranges and defaults. It is built into the editor and `template_debug` libraries. It also says where a feature does not work as its name suggests today.
+- Editor icons for the extension's classes
+- When the native library is missing, the editor plugin now shows one dialog with links to the releases and build instructions, instead of failing while loading its inspector scripts
 - `SynthOfflineRenderer.render_note(config, note, velocity, duration, release_at, sample_rate, block_size)` renders one note to a `PackedFloat32Array` without an audio device, and `tests/offline_render.gd` uses it as a headless regression test
 - `SynthAudioEffect.set_sample_rate()` / `EffectChain.set_sample_rate()`
 - `SynthConfiguration.master_effect_chain`: an optional effect chain processed once on the stereo mix of all voices, after the per-voice `effect_chain`. It's off (empty) by default, so existing presets sound the same. `PingPongDelay` and `Reverb` run in true stereo there; other effects run on left and right separately.
