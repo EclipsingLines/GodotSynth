@@ -34,7 +34,7 @@ func check_paths(paths: PackedStringArray) -> PackedStringArray:
 		if _seen.get(path, "") == stamp:
 			continue
 		if catalog.is_empty():
-			catalog = CatalogScript.load_default().validator_catalog()
+			catalog = CatalogScript.load_project().validator_catalog()
 		_seen[path] = stamp
 		out.append_array(error_lines(source, path, catalog))
 	return out

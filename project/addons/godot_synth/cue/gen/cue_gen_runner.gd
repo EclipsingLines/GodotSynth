@@ -181,7 +181,7 @@ func run() -> Dictionary:
 	return stats
 
 func _build_prompt(request: String) -> Dictionary:
-	var built: Dictionary = PromptScript.build(request)
+	var built: Dictionary = PromptScript.build(request, CueCatalog.load_default())   # not the project's catalog
 	var messages: Array[Dictionary] = []
 	var raw_messages: Variant = built.get("messages", [])
 	if raw_messages is Array:

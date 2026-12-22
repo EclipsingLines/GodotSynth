@@ -11,7 +11,8 @@
       "trim_db": -2.8,
       "controls": {
         "lpf": {"target": "fx0.cutoff", "lo": 20, "hi": 20000, "curve": "linear", "out_lo": 20, "out_hi": 20000},
-        "lpq": {"target": "fx0.resonance", "lo": 0, "hi": 1, "curve": "linear", "out_lo": 0, "out_hi": 1}
+        "lpq": {"target": "fx0.resonance", "lo": 0, "hi": 1, "curve": "linear", "out_lo": 0, "out_hi": 1},
+        "detune": {"target": "pitch", "lo": -100, "hi": 100, "curve": "linear", "out_lo": -1, "out_hi": 1}
       }
     },
     "lead": {
@@ -22,7 +23,9 @@
       "polyphony": 6,
       "default_note": 72,
       "trim_db": -9.5,
-      "controls": {}
+      "controls": {
+        "detune": {"target": "pitch", "lo": -100, "hi": 100, "curve": "linear", "out_lo": -1, "out_hi": 1}
+      }
     },
     "pad": {
       "preset": "PadSynthPreset",
@@ -34,7 +37,8 @@
       "trim_db": -0.5,
       "controls": {
         "lpf": {"target": "fx0.cutoff", "lo": 20, "hi": 20000, "curve": "linear", "out_lo": 20, "out_hi": 20000},
-        "lpq": {"target": "fx0.resonance", "lo": 0, "hi": 1, "curve": "linear", "out_lo": 0, "out_hi": 1}
+        "lpq": {"target": "fx0.resonance", "lo": 0, "hi": 1, "curve": "linear", "out_lo": 0, "out_hi": 1},
+        "detune": {"target": "pitch", "lo": -100, "hi": 100, "curve": "linear", "out_lo": -1, "out_hi": 1}
       }
     },
     "kick": {
@@ -82,7 +86,9 @@
       "polyphony": 6,
       "default_note": 72,
       "trim_db": -2.0,
-      "controls": {}
+      "controls": {
+        "detune": {"target": "pitch", "lo": -100, "hi": 100, "curve": "linear", "out_lo": -1, "out_hi": 1}
+      }
     }
   }
 }

@@ -33,6 +33,8 @@ func _enter_tree() -> void:
 	
 	_add_audition()
 	
+	load("res://addons/godot_synth/cue/cue_catalog.gd").register_project_setting()
+	
 	# Report errors in .cue files when they appear or are saved, and keep them in
 	# first-run exports
 	cue_check = load("res://addons/godot_synth/cue/cue_editor_check.gd").new()

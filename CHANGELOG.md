@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Cue catalog entries can name a saved patch (`config`: any `SynthConfiguration` resource) instead of a built-in `preset`.
+- Project setting `godot_synth/cue/project_catalog`: your own catalog, merged over the default one. Exports with selected scenes or resources include it and its patches.
+- `detune` control (cents) on the `arp`, `bass`, `lead` and `pad` instruments.
+
+### Changed
+- `E_UNKNOWN_CONTROL` now says which controls the instrument has.
+- A catalog reports instrument names a cue cannot write, and leaves those entries out.
+
 Planned:
 
 - Chord Engine Implementation

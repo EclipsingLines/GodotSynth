@@ -57,7 +57,7 @@ signal state_changed(from_state: String, to_state: String)
 ## after that setter, which on a copy only sees the ALWAYS that was copied first.
 @export_storage var _process_mode_before: int = -1
 
-## The instrument catalog used to check and play the cue. Set it before loading to use your own; otherwise the default one is loaded.
+## The instrument catalog used to check and play the cue. Set it before loading to use your own, alone; otherwise the default one is loaded, with the project's catalog over it ([method CueCatalog.load_project]).
 var catalog: CueCatalog
 ## The clock of the loaded cue, locked to the audio. [code]null[/code] with nothing loaded.
 var transport: SynthTransport
@@ -110,7 +110,7 @@ func load_assigned() -> Array[Dictionary]:
 func load_source(source: String) -> Array[Dictionary]:
 	_unload()
 	if catalog == null:
-		catalog = CueCatalog.load_default()
+		catalog = CueCatalog.load_project()
 	if not catalog.errors.is_empty():
 		var cat_diag: Dictionary = {"code": "E_CATALOG", "message": String(catalog.errors[0]), "line": 0, "col": 0, "severity": "error"}
 		diagnostics = [cat_diag]
@@ -148,7 +148,7 @@ func load_source(source: String) -> Array[Dictionary]:
 			var p := AudioSynthPlayer.new()
 			var cfg := catalog.create_configuration(inst)
 			if cfg == null:
-				var cfg_diag: Dictionary = {"code": "E_CATALOG", "message": "cannot create configuration for '" + inst + "'", "line": 0, "col": 0, "severity": "error"}
+				var cfg_diag: Dictionary = {"code": "E_CATALOG", "message": "cannot create configuration for '" + inst + "': " + catalog.last_error, "line": 0, "col": 0, "severity": "error"}
 				_unload()
 				diagnostics = [cfg_diag]
 				return diagnostics

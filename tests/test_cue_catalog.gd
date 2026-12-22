@@ -22,13 +22,13 @@ func _initialize() -> void:
 
 	# Table of expected values: role, polyphony, default note, validator controls.
 	var want := {
-		"bass": ["bass", 4, 36, ["gain", "velocity", "legato", "lpf", "lpq"]],
-		"lead": ["lead", 6, 72, ["gain", "velocity", "legato"]],
-		"pad": ["pad", 4, 60, ["gain", "velocity", "legato", "lpf", "lpq"]],
+		"bass": ["bass", 4, 36, ["gain", "velocity", "legato", "lpf", "lpq", "detune"]],
+		"lead": ["lead", 6, 72, ["gain", "velocity", "legato", "detune"]],
+		"pad": ["pad", 4, 60, ["gain", "velocity", "legato", "lpf", "lpq", "detune"]],
 		"kick": ["drums", 2, 36, ["gain", "velocity", "legato", "lpf", "lpq"]],
 		"snare": ["drums", 2, 48, ["gain", "velocity", "legato", "hpf"]],
 		"hat": ["drums", 4, 84, ["gain", "velocity", "legato", "hpf"]],
-		"arp": ["arp", 6, 72, ["gain", "velocity", "legato"]],
+		"arp": ["arp", 6, 72, ["gain", "velocity", "legato", "detune"]],
 	}
 	var vc: Dictionary = cat.validator_catalog()
 	check("validator catalog keys", Array(vc.keys()) == ["bass", "lead", "pad", "kick", "snare", "hat", "arp"], str(vc.keys()))
@@ -90,7 +90,7 @@ func _initialize() -> void:
 	var lines: PackedStringArray = cat.to_prompt_table().split("\n")
 	check("prompt table has 7 lines", lines.size() == 7, str(lines.size()))
 	check("prompt table sorted", lines[0].begins_with("arp | ") and lines[6].begins_with("snare | "), lines[0])
-	check("prompt table bass line", lines[1] == "bass | bass | low, warm | gain, velocity, legato, lpf, lpq | Low bass: square, sine and triangle layers, low-pass filter, light overdrive.", lines[1])
+	check("prompt table bass line", lines[1] == "bass | bass | low, warm | gain, velocity, legato, lpf, lpq, detune | Low bass: square, sine and triangle layers, low-pass filter, light overdrive.", lines[1])
 	check("prompt table has no trailing newline", not cat.to_prompt_table().ends_with("\n"), "")
 
 	# Presets: classes exist, configurations build, effect 0 is the expected filter, every target resolves.

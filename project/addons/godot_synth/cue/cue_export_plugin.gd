@@ -1,15 +1,23 @@
 @tool
 extends EditorExportPlugin
-## Safety net for the first run on a project that has no .godot/ yet (a fresh
-## clone, a CI job): the editor's first scan runs before it knows the .cue
-## extension, so an export in that same run would silently leave the cues out.
+## Two safety nets for exports.
 ##
-## It registers the missed files with the editor file system and adds nothing to
-## the pack itself. _export_begin runs before Godot collects the files, so Godot
-## then applies the preset (mode, include and exclude filters, dependencies) to
-## them exactly as it does in an imported project, and packs each one once.
+## On the first run on a project that has no .godot/ yet (a fresh clone, a CI job) the
+## editor's first scan runs before it knows the .cue extension, so an export in that same
+## run would silently leave the cues out. _export_begin registers the missed files with the
+## editor file system before Godot collects the files, so Godot then applies the preset
+## (mode, include and exclude filters, dependencies) to them exactly as it does in an
+## imported project, and packs each one once.
+##
+## The project cue catalog and the patches it names are only reached by path, which the
+## "selected scenes" and "selected resources" modes do not follow. In those modes they are
+## added to the pack here, unless the selection already brings them in. A file added this way
+## has no "uid://" in the game, so the catalog in the pack names its patches by "res://" path.
+
+const CatalogScript = preload("res://addons/godot_synth/cue/cue_catalog.gd")
 
 var _cue_check: RefCounted   # cue_editor_check.gd, shared with the plugin
+var _rewrite_path: String = ""   # the catalog to replace when Godot exports it itself
 
 func _init(cue_check: RefCounted) -> void:
 	_cue_check = cue_check
@@ -19,3 +27,67 @@ func _get_name() -> String:
 
 func _export_begin(_features: PackedStringArray, _is_debug: bool, _path: String, _flags: int) -> void:
 	_cue_check.register_missed(EditorInterface.get_resource_filesystem())
+	_add_project_catalog()
+
+func _add_project_catalog() -> void:
+	_rewrite_path = ""
+	var catalog_path: String = CatalogScript.project_catalog_path()
+	var preset := get_export_preset()
+	if catalog_path.is_empty() or preset == null or not FileAccess.file_exists(catalog_path):
+		return
+	var mode := preset.get_export_filter()
+	if mode != EditorExportPreset.EXPORT_SELECTED_SCENES and mode != EditorExportPreset.EXPORT_SELECTED_RESOURCES:
+		return   # the other modes take every resource, the catalog and the patches among them
+	var catalog: CueCatalog = CatalogScript.load_file(catalog_path)
+	var needed: Dictionary = {}
+	for name: String in catalog.instrument_names():
+		_collect(catalog.config_path(name), needed)
+	var selected: Dictionary = {}
+	for path: String in preset.get_files_to_export():
+		_collect(path, selected)
+	for path: String in needed:
+		if not selected.has(path):
+			add_file(path, FileAccess.get_file_as_bytes(path), false)
+	if selected.has(catalog_path):
+		_rewrite_path = catalog_path
+	else:
+		add_file(catalog_path, _with_res_paths(catalog_path), false)
+
+func _export_file(path: String, _type: String, _features: PackedStringArray) -> void:
+	if path == _rewrite_path:
+		skip()
+		add_file(path, _with_res_paths(path), false)
+
+func _export_end() -> void:
+	_rewrite_path = ""
+
+# The catalog's bytes, with every "uid://" config turned into its path.
+func _with_res_paths(catalog_path: String) -> PackedByteArray:
+	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(catalog_path))
+	if not data is Dictionary or not (data as Dictionary).get("instruments") is Dictionary:
+		return FileAccess.get_file_as_bytes(catalog_path)   # broken: as it is, the game reports it
+	var instruments: Dictionary = (data as Dictionary)["instruments"]
+	for name: String in instruments:
+		var entry: Variant = instruments[name]
+		if entry is Dictionary and str((entry as Dictionary).get("config", "")).begins_with("uid://"):
+			var resolved := _resolve(str(entry["config"]))
+			if not resolved.is_empty():
+				entry["config"] = resolved
+	return JSON.stringify(data, "\t", false).to_utf8_buffer()
+
+func _resolve(path: String) -> String:
+	if not path.begins_with("uid://"):
+		return path
+	var id := ResourceUID.text_to_id(path)
+	return ResourceUID.get_id_path(id) if ResourceUID.has_id(id) else ""
+
+# Adds the file a res:// or uid:// path names, and everything it depends on.
+func _collect(path: String, out: Dictionary) -> void:
+	path = _resolve(path)
+	if path.is_empty() or out.has(path) or not FileAccess.file_exists(path):
+		return
+	out[path] = true
+	for dependency: String in ResourceLoader.get_dependencies(path):
+		# "res://path", or "uid://...::Type::res://path"
+		var parts := dependency.split("::")
+		_collect(parts[parts.size() - 1] if parts[parts.size() - 1] != "" else parts[0], out)

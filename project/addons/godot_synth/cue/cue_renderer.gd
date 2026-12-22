@@ -245,7 +245,7 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog) ->
 		for instrument: String in names:
 			var config: SynthConfiguration = catalog.create_configuration(instrument)
 			if config == null:
-				diagnostics.append(_diag("cannot create a configuration for '" + instrument + "'"))
+				diagnostics.append(_diag("cannot create a configuration for '" + instrument + "': " + catalog.last_error))
 				return _failure(diagnostics)
 			var index: int = mixer.add_track(config, catalog.polyphony(instrument))
 			offline.register_track(group, instrument, index)
@@ -370,7 +370,9 @@ static func run(args: PackedStringArray) -> Dictionary:
 			return _cli_error("scenario is not a JSON object: " + scenario_path)
 		scenario = parsed_scenario
 
-	var catalog: CueCatalog = CatalogScript.load_default()
+	var catalog: CueCatalog
+	if catalog_path.is_empty():
+		catalog = CatalogScript.load_project()
 	if not catalog_path.is_empty():
 		if not FileAccess.file_exists(catalog_path):
 			return _cli_error("cannot read " + catalog_path)
@@ -399,8 +401,13 @@ static func run(args: PackedStringArray) -> Dictionary:
 	if save_error != OK:
 		return _cli_error("cannot write " + out_path)
 	if not analysis_path.is_empty():
-		var roles_path := catalog_path if not catalog_path.is_empty() else AnalysisReportScript.DEFAULT_CATALOG_PATH
-		var roles: Dictionary = EventAnalysisScript.roles_from_catalog_file(roles_path)
+		var roles: Dictionary = {}
+		if not catalog_path.is_empty():
+			roles = EventAnalysisScript.roles_from_catalog_file(catalog_path)
+		else:
+			for instrument: String in catalog.instrument_names():
+				if not catalog.role(instrument).is_empty():
+					roles[instrument] = catalog.role(instrument)
 		var report: Dictionary = AnalysisReportScript.build(result, roles, cue_path)
 		var analysis_file := FileAccess.open(analysis_path, FileAccess.WRITE)
 		if analysis_file == null:
