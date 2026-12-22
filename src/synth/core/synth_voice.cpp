@@ -33,6 +33,19 @@ SynthVoice::SynthVoice() {
 SynthVoice::~SynthVoice() {
 }
 
+void SynthVoice::start(const Ref<SynthNoteContext> &p_context) {
+	// If the voice was stolen, its previous note is cut off: mark it
+	// finished so callers waiting on is_note_finished() are not stuck.
+	if (context.is_valid() && context != p_context) {
+		context->set_note_state(SynthNoteContext::NOTE_STATE_FINISHED);
+	}
+	context = p_context;
+	active = true;
+	if (engine.is_valid()) {
+		engine->note_start();
+	}
+}
+
 void SynthVoice::set_engine(const Ref<AudioStreamGeneratorEngine> &p_engine) {
 	engine = p_engine;
 }

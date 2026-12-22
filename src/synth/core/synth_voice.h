@@ -63,16 +63,9 @@ public:
 		active = true;
 	}
 
-	// Audio thread: attach a new note context and make the voice audible.
-	void start(const Ref<SynthNoteContext> &p_context) {
-		// If the voice was stolen, its previous note is cut off: mark it
-		// finished so callers waiting on is_note_finished() are not stuck.
-		if (context.is_valid() && context != p_context) {
-			context->set_note_state(SynthNoteContext::NOTE_STATE_FINISHED);
-		}
-		context = p_context;
-		active = true;
-	}
+	// Audio thread: attach a new note context and make the voice audible. The
+	// engine's note_start() runs here, so live and offline renders share it.
+	void start(const Ref<SynthNoteContext> &p_context);
 
 	void reset() {
 		active = false;

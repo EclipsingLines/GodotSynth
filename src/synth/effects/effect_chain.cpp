@@ -143,6 +143,12 @@ void EffectChain::process_stereo(float &left, float &right, const Ref<SynthNoteC
 	}
 }
 
+void EffectChain::note_start() {
+	for (SynthAudioEffect *effect : effect_ptrs) {
+		effect->note_start();
+	}
+}
+
 void EffectChain::reset() {
 	for (int i = 0; i < effects.size(); i++) {
 		Ref<SynthAudioEffect> effect = effects[i];

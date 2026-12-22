@@ -58,6 +58,9 @@ public:
 
 	float process_sample(const float &sample, const Ref<SynthNoteContext> &context);
 	void reset();
+	// Audio thread: SynthAudioEffect::note_start() on every effect in the chain.
+	// For per-voice chains; the master chain has no note starts.
+	void note_start();
 
 	// Main thread: gets the chain ready for process_stereo() (creates the
 	// right-channel copies, which allocates). Call after set_sample_rate().

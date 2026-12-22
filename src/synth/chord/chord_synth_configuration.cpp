@@ -108,6 +108,8 @@ Ref<AudioStreamGeneratorEngine> ChordSynthConfiguration::create_engine() const {
 		engine->set_effect_chain(get_effect_chain()->duplicate());
 	}
 
+	engine->set_reset_phase_on_note(get_reset_phase_on_note());
+
 	return engine;
 }
 

@@ -6,6 +6,7 @@
 #include <godot_cpp/classes/resource.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
+#include <vector>
 
 namespace godot {
 
@@ -15,6 +16,11 @@ class SynthAudioEffect : public Resource {
 protected:
 	// Assuming you have a container for parameters, for example:
 	Dictionary parameters;
+	// The values of `parameters`, kept flat so note_start() can walk them
+	// without allocating.
+	std::vector<Ref<ModulatedParameter>> note_start_params;
+
+	void refresh_note_start_params();
 
 	// Sample rate of the voice this effect runs in. Set by EffectChain before
 	// playback (main thread); effects use it for every time-to-samples conversion.
@@ -43,6 +49,10 @@ public:
 
 	virtual float process_sample(float sample, const Ref<SynthNoteContext> &context);
 	virtual void reset();
+
+	// Audio thread, when the voice this effect runs in starts a new note: resets
+	// the parameters' modulation sources. The effect's buffers are kept.
+	void note_start();
 
 	// Stereo processing, used by the master effect chain. Effects that return
 	// true from is_stereo() implement process_stereo() themselves (ping-pong

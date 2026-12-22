@@ -107,6 +107,7 @@ float VAOscillatorEngine::get_morphed_sample(float morph_position, float pulse_w
 
 void VAOscillatorEngine::set_parameter(const String &name, const Ref<ModulatedParameter> &param) {
 	parameters[name] = param;
+	refresh_note_start_params(parameters);
 
 	ModulatedParameter *ptr = param.is_valid() ? param.ptr() : nullptr;
 	if (name == VASynthConfiguration::PARAM_WAVEFORM) {
@@ -218,6 +219,13 @@ void VAOscillatorEngine::reset() {
 	AudioStreamGeneratorEngine::reset();
 }
 
+void VAOscillatorEngine::note_start() {
+	if (reset_phase_on_note) {
+		reset_phases();
+	}
+	AudioStreamGeneratorEngine::note_start();
+}
+
 Ref<AudioStreamGeneratorEngine> VAOscillatorEngine::duplicate() const {
 	Ref<VAOscillatorEngine> new_engine = memnew(VAOscillatorEngine);
 
@@ -226,6 +234,7 @@ Ref<AudioStreamGeneratorEngine> VAOscillatorEngine::duplicate() const {
 	new_engine->set_middle_waveform(middle_waveform);
 	new_engine->set_top_waveform(top_waveform);
 	new_engine->set_mod_update_rate(mod_update_rate);
+	new_engine->set_reset_phase_on_note(reset_phase_on_note);
 
 	// Copy sample rate
 	new_engine->set_sample_rate(get_sample_rate());
