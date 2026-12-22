@@ -127,7 +127,7 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 				for layer: Variant in node.get("layers", []):
 					var value := _eval(layer, ctx)
 					if value is CuePattern:
-						layers.append(value)
+						layers.append(CuePattern.cached(value))
 					else:
 						_error(ctx, layer, "E_KIND", "state layer must be a pattern")
 				states[name] = CuePattern.stack(layers)
@@ -138,7 +138,7 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 					_error(ctx, node.get("expr"), "E_KIND", "stinger must be a pattern")
 					pattern = CuePattern.silence()
 				stingers[name] = {
-					"pattern": pattern,
+					"pattern": CuePattern.cached(pattern),
 					"quant": _quant(node.get("quant"), "beat", 1),
 					"len": _num(node.get("len"), 1.0),
 				}
@@ -150,6 +150,8 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 					if not (fill is CuePattern):
 						_error(ctx, fill_node, "E_KIND", "transition fill must be a pattern")
 						fill = null
+					else:
+						fill = CuePattern.cached(fill)
 				transitions.append({
 					"from": String(node.get("from", "*")),
 					"to": String(node.get("to", "")),
@@ -388,10 +390,17 @@ static func _control_arg_pattern(key: String, node: Variant, ctx: Dictionary) ->
 		_error(ctx, node, "E_KIND", "expected a value pattern for '" + key + "'")
 		return CuePattern.silence()
 	var inner: CuePattern = value
-	return inner.fmap(func(v: Variant) -> Variant:
+	var wrap := func(v: Variant) -> Variant:
 		if v is Dictionary:
 			return v
-		return {key: v})
+		return {key: v}
+	var out := inner.fmap(wrap)
+	# A constant stays one, so app_left() need not query it. The controls only
+	# read the value, so every event can be given the same one.
+	if inner.is_constant:
+		out.is_constant = true
+		out.constant = wrap.call(inner.constant)
+	return out
 
 static func _scale_arg(node: Variant, ctx: Dictionary) -> CuePattern:
 	if node is Dictionary and String((node as Dictionary).get("type", "")) == "string":
@@ -707,7 +716,8 @@ static func _some_cycles_by(recv: CuePattern, p: float, t: Callable, seed: int, 
 			var pick := changed if CueSignals.hash01(seed, site, CueFrac.make(c)) < p else recv
 			out.append_array(pick.query.call(CuePattern.make_state(sub, state["controls"])))
 		return out
-	return CuePattern.new(q)
+	var parts: Array[CuePattern] = [recv, changed]
+	return CuePattern._keeping(CuePattern.new(q), parts)
 
 static func _every(recv: CuePattern, k: Variant, t: Callable) -> CuePattern:
 	if k is CuePattern:
@@ -793,10 +803,15 @@ static func _apply_control(recv: CuePattern, arg: Variant, key: String) -> CuePa
 		return d)
 
 static func _scale_apply(recv: CuePattern, scale_pat: CuePattern) -> CuePattern:
+	# Each scale name is parsed once, not once per event. A pattern holds only
+	# the names its source writes, so this stays small.
+	var scales: Dictionary = {}
 	return recv.app_left(scale_pat, func(l: Variant, sc: Variant) -> Variant:
 		if not (sc is String):
 			return null
-		var parsed := CueTheory.parse_scale(sc)
+		if not scales.has(sc):
+			scales[sc] = CueTheory.parse_scale(sc)
+		var parsed: Dictionary = scales[sc]
 		if not bool(parsed.get("ok", false)):
 			return null
 		if not (l is Dictionary):

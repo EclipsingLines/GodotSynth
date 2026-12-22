@@ -1,9 +1,10 @@
 extends SceneTree
-# Perf gate for the GDScript pattern engine (D-216): compiles the forest
-# corpus' combat state plus five extra layers (8 layers in total) and times
-# 64 cycles queried in 1/32-cycle windows. A total of 400 ms or more is a PM
-# decision point, not a worker bug: report the number instead of shrinking the
-# workload or loosening the budget.
+# Perf gate for the GDScript pattern engine: compiles the forest corpus'
+# combat state plus five extra layers (8 layers in total) and times 64 cycles
+# queried in 1/32-cycle windows. The budget for that is 400 ms, about 6 ms per
+# cycle, so that scheduling a busy cue takes a small share of a game's frame
+# time. The result depends on the machine. When it is over budget, profile and
+# speed the engine up; do not shrink the workload or raise the budget.
 # Run: bash tests/verify.sh --no-build tests/test_cue_perf.gd
 # Exits with code 0 when the workload stays under the budget, 1 otherwise.
 
@@ -150,6 +151,5 @@ func _initialize() -> void:
 	if under_budget:
 		print("PASS cue_perf: %.1f ms < %d ms" % [ms, int(BUDGET_MS)])
 	else:
-		print("FAIL cue_perf: %.1f ms >= %d ms budget (PM decision point: profile, then optimise in GDScript or open C++ tickets, D-216)"
-			% [ms, int(BUDGET_MS)])
+		print("FAIL cue_perf: %.1f ms >= %d ms budget" % [ms, int(BUDGET_MS)])
 	quit(0 if under_budget and failures.is_empty() else 1)

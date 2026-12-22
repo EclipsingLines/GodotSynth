@@ -72,6 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The oscillators stop where their note ends, so without `reset_phase_on_note` the next note on that voice can start at another phase than before
 - `SynthOfflineRenderer.render_note_stereo()` silences NaN and infinite samples, as the live mix does
 - A change of `SynthConfiguration.reset_phase_on_note` reaches the voices a player already has
+- The cue pattern engine is several times faster, with the same results. A state layer, stinger or fill computes a small part of a cycle at a time and answers the windows inside it from that, unless it reads a game param, uses a continuous signal as its structure, takes a time factor from a pattern or cuts a cycle very finely
 
 ### Fixed
 

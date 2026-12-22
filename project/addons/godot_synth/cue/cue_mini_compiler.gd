@@ -76,7 +76,7 @@ static func _choice(items: Array, ctx: Dictionary) -> CuePattern:
 			var i := mini(floori(r * float(n)), n - 1)
 			out.append_array(pats[i].query.call(CuePattern.make_state(sub, controls)))
 		return out
-	return CuePattern.new(q)
+	return CuePattern._keeping(CuePattern.new(q), pats)
 
 # Cat items are the rows of a `<...>`: a comma makes several rows to stack, and
 # each row is a sequence of steps that plays one step per cycle.
