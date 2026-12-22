@@ -24,13 +24,6 @@ void ReverseDelay::_bind_methods() {
 }
 
 ReverseDelay::ReverseDelay() {
-	// Initialize with a default buffer size (MAX_DELAY_SECONDS at the current sample rate)
-	buffer_size = static_cast<int>(MAX_DELAY_SECONDS * sample_rate);
-	reverse_buffer.resize(buffer_size, 0.0f);
-	write_position = 0;
-	read_position = 0;
-	is_recording = true;
-
 	// Create default parameters
 	Ref<ModulatedParameter> delay_time_param = memnew(ModulatedParameter);
 	delay_time_param->set_base_value(1.0f); // 1 second delay
@@ -93,36 +86,36 @@ float ReverseDelay::process_sample(float sample, const Ref<SynthNoteContext> &co
 
 	// Calculate delay in samples at the current sample rate
 	int delay_samples = static_cast<int>(delay_time * sample_rate);
-	if (delay_samples >= buffer_size) {
-		delay_samples = buffer_size - 1;
+	if (delay_samples >= period_samples) {
+		delay_samples = period_samples - 1;
 	}
 	if (delay_samples < 1) {
 		delay_samples = 1; // Keeps read_position >= 0 after wraparound
 	}
 
-	// Calculate crossfade samples
-	int crossfade_samples = static_cast<int>(crossfade * delay_samples);
-
 	float input = sample;
 	float output = 0.0f;
 
-	// Store input in reverse buffer
-	reverse_buffer[write_position] = input;
+	// Store input in the loop (the newest sample is at write_position)
+	line.push(input);
 
 	// Check if we need to switch between recording and playback
 	if (is_recording && write_position >= delay_samples - 1) {
 		is_recording = false;
-		read_position = write_position; // Start reading from the end
+		segment_samples = delay_samples;
+		read_position = delay_samples - 1; // Start reading from the end
 	}
 
 	if (!is_recording) {
-		// Read from reverse buffer (backwards)
-		float delayed_sample = reverse_buffer[read_position];
+		// Read the segment backwards
+		float delayed_sample = loop_at(read_position);
 
-		// Apply crossfade if near the boundaries
+		// Apply crossfade if near the boundaries. The segment length is fixed
+		// while it plays, so a modulated delay time can't make the fade jump.
+		const int crossfade_samples = static_cast<int>(crossfade * segment_samples);
 		float fade_factor = 1.0f;
 		int distance_from_start = read_position;
-		int distance_from_end = delay_samples - 1 - read_position;
+		int distance_from_end = segment_samples - 1 - read_position;
 
 		if (distance_from_start < crossfade_samples) {
 			fade_factor = static_cast<float>(distance_from_start) / crossfade_samples;
@@ -136,39 +129,60 @@ float ReverseDelay::process_sample(float sample, const Ref<SynthNoteContext> &co
 		// Move read position backwards (with wraparound)
 		read_position--;
 		if (read_position < 0) {
-			read_position = delay_samples - 1;
+			segment_samples = delay_samples;
+			read_position = segment_samples - 1;
 
-			// Apply feedback by copying the buffer with attenuation
-			for (int j = 0; j < delay_samples; j++) {
-				reverse_buffer[j] *= feedback;
+			// Apply feedback by attenuating the segment in place
+			for (int j = 0; j < segment_samples; j++) {
+				loop_at(j) *= feedback;
 			}
 		}
 	}
 
 	// Increment write position with wraparound
-	write_position = (write_position + 1) % buffer_size;
+	write_position = (write_position + 1) % period_samples;
 
 	// Mix dry and wet signals
 	return input * (1.0f - mix) + output * mix;
 }
 
+float &ReverseDelay::loop_at(int p_position) {
+	int age = write_position - p_position;
+	if (age < 0) {
+		age += period_samples;
+	}
+	return line.at(age + 1);
+}
+
 void ReverseDelay::reset() {
-	// Clear reverse buffer
-	std::fill(reverse_buffer.begin(), reverse_buffer.end(), 0.0f);
+	line.clear();
 	write_position = 0;
 	read_position = 0;
+	segment_samples = 1;
 	is_recording = true;
 }
 
+int ReverseDelay::get_line_samples() const {
+	const float seconds = MAX(MIN_PERIOD_SECONDS, get_parameter_limit(PARAM_DELAY_TIME, MIN_PERIOD_SECONDS));
+	return static_cast<int>(MIN(seconds * sample_rate, static_cast<float>(DelayLine::MAX_CAPACITY - 3)));
+}
+
+void ReverseDelay::parameters_changed() {
+	const int samples = get_line_samples();
+	line.set_max_delay(samples);
+	if (samples != period_samples) {
+		period_samples = samples;
+		reset();
+	}
+}
+
 void ReverseDelay::set_sample_rate(float p_sample_rate) {
-	DelayEffect::set_sample_rate(p_sample_rate);
+	SynthAudioEffect::set_sample_rate(p_sample_rate);
 
 	// Main thread only, before playback: reallocating here is allowed
-	buffer_size = static_cast<int>(MAX_DELAY_SECONDS * sample_rate);
-	reverse_buffer.assign(buffer_size, 0.0f);
-	write_position = 0;
-	read_position = 0;
-	is_recording = true;
+	period_samples = get_line_samples();
+	line.set_max_delay(period_samples);
+	reset();
 }
 
 Ref<SynthAudioEffect> ReverseDelay::duplicate() const {

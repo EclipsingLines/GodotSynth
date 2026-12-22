@@ -9,10 +9,7 @@ class CombFilterDelay : public DelayEffect {
 	GDCLASS(CombFilterDelay, DelayEffect)
 
 private:
-	// Delay buffer for comb filtering, sized to MAX_COMB_SECONDS at the current sample rate
-	static constexpr float MAX_COMB_SECONDS = 1.0f;
-	std::vector<float> comb_buffer;
-	int buffer_position;
+	DelayReadBias comb_bias;
 
 public:
 	// Parameter names
@@ -24,6 +21,7 @@ public:
 
 protected:
 	static void _bind_methods();
+	int get_line_samples() const override;
 
 public:
 	CombFilterDelay();
