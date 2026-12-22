@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SynthAudioEffect.set_sample_rate()` / `EffectChain.set_sample_rate()`
 - `SynthConfiguration.master_effect_chain`: an optional effect chain processed once on the stereo mix of all voices, after the per-voice `effect_chain`. It's off (empty) by default, so existing presets sound the same. `PingPongDelay` and `Reverb` run in true stereo there; other effects run on left and right separately.
 - `Reverb` is registered again, meant for `master_effect_chain` (one instance for the whole mix instead of one per voice)
+- `SynthConfiguration.soft_clip` and `headroom_db`, both off by default: a zero-latency soft clip that leaves low levels untouched and never passes full scale, and an attenuation before the clip stage
+- `AudioSynthPlayer.get_clipped_sample_count()` and `get_non_finite_sample_count()`, also on `SynthAudioStreamPlayback` and `SynthOfflineMixer`
+- `AudioSynthPlayer.is_master_chain_bypassed()` (and the same on `SynthAudioStreamPlayback`) reports that a master effect chain which ran away is being left out
+- An optional `trim_db` per instrument in the cue catalog, set from measured levels, and `tests/test_preset_levels.gd`, which checks every preset and catalog instrument for NaN, clipping and silence
+- A documentation section on the output stage and on limiting the synth bus
 - `SynthOfflineRenderer.render_note_stereo(...)` renders a note through the master chain to a `PackedVector2Array` (x = left, y = right)
 - The ADSR graph in the inspector has drag handles for attack, decay, sustain and release. One drag is one undo step, a right click or Escape cancels it, and the handles don't edit read-only resources
 - `SynthAudioStreamPlayback.get_mixed_frames()` counts every frame a playback has mixed, silent or not, so a transport can use it as a sample-exact clock. `render_offline(frames)` mixes a playback on the calling thread without the audio server, and `queue_note()` / `queue_note_off()` feed it notes headlessly (see `tests/test_transport_clock.gd`)
@@ -36,11 +41,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A provider-neutral cue prompt pack under `prompts/cue/`: a system prompt, six request/cue examples and `pack.json`, assembled by `CuePrompt` and printed as one text block by `tools/cue_prompt.gd`
 - A playable adaptive cue demo: the scene `addons/godot_synth/cue/demo/cue_demo.tscn` and `forest_demo.cue` (`tests/test_cue_demo.gd`)
 - `SynthConfiguration.reset_phase_on_note` restarts the oscillators at the same phase on every note. It is off by default and on in `KickDrumPreset`, so kicks start the same way every time (`tests/test_note_start.gd`)
-- `SynthConfiguration.soft_clip` and `headroom_db`, both off by default: a zero-latency soft clip that leaves low levels untouched and never passes full scale, and an attenuation before the clip stage
-- `AudioSynthPlayer.get_clipped_sample_count()` and `get_non_finite_sample_count()`, also on `SynthAudioStreamPlayback` and `SynthOfflineMixer`
-- `AudioSynthPlayer.is_master_chain_bypassed()` (and the same on `SynthAudioStreamPlayback`) reports that a master effect chain which ran away is being left out
-- An optional `trim_db` per instrument in the cue catalog, set from measured levels, and `tests/test_preset_levels.gd`, which checks every preset and catalog instrument for NaN, clipping and silence
-- A documentation section on the output stage and on limiting the synth bus
 
 ### Changed
 
