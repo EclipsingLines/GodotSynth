@@ -18,7 +18,7 @@ This builds the debug DLL with SCons, imports the project headlessly, and runs `
 - `bash tests/verify.sh --no-build tests/test_x.gd` reruns one script without rebuilding, which is enough for GDScript-only changes.
 - **Test scripts:** a new test is `tests/test_<area>.gd`. It `extends SceneTree`, does its work in `_initialize()`, prints one `PASS <name>` or `FAIL <name>: <detail>` line per check, then calls `quit(0)` or `quit(1)`. Copy the structure of `tests/offline_render.gd`. Never let a script error loop: on an unexpected state, print `FAIL` and quit.
 - Every audio bug fix gets a check in a test script.
-- `tests/test_effects.gd` takes its effects and modulation sources from ClassDB, so new ones are covered automatically (a new filter or modulation source also gets a line saying what to expect). Today's defects are in its `KNOWN_FAILURES` table: they print `XFAIL`, and a fix must delete its entries, because a listed check that passes fails the run. So does one that gets worse: the number in an entry is a ceiling on what the check measures, and only `INF` allows non-finite output.
+- `tests/test_effects.gd` takes its effects and modulation sources from ClassDB, so new ones are covered automatically (a new filter or modulation source also gets a line saying what to expect). Today's defects are in its `KNOWN_FAILURES` table: they print `XFAIL`, and a fix must delete its entries, because a listed check that passes fails the run. So does one that gets worse: the number in an entry is a ceiling on what the check measures, and only `INF` allows non-finite output (a count of bad cutoffs includes the non-finite ones). An effect with a freeze setting (loop gain exactly 1) goes in the suite's `FREEZE` list.
 
 ## Build
 
