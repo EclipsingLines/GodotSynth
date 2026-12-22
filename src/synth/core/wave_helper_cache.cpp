@@ -23,6 +23,13 @@ WaveHelperCache::~WaveHelperCache() {
 }
 
 void WaveHelperCache::initialize(int p_resolution, float p_pulse_width_step) {
+	ERR_FAIL_COND_MSG(p_resolution < 1, "WaveHelperCache: resolution must be 1 or more.");
+	ERR_FAIL_COND_MSG(!(p_pulse_width_step > 0.0f), "WaveHelperCache: pulse_width_step must be above 0.");
+	// Tables of another size would be read past their end, and another step
+	// gives the pulse width keys another meaning.
+	if (p_resolution != resolution || p_pulse_width_step != pulse_width_step) {
+		clear_cache();
+	}
 	resolution = p_resolution;
 	pulse_width_step = p_pulse_width_step;
 

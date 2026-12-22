@@ -29,7 +29,7 @@ void SynthConfiguration::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "master_effect_chain", PROPERTY_HINT_RESOURCE_TYPE, "EffectChain"), "set_master_effect_chain", "get_master_effect_chain");
 
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "output_bus", PROPERTY_HINT_ENUM, ""), "set_output_bus", "get_output_bus");
-	ADD_PROPERTY(PropertyInfo(Variant::INT, "mod_update_rate", PROPERTY_HINT_ENUM, "1,2,4,8,16"), "set_mod_update_rate", "get_mod_update_rate");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "mod_update_rate", PROPERTY_HINT_ENUM, "1:1,2:2,4:4,8:8,16:16"), "set_mod_update_rate", "get_mod_update_rate");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "reset_phase_on_note"), "set_reset_phase_on_note", "get_reset_phase_on_note");
 
 	ClassDB::bind_method(D_METHOD("set_soft_clip", "enabled"), &SynthConfiguration::set_soft_clip);
@@ -62,6 +62,7 @@ void SynthConfiguration::set_parameter(const String &p_name, const Ref<Modulated
 }
 
 Ref<ModulatedParameter> SynthConfiguration::get_parameter(const String &p_name) const {
+	ensure_parameters();
 	if (parameters.has(p_name)) {
 		return parameters[p_name];
 	}
@@ -69,6 +70,7 @@ Ref<ModulatedParameter> SynthConfiguration::get_parameter(const String &p_name) 
 }
 
 Dictionary SynthConfiguration::get_parameters() const {
+	ensure_parameters();
 	return parameters;
 }
 

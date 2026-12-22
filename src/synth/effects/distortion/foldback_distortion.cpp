@@ -42,14 +42,14 @@ void FoldbackDistortion::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "mix_parameter", PROPERTY_HINT_RESOURCE_TYPE, "ModulatedParameter"),
 			"set_mix_parameter", "get_mix_parameter");
 
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "output_gain", PROPERTY_HINT_RANGE, "0,1,0.01"),
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "output_gain", PROPERTY_HINT_RANGE, "0,1.5,0.01"),
 			"set_output_gain_base_value", "get_output_gain_base_value");
 	ClassDB::bind_method(D_METHOD("set_output_gain_parameter", "param"), &FoldbackDistortion::set_output_gain_parameter);
 	ClassDB::bind_method(D_METHOD("get_output_gain_parameter"), &FoldbackDistortion::get_output_gain_parameter);
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "output_gain_parameter", PROPERTY_HINT_RESOURCE_TYPE, "ModulatedParameter"),
 			"set_output_gain_parameter", "get_output_gain_parameter");
 
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "threshold", PROPERTY_HINT_RANGE, "0,1,0.01"),
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "threshold", PROPERTY_HINT_RANGE, "0.1,1,0.01"),
 			"set_threshold_base_value", "get_threshold_base_value");
 	ClassDB::bind_method(D_METHOD("set_threshold_parameter", "param"), &FoldbackDistortion::set_threshold_parameter);
 	ClassDB::bind_method(D_METHOD("get_threshold_parameter"), &FoldbackDistortion::get_threshold_parameter);

@@ -19,7 +19,7 @@ void MultiTapDelay::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_base_delay_base_value", "value"), &MultiTapDelay::set_base_delay_base_value);
 	ClassDB::bind_method(D_METHOD("get_base_delay_base_value"), &MultiTapDelay::get_base_delay_base_value);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "base_delay", PROPERTY_HINT_RANGE, "0,1,0.01"),
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "base_delay", PROPERTY_HINT_RANGE, "0.05,1,0.001,suffix:s"),
 			"set_base_delay_base_value", "get_base_delay_base_value");
 	ClassDB::bind_method(D_METHOD("set_base_delay_parameter", "param"), &MultiTapDelay::set_base_delay_parameter);
 	ClassDB::bind_method(D_METHOD("get_base_delay_parameter"), &MultiTapDelay::get_base_delay_parameter);
@@ -28,7 +28,7 @@ void MultiTapDelay::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_feedback_base_value", "value"), &MultiTapDelay::set_feedback_base_value);
 	ClassDB::bind_method(D_METHOD("get_feedback_base_value"), &MultiTapDelay::get_feedback_base_value);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "feedback", PROPERTY_HINT_RANGE, "0,1,0.01"),
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "feedback", PROPERTY_HINT_RANGE, "0,0.9,0.01"),
 			"set_feedback_base_value", "get_feedback_base_value");
 	ClassDB::bind_method(D_METHOD("set_feedback_parameter", "param"), &MultiTapDelay::set_feedback_parameter);
 	ClassDB::bind_method(D_METHOD("get_feedback_parameter"), &MultiTapDelay::get_feedback_parameter);
@@ -46,7 +46,7 @@ void MultiTapDelay::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_spread_base_value", "value"), &MultiTapDelay::set_spread_base_value);
 	ClassDB::bind_method(D_METHOD("get_spread_base_value"), &MultiTapDelay::get_spread_base_value);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "spread", PROPERTY_HINT_RANGE, "0,1,0.01"),
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "spread", PROPERTY_HINT_RANGE, "0.1,2,0.01"),
 			"set_spread_base_value", "get_spread_base_value");
 	ClassDB::bind_method(D_METHOD("set_spread_parameter", "param"), &MultiTapDelay::set_spread_parameter);
 	ClassDB::bind_method(D_METHOD("get_spread_parameter"), &MultiTapDelay::get_spread_parameter);
@@ -55,7 +55,7 @@ void MultiTapDelay::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_taps_base_value", "value"), &MultiTapDelay::set_taps_base_value);
 	ClassDB::bind_method(D_METHOD("get_taps_base_value"), &MultiTapDelay::get_taps_base_value);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "taps", PROPERTY_HINT_RANGE, "0,1,0.01"),
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "taps", PROPERTY_HINT_RANGE, "2,8,1"),
 			"set_taps_base_value", "get_taps_base_value");
 	ClassDB::bind_method(D_METHOD("set_taps_parameter", "param"), &MultiTapDelay::set_taps_parameter);
 	ClassDB::bind_method(D_METHOD("get_taps_parameter"), &MultiTapDelay::get_taps_parameter);
@@ -64,7 +64,7 @@ void MultiTapDelay::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_decay_base_value", "value"), &MultiTapDelay::set_decay_base_value);
 	ClassDB::bind_method(D_METHOD("get_decay_base_value"), &MultiTapDelay::get_decay_base_value);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "decay", PROPERTY_HINT_RANGE, "0,1,0.01"),
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "decay", PROPERTY_HINT_RANGE, "0.1,0.95,0.01"),
 			"set_decay_base_value", "get_decay_base_value");
 	ClassDB::bind_method(D_METHOD("set_decay_parameter", "param"), &MultiTapDelay::set_decay_parameter);
 	ClassDB::bind_method(D_METHOD("get_decay_parameter"), &MultiTapDelay::get_decay_parameter);

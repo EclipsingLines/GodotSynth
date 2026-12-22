@@ -10,7 +10,7 @@ void NotchFilter::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_bandwidth_base_value", "value"), &NotchFilter::set_bandwidth_base_value);
 	ClassDB::bind_method(D_METHOD("get_bandwidth_base_value"), &NotchFilter::get_bandwidth_base_value);
 
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "bandwidth", PROPERTY_HINT_RANGE, "0,1,0.01"),
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "bandwidth", PROPERTY_HINT_RANGE, "0.1,1,0.01"),
 			"set_bandwidth_base_value", "get_bandwidth_base_value");
 	ClassDB::bind_method(D_METHOD("set_bandwidth_parameter", "param"), &NotchFilter::set_bandwidth_parameter);
 	ClassDB::bind_method(D_METHOD("get_bandwidth_parameter"), &NotchFilter::get_bandwidth_parameter);

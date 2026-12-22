@@ -27,6 +27,9 @@ private:
 	bool reset_phase_on_note = false;
 
 protected:
+	// Called before the parameters are read.
+	virtual void ensure_parameters() const {}
+	bool has_parameters() const { return !parameters.is_empty(); }
 	static void _bind_methods();
 	void _validate_property(PropertyInfo &property) const;
 

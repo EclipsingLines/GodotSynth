@@ -17,7 +17,7 @@ void FilterEffect::_bind_methods() {
 	// Cutoff Frequency
 	ClassDB::bind_method(D_METHOD("set_cutoff_base_value", "value"), &FilterEffect::set_cutoff_base_value);
 	ClassDB::bind_method(D_METHOD("get_cutoff_base_value"), &FilterEffect::get_cutoff_base_value);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cutoff_base_value", PROPERTY_HINT_RANGE, "20,20000,1"), "set_cutoff_base_value", "get_cutoff_base_value");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cutoff_base_value", PROPERTY_HINT_RANGE, "20,20000,1,suffix:Hz"), "set_cutoff_base_value", "get_cutoff_base_value");
 
 	ClassDB::bind_method(D_METHOD("set_cutoff_parameter", "param"), &FilterEffect::set_cutoff_parameter);
 	ClassDB::bind_method(D_METHOD("get_cutoff_parameter"), &FilterEffect::get_cutoff_parameter);
@@ -37,7 +37,7 @@ void FilterEffect::_bind_methods() {
 	// Gain
 	ClassDB::bind_method(D_METHOD("set_gain_base_value", "value"), &FilterEffect::set_gain_base_value);
 	ClassDB::bind_method(D_METHOD("get_gain_base_value"), &FilterEffect::get_gain_base_value);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "gain_base_value"), "set_gain_base_value", "get_gain_base_value");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "gain_base_value", PROPERTY_HINT_RANGE, "-24,24,0.01,or_less,or_greater,suffix:dB"), "set_gain_base_value", "get_gain_base_value");
 
 	ClassDB::bind_method(D_METHOD("set_gain_parameter", "param"), &FilterEffect::set_gain_parameter);
 	ClassDB::bind_method(D_METHOD("get_gain_parameter"), &FilterEffect::get_gain_parameter);

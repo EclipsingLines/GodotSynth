@@ -12,6 +12,10 @@ void SteinerParkerFilter::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_drive_base_value", "value"), &SteinerParkerFilter::set_drive_base_value);
 	ClassDB::bind_method(D_METHOD("get_drive_base_value"), &SteinerParkerFilter::get_drive_base_value);
 
+	ClassDB::bind_method(D_METHOD("set_filter_type", "type"), &SteinerParkerFilter::set_filter_type);
+	ClassDB::bind_method(D_METHOD("get_filter_type"), &SteinerParkerFilter::get_filter_type);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "filter_type", PROPERTY_HINT_ENUM, "Low Pass,High Pass,Band Pass,Notch"), "set_filter_type", "get_filter_type");
+
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drive_base_value", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"),
 			"set_drive_base_value", "get_drive_base_value");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "drive_parameter", PROPERTY_HINT_RESOURCE_TYPE, "ModulatedParameter"),
@@ -101,6 +105,15 @@ void SteinerParkerFilter::reset() {
 	s1 = s2 = band = 0.0f;
 	glide.reset();
 	applied_rate = 0.0f;
+}
+
+void SteinerParkerFilter::set_filter_type(int p_type) {
+	ERR_FAIL_COND_MSG(p_type < FilterType::LOWPASS || p_type > FilterType::NOTCH, "SteinerParkerFilter: filter_type must be 0..3.");
+	FilterEffect::set_filter_type(p_type);
+}
+
+int SteinerParkerFilter::get_filter_type() const {
+	return FilterEffect::get_filter_type();
 }
 
 void SteinerParkerFilter::set_drive_parameter(const Ref<ModulatedParameter> &param) {

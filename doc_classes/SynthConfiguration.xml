@@ -53,7 +53,7 @@
 		</member>
 		<member name="mod_update_rate" type="int" setter="set_mod_update_rate" getter="get_mod_update_rate" default="8">
 			How many samples pass between updates of the waveform, amplitude and pulse width modulation. Default 8. 1 is the most accurate and the most expensive. Pitch modulation is updated once per processing block and effect parameters every sample, whatever this is.
-			[b]Known issue:[/b] the inspector's list stores the position in the list (0 to 4) instead of the number shown; set it from a script.
+			The inspector offers 1, 2, 4, 8 and 16. A resource saved by an earlier version's inspector may hold 0 to 4 (the position in that list) and keeps it until you choose again.
 		</member>
 		<member name="output_bus" type="String" setter="set_output_bus" getter="get_output_bus" default="&quot;Master&quot;">
 			Name of the audio bus the player uses. Default [code]Master[/code].

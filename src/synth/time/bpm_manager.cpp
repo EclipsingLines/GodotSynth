@@ -103,8 +103,18 @@ void BPMManager::stop() {
 
 void BPMManager::set_bpm(float p_bpm) {
 	if (p_bpm > 0 && bpm != p_bpm) {
+		if (!active) {
+			bpm = p_bpm;
+			return;
+		}
+		// Each subdivision keeps its count and the fraction of its interval
+		// that has passed; only what is left of it runs at the new tempo.
+		const double ratio = static_cast<double>(bpm) / p_bpm;
 		bpm = p_bpm;
-		calculate_subdivisions();
+		for (SubdivisionTracker &tracker : subdivisions) {
+			tracker.interval *= ratio;
+			tracker.last_trigger = timeline - (timeline - tracker.last_trigger) * ratio;
+		}
 	}
 }
 
@@ -119,18 +129,19 @@ void BPMManager::_process(double delta) {
 	for (int i = 0; i < BPMEvent::SUBDIVISION_MAX; i++) {
 		SubdivisionTracker &tracker = subdivisions[i];
 
-		while (timeline >= tracker.last_trigger + tracker.interval) {
+		// The signal's receiver may change the tempo, stop or start again, so
+		// the tracker is up to date before the signal goes out.
+		while (active && timeline >= tracker.last_trigger + tracker.interval) {
 			Ref<BPMEvent> event;
 			event.instantiate();
 
 			event->set_subdivision(static_cast<BPMEvent::Subdivision>(i));
-			event->set_event_time(tracker.last_trigger + tracker.interval);
+			tracker.last_trigger += tracker.interval;
+			event->set_event_time(tracker.last_trigger);
 			event->set_delta_time(tracker.interval);
 			event->set_beat_count(++tracker.beat_count);
 
 			emit_signal("bpm_event_trigger", event);
-
-			tracker.last_trigger += tracker.interval;
 		}
 	}
 }

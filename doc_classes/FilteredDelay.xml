@@ -11,7 +11,6 @@
 	<members>
 		<member name="delay_time" type="float" setter="set_delay_time_base_value" getter="get_delay_time_base_value" default="0.5">
 			Delay in seconds. Default 0.5. The value used is clamped to 0.01..2.
-			[b]Known issue:[/b] the inspector slider stops at 1; set longer delays from a script.
 		</member>
 		<member name="delay_time_parameter" type="ModulatedParameter" setter="set_delay_time_parameter" getter="get_delay_time_parameter">
 			The [ModulatedParameter] behind [member delay_time] (name [code]delay_time[/code]), with its modulation source and clamp range 0.01..2.

@@ -27,7 +27,7 @@ void FuzzDistortion::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_output_gain_base_value"), &FuzzDistortion::get_output_gain_base_value);
 
 	// Bind methods and properties
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drive", PROPERTY_HINT_RANGE, "0,1,0.01"),
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drive", PROPERTY_HINT_RANGE, "0.1,1,0.01"),
 			"set_drive_base_value", "get_drive_base_value");
 	ClassDB::bind_method(D_METHOD("set_drive_parameter", "param"), &FuzzDistortion::set_drive_parameter);
 	ClassDB::bind_method(D_METHOD("get_drive_parameter"), &FuzzDistortion::get_drive_parameter);
@@ -48,7 +48,7 @@ void FuzzDistortion::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "output_gain_parameter", PROPERTY_HINT_RESOURCE_TYPE, "ModulatedParameter"),
 			"set_output_gain_parameter", "get_output_gain_parameter");
 
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fuzz_type", PROPERTY_HINT_RANGE, "0,1,0.01"),
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fuzz_type", PROPERTY_HINT_RANGE, "0,3,1"),
 			"set_fuzz_type_base_value", "get_fuzz_type_base_value");
 	ClassDB::bind_method(D_METHOD("set_fuzz_type_parameter", "param"), &FuzzDistortion::set_fuzz_type_parameter);
 	ClassDB::bind_method(D_METHOD("get_fuzz_type_parameter"), &FuzzDistortion::get_fuzz_type_parameter);
@@ -67,6 +67,14 @@ void FuzzDistortion::_bind_methods() {
 	BIND_ENUM_CONSTANT(FUZZ_MODERN);
 	BIND_ENUM_CONSTANT(FUZZ_OCTAVE);
 	BIND_ENUM_CONSTANT(FUZZ_GATED);
+}
+
+void FuzzDistortion::_validate_property(PropertyInfo &p_property) const {
+	if (p_property.name == StringName("fuzz_type")) {
+		p_property.type = Variant::INT;
+		p_property.hint = PROPERTY_HINT_ENUM;
+		p_property.hint_string = "Classic,Modern,Octave,Gated";
+	}
 }
 
 FuzzDistortion::FuzzDistortion() {

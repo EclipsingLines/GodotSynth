@@ -49,6 +49,9 @@ public:
 	void set_low_shelf();
 	void set_high_shelf();
 	bool is_low_shelf() const;
+	// The "shelf_type" property, which saves the choice: 0 low, 1 high.
+	void set_shelf_type(int p_type);
+	int get_shelf_type() const;
 
 	Ref<SynthAudioEffect> duplicate() const override;
 };

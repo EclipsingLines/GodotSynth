@@ -26,6 +26,8 @@ public:
 
 protected:
 	static void _bind_methods();
+	// Its own ranges for the properties it shares with DelayEffect.
+	void _validate_property(PropertyInfo &p_property) const;
 	int get_line_samples() const override;
 	void parameters_changed() override;
 

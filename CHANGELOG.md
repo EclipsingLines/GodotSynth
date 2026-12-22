@@ -142,6 +142,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SynthOfflineRenderer.render_note_stereo()` renders in blocks of at most 512 frames, like the live mix, so a larger `block_size` no longer changes when a voice is muted
 - Square, pulse and sub square voices no longer stay silent for good after a NaN pitch, and `FormantFilter` no longer stays silent after a NaN vowel position
 - `set_parameter`, `schedule_parameter`, note controls, `schedule_gain_ramp` and note pitch and velocity refuse NaN and infinity with a warning. A NaN `delay_time`, `offset` or `wow_amount` sent this way could crash the engine.
+- Inspector sliders of effect settings span the same range as their parameter instead of stopping at 1 (delay times, feedback, output levels, spread, taps and others), with units on times and frequencies. `FuzzDistortion.fuzz_type`, `RectifierDistortion.mode` and `CombFilterDelay.polarity` are lists to choose from
+- The inspector's `mod_update_rate` list stores the number shown, not its position. A resource saved with a position (0 to 4) keeps it until you choose again
+- `VASynthConfiguration.new()` in a running game starts with the default parameters instead of none. They are filled in when first read or played; a loaded resource has only what its file holds. `preset` reads back the preset assigned last (it is still not saved)
+- A `BPMManager` tempo change while running applies from that moment, instead of emitting every event since `start()` again
+- `ShelfFilter` saves whether it is a low or a high shelf (`shelf_type`), and `SteinerParkerFilter` has a saved `filter_type`
+- `WaveHelperCache.get_sample()` no longer reads out of bounds after the resolution changes
+- `SynthNoteContext.NOTE_STATE_*` constants are available to scripts
+- A parameter an effect stores under a name of your own is saved with the resource
+- `SynthOfflineMixer` no longer takes the same voice again and again for held notes in a full pool; of equally suitable voices it takes the one used longest ago
 
 Planned:
 

@@ -5,9 +5,8 @@
 	</brief_description>
 	<description>
 		The oscillator blends [member bottom_waveform], [member middle_waveform] and [member top_waveform] according to the waveform position, applies the amplitude parameter and the note velocity, then the effect chain.
-		Created in the editor, a new configuration starts with the [VADefaultPreset] parameters. The plain number members read 0 and ignore writes until their parameter exists.
-		[b]Known issue:[/b] [code]VASynthConfiguration.new()[/code] in a running game has no parameters and is silent; assign [member preset] or the four [code]*_modulation[/code] parameters first.
-		[b]Known issue:[/b] only [VADefaultPreset] sets [member pulse_width_modulation]; other presets leave it as it was, so assign it yourself if you need it on a new configuration.
+		A new configuration starts with the [VADefaultPreset] parameters. In a running game they are filled in when they are first read or the configuration is first played, so read a new configuration once before several threads use it; assigning a [code]*_modulation[/code] property before that leaves the others out. A loaded resource has the parameters its file holds; only the editor fills in the others. The plain number members read 0 and ignore writes until their parameter exists.
+		Only [VADefaultPreset] sets [member pulse_width_modulation]; other presets leave it as it was. In a running game a new configuration that gets such a preset before anything is read therefore has none, and a [member pulse_width] set before is dropped.
 		The amplitude parameter normally has an [ADSR] source. Without one the level stays constant and a released note is faded out over 8 ms.
 		A [ModulatedParameter] clamps to 0..1 unless you change [member ModulatedParameter.mod_min] and [member ModulatedParameter.mod_max]; set them to about -24 and 24 on a pitch parameter.
 		Waveform values: 0 Sine, 1 Square, 2 Triangle, 3 Saw, 4 Log Saw, 5 Exp Saw, 6 Pulse, 7 Noise, 8 Super Saw, 9 Sub Square, 10 Pulse Train, 11 Sine Fold, 12 Additive, 13 Sync Saw.
@@ -39,7 +38,7 @@
 		</member>
 		<member name="preset" type="VASynthPreset" setter="set_preset" getter="get_preset">
 			Assigning a [VASynthPreset] copies its waveforms, parameters and effect chain into this configuration.
-			[b]Known issue:[/b] the preset itself is not remembered and reading this property returns [code]null[/code].
+			Reading it returns the preset assigned last, which later edits of the configuration do not change. It is not saved, so a loaded resource returns [code]null[/code].
 		</member>
 		<member name="pulse_width" type="float" setter="set_pulse_width_base_value" getter="get_pulse_width_base_value" default="0.5">
 			Base value of [member pulse_width_modulation], 0 to 1. Default 0.5. It sets the duty cycle of square and pulse waves and shapes most other waveforms.

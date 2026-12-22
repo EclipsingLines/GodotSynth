@@ -67,6 +67,7 @@ int SynthOfflineMixer::add_track(const Ref<SynthConfiguration> &p_config, int p_
 		track.rest_frame.push_back(-1);
 		track.off_frame.push_back(-1);
 		track.ends_at.push_back(0);
+		track.taken.push_back(0);
 	}
 
 	// As NoteEnding will find out while rendering: a held note at sustain 0
@@ -138,16 +139,17 @@ bool SynthOfflineMixer::schedule_note(int p_track, float p_note, float p_velocit
 		// All voices are busy. As in AudioSynthPlayer, a voice whose note is over
 		// goes first, the one that has been over longest.
 		for (int i = 0; i < (int)track.voices.size(); i++) {
-			if (track.ends_at[i] <= p_on_frame && (voice_index < 0 || track.ends_at[i] < track.ends_at[voice_index])) {
+			if (track.ends_at[i] <= p_on_frame && (voice_index < 0 || std::make_pair(track.ends_at[i], track.taken[i]) < std::make_pair(track.ends_at[voice_index], track.taken[voice_index]))) {
 				voice_index = i;
 			}
 		}
 	}
 	if (voice_index < 0) {
-		// Every voice still sounds: steal the one free earliest (lowest index on ties).
+		// Every voice still sounds: steal the one free earliest, and of held
+		// notes and other ties the one taken longest ago, as AudioSynthPlayer does.
 		voice_index = 0;
 		for (int i = 1; i < (int)track.voices.size(); i++) {
-			if (track.busy_until[i] < track.busy_until[voice_index]) {
+			if (std::make_pair(track.busy_until[i], track.taken[i]) < std::make_pair(track.busy_until[voice_index], track.taken[voice_index])) {
 				voice_index = i;
 			}
 		}
@@ -156,6 +158,7 @@ bool SynthOfflineMixer::schedule_note(int p_track, float p_note, float p_velocit
 	const Ref<SynthVoice> &voice = track.voices[voice_index];
 	Ref<SynthNoteContext> context;
 	context.instantiate();
+	track.taken[voice_index] = next_voice_id;
 	context->set_voice_id(next_voice_id++);
 
 	SynthNoteEvent event;

@@ -16,7 +16,7 @@ void DelayEffect::_bind_methods() {
 	// Delay Time
 	ClassDB::bind_method(D_METHOD("set_delay_time_base_value", "value"), &DelayEffect::set_delay_time_base_value);
 	ClassDB::bind_method(D_METHOD("get_delay_time_base_value"), &DelayEffect::get_delay_time_base_value);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "delay_time", PROPERTY_HINT_RANGE, "0,1,0.01"),
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "delay_time", PROPERTY_HINT_RANGE, "0.01,2,0.001,suffix:s"),
 			"set_delay_time_base_value", "get_delay_time_base_value");
 
 	ClassDB::bind_method(D_METHOD("set_delay_time_parameter", "param"), &DelayEffect::set_delay_time_parameter);
@@ -27,7 +27,7 @@ void DelayEffect::_bind_methods() {
 	// Feedback
 	ClassDB::bind_method(D_METHOD("set_feedback_base_value", "value"), &DelayEffect::set_feedback_base_value);
 	ClassDB::bind_method(D_METHOD("get_feedback_base_value"), &DelayEffect::get_feedback_base_value);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "feedback", PROPERTY_HINT_RANGE, "0,1,0.01"),
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "feedback", PROPERTY_HINT_RANGE, "0,0.95,0.01"),
 			"set_feedback_base_value", "get_feedback_base_value");
 
 	ClassDB::bind_method(D_METHOD("set_feedback_parameter", "param"), &DelayEffect::set_feedback_parameter);

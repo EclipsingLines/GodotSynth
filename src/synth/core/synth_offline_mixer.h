@@ -47,6 +47,7 @@ private:
 		std::vector<int64_t> rest_frame;
 		std::vector<int64_t> off_frame;
 		std::vector<int64_t> ends_at; // When the last scheduled note is over and the voice only rings out
+		std::vector<int64_t> taken; // Order in which the voices were last taken (0 = never)
 		// A copy of the amplitude parameter to evaluate base values with.
 		Ref<ModulatedParameter> probe;
 		float configured_level = 0.0f;
