@@ -1,6 +1,6 @@
 extends SceneTree
 # Resonator engine (plucked strings and struck objects): tuning, decay, damping,
-# exciter, stability under modulation, note end, determinism, presets and the
+# pluck, DC, exciter, materials, stability under modulation, note end, determinism, presets and the
 # impact helper.
 # Run: Godot --headless --audio-driver Dummy --path project -s ../tests/test_resonator_engine.gd
 # Exits with code 0 when every check passes, 1 otherwise.
@@ -111,6 +111,14 @@ func brightness_of(s: PackedFloat32Array, count: int) -> float:
 
 func _initialize() -> void:
 	test_tuning()
+	test_short_decay_tuning()
+	test_pluck()
+	test_dc()
+	test_noise_levels()
+	test_partial_decays()
+	test_materials()
+	test_nan_parameters()
+	test_small_fixes()
 	test_decay()
 	test_note_off()
 	test_exciter()
@@ -119,8 +127,11 @@ func _initialize() -> void:
 	test_note_end()
 	test_persistence_and_determinism()
 	test_presets()
+	test_preset_attack_and_velocity()
 	await test_live_player()
+	await test_restart_stream()
 	await test_impacts()
+	await test_impacts_at_rest()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
 	quit(0 if failures.is_empty() else 1)
 
@@ -361,6 +372,21 @@ func test_note_end() -> void:
 			var what := "stolen" if gap == 2000 else "reused"
 			check("%s voice mode %d" % [what, mode], difference < 1e-5, "difference %.7f" % difference)
 			check("%s voice has no click mode %d" % [what, mode], absf(mixed[gap] - mixed[gap - 1]) < 0.3, "step %.4f" % absf(mixed[gap] - mixed[gap - 1]))
+		# Stolen at a loud moment, the old sample fades out instead of stopping.
+		var old := render(make(mode, {"decay": 4.0}), 43.0, 0.2)
+		var at := 2000
+		for i in range(2000, 4000):
+			if absf(old[i - 1]) > absf(old[at - 1]):
+				at = i
+		var thief := SynthOfflineMixer.new()
+		thief.init(44100)
+		var stolen_track := thief.add_track(make(mode, {"decay": 4.0}), 1)
+		thief.schedule_note(stolen_track, 43.0, 1.0, 0, -1)
+		thief.schedule_note(stolen_track, 67.0, 0.05, at, -1)
+		var taken := mix_left(thief, at + 2000)
+		var jump := absf(taken[at] - taken[at - 1])
+		check("a stolen voice fades out mode %d" % mode, absf(old[at - 1]) > 0.2 and jump < 0.2 * absf(old[at - 1]),
+				"was %.3f, step %.4f" % [old[at - 1], jump])
 		# An amplitude envelope on top: its release ends the note early.
 		var adsr := ADSR.new()
 		adsr.attack = 0.005
@@ -518,43 +544,367 @@ func test_live_player() -> void:
 	player.free()
 	AudioServer.remove_bus(bus)
 
-func test_impacts() -> void:
+# Frequency of the fundamental from the advance of its phase, in cents off
+# `frequency`. Unlike measure_pitch() it works on notes of a few periods.
+func decaying_cents(s: PackedFloat32Array, frequency: float, decay: float) -> float:
+	var window := int(minf(maxf(6.0 / frequency, decay * 0.25), 0.5) * 44100)
+	var hop := window / 4
+	var phases: Array[float] = []
+	for from in [441, 441 + hop]:
+		var re := 0.0
+		var im := 0.0
+		for i in window:
+			var v := s[from + i] * (0.5 - 0.5 * cos(TAU / window * i))
+			re += v * cos(TAU * frequency * (from + i) / 44100.0)
+			im -= v * sin(TAU * frequency * (from + i) / 44100.0)
+		phases.append(atan2(im, re))
+	var actual := frequency + wrapf(phases[1] - phases[0], -PI, PI) / (TAU * hop / 44100.0)
+	return 1200.0 * log(actual / frequency) / log(2.0)
+
+func test_short_decay_tuning() -> void:
+	for row in [[24.0, 0.3, 0.6], [24.0, 0.3, 1.0], [36.0, 0.3, 1.0], [37.0, 0.1, 1.0], [60.0, 0.3, 1.0], [84.0, 0.3, 0.6]]:
+		var sound := make(STRING, {"decay": row[1], "damping": row[2], "pick_position": 0.0})
+		var cents := decaying_cents(render(sound, row[0], 0.6), hertz(row[0]), row[1])
+		check("tuning note %d decay %.1f damping %.1f" % [row[0], row[1], row[2]], absf(cents) < 5.0, "%.1f cents" % cents)
+
+# The pluck fills the whole loop, filters included, and starts near zero.
+func test_pluck() -> void:
+	var s := render(make(STRING, {"noise": 0.0, "brightness": 0.0, "pick_position": 0.2}), 60.0, 0.5)
+	var fundamental := partial(s, hertz(60.0), 44100.0, 0, 8192)
+	var highest := -INF
+	for k in range(4, 13):
+		highest = maxf(highest, 20.0 * log(partial(s, hertz(60.0) * k, 44100.0, 0, 8192) / fundamental) / log(10.0))
+	check("a soft pluck has no hole in its period", highest < -45.0, "harmonics 4..12 at most %.1f dB" % highest)
+	# The offset of a muted pluck, right after it.
+	var plucked := render(make(STRING, {"decay": 1.0, "pick_position": 0.2}), 60.0, 0.5)
+	var sum := 0.0
+	for i in range(4410, 8820):
+		sum += plucked[i]
+	check("a pluck leaves little offset", absf(sum / 4410.0) < 0.002, "%.5f" % (sum / 4410.0))
+
+# No DC stays in the string loop: a fully damped note frees its voice.
+func test_dc() -> void:
+	for row in [[1.0, 0.9, 2.5], [1.0, 1.0, 2.5], [3.0, 0.95, 6.0], [3.0, 1.0, 6.0]]:
+		var slowest := 0.0
+		for note in [52.0, 60.0, 76.0, 84.0]:
+			var playback := SynthAudioStreamPlayback.new()
+			playback.sample_rate = 44100.0
+			var context := playback.queue_note(make(STRING, {"decay": row[0], "damping": row[1]}), note, 1.0)
+			var frames := 0
+			while frames < 12 * 44100 and not context.is_note_finished():
+				frames += playback.render_offline(4410).size()
+			slowest = maxf(slowest, frames / 44100.0 if context.is_note_finished() else INF)
+		check("damped note is freed, decay %.0f damping %.2f" % [row[0], row[1]], slowest <= row[2], "after %.1f s at most" % slowest)
+
+func level_db(s: PackedFloat32Array) -> float:
+	return 20.0 * log(maxf(rms(s, 0, 22050), 1e-9)) / log(10.0)
+
+# `noise` must not make single notes of the modal mode nearly vanish.
+func test_noise_levels() -> void:
+	for row in [[0.0, 0.5], [1.0, 0.5], [4.0, 0.5], [0.0, 0.3], [4.0, 0.3], [0.0, 1.0], [1.0, 1.0]]:
+		var sound := make(MODAL, {"material": row[0], "noise": row[1]})
+		var previous := 0.0
+		var jump := 0.0
+		var at := 0
+		for note in range(36, 97):
+			var level := level_db(render(sound, note, 0.5))
+			if note > 36 and absf(level - previous) > jump:
+				jump = absf(level - previous)
+				at = note
+			previous = level
+		check("chromatic scale is even, material %.0f noise %.1f" % [row[0], row[1]], jump < 3.0, "largest step %.1f dB at note %d" % [jump, at])
+
+# Upper partials decay in decay / (1 + 0.98 damping^2 (k^2 - 1)) seconds.
+func test_partial_decays() -> void:
+	var share := 0.98 * 0.7 * 0.7
+	var string := render(make(STRING, {"decay": 4.0, "damping": 0.7, "pick_position": 0.0, "brightness": 1.0}), 45.0, 1.0)
+	var asked := 4.0 / (1.0 + share * 8.0)
+	var got := measure_t60(string, hertz(45.0) * 3.0, 0.05, 0.45, 0.1)
+	check("string damping: 3rd partial", absf(got - asked) < 0.2 * asked, "T60 %.2f s, asked %.2f" % [got, asked])
+	var metal := render(make(MODAL, {"decay": 4.0, "damping": 0.7, "material": 1.0, "brightness": 1.0}), 45.0, 1.0)
+	asked = 4.0 * 0.8 / (1.0 + share * (2.756 * 2.756 - 1.0))
+	got = measure_t60(metal, hertz(45.0) * 2.756, 0.05, 0.45, 0.1)
+	check("modal damping: 2nd mode", absf(got - asked) < 0.05 * asked, "T60 %.2f s, asked %.2f" % [got, asked])
+	# `release` is the T60 after note-off.
+	for mode in [STRING, MODAL]:
+		var released := render(make(mode, {"decay": 8.0, "release": 0.4, "material": 1.0}), 57.0, 0.7, 1.0, 0.2)
+		got = measure_t60(released, hertz(57.0), 0.25, 0.45, 0.1)
+		check("release time mode %d" % mode, absf(got - 0.4) < 0.05, "T60 %.3f s, asked 0.4" % got)
+
+# Every material's modes sit at its ratios, also between two rows.
+func test_materials() -> void:
+	var tables := [
+		[4.0, 10.0], [2.756, 5.404, 8.933], [2.32, 4.25, 6.63], [2.0, 2.5, 3.0],
+		[1.594, 2.296, 2.918], [3.0, 5.0, 7.0]]
+	for material in tables.size():
+		# Short burst, no damping; the edge strike keeps every mode.
+		var s := render(make(MODAL, {"material": material, "brightness": 1.0, "noise": 0.0, "damping": 0.0,
+				"decay": 8.0, "strike_position": 0.11}), 69.0, 0.3)
+		var found: Array[String] = []
+		var missing := 0
+		for ratio: float in tables[material]:
+			var at := hertz(69.0) * ratio
+			var here := partial(s, at, 44100.0, 0, 4096)
+			# A peak: above what lies 35 Hz to either side.
+			if not (here > 0.004 and here > 2.0 * partial(s, at - 35.0, 44100.0, 0, 4096) and here > 2.0 * partial(s, at + 35.0, 44100.0, 0, 4096)):
+				missing += 1
+			found.append("%.3fx %.4f" % [ratio, here])
+		check("material %d has its modes" % material, missing == 0, ", ".join(found))
+	# Halfway between rows the ratios are halfway too.
+	for material in tables.size() - 1:
+		var low: float = tables[material][0]
+		var high: float = tables[material + 1][0]
+		var s := render(make(MODAL, {"material": material + 0.5, "brightness": 1.0, "noise": 0.0, "damping": 0.0,
+				"decay": 8.0, "strike_position": 0.11}), 69.0, 0.3)
+		# Row 3 starts with the hum: its first mode above the note is its 3rd.
+		if material == 2:
+			low = 4.25
+			high = 1.2
+		elif material == 3:
+			low = 1.2
+			high = 2.136
+		var at := hertz(69.0) * (low + high) * 0.5
+		var here := partial(s, at, 44100.0, 0, 4096)
+		check("material %.1f interpolates" % (material + 0.5), here > 0.004 and here > 2.0 * partial(s, at - 35.0, 44100.0, 0, 4096)
+				and here > 2.0 * partial(s, at + 35.0, 44100.0, 0, 4096), "%.4f at %.3fx" % [here, (low + high) * 0.5])
+
+# A NaN parameter value lands on the parameter's minimum.
+func test_nan_parameters() -> void:
+	for mode in [STRING, MODAL]:
+		var differing: Array[String] = []
+		for name: String in RANGES:
+			var bad := render(make(mode, {name: NAN}), 57.0, 0.1)
+			var lowest := render(make(mode, {name: RANGES[name][0]}), 57.0, 0.1)
+			if not (is_finite_buffer(bad) and bad == lowest):
+				differing.append(name)
+		check("NaN parameters read as the minimum mode %d" % mode, differing.is_empty(), "differing: %s" % str(differing))
+
+func test_small_fixes() -> void:
+	# Negative and NaN notes are played at note 0 and free their voice.
+	for mode in [STRING, MODAL]:
+		var playback := SynthAudioStreamPlayback.new()
+		playback.sample_rate = 44100.0
+		var context := playback.queue_note(make(mode, {"decay": 0.2}), -15.9, 1.0)
+		playback.render_offline(3 * 44100)
+		check("a negative note is freed mode %d" % mode, context.is_note_finished() and playback.get_active_voice_count() == 0, context.get_note_state_name())
+		var engine: AudioStreamGeneratorEngine = make(mode, {"decay": 0.2}).create_engine()
+		var nan_note := SynthNoteContext.new()
+		nan_note.note_on(NAN, 1.0)
+		var out := PackedFloat32Array()
+		for i in 40:
+			out.append_array(engine.process_block(4096, nan_note, true))
+		check("a NaN note is freed mode %d" % mode, nan_note.is_note_finished() and is_finite_buffer(out), nan_note.get_note_state_name())
+
+		# The engine's copy keeps the update rate.
+		engine.set_mod_update_rate(3)
+		check("engine copy keeps mod_update_rate mode %d" % mode, engine.clone().get_mod_update_rate() == 3, str(engine.clone().get_mod_update_rate()))
+
+		# A runaway effect resets the voice: the note ends, the next one is clean.
+		var filter := LowPassFilter.new()
+		filter.get_parameter("cutoff").base_value = 20000.0
+		var chain := EffectChain.new()
+		chain.add_effect(filter)
+		var hot := make(mode, {"decay": 8.0})
+		hot.effect_chain = chain
+		var runaway := SynthAudioStreamPlayback.new()
+		runaway.sample_rate = 44100.0
+		var hot_context := runaway.queue_note(hot, 57.0, 1.0)
+		runaway.render_offline(44100)
+		check("a runaway voice is freed mode %d" % mode, runaway.get_non_finite_sample_count() > 0 and hot_context.is_note_finished()
+				and runaway.get_active_voice_count() == 0, "%d bad, %s" % [runaway.get_non_finite_sample_count(), hot_context.get_note_state_name()])
+
+	# Parameters exist from the start, so set_parameter() is kept.
+	var sound := ResonatorSynthConfiguration.new()
+	var missing: Array[String] = []
+	for name: String in RANGES:
+		if sound.get(name + "_modulation") == null:
+			missing.append(name)
+	check("a new configuration has every parameter", missing.is_empty(), str(missing))
+	var player := AudioSynthPlayer.new()
+	player.configuration = sound
+	root.add_child(player)
+	player.set_parameter("decay", 7.0)
+	player.polyphony = 3
+	check("set_parameter is kept by the configuration", is_equal_approx(sound.decay, 7.0), "%.2f" % sound.decay)
+	player.free()
+
+	# The bell has its nominal, an octave above the prime.
+	var preset := ResonatorSynthConfiguration.new()
+	preset.preset = BellPreset.new()
+	for row in [["preset", preset], ["default strike position", make(MODAL, {"material": 3.0})]]:
+		var s := render(row[1], 60.0, 0.4)
+		var nominal := 20.0 * log(partial(s, hertz(72.0), 44100.0, 0, 8192) / partial(s, hertz(60.0), 44100.0, 0, 8192)) / log(10.0)
+		check("bell nominal, %s" % row[0], nominal > -8.0, "%.1f dB re prime" % nominal)
+
+	# An envelope that decays to mod_min above 0 does not end the note.
+	var adsr := ADSR.new()
+	adsr.attack = 0.005
+	adsr.decay = 0.05
+	adsr.sustain_level = 0.0
+	var floored := envelope(adsr)
+	floored.mod_min = 0.3
+	for mode in [STRING, MODAL]:
+		var held := make(mode, {"decay": 3.0})
+		held.amplitude_modulation = floored
+		var s := render(held, 60.0, 0.5)
+		check("envelope with a floor keeps ringing mode %d" % mode, last_nonzero(s) > int(0.45 * 44100), "last sample %.3f s" % (last_nonzero(s) / 44100.0))
+
+	# Decayed resonators are flushed to zero long before they are denormal.
+	var engine: AudioStreamGeneratorEngine = make(MODAL, {"decay": 2.0, "damping": 0.0}).create_engine()
+	var context := SynthNoteContext.new()
+	context.note_on(48.0, 1.0)
+	engine.process_block(256, context, true)
+	var at_start: int = engine.get_ringing_modes()
+	engine.process_block(int(0.5 * 44100), context, true)
+	check("dead modes are flushed", at_start == 10 and engine.get_ringing_modes() <= 5, "%d, then %d modes" % [at_start, engine.get_ringing_modes()])
+
+# Every preset starts without a step and is brighter when hit harder.
+func test_preset_attack_and_velocity() -> void:
+	for preset: String in PRESETS:
+		var sound := ResonatorSynthConfiguration.new()
+		sound.preset = ClassDB.instantiate(preset)
+		var worst_start := 0.0
+		var dull: Array[int] = []
+		for note in range(36, 97):
+			var soft := render(sound, note, 0.1, 0.2)
+			var hard := render(sound, note, 0.1, 1.0)
+			worst_start = maxf(worst_start, maxf(absf(soft[0]) / peak(soft), absf(hard[0]) / peak(hard)))
+			if not brightness_of(hard, 2205) > brightness_of(soft, 2205):
+				dull.append(note)
+		check("%s starts without a step" % preset, worst_start < 0.08, "first sample at most %.0f %% of the peak" % (100.0 * worst_start))
+		check("%s is brighter when harder, notes 36..96" % preset, dull.is_empty(), "not at %s" % str(dull))
+
+# restart_stream() drops the voices: the next note has nothing to fade from.
+func test_restart_stream() -> void:
+	AudioServer.add_bus()
+	var bus := AudioServer.bus_count - 1
+	AudioServer.set_bus_name(bus, "Restart")
+	var capture := AudioEffectCapture.new()
+	capture.buffer_length = 2.0
+	AudioServer.add_bus_effect(bus, capture)
+	var sound := make(MODAL)
+	sound.output_bus = "Restart"
+	var player := AudioSynthPlayer.new()
+	player.polyphony = 1
+	player.configuration = sound
+	root.add_child(player)
+	var largest := 0.0
+	var heard := true
+	for trial in 3:
+		var limit := Time.get_ticks_msec() + 5000
+		while player.get_mixed_frames() == 0 and Time.get_ticks_msec() < limit:
+			await process_frame
+		var loud := player.get_context()
+		loud.note_on_deferred(33.0, 1.0)
+		await wait_seconds(0.15)
+		player.restart_stream()
+		await wait_seconds(0.3)
+		capture.clear_buffer()
+		player.get_context().note_on_deferred(60.0, 0.01)
+		await wait_seconds(0.3)
+		var recorded := 0.0
+		for v in capture.get_buffer(capture.get_frames_available()):
+			recorded = maxf(recorded, absf(v.x))
+		heard = heard and recorded > 0.0
+		largest = maxf(largest, recorded)
+	check("no fade from an old sample after restart_stream()", heard and largest < 0.02, "recorded peak %.3f" % largest)
+	player.free()
+	AudioServer.remove_bus(bus)
+
+func wait_seconds(seconds: float) -> void:
+	var until := Time.get_ticks_msec() + int(seconds * 1000.0)
+	while Time.get_ticks_msec() < until:
+		await process_frame
+
+# A floor, falling boxes with a SynthImpactSounder child, and the hits heard.
+func box_3d(world: Node3D, at: Vector3, mass: float, hits: Array, size := 1.0) -> RigidBody3D:
+	var body := RigidBody3D.new()
+	body.mass = mass
+	var shape := CollisionShape3D.new()
+	shape.shape = BoxShape3D.new()
+	body.add_child(shape)
+	var sounder := SynthImpactSounder.new()
+	sounder.object_size = size
+	var index := hits.size()
+	hits.append([])
+	sounder.hit.connect(func(note: float, velocity: float) -> void: hits[index].append([note, velocity]))
+	body.add_child(sounder)
+	body.position = at
+	world.add_child(body)
+	return body
+
+func floor_3d() -> Node3D:
 	var world := Node3D.new()
-	root.add_child(world)
 	var floor_body := StaticBody3D.new()
 	var floor_shape := CollisionShape3D.new()
 	var slab := BoxShape3D.new()
-	slab.size = Vector3(20, 1, 20)
+	slab.size = Vector3(40, 1, 40)
 	floor_shape.shape = slab
 	floor_body.add_child(floor_shape)
 	floor_body.position.y = -0.5
 	world.add_child(floor_body)
+	root.add_child(world)
+	return world
+
+func floor_2d() -> Node2D:
+	var world := Node2D.new()
+	var floor_body := StaticBody2D.new()
+	var shape := CollisionShape2D.new()
+	var rectangle := RectangleShape2D.new()
+	rectangle.size = Vector2(4000, 40)
+	shape.shape = rectangle
+	floor_body.add_child(shape)
+	floor_body.position.y = 320
+	world.add_child(floor_body)
+	root.add_child(world)
+	return world
+
+func box_2d(world: Node2D, at: Vector2, mass: float, hits: Array) -> RigidBody2D:
+	var body := RigidBody2D.new()
+	body.mass = mass
+	var square := CollisionShape2D.new()
+	square.shape = RectangleShape2D.new()
+	body.add_child(square)
+	var sounder := SynthImpactSounder.new()
+	var index := hits.size()
+	hits.append([])
+	sounder.hit.connect(func(note: float, velocity: float) -> void: hits[index].append([note, velocity]))
+	body.add_child(sounder)
+	body.position = at
+	world.add_child(body)
+	return body
+
+func test_impacts() -> void:
+	var world := floor_3d()
 	var hits: Array = []
-	var bodies: Array = []
-	for i in 2:
-		var body: RigidBody3D = load("res://addons/godot_synth/impact/impact_body_3d.gd").new()
-		var shape := CollisionShape3D.new()
-		shape.shape = BoxShape3D.new()
-		body.add_child(shape)
-		var sounder := SynthImpactSounder.new()
-		sounder.object_size = 1.0 if i == 0 else 2.0
-		sounder.hit.connect(func(note: float, velocity: float) -> void: hits.append([i, note, velocity]))
-		body.add_child(sounder)
-		body.position = Vector3(i * 5.0, 2.0 if i == 0 else 5.0, 0.0)
-		world.add_child(body)
-		bodies.append(body)
+	box_3d(world, Vector3(0, 2, 0), 1.0, hits)
+	var scripted := GDScript.new()
+	scripted.source_code = "extends RigidBody3D\nvar steps := 0\nfunc _integrate_forces(_state: PhysicsDirectBodyState3D) -> void:\n\tsteps += 1\n"
+	scripted.reload()
+	var own := box_3d(world, Vector3(5, 5, 0), 1.0, hits, 2.0)
+	own.set_script(scripted)
 	for i in 200:
 		await physics_frame
-	var by_body := [hits.filter(func(h: Array) -> bool: return h[0] == 0), hits.filter(func(h: Array) -> bool: return h[0] == 1)]
-	var both: bool = not by_body[0].is_empty() and not by_body[1].is_empty()
+	var both: bool = not hits[0].is_empty() and not hits[1].is_empty()
 	check("impact 3D: a falling body is heard", both, str(hits))
 	if both:
-		check("impact 3D: larger is lower", absf(by_body[0][0][1] - by_body[1][0][1] - 12.0) < 0.01, "%.1f and %.1f" % [by_body[0][0][1], by_body[1][0][1]])
-		check("impact 3D: faster is louder", by_body[1][0][2] > by_body[0][0][2], "%.2f and %.2f" % [by_body[0][0][2], by_body[1][0][2]])
-		check("impact 3D: resting is silent", hits.size() <= 6, "%d hits in 200 steps" % hits.size())
+		check("impact 3D: larger is lower", absf(hits[0][0][0] - hits[1][0][0] - 12.0) < 0.01, "%.1f and %.1f" % [hits[0][0][0], hits[1][0][0]])
+		check("impact 3D: faster is louder", hits[1][0][1] > hits[0][0][1], "%.2f and %.2f" % [hits[0][0][1], hits[1][0][1]])
+		check("impact 3D: resting is silent", hits[0].size() + hits[1].size() <= 6, str(hits))
+	check("impact 3D: the body's own script runs", own.get_script() == scripted and own.get("steps") > 0, "%s steps" % str(own.get("steps")))
 	world.free()
 
-	# 2D, and the limit on hits per second.
+	# 2D.
+	var flat := floor_2d()
+	var hits_2d: Array = []
+	var body_2d := box_2d(flat, Vector2.ZERO, 1.0, hits_2d)
+	for i in 120:
+		await physics_frame
+	check("impact 2D: a falling body is heard", hits_2d[0].size() >= 1 and hits_2d[0].size() <= 4, "%d hits" % hits_2d[0].size())
+	check("impact 2D: the body keeps no script", body_2d.get_script() == null, str(body_2d.get_script()))
+	flat.free()
+
+	# The limit on hits per second, through report().
 	var sounder := SynthImpactSounder.new()
 	sounder.substance = SynthImpactSounder.Substance.GLASS
 	sounder.max_hits_per_second = 10.0
@@ -564,25 +914,32 @@ func test_impacts() -> void:
 	for i in 60:
 		sounder.report(500.0 if i % 2 == 0 else 0.0, 1.0 / 60.0, 40.0, 800.0)
 	check("impact rate limit", count[0] >= 8 and count[0] <= 10, "%d hits in 1 s" % count[0])
+	sounder.base_note = 24.0
+	sounder.object_size = 10.0
+	check("impact note stays in range", sounder.get_note() == 0.0, "%.2f" % sounder.get_note())
 	sounder.free()
 
-	var floor_2d := StaticBody2D.new()
-	var floor_2d_shape := CollisionShape2D.new()
-	var floor_rectangle := RectangleShape2D.new()
-	floor_rectangle.size = Vector2(2000, 40)
-	floor_2d_shape.shape = floor_rectangle
-	floor_2d.add_child(floor_2d_shape)
-	floor_2d.position.y = 320
-	root.add_child(floor_2d)
-	var body_2d: RigidBody2D = load("res://addons/godot_synth/impact/impact_body_2d.gd").new()
-	var square := CollisionShape2D.new()
-	square.shape = RectangleShape2D.new()
-	body_2d.add_child(square)
-	root.add_child(body_2d)
-	var count_2d := [0]
-	body_2d.sounder.hit.connect(func(_note: float, _velocity: float) -> void: count_2d[0] += 1)
-	for i in 120:
+# Bodies that rest when the scene starts do not play, however heavy.
+func test_impacts_at_rest() -> void:
+	var world := floor_3d()
+	var hits: Array = []
+	box_3d(world, Vector3(0, 0.5, 0), 100.0, hits)
+	box_3d(world, Vector3(4, 0.5, 0), 100.0, hits)
+	box_3d(world, Vector3(4, 1.5, 0), 100.0, hits)
+	var flat := floor_2d()
+	var hits_2d: Array = []
+	box_2d(flat, Vector2(0, 290), 20.0, hits_2d)
+	box_2d(flat, Vector2(100, 290), 100.0, hits_2d)
+	box_2d(flat, Vector2(100, 270), 100.0, hits_2d)
+	for i in 150:
 		await physics_frame
-	check("impact 2D: a falling body is heard", count_2d[0] >= 1 and count_2d[0] <= 4, "%d hits" % count_2d[0])
-	body_2d.free()
-	floor_2d.free()
+	check("impact 3D: bodies at rest are silent", hits.all(func(h: Array) -> bool: return h.is_empty()), str(hits))
+	check("impact 2D: bodies at rest are silent", hits_2d.all(func(h: Array) -> bool: return h.is_empty()), str(hits_2d))
+	# Once settled, something that lands on a resting body is still heard.
+	var dropped: Array = []
+	box_3d(world, Vector3(0, 3, 0), 1.0, dropped)
+	for i in 90:
+		await physics_frame
+	check("impact 3D: a hit on a resting body is heard", not dropped[0].is_empty() and not hits[0].is_empty(), "%s and %s" % [str(dropped), str(hits[0])])
+	world.free()
+	flat.free()
