@@ -19,6 +19,9 @@ const PERCUSSIVE: Array[String] = ["arp", "hat", "kick", "snare"]
 const SUSTAINED_LUFS := -19.0
 const PERCUSSIVE_PEAK_DBFS := -10.0
 const TOLERANCE_DB := 0.5
+# The noise oscillator is random, and where a render starts in its sequence depends on every
+# render before it: the peak of one noise hit varies by several dB, so take the median.
+const HITS := 31
 
 # Known failures, "<name>/<check>". Each prints XFAIL while it fails and FAIL once
 # it passes, so that the entry gets removed.
@@ -58,6 +61,17 @@ func repeat(one: PackedVector2Array, spacing: int, count: int) -> PackedVector2A
 			out[k * spacing + i] += one[i]
 	return out
 
+# Median sample peak in dBFS of HITS single hits.
+func median_hit_peak(cfg: SynthConfiguration, note: int) -> float:
+	var peaks: Array[float] = []
+	for k in HITS:
+		var peak := 0.0
+		for v in SynthOfflineRenderer.render_note_stereo(cfg, note, 1.0, 2.0, 0.125):
+			peak = maxf(peak, maxf(absf(v.x), absf(v.y)))
+		peaks.append(linear_to_db(maxf(peak, 1.0e-9)))
+	peaks.sort()
+	return peaks[HITS / 2]
+
 # Renders cfg, runs the NaN, clipping and silence checks and returns the metrics.
 # hits = false: one note held 3 s of 5. hits = true: eighth-second notes every half second.
 func measure(label: String, cfg: SynthConfiguration, note: int, hits: bool) -> Dictionary:
@@ -94,8 +108,9 @@ func _initialize() -> void:
 		var note: int = catalog.default_note(inst)
 		var total := measure(inst, catalog.create_configuration(inst), note, percussive)
 		if percussive:
-			check(inst + "/on peak target", absf(total.peak_dbfs - PERCUSSIVE_PEAK_DBFS) <= TOLERANCE_DB,
-					"%.2f dBFS, target %.1f, trim %.1f" % [total.peak_dbfs, PERCUSSIVE_PEAK_DBFS, catalog.trim_db(inst)])
+			var peak := median_hit_peak(catalog.create_configuration(inst), note)
+			check(inst + "/on peak target", absf(peak - PERCUSSIVE_PEAK_DBFS) <= TOLERANCE_DB,
+					"median of %d hits %.2f dBFS, target %.1f, trim %.1f" % [HITS, peak, PERCUSSIVE_PEAK_DBFS, catalog.trim_db(inst)])
 		else:
 			check(inst + "/on loudness target", absf(total.lufs - SUSTAINED_LUFS) <= TOLERANCE_DB,
 					"%.2f LUFS, target %.1f, trim %.1f" % [total.lufs, SUSTAINED_LUFS, catalog.trim_db(inst)])

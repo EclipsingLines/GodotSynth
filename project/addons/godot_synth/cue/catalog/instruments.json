@@ -69,7 +69,7 @@
       "description": "Closed hi-hat: noise and square layers, high-pass filter, bitcrush.",
       "polyphony": 4,
       "default_note": 84,
-      "trim_db": -3.5,
+      "trim_db": -4.1,
       "controls": {
         "hpf": {"target": "fx0.cutoff", "lo": 20, "hi": 20000, "curve": "linear", "out_lo": 20, "out_hi": 20000}
       }
