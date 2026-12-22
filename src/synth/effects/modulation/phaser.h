@@ -17,7 +17,8 @@ public:
 private:
 	float states[2][MAX_STAGES] = {};
 	float feedback_state[2] = {};
-	int active_stages = 0;
+	int active_stages = 0; // Stages that hold current signal
+	SmoothedValue stage_smooth;
 	SmoothedValue depth_smooth;
 	SmoothedValue center_smooth;
 	SmoothedValue feedback_smooth;

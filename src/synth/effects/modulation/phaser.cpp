@@ -43,7 +43,20 @@ void Phaser::process_frame(float *p_samples, int p_count, const Ref<SynthNoteCon
 	const float feedback = feedback_smooth.next(CLAMP(param_value(PARAMETER_NAMES[FEEDBACK], p_context, 0.3f), -MAX_FEEDBACK, MAX_FEEDBACK), smoothing);
 	const float mix = mix_smooth.next(CLAMP(param_value(PARAMETER_NAMES[MIX], p_context, 0.5f), 0.0f, 1.0f), smoothing);
 	const float phase_offset = phase_smooth.next(param_value(PARAMETER_NAMES[STEREO_PHASE], p_context, 0.25f), smoothing);
-	const int stages = CLAMP(static_cast<int>(Math::round(param_value(PARAMETER_NAMES[STAGES], p_context, 6.0f))), MIN_STAGES, MAX_STAGES);
+	// The stage count glides to a new setting like the other parameters, and in
+	// between the outputs after the two nearest counts are crossfaded, so
+	// changing it doesn't click. NaN passes through round and CLAMP and is
+	// skipped by SmoothedValue.
+	const float wanted = CLAMP(Math::round(param_value(PARAMETER_NAMES[STAGES], p_context, 6.0f)), static_cast<float>(MIN_STAGES), static_cast<float>(MAX_STAGES));
+	float position = stage_smooth.next(wanted, smoothing);
+	// Float rounding stops the glide just short of the target
+	if (std::fabs(position - wanted) < 0.01f) {
+		position = wanted;
+	}
+	position = CLAMP(position, static_cast<float>(MIN_STAGES), static_cast<float>(MAX_STAGES));
+	const int whole = static_cast<int>(position);
+	const float blend = position - static_cast<float>(whole);
+	const int stages = blend > 0.0f ? whole + 1 : whole;
 
 	// Stages that were switched off hold old signal: clear them before reuse
 	for (int i = active_stages; i < stages; i++) {
@@ -63,6 +76,7 @@ void Phaser::process_frame(float *p_samples, int p_count, const Ref<SynthNoteCon
 
 		const float input = p_samples[channel];
 		float signal = input + feedback * feedback_state[channel];
+		float fewer = signal; // Output after `whole` stages
 		for (int i = 0; i < stages; i++) {
 			// First order all-pass in normalized lattice form: each step is a
 			// rotation, so sweeping k can't add energy.
@@ -70,7 +84,13 @@ void Phaser::process_frame(float *p_samples, int p_count, const Ref<SynthNoteCon
 			const float out = k * signal + c * state;
 			state = flush_denormal(c * signal - k * state);
 			signal = out;
+			if (i == whole - 1) {
+				fewer = signal;
+			}
 		}
+		// A mix of two all-pass outputs: no louder than them, so the feedback
+		// stays bounded. With blend 0, fewer is signal.
+		signal = fewer + (signal - fewer) * blend;
 		feedback_state[channel] = flush_denormal(signal);
 		p_samples[channel] = input * (1.0f - mix) + signal * mix;
 	}
@@ -82,6 +102,7 @@ void Phaser::reset() {
 		feedback_state[channel] = 0.0f;
 	}
 	active_stages = 0; // process_frame clears the stages it enables
+	stage_smooth.reset();
 	depth_smooth.reset();
 	center_smooth.reset();
 	feedback_smooth.reset();

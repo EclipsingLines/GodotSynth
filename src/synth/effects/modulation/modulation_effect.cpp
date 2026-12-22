@@ -40,8 +40,11 @@ void ModulationEffect::param_range(const char *p_name, float p_fallback, float &
 
 double ModulationEffect::advance_lfo(float p_rate) {
 	const double phase = lfo_phase;
-	lfo_phase += static_cast<double>(MAX(0.0f, p_rate)) / sample_rate;
-	lfo_phase -= std::floor(lfo_phase);
+	// A rate that isn't finite holds the LFO: NaN would stay in the phase
+	if (std::isfinite(p_rate)) {
+		lfo_phase += static_cast<double>(MAX(0.0f, p_rate)) / sample_rate;
+		lfo_phase -= std::floor(lfo_phase);
+	}
 	return phase;
 }
 

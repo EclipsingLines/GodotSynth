@@ -36,8 +36,10 @@ void Chorus::process_frame(float *p_samples, int p_count, const Ref<SynthNoteCon
 	const float mix = mix_smooth.next(CLAMP(param_value(PARAMETER_NAMES[MIX], p_context, 0.5f), 0.0f, 1.0f), smoothing);
 	const float phase_offset = phase_smooth.next(param_value(PARAMETER_NAMES[STEREO_PHASE], p_context, 0.5f), smoothing);
 	// The third voice fades in and out, so switching the count doesn't click
-	const bool three = param_value(PARAMETER_NAMES[VOICES], p_context, 3.0f) >= 2.5f;
-	const float third = third_voice_smooth.next(three ? 1.0f : 0.0f, smoothing);
+	const float voices = param_value(PARAMETER_NAMES[VOICES], p_context, 3.0f);
+	// NaN stays NaN, which SmoothedValue skips
+	const float third_target = std::isfinite(voices) ? (voices >= 2.5f ? 1.0f : 0.0f) : voices;
+	const float third = third_voice_smooth.next(third_target, smoothing);
 
 	const double phase = advance_lfo(rate);
 	const float gains[3] = { 1.0f, 1.0f, third };
