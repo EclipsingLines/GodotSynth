@@ -35,7 +35,7 @@
 			Base value of [member pitch_modulation]: an offset in semitones from the played note, not a frequency or note number. 0 plays the note as given.
 		</member>
 		<member name="pitch_modulation" type="ModulatedParameter" setter="set_pitch_parameter" getter="get_pitch_parameter">
-			Pitch offset in semitones, -24 to 24 in the inspector, updated once per processing block. Most presets clamp it to -24..24, [WindPreset] and [FootstepPreset] to -12..12. Name for live changes: [code]pitch[/code].
+			Pitch offset in semitones, -24 to 24 in the inspector, updated once per processing block. Most presets clamp it to -24..24; [LaserBeamPreset], [WaterDropPreset], [ExplosionPreset] and [FootstepPreset] to -48..48. Name for live changes: [code]pitch[/code].
 		</member>
 		<member name="preset" type="VASynthPreset" setter="set_preset" getter="get_preset">
 			Assigning a [VASynthPreset] copies its waveforms, parameters and effect chain into this configuration.

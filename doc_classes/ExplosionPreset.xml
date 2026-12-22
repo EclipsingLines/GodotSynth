@@ -5,9 +5,7 @@
 	</brief_description>
 	<description>
 		Assign it to [member VASynthConfiguration.preset].
-		The pitch is meant to drop by an octave.
-		[b]Known issue:[/b] the pitch is currently stuck about two octaves up, so this movement is not heard; set [code]pitch_modulation.base_value[/code] to 0 after assigning the preset.
-		[b]Known issue:[/b] the filter cutoff is currently far too low, so the sound is very quiet and dull; on the first effect of [member VASynthConfiguration.effect_chain], raise [code]cutoff_parameter.mod_max[/code] to 20000, then set [code]cutoff_base_value[/code] in Hz.
+		Under the noise is a low tone that starts an octave below the played note and falls by another octave in 0.5 s. The filter closes from 3000 Hz to 150 Hz, so the tail is a rumble.
 	</description>
 	<tutorials>
 	</tutorials>

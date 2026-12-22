@@ -5,9 +5,8 @@
 	</brief_description>
 	<description>
 		Assign it to [member VASynthConfiguration.preset].
-		The pitch is meant to drift up and down by 3 semitones.
-		[b]Known issue:[/b] this movement is not heard, because only the noise waveforms sound at the preset's waveform position and noise has no pitch.
-		[b]Known issue:[/b] the filter cutoff is currently far too low, so the sound is very quiet and dull; on the first effect of [member VASynthConfiguration.effect_chain], raise [code]cutoff_parameter.mod_max[/code] to 20000, then set [code]cutoff_base_value[/code] in Hz.
+		Three slow [LFO]s at unrelated rates move the filter, its resonance and the noise, so the gusts do not repeat. Hold the note for as long as the wind should blow.
+		The sound has no pitch: a higher note only makes the wind a little brighter.
 	</description>
 	<tutorials>
 	</tutorials>

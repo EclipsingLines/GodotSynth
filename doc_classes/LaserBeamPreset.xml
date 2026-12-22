@@ -5,9 +5,7 @@
 	</brief_description>
 	<description>
 		Assign it to [member VASynthConfiguration.preset].
-		The pitch is meant to rise by an octave.
-		[b]Known issue:[/b] the pitch is currently stuck about two octaves up, so this movement is not heard; set [code]pitch_modulation.base_value[/code] to 0 after assigning the preset.
-		[b]Known issue:[/b] the filter cutoff is currently far too low, so the sound is very quiet and dull; on the first effect of [member VASynthConfiguration.effect_chain], raise [code]cutoff_parameter.mod_max[/code] to 20000, then set [code]cutoff_base_value[/code] in Hz.
+		The pitch falls from two octaves above the played note down to it in 0.15 s, and the filter closes with it.
 	</description>
 	<tutorials>
 	</tutorials>
