@@ -852,7 +852,7 @@ func _apply(link: Dictionary, sum: Dictionary) -> Dictionary:
 		"rev":
 			# The query is reflected, split at cycles, and every hap reflected back.
 			out["w"] += out["h"] + 1.0
-			out["pw"] += 1.0
+			out["pw"] += 2.0
 		"palindrome":
 			_add_objects(out, 2.0)
 			out["w"] += 2.0

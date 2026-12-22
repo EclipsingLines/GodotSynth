@@ -140,12 +140,13 @@ func _test_limits() -> void:
 	_limit("expression nesting", "E_LIMIT_DEPTH", wrap.call(v.MAX_NESTING - 2), wrap.call(v.MAX_NESTING - 1))
 	var brackets := func(n: int) -> String: return _state("s(\"%shat%s\")" % ["[".repeat(n), "]".repeat(n)])
 	_limit("bracket nesting", "E_LIMIT_DEPTH", brackets.call(v.MAX_NESTING), brackets.call(v.MAX_NESTING + 1))
-	var chain := func(n: int) -> String: return _state("s(\"hat\")" + ".rev()".repeat(n))
+	# A cheap link: a hundred rev() calls are within the depth but not the work limit.
+	var chain := func(n: int) -> String: return _state("s(\"hat\")" + ".degrade()".repeat(n))
 	_limit("chain length", "E_LIMIT_DEPTH", chain.call(v.MAX_DEPTH - 10), chain.call(v.MAX_DEPTH))
 	var lets := func(n: int) -> String:
 		var text := "let v0 = s(\"hat\")\n"
 		for i: int in range(1, n):
-			text += "let v%d = v%d.rev()\n" % [i, i - 1]
+			text += "let v%d = v%d.degrade()\n" % [i, i - 1]
 		return text + _state("v%d" % (n - 1))
 	_limit("depth through lets", "E_LIMIT_DEPTH", lets.call(v.MAX_DEPTH - 10), lets.call(v.MAX_DEPTH + 1))
 
