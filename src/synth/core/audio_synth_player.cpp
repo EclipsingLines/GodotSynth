@@ -64,8 +64,6 @@ void AudioSynthPlayer::_ready() {
 	// Set the stream when the node enters the tree
 	set_stream(stream);
 
-	// Start playback with explicit volume
-	set_volume_db(0.0); // Ensure volume is at 0 dB (full volume)
 	play();
 
 	// Get the playback interface after starting playback
@@ -113,8 +111,9 @@ void AudioSynthPlayer::set_configuration(const Ref<SynthConfiguration> &p_config
 	// Stop all current voices when configuration changes
 	stop_all_notes();
 
-	// Set the output bus if specified in the configuration
-	if (configuration.is_valid()) {
+	// Set the output bus if specified in the configuration, unless the user
+	// has given the player a bus of their own.
+	if (configuration.is_valid() && get_bus() == configured_bus) {
 		String bus_name = configuration->get_output_bus();
 		// Validate that the bus exists
 		bool bus_found = false;
@@ -125,7 +124,8 @@ void AudioSynthPlayer::set_configuration(const Ref<SynthConfiguration> &p_config
 			}
 		}
 		// If bus not found, default to "Master"
-		set_bus(bus_found ? bus_name : "Master");
+		configured_bus = bus_found ? bus_name : String("Master");
+		set_bus(configured_bus);
 	}
 
 	sync_master_chain();
@@ -209,7 +209,6 @@ bool AudioSynthPlayer::ensure_playback() {
 	// (re)starting the stream. A paused player reports is_playing() == false, and
 	// play() would give it a second, running playback with its clock back at 0.
 	if (!is_playing() && !get_stream_paused()) {
-		set_volume_db(0.0); // Ensure volume is at 0 dB (full volume)
 		play();
 		playback.unref();
 	}
@@ -426,7 +425,6 @@ void AudioSynthPlayer::restart_stream() {
 	if (is_playing() || get_stream_paused()) {
 		stop();
 	}
-	set_volume_db(0.0);
 	play();
 	playback.unref();
 	// The old playback is gone, so voices it was mixing are free again.

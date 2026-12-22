@@ -26,11 +26,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A provider-neutral cue prompt pack under `prompts/cue/`: a system prompt, six request/cue examples and `pack.json`, assembled by `CuePrompt` and printed as one text block by `tools/cue_prompt.gd`
 - A playable adaptive cue demo: the scene `addons/godot_synth/cue/demo/cue_demo.tscn` and `forest_demo.cue` (`tests/test_cue_demo.gd`)
 - `CuePlayer.keep_playing_when_paused` keeps the cue running while the tree is paused (off by default)
+- `CuePlayer.bus` and `CuePlayer.volume_db`, applied to every player of the cue and live when changed
 
 ### Changed
 
 - Saw, square, pulse, sub square and super saw are band-limited (PolyBLEP), so high notes no longer alias. Aliasing at A7 dropped from about −26 dB to below −80 dB. High notes sound slightly cleaner than before.
 - Faster audio path. The mixer no longer allocates per block, voices render straight into a fixed buffer, engines and effects cache their parameter pointers instead of looking them up by name every sample, and effect chains dispatch through raw pointers. In a debug build, a C4 saw renders at about 309× realtime instead of 84×, and with a low-pass filter and ping-pong delay at about 26× instead of 6×.
+- `AudioSynthPlayer` no longer resets `volume_db` to 0 dB when it starts or restarts its stream, and a `bus` you set on the player is no longer overwritten by the configuration's `output_bus`. A player whose `bus` is still `Master` (or the one it took from its previous configuration) follows the configuration as before. A bus saved in a scene now counts as yours; to force `Master` on a player whose configuration names another bus, set `bus` after `configuration`
 
 ### Fixed
 

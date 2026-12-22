@@ -7,6 +7,18 @@ signal state_changed(from_state: String, to_state: String)
 
 @export_file("*.cue") var cue_path: String = ""
 @export var autoplay: bool = false
+## Audio bus of every player of the cue. Empty: each instrument's configuration decides.
+@export var bus: StringName = &"":
+	set(value):
+		bus = value
+		for key: Variant in players:
+			_apply_bus(players[key])
+## Volume of every player of the cue, on top of the cue's own gains and fades.
+@export_range(-80.0, 24.0, 0.1, "suffix:dB") var volume_db: float = 0.0:
+	set(value):
+		volume_db = value
+		for key: Variant in players:
+			(players[key] as AudioSynthPlayer).volume_db = value
 ## Keep the music running while the SceneTree is paused. Sets process_mode to ALWAYS, and puts the
 ## previous mode back when turned off. Off: the cue freezes with the tree and resumes where it was.
 @export var keep_playing_when_paused: bool = false:
@@ -91,6 +103,9 @@ func load_source(source: String) -> Array[Dictionary]:
 				diagnostics = [cfg_diag]
 				return diagnostics
 			p.configuration = cfg
+			p.volume_db = volume_db
+			if bus != &"":
+				p.bus = bus   # after the configuration, so that an explicit "Master" wins too
 			p.polyphony = catalog.polyphony(inst)
 			p.name = "%s_%s" % [g, inst]
 			add_child(p)
@@ -106,6 +121,9 @@ func load_source(source: String) -> Array[Dictionary]:
 	_loaded = true
 	diagnostics = validated
 	return diagnostics
+
+func _apply_bus(player: AudioSynthPlayer) -> void:
+	player.bus = bus if bus != &"" else StringName(player.configuration.output_bus)
 
 func is_loaded() -> bool:
 	return _loaded

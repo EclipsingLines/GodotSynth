@@ -18,6 +18,9 @@ private:
 	Ref<SynthAudioStream> stream;
 	Ref<SynthAudioStreamPlayback> playback;
 	float sample_rate;
+	// The bus this player last took from a configuration. Any other value of
+	// `bus` was set by the user and is left alone.
+	StringName configured_bus = "Master";
 
 	// Voice pool management
 	int polyphony = 8; // Default polyphony

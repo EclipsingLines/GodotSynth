@@ -66,6 +66,7 @@ func _run() -> void:
 	await process_frame
 	test_stall()
 	await test_pause()
+	test_bus_and_volume()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
 	quit(0 if failures.is_empty() else 1)
 
@@ -202,3 +203,59 @@ func test_pause() -> void:
 	drop(cp)
 	root.remove_child(metronome)
 	metronome.free()
+
+func add_bus(bus_name: String) -> void:
+	AudioServer.add_bus()
+	AudioServer.set_bus_name(AudioServer.bus_count - 1, bus_name)
+
+func outputs(cp: Node) -> Array:
+	var out: Array = []
+	for player: AudioSynthPlayer in cp.players.values():
+		var pair := [String(player.bus), player.volume_db]
+		if not pair in out:
+			out.append(pair)
+	return out
+
+func test_bus_and_volume() -> void:
+	add_bus("Music")
+	add_bus("Sfx")
+
+	# AudioSynthPlayer: what the user sets stays, and nothing changes for those who set nothing.
+	var config := VASynthConfiguration.new()
+	config.output_bus = "Sfx"
+	var plain := AudioSynthPlayer.new()
+	plain.configuration = config
+	root.add_child(plain)
+	check("bus: a player with none of its own takes the configuration's", plain.bus == &"Sfx" and plain.volume_db == 0.0, "%s %f" % [plain.bus, plain.volume_db])
+	var other := VASynthConfiguration.new()
+	other.output_bus = "Music"
+	plain.configuration = other
+	check("bus: and follows a new configuration", plain.bus == &"Music", String(plain.bus))
+
+	var mine := AudioSynthPlayer.new()
+	mine.bus = &"Music"
+	mine.volume_db = -12.0
+	mine.configuration = config
+	root.add_child(mine)
+	mine.restart_stream()
+	mine.stop()
+	mine.schedule_gain_ramp(1.0, 0, 0)   # restarts the stream
+	check("bus: the user's bus and volume survive the configuration and restarts", mine.bus == &"Music" and mine.volume_db == -12.0, "%s %f" % [mine.bus, mine.volume_db])
+	for player: AudioSynthPlayer in [plain, mine]:
+		root.remove_child(player)
+		player.free()
+
+	var cp = make_player("tempo 480\nstate a:\n  s(\"kick\")\n  s(\"hat\")\n")
+	check("bus: defaults are unchanged", outputs(cp) == [["Master", 0.0]], str(outputs(cp)))
+	cp.bus = &"Music"
+	cp.volume_db = -6.0
+	check("bus: live changes reach every player", outputs(cp) == [["Music", -6.0]], str(outputs(cp)))
+	cp.play()
+	check("bus: play() keeps them", outputs(cp) == [["Music", -6.0]], str(outputs(cp)))
+	cp.load_source("state a:\n  s(\"snare\")\n")
+	check("bus: players created by a later load get them", outputs(cp) == [["Music", -6.0]], str(outputs(cp)))
+	cp.bus = &""
+	check("bus: empty gives the bus back to the configurations", outputs(cp) == [["Master", -6.0]], str(outputs(cp)))
+	drop(cp)
+	AudioServer.remove_bus(AudioServer.get_bus_index("Sfx"))
+	AudioServer.remove_bus(AudioServer.get_bus_index("Music"))
