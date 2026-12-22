@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- The ADSR graph in the inspector has drag handles for attack, decay, sustain and release. One drag is one undo step
+- The ADSR graph in the inspector has drag handles for attack, decay, sustain and release. One drag is one undo step, a right click or Escape cancels it, and the handles don't edit read-only resources
 - `SynthOfflineRenderer.render_note(config, note, velocity, duration, release_at, sample_rate, block_size)` renders one note to a `PackedFloat32Array` without an audio device, and `tests/offline_render.gd` uses it as a headless regression test
 - `SynthAudioEffect.set_sample_rate()` / `EffectChain.set_sample_rate()`
 - `SynthConfiguration.master_effect_chain`: an optional effect chain processed once on the stereo mix of all voices, after the per-voice `effect_chain`. It's off (empty) by default, so existing presets sound the same. `PingPongDelay` and `Reverb` run in true stereo there; other effects run on left and right separately.
@@ -38,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The inspector can edit a `ModulatedParameter`'s base value again, within `mod_min`..`mod_max`
 - The Amount control in the inspector is signed and sized by the modulation type, so amounts such as -1000 are shown instead of being cut to 0..1
 - The inspector graphs follow edits, undo and redo
+- The modulation graph's shaded range follows the output range of velocity, keyboard tracking, note duration and LFO sources
+- The inspector graphs follow the editor scale
 - `VASynthConfiguration.pitch` is edited in semitones (-24..24, further values allowed) instead of 0..1
 - The musical presets (`BassPreset`, `LeadSynthPreset`, `PadSynthPreset`, `KickDrumPreset`, `SnareDrumPreset`, `HiHatPreset`, `ArpeggiatorPreset`) had a filter cutoff in the old 0..1 unit, which pinned the filter at its 20 Hz floor, and a `pitch` that was an absolute MIDI number, which the engine clamped to +24 semitones. Their cutoff is now in Hz (20..20000) and their `pitch` is a 0 semitone offset, so they play at the pitch of the note you give them and sound different (as intended).
 - Engines are created through the configuration's own `create_engine()`, so a custom `SynthConfiguration` gets its own engine instead of the built-in one picked by type (#3)

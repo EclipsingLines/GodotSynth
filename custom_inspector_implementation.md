@@ -1,5 +1,9 @@
 # Custom Inspector Implementation for LFO and ADSR Visualizations
 
+> **History, not instructions.** This is the original implementation plan. The code below is out of date, and `lfo_editor.gd` and `adsr_editor.gd` have been removed: do not recreate or load them.
+>
+> The inspectors now live in `project/addons/godot_synth/inspectors/`. `lfo_inspector_plugin.gd` and `adsr_inspector_plugin.gd` add only a graph and leave every property to Godot's stock editors. The graphs are `lfo_visualizer.gd` and `adsr_visualizer.gd`; the ADSR drag handles use `adsr_graph_property.gd` and `adsr_drag.gd`. `synth_plugin.gd` registers the plugins.
+
 This document provides the complete implementation plan and code for creating custom inspectors for LFO and ADSR components in the Godot Synth project. The goal is to replace the current static visualization with dynamic visualizations that sample and display the actual output of these modulators.
 
 ## Overview
