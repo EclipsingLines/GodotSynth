@@ -80,11 +80,12 @@ const CONTROL_METHODS: Array[String] = [
 static func has_function(name: String) -> bool:
 	return FUNCTIONS.has(name)
 
-static func compile(program_ast: Dictionary, seed: int) -> Dictionary:
+## `seed` applies when the program has no seed line; with `force_seed` it wins over that line.
+static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false) -> Dictionary:
 	var items: Array = program_ast.get("items", [])
 	var seed_value := seed
 	for item: Variant in items:
-		if item is Dictionary and String(item.get("type", "")) == "seed":
+		if not force_seed and item is Dictionary and String(item.get("type", "")) == "seed":
 			seed_value = int(item.get("value", seed_value))
 
 	var ctx := {"seed": seed_value, "site_counter": 0, "lets": {}, "errors": []}

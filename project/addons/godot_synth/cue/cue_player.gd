@@ -7,6 +7,11 @@ signal state_changed(from_state: String, to_state: String)
 
 @export_file("*.cue") var cue_path: String = ""
 @export var autoplay: bool = false
+## Use seed_override for the cue's random choices instead of the file's seed line.
+## Read when a cue is loaded: set it before load_cue(), or load again.
+@export var override_seed: bool = false
+## The seed used when override_seed is on.
+@export var seed_override: int = 0
 ## Audio bus of every player of the cue. Empty: each instrument's configuration decides.
 @export var bus: StringName = &"":
 	set(value):
@@ -74,7 +79,7 @@ func load_source(source: String) -> Array[Dictionary]:
 		if String(d["severity"]) == "error":
 			diagnostics = validated
 			return diagnostics
-	var compiled: Dictionary = CueLib.compile(parsed["ast"], 0)
+	var compiled: Dictionary = CueLib.compile(parsed["ast"], seed_override if override_seed else 0, override_seed)
 	if not (compiled["errors"] as Array).is_empty():
 		var errs: Array[Dictionary] = []
 		for e: Variant in compiled["errors"]:

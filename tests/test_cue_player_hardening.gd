@@ -68,6 +68,7 @@ func _run() -> void:
 	await test_pause()
 	test_bus_and_volume()
 	test_tempo()
+	test_seed()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
 	quit(0 if failures.is_empty() else 1)
 
@@ -288,3 +289,32 @@ func test_tempo() -> void:
 	var empty = PlayerScript.new()
 	check("tempo: refused with nothing loaded", not empty.set_tempo(120.0) and empty.get_tempo() == 0.0, "")
 	empty.free()
+
+# Onset times of state "a" over 32 cycles: which random hits survive.
+func hits(cp: Node) -> Array:
+	var out: Array = []
+	for hap: CueHap in cp.conductor.compiled["states"]["a"].onsets_in(CueFrac.make(0), CueFrac.make(32), {}):
+		out.append(hap.whole.begin.to_float())
+	return out
+
+func load_with_seed(cp: Node, source: String, use: bool, value: int) -> Array:
+	cp.override_seed = use
+	cp.seed_override = value
+	cp.load_source(source)
+	return [cp.conductor.compiled["seed"], hits(cp)]
+
+func test_seed() -> void:
+	var seeded := "seed 7\nstate a:\n  s(\"hat*8?\")\n"
+	var unseeded := "state a:\n  s(\"hat*8?\")\n"
+	var cp = PlayerScript.new()
+	var file := load_with_seed(cp, seeded, false, 99)
+	check("seed: without an override the file's seed line wins", file[0] == 7, str(file[0]))
+	var forced := load_with_seed(cp, seeded, true, 99)
+	check("seed: an override wins over the file", forced[0] == 99 and forced[1] != file[1], str(forced[0]))
+	var bare := load_with_seed(cp, unseeded, true, 99)
+	check("seed: the same override gives the same hits", bare[1] == forced[1], "")
+	var zero := load_with_seed(cp, seeded, true, 0)
+	check("seed: 0 is a usable override", zero[0] == 0 and zero[1] != file[1], str(zero[0]))
+	var none := load_with_seed(cp, unseeded, false, 99)
+	check("seed: without an override an unseeded file is unchanged", none[0] == 0 and none[1] == zero[1], str(none[0]))
+	cp.free()

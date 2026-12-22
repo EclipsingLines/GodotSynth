@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CuePlayer.keep_playing_when_paused` keeps the cue running while the tree is paused (off by default)
 - `CuePlayer.bus` and `CuePlayer.volume_db`, applied to every player of the cue and live when changed
 - `CuePlayer.set_tempo(bpm)` and `get_tempo()`; the change starts on a bar line. `SynthTransport` drops tempo segments the audio clock has passed, so changing tempo often does not grow its map
+- `CuePlayer.override_seed` and `seed_override` give a cue another seed than its file's `seed` line, from the next load
 
 ### Changed
 
