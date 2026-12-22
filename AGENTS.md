@@ -4,7 +4,7 @@ Canonical instructions for every coding agent. `CLAUDE.md` imports this file wit
 
 ## What this is
 
-A GDExtension (C++, godot-cpp) that adds a modular synthesizer to Godot 4.7+, built against the 4.7 API. It provides an engine for virtual analog, chord and future synths, modulation sources, modulated effects, and a GDScript editor addon. It's a public MIT project (github.com/EclipsingLines/GodotSynth), in beta at v0.96. README.md documents the user-facing API and CHANGELOG.md the releases.
+A GDExtension (C++, godot-cpp) that adds a modular synthesizer to Godot 4.7+, built against the 4.7 API. It provides an engine for virtual analog, chord and future synths, modulation sources, modulated effects, and a GDScript editor addon. It's a public MIT project (github.com/EclipsingLines/GodotSynth), in beta at v0.97. README.md documents the user-facing API and CHANGELOG.md the releases.
 
 Work in progress: an audio-clock transport and a Strudel-style pattern ("cue") language for adaptive game music.
 

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Planned:
+
+- Chord Engine Implementation
+- FM Engine Implementation
+- Wavetable Engine Implementation
+- SIMD optimizations
+- Sound preloading
+- Step sequencer
+- Gold braided cable emulation
+
+## [v0.97] - 2026-12-22
+
 ### Added
 
 - An in-editor class reference: press F1 or Ctrl+click a class in the script editor to read about it, its properties and methods, with units, ranges and defaults. It covers the extension's classes, resonator engine included, and `CuePlayer`, `CueFile` and `SynthImpactSounder`. The extension's reference is built into the editor and `template_debug` libraries. Current defects are marked "Known issue".
@@ -151,16 +163,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SynthNoteContext.NOTE_STATE_*` constants are available to scripts
 - A parameter an effect stores under a name of your own is saved with the resource
 - `SynthOfflineMixer` no longer takes the same voice again and again for held notes in a full pool; of equally suitable voices it takes the one used longest ago
-
-Planned:
-
-- Chord Engine Implementation
-- FM Engine Implementation
-- Wavetable Engine Implementation
-- SIMD optimizations
-- Sound preloading
-- Step sequencer
-- Gold braided cable emulation
 
 ## [v0.96] - 2026-11-09
 
