@@ -58,6 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Quitting while an `AudioSynthPlayer` was in the scene could crash Godot during its cleanup
 - A reused or stolen voice could start a note with the previous note's envelope still in sustain or decay, so the new note skipped its attack or was silent. Envelopes on the voice and its effects now restart with every note; delay tails are kept.
 - `AudioSynthPlayer.stop_all_notes()` reset note contexts before releasing them: modulation driven by note time jumped back to the start, and stopping while a note was ringing out its effect tail could leave the voice stuck as busy
 - The musical presets (`BassPreset`, `LeadSynthPreset`, `PadSynthPreset`, `KickDrumPreset`, `SnareDrumPreset`, `HiHatPreset`, `ArpeggiatorPreset`) had a filter cutoff in the old 0..1 unit, which pinned the filter at its 20 Hz floor, and a `pitch` that was an absolute MIDI number, which the engine clamped to +24 semitones. Their cutoff is now in Hz (20..20000) and their `pitch` is a 0 semitone offset, so they play at the pitch of the note you give them and sound different (as intended).
