@@ -107,3 +107,40 @@ load_level()
 `prebuffer` returns how many seconds are scheduled. Each instrument can only have so many events waiting, so a dense cue may get less than you ask for (it takes up to 0.1 s to try). No notes are lost: the rest is scheduled on later frames (of held params and gain ramps, only the newest are kept).
 
 Whatever is already scheduled can no longer change, so a `set_state` or `set_param` right after this takes effect about three seconds later. `get_skipped_note_count()` counts notes that were passed over because their time had gone by, and `get_late_event_count()` counts events that arrived late or were refused because an instrument had too many waiting.
+
+## 8. Sound effects in key and on the beat
+
+`play_quantized` plays one note of a catalog instrument on the music's grid: a coin on the next sixteenth, a menu blip in the scale. The instrument does not have to appear in the cue. It gets its own player, so it takes no voice from the music and no state change fades it; `stop()` ends it.
+
+```gdscript
+func _ready() -> void:
+    music.key = "D:minor"                    # the key of the cue, as its scale() writes it
+    music.prepare_one_shots(["lead", "arp"]) # at load time, not in the middle of play
+
+func pick_up_coin() -> void:
+    var coin: Dictionary = music.play_quantized("lead", music.scale_note(4, 5), "beat/4", 0.8, 0.1, 0.2, true)
+    if coin.scheduled:
+        print("sounds in %.0f ms" % (coin.delay * 1000.0))
+```
+
+The arguments are `instrument, note, quant, velocity, duration, max_wait, play_if_later, snap`, and only the first two are required.
+
+| `quant` | Starts on | Longest delay at 96 bpm, 4/4 |
+|---|---|---|
+| `"now"` | the next mix block | none added |
+| `"beat/4"` (default) | a quarter of a beat (a sixteenth) | 156 ms |
+| `"beat/3"` | a third of a beat (triplet eighths) | 208 ms |
+| `"beat/2"` | half a beat (an eighth) | 313 ms |
+| `"beat"` | a beat | 625 ms |
+| `"bar"` | a bar | 2.5 s |
+
+`beat/N` takes any N from 1 to 64. The beat is the one the cue's `tempo` line counts, and the grid starts with the cue, so a one-shot falls on exactly the same audio frame as a note of the music on that point. The delay is taken from the audio clock, not from what the cue has already scheduled ahead, so it is at most one grid step (right after `play()`, add the 0.1 s before the first beat). The output latency of the audio driver comes on top, as it does for the music.
+
+- **Longest wait.** With `max_wait` (seconds), a grid point further away than that is not waited for: the note is skipped, or played at once with `play_if_later`.
+- **Key.** `key` is a setting of the player, not of the cue. `snap_note(midi)` gives the nearest note of the key (halfway goes down), and `scale_note(degree, octave)` the note of a degree, also below 0 and above the octave. `play_quantized` snaps its note whenever a key is set; pass `snap = false` for drums or a fixed pitch.
+- **Not playing.** With the cue stopped or nothing loaded, `"now"` still plays (a menu blip on the title screen) and the grid words return `reason = "not_playing"`. While the node is paused nothing plays, not even `"now"`; set `keep_playing_when_paused` for a pause menu that should make sound.
+- **Many at once.** No more notes of an instrument can wait to start than it has voices (`reason = "full"`, counted by `get_dropped_one_shot_count()`), and the same note asked for twice on the same frame plays once.
+- **Tempo changes.** `set_tempo` takes effect at a bar line, and a one-shot already waiting for that bar line stays on it.
+- **Mix.** One-shots follow `bus` and `volume_db`. Set `one_shot_bus` to give them their own bus.
+
+**When not to quantize.** A grid adds delay. Feedback that answers the player's hand, such as a button press, a footstep, a hit or a shot, has to feel instant: use `"now"` (still in key), or a `max_wait` of a few tens of milliseconds with `play_if_later`. Quantize rewards and ambience that may arrive a moment later: pickups, level-ups, combo counters.
