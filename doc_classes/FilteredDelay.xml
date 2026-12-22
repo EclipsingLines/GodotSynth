@@ -4,9 +4,7 @@
 		Delay with filtering and soft clipping in the feedback loop.
 	</brief_description>
 	<description>
-		The delay line is sized from the [code]mod_max[/code] of the delay time parameter, 2 seconds by default.
-		Parameter names: [code]delay_time[/code], [code]feedback[/code], [code]mix[/code], [code]lp_freq[/code], [code]hp_freq[/code], [code]resonance[/code].
-		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+		Each echo goes through a low-pass and a high-pass, and the echoes die away at every feedback setting. The delay line is sized from the [code]mod_max[/code] of the delay time parameter, 2 seconds by default. Parameter names: [code]delay_time[/code], [code]feedback[/code], [code]mix[/code], [code]lp_freq[/code], [code]hp_freq[/code], [code]resonance[/code]. Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
 	</description>
 	<tutorials>
 	</tutorials>
@@ -25,8 +23,7 @@
 			The [ModulatedParameter] behind [member feedback] (name [code]feedback[/code]), with its modulation source and clamp range 0..0.95.
 		</member>
 		<member name="hp_freq" type="float" setter="set_hp_freq_base_value" getter="get_hp_freq_base_value" default="0.2">
-			Meant as a high-pass in the loop: 0 to 1 means 20 Hz to 2 kHz. Default 0.2. The value used is clamped to 0..0.8.
-			[b]Known issue:[/b] this stage is currently a second low-pass, so low values muffle the echoes; raise it for brighter echoes.
+			High-pass in the loop: 0 to 1 means 20 Hz to 2 kHz. Default 0.2. The value used is clamped to 0..0.8.
 		</member>
 		<member name="hp_freq_parameter" type="ModulatedParameter" setter="set_hp_freq_parameter" getter="get_hp_freq_parameter">
 			The [ModulatedParameter] behind [member hp_freq] (name [code]hp_freq[/code]), with its modulation source and clamp range 0..0.8.
@@ -44,7 +41,7 @@
 			The [ModulatedParameter] behind [member mix] (name [code]mix[/code]), with its modulation source and clamp range 0..1.
 		</member>
 		<member name="resonance" type="float" setter="set_resonance_base_value" getter="get_resonance_base_value" default="0.3">
-			Extra gain of up to 4 times into a soft clipper inside the loop. Default 0.3. The value used is clamped to 0..0.9.
+			Boosts the echoes you hear by up to 4 times into a soft clipper; what is fed back is not affected. Default 0.3. The value used is clamped to 0..0.9.
 		</member>
 		<member name="resonance_parameter" type="ModulatedParameter" setter="set_resonance_parameter" getter="get_resonance_parameter">
 			The [ModulatedParameter] behind [member resonance] (name [code]resonance[/code]), with its modulation source and clamp range 0..0.9.

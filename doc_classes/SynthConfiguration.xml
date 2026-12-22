@@ -4,7 +4,7 @@
 		Base class for a synthesizer sound: parameters, effects and output settings.
 	</brief_description>
 	<description>
-		Use [VASynthConfiguration], the engine that ships. An [AudioSynthPlayer] copies the configuration into its voices when it is assigned, so later edits to this resource do not reach those voices.
+		Use [VASynthConfiguration] for virtual analog sounds or [ResonatorSynthConfiguration] for plucked strings and struck objects. An [AudioSynthPlayer] copies the configuration into its voices when it is assigned, so later edits to this resource do not reach those voices, except [member soft_clip], [member headroom_db] and [member reset_phase_on_note].
 	</description>
 	<tutorials>
 	</tutorials>
@@ -45,6 +45,9 @@
 		</method>
 	</methods>
 	<members>
+		<member name="headroom_db" type="float" setter="set_headroom_db" getter="get_headroom_db" default="0.0">
+			Turns the player's output down by this many dB, 0 to 24, before the clip stage. Default 0. A change applies at once, without a ramp. [SynthOfflineMixer] reads it in [method SynthOfflineMixer.add_track] only.
+		</member>
 		<member name="master_effect_chain" type="EffectChain" setter="set_master_effect_chain" getter="get_master_effect_chain">
 			Optional [EffectChain] run once on the stereo mix of all voices, after the per-voice chain. [PingPongDelay], [Reverb], [Chorus], [Flanger] and [Phaser] run in true stereo there; other effects run on left and right separately. The player copies it when the configuration is assigned. Default: none.
 		</member>
@@ -56,7 +59,13 @@
 			Name of the audio bus the player uses. Default [code]Master[/code].
 		</member>
 		<member name="parameters" type="Dictionary" setter="" getter="get_parameters">
-			Dictionary of parameter name to [ModulatedParameter]. This is how the parameters are saved; read one with [method get_parameter] and change entries with [method set_parameter]. Reading this property returns the live dictionary, not a copy.
+			Dictionary of parameter name to [ModulatedParameter]. It is not restored when the resource is loaded; [VASynthConfiguration] and [ResonatorSynthConfiguration] save their parameters through their own properties. Read one with [method get_parameter] and change entries with [method set_parameter]. Reading this property returns the live dictionary, not a copy.
+		</member>
+		<member name="reset_phase_on_note" type="bool" setter="set_reset_phase_on_note" getter="get_reset_phase_on_note" default="false">
+			If [code]true[/code], the oscillators start at the same phase on every note, so repeated hits sound the same. Default [code]false[/code]: a reused voice's oscillators carry on from where they stopped. Noise stays random. [ResonatorSynthConfiguration] notes start from rest either way.
+		</member>
+		<member name="soft_clip" type="bool" setter="set_soft_clip" getter="get_soft_clip" default="false">
+			If [code]true[/code], the player's output is limited by a curve that leaves levels below 0.75 (about -2.5 dBFS) untouched and never passes full scale; it adds no latency. If [code]false[/code] (default), it is clamped at full scale. [SynthOfflineMixer] reads it in [method SynthOfflineMixer.add_track] only.
 		</member>
 	</members>
 </class>

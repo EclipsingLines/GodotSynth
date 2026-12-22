@@ -4,7 +4,7 @@
 		Base class of [Chorus], [Flanger] and [Phaser].
 	</brief_description>
 	<description>
-		Each has one low-frequency oscillator that sweeps the effect. In a master effect chain the two channels are processed separately, with the sweep of the right one offset by [code]stereo_phase[/code]; in a voice chain the effect is mono. Parameter changes are smoothed.
+		Each has one low-frequency oscillator that sweeps the effect. In a master effect chain the two channels are processed separately, with the sweep of the right one offset by [code]stereo_phase[/code]; in a voice chain the effect is mono. Changes of its settings are smoothed, except [code]rate[/code], which takes effect at once without a click.
 	</description>
 	<tutorials>
 	</tutorials>

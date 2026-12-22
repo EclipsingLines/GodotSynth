@@ -4,16 +4,13 @@
 		Plays recorded input backwards.
 	</brief_description>
 	<description>
-		Uses the delay time (default 1 s, clamped to 0.1..2), feedback (0..0.9) and mix from [DelayEffect]. Feedback scales the recorded segment after each backward pass.
-		[b]Known issue:[/b] parts of the input are played back late or not at all, so do not rely on every note being echoed.
-		Parameter names: [code]delay_time[/code], [code]feedback[/code], [code]mix[/code], [code]crossfade[/code].
-		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+		Records segments of [member DelayEffect.delay_time] and plays each one backwards while it records the next, so an echo comes up to two segments after its input. A new delay time applies from the next segment. Uses the delay time (default 1 s, clamped to 0.1..2), feedback (0..0.9) and mix from [DelayEffect]. Parameter names: [code]delay_time[/code], [code]feedback[/code], [code]mix[/code], [code]crossfade[/code]. Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
 	</description>
 	<tutorials>
 	</tutorials>
 	<members>
 		<member name="crossfade_base_value" type="float" setter="set_crossfade_base_value" getter="get_crossfade_base_value" default="0.1">
-			Fade at each end of the reversed segment, as a fraction of its length. Default 0.1. The value used is clamped to 0..0.5.
+			Share of a segment over which it overlaps the one before, at least 2 ms. Default 0.1. The value used is clamped to 0..0.5.
 		</member>
 		<member name="crossfade_parameter" type="ModulatedParameter" setter="set_crossfade_parameter" getter="get_crossfade_parameter">
 			The [ModulatedParameter] behind [member crossfade_base_value] (name [code]crossfade[/code]), with its modulation source and clamp range 0..0.5.

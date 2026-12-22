@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="AudioStreamGeneratorEngine" inherits="Resource" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
 	<brief_description>
-		Internal base class of the oscillator engines that render one voice.
+		Internal base class of the engines that render one voice.
 	</brief_description>
 	<description>
 		Internal: the player and renderers use it; game code should not need to.

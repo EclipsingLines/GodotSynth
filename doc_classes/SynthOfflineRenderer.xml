@@ -10,6 +10,12 @@
 	<tutorials>
 	</tutorials>
 	<methods>
+		<method name="get_non_finite_sample_count" qualifiers="static">
+			<return type="int" />
+			<description>
+				Number of bad samples silenced by all [method render_note_stereo] calls so far, counted like [method AudioSynthPlayer.get_non_finite_sample_count].
+			</description>
+		</method>
 		<method name="render_note" qualifiers="static">
 			<return type="PackedFloat32Array" />
 			<param index="0" name="config" type="SynthConfiguration" />
@@ -20,7 +26,7 @@
 			<param index="5" name="sample_rate" type="float" default="44100.0" />
 			<param index="6" name="block_size" type="int" default="512" />
 			<description>
-				Renders one note as mono samples. [param note] is a MIDI note number, [param velocity] 0 to 1, [param duration] the length in seconds, [param release_at] the note-off time in seconds (negative holds the note; it takes effect at the next block start) and [param sample_rate] is in Hz. [param block_size] is the number of samples per processing block. The master effect chain is not applied.
+				Renders one note as mono samples. [param note] is a MIDI note number, [param velocity] 0 to 1, [param duration] the length in seconds, [param release_at] the note-off time in seconds (negative holds the note; it takes effect on the first sample at or after that time) and [param sample_rate] is in Hz. [param block_size] is the number of samples per processing block. The master effect chain, headroom and clip stage are not applied, and bad samples are returned as they are.
 			</description>
 		</method>
 		<method name="render_note_stereo" qualifiers="static">
@@ -33,7 +39,7 @@
 			<param index="5" name="sample_rate" type="float" default="44100.0" />
 			<param index="6" name="block_size" type="int" default="512" />
 			<description>
-				Like [method render_note], then applies the configuration's [member SynthConfiguration.master_effect_chain] and returns stereo frames (x left, y right). The result is not limited to -1..1.
+				Like [method render_note], but with bad samples silenced as in live playback, then the configuration's [member SynthConfiguration.master_effect_chain], [member SynthConfiguration.headroom_db] and, if set, [member SynthConfiguration.soft_clip]. Returns stereo frames (x left, y right). There is no hard clamp, so a sound that would clip shows peaks above 1. A [param block_size] above 512 counts as 512.
 			</description>
 		</method>
 	</methods>

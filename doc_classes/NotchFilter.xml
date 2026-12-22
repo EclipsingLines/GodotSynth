@@ -1,23 +1,19 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="NotchFilter" inherits="StateVariableFilter" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
 	<brief_description>
-		Notch filter, meant to remove a band around the cutoff.
+		Notch filter: removes a band around the cutoff.
 	</brief_description>
 	<description>
-		Cutoff is in Hz, bandwidth sets the width of the notch.
-		[b]Known issue:[/b] the filter does not read the cutoff in Hz and has no useful audible effect; do not rely on it.
-		Resonance is not used.
-		Parameter names: [code]cutoff[/code], [code]resonance[/code], [code]bandwidth[/code].
-		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+		Cutoff is in Hz and is silent at the output; away from it the level is 1. Q is [code](1 + 9 * resonance) / (2 * bandwidth)[/code]: more bandwidth widens the notch, more resonance narrows it. Gain is not used. Parameter names: [code]cutoff[/code], [code]resonance[/code], [code]bandwidth[/code]. Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
 	</description>
 	<tutorials>
 	</tutorials>
 	<members>
 		<member name="bandwidth" type="float" setter="set_bandwidth_base_value" getter="get_bandwidth_base_value" default="0.5">
-			Notch width factor, default 0.5. Setting it clamps to 0..1.
+			Notch width, default 0.5. Setting this property clamps to 0..1.
 		</member>
 		<member name="bandwidth_parameter" type="ModulatedParameter" setter="set_bandwidth_parameter" getter="get_bandwidth_parameter">
-			The [ModulatedParameter] behind [member bandwidth] (name [code]bandwidth[/code]), with clamp range 0.1..2.
+			The [ModulatedParameter] behind [member bandwidth] (name [code]bandwidth[/code]), with clamp range 0.1..2, which a script can use in full.
 		</member>
 		<member name="cutoff_parameter" type="ModulatedParameter" setter="set_cutoff_parameter" getter="get_cutoff_parameter" overrides="FilterEffect" />
 		<member name="gain_parameter" type="ModulatedParameter" setter="set_gain_parameter" getter="get_gain_parameter" overrides="FilterEffect" />

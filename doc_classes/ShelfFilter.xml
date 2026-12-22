@@ -4,10 +4,9 @@
 		Low or high shelf filter.
 	</brief_description>
 	<description>
-		Boosts or cuts below (low shelf, the default) or above (high shelf) the cutoff. The gain parameter sets the amount in dB, -24 to 24. Resonance is not used.
-		[b]Known issue:[/b] the level currently changes by twice the value in dB, so enter half of the change you want.
+		Boosts or cuts below (low shelf, the default) or above (high shelf) the cutoff. The gain parameter sets the level of the shelf in dB, -24 to 24; at the cutoff it is half of that. Cutoff is in Hz. Resonance 0 to 1 sets Q from 0.707 to 4; above 0.707 it adds a bump and a dip around the step.
 		[b]Known issue:[/b] the shelf type is not saved with the resource, so call [method set_high_shelf] again after loading a high shelf.
-		Parameter names: [code]cutoff[/code], [code]gain[/code].
+		Parameter names: [code]cutoff[/code], [code]gain[/code], [code]resonance[/code].
 		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
 	</description>
 	<tutorials>

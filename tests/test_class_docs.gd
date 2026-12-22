@@ -1,9 +1,10 @@
 extends SceneTree
 # Class reference coverage: every class the extension registers has an XML file
-# in doc_classes/ with a description and an entry for each member, the classes
-# people use directly have every member described, the types, parameters and
-# plain defaults match the class, and nothing describes a class or member that
-# no longer exists.
+# in doc_classes/ with a description and an entry for each member, and an icon
+# in [icons] of the .gdextension file. The classes people use directly have
+# every member described, the types, parameters, plain defaults and constant
+# values match the class, and nothing describes a class or member that no longer
+# exists.
 # Run: Godot --headless --path project -s ../tests/test_class_docs.gd
 # Exits with code 0 when every check passes, 1 otherwise.
 
@@ -21,8 +22,9 @@ const USER_FACING: Array[String] = [
 const REGENERATE: String = "to update the XML: (1) build first (python -m SCons target=template_debug), " \
 		+ "or doctool does not see your change; (2) from the repository root run " \
 		+ "`godot --headless --path project --doctool .. --gdextension-docs`; " \
-		+ "(3) fill in the empty descriptions in doc_classes/; (4) in `git diff doc_classes`, revert the " \
-		+ "long default=\"{...Object(ModulatedParameter...\" that step 2 adds to `parameters` in SynthConfiguration.xml"
+		+ "(3) fill in the empty descriptions in doc_classes/; (4) in `git diff doc_classes`, remove the " \
+		+ "long default=\"{...Object(ModulatedParameter...\" that step 2 adds to `parameters` in SynthConfiguration.xml " \
+		+ "and ResonatorSynthConfiguration.xml"
 const WRITE_TEXT: String = "open the named file in doc_classes/ and write the text between the tags; " \
 		+ "no build or doctool run is needed for text, but the library has to be rebuilt to show it in the editor"
 # Defaults of these types print the same way every time, so they are compared.
@@ -198,6 +200,24 @@ func mismatches(cls: String, doc: Dictionary) -> Array[String]:
 		if str(entry.get("default", "")).contains("Object("):
 			out.append(where + "has a default= holding whole objects; delete that attribute")
 
+	# A changed default of an inherited member has its own "overrides" line.
+	var parent: String = ClassDB.get_parent_class(cls)
+	if ClassDB.can_instantiate(cls) and ClassDB.can_instantiate(parent):
+		for property: Dictionary in ClassDB.class_get_property_list(parent):
+			var item: String = property["name"]
+			if doc["member"].has(item) or EDITOR_DEFAULTS.has(cls + "." + item):
+				continue
+			var real: Variant = ClassDB.class_get_property_default_value(cls, item)
+			if PLAIN_TYPES.has(typeof(real)) and real != ClassDB.class_get_property_default_value(parent, item):
+				out.append("%s.xml lacks the line for member '%s', whose default differs from %s's" % [cls, item, parent])
+
+	for item: String in doc["constant"]:
+		if ClassDB.class_has_integer_constant(cls, item):
+			var value: int = ClassDB.class_get_integer_constant(cls, item)
+			if str(doc["constant"][item].get("value", "")) != str(value):
+				out.append("%s.xml constant '%s' has value=%s, the class says %d"
+						% [cls, item, doc["constant"][item].get("value", ""), value])
+
 	for kind: String in ["method", "signal"]:
 		var real_list: Dictionary = methods if kind == "method" else signals
 		for item: String in doc[kind]:
@@ -293,6 +313,14 @@ func _initialize() -> void:
 					unlisted.append("%s %s '%s' is not in doc_classes/%s.xml" % [cls, kind, item, cls])
 		wrong.append_array(mismatches(cls, doc))
 
+	var no_icon: Array[String] = []
+	var extension := ConfigFile.new()
+	extension.load("res://addons/godot_synth/godot_synth.gdextension")
+	for cls: String in classes:
+		var icon: String = extension.get_value("icons", cls, "")
+		if icon.is_empty() or not FileAccess.file_exists(icon):
+			no_icon.append("%s has no icon in [icons], or its file does not exist" % cls)
+
 	var dir := DirAccess.open(folder)
 	if dir == null:
 		stale.append("cannot open " + folder)
@@ -302,6 +330,8 @@ func _initialize() -> void:
 				stale.append(file + " describes a class that is not registered")
 
 	check("every_class_has_xml", missing, REGENERATE)
+	check("every_class_has_icon", no_icon, "add a line for the class to [icons] in "
+			+ "project/addons/godot_synth/godot_synth.gdextension")
 	check("class_descriptions", no_text, WRITE_TEXT)
 	check("member_descriptions", undescribed, WRITE_TEXT)
 	check("members_listed", unlisted, REGENERATE)

@@ -8,7 +8,7 @@
 		Created in the editor, a new configuration starts with the [VADefaultPreset] parameters. The plain number members read 0 and ignore writes until their parameter exists.
 		[b]Known issue:[/b] [code]VASynthConfiguration.new()[/code] in a running game has no parameters and is silent; assign [member preset] or the four [code]*_modulation[/code] parameters first.
 		[b]Known issue:[/b] only [VADefaultPreset] sets [member pulse_width_modulation]; other presets leave it as it was, so assign it yourself if you need it on a new configuration.
-		The amplitude parameter normally has an [ADSR] source. Without one the level stays constant and a released note keeps sounding for 5 seconds.
+		The amplitude parameter normally has an [ADSR] source. Without one the level stays constant and a released note is faded out over 8 ms.
 		A [ModulatedParameter] clamps to 0..1 unless you change [member ModulatedParameter.mod_min] and [member ModulatedParameter.mod_max]; set them to about -24 and 24 on a pitch parameter.
 		Waveform values: 0 Sine, 1 Square, 2 Triangle, 3 Saw, 4 Log Saw, 5 Exp Saw, 6 Pulse, 7 Noise, 8 Super Saw, 9 Sub Square, 10 Pulse Train, 11 Sine Fold, 12 Additive, 13 Sync Saw.
 		Changes affect voices built afterwards. While notes play, use [method AudioSynthPlayer.set_parameter].
@@ -33,10 +33,9 @@
 		</member>
 		<member name="pitch" type="float" setter="set_pitch_base_value" getter="get_pitch_base_value" default="0.0">
 			Base value of [member pitch_modulation]: an offset in semitones from the played note, not a frequency or note number. 0 plays the note as given.
-			[b]Known issue:[/b] the inspector slider only covers 0 to 1; set other offsets from a script.
 		</member>
 		<member name="pitch_modulation" type="ModulatedParameter" setter="set_pitch_parameter" getter="get_pitch_parameter">
-			Pitch offset in semitones, updated once per processing block. Most presets clamp it to -24..24, [WindPreset] and [FootstepPreset] to -12..12. Name for live changes: [code]pitch[/code].
+			Pitch offset in semitones, -24 to 24 in the inspector, updated once per processing block. Most presets clamp it to -24..24, [WindPreset] and [FootstepPreset] to -12..12. Name for live changes: [code]pitch[/code].
 		</member>
 		<member name="preset" type="VASynthPreset" setter="set_preset" getter="get_preset">
 			Assigning a [VASynthPreset] copies its waveforms, parameters and effect chain into this configuration.

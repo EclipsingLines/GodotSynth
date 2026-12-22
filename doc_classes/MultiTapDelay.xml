@@ -4,10 +4,7 @@
 		Delay with several taps.
 	</brief_description>
 	<description>
-		The delay line is sized from the parameter ranges, up to 5 seconds; later taps sound at its end.
-		[b]Known issue:[/b] it rebuilds its list of taps for every sample on the audio thread, which costs CPU; prefer one instance in a master chain.
-		Parameter names: [code]base_delay[/code], [code]feedback[/code], [code]mix[/code], [code]spread[/code], [code]taps[/code], [code]decay[/code].
-		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+		The taps are summed and fed back. Where [member feedback] times the sum of the tap levels passes 0.8, the loop gain is compressed to stay below 0.95, so the echoes always die away. The delay line is sized from the parameter ranges, up to 5 seconds; a tap set later than that sounds at 5 seconds. Parameter names: [code]base_delay[/code], [code]feedback[/code], [code]mix[/code], [code]spread[/code], [code]taps[/code], [code]decay[/code]. Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
 	</description>
 	<tutorials>
 	</tutorials>
@@ -26,7 +23,6 @@
 		</member>
 		<member name="feedback" type="float" setter="set_feedback_base_value" getter="get_feedback_base_value" default="0.3">
 			Share of the summed taps fed back, default 0.3. The value used is clamped to 0..0.9.
-			[b]Known issue:[/b] the echoes can grow without limit; keep this low, and lower still with many taps.
 		</member>
 		<member name="feedback_parameter" type="ModulatedParameter" setter="set_feedback_parameter" getter="get_feedback_parameter">
 			The [ModulatedParameter] behind [member feedback] (name [code]feedback[/code]), with its modulation source and clamp range 0..0.9.
@@ -39,6 +35,7 @@
 		</member>
 		<member name="spread" type="float" setter="set_spread_base_value" getter="get_spread_base_value" default="0.5">
 			Tap [code]n[/code] (from 0) is at [code]base_delay * (1 + n * spread)[/code]. Default 0.5. The value used is clamped to 0.1..2.
+			[b]Known issue:[/b] the inspector slider stops at 1; set wider spreads from a script.
 		</member>
 		<member name="spread_parameter" type="ModulatedParameter" setter="set_spread_parameter" getter="get_spread_parameter">
 			The [ModulatedParameter] behind [member spread] (name [code]spread[/code]), with its modulation source and clamp range 0.1..2.

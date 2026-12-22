@@ -4,8 +4,7 @@
 		Base class of the low-pass, high-pass and band-pass filters.
 	</brief_description>
 	<description>
-		A two-pole state variable filter. Cutoff is in Hz. Resonance 0 to 1 sets Q from 0.707 to 10.7. Gain is not used.
-		[b]Known issue:[/b] high cutoffs can make this filter output invalid samples (NaN) until it is reset; keep the cutoff below about 7 kHz.
+		A two-pole state variable filter, stable over its whole range. Cutoff is in Hz. Resonance 0 to 1 sets Q from 0.707 to 10.7. Gain is not used. A cutoff or resonance that jumps during a note is followed over about half a millisecond.
 	</description>
 	<tutorials>
 	</tutorials>

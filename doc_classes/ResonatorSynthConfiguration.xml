@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ResonatorSynthConfiguration" inherits="SynthConfiguration" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		A sound that is plucked or struck and then rings: strings, bars, bells and the like.
+	</brief_description>
+	<description>
+		Assign it to an [AudioSynthPlayer] like any [SynthConfiguration]. Every parameter has a base value ([member decay]) and a [ModulatedParameter] ([member decay_modulation]); the parameter's name is the one to use with [method AudioSynthPlayer.set_parameter], [method AudioSynthPlayer.schedule_parameter] and note controls. A new configuration has all parameters at their defaults.
+		A note ends by itself once it has fallen to about -94 dB, so no note-off or [ADSR] is needed. A velocity of 0 ends at once. A note-off damps the note over [member release]. Every note starts from rest with noise seeded by the note number, so the same note and velocity sound the same each time.
+		[member brightness], [member noise] and [member pick_position] describe the pluck or hit and are read when a note starts; the others also act on a ringing note. Modulation is applied every [member SynthConfiguration.mod_update_rate] samples and smoothed over about 2 ms; a rate of 1 costs several times as much CPU as the default.
+		In string mode the pitch is held between 8 Hz and a tenth of the sample rate (about MIDI 108 at 44.1 kHz). The highest string notes cannot ring as long as [member decay] asks. In modal mode the range is 8 Hz to 0.45 times the sample rate. Notes below 0 play as 0, notes above 127 as 127.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_base_value" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="index" type="int" />
+			<description>
+				Returns the base value of a parameter. It backs the number properties. The index is the parameter's position: 0 pitch, 1 amplitude, 2 decay, 3 damping, 4 release, 5 brightness, 6 noise, 7 pick_position, 8 stiffness, 9 material, 10 strike_position.
+			</description>
+		</method>
+		<method name="get_modulation" qualifiers="const">
+			<return type="ModulatedParameter" />
+			<param index="0" name="index" type="int" />
+			<description>
+				Returns the [ModulatedParameter] of a parameter. It backs the [code]*_modulation[/code] properties. The index is the parameter's position: 0 pitch, 1 amplitude, 2 decay, 3 damping, 4 release, 5 brightness, 6 noise, 7 pick_position, 8 stiffness, 9 material, 10 strike_position.
+			</description>
+		</method>
+		<method name="set_base_value">
+			<return type="void" />
+			<param index="0" name="index" type="int" />
+			<param index="1" name="value" type="float" />
+			<description>
+				Sets the base value of a parameter. It backs the number properties. The index is the parameter's position: 0 pitch, 1 amplitude, 2 decay, 3 damping, 4 release, 5 brightness, 6 noise, 7 pick_position, 8 stiffness, 9 material, 10 strike_position.
+			</description>
+		</method>
+		<method name="set_modulation">
+			<return type="void" />
+			<param index="0" name="index" type="int" />
+			<param index="1" name="param" type="ModulatedParameter" />
+			<description>
+				Replaces the [ModulatedParameter] of a parameter; [code]null[/code] is ignored. It backs the [code]*_modulation[/code] properties. The index is the parameter's position: 0 pitch, 1 amplitude, 2 decay, 3 damping, 4 release, 5 brightness, 6 noise, 7 pick_position, 8 stiffness, 9 material, 10 strike_position.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="amplitude" type="float" setter="set_base_value" getter="get_base_value" default="1.0">
+			Output level, 0 to 1, before velocity. Default 1. An [ADSR] on it shapes the note on top of its own decay.
+		</member>
+		<member name="amplitude_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] behind [member amplitude] (name [code]amplitude[/code]), with its modulation source and range. Voices get copies.
+		</member>
+		<member name="brightness" type="float" setter="set_base_value" getter="get_base_value" default="0.6">
+			Hardness of the pick or mallet, 0 to 1. Default 0.6. Velocity scales it: a harder hit is shorter and brighter.
+		</member>
+		<member name="brightness_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] behind [member brightness] (name [code]brightness[/code]), with its modulation source and range. Voices get copies.
+		</member>
+		<member name="damping" type="float" setter="set_base_value" getter="get_base_value" default="0.3">
+			How much faster the upper partials die than the fundamental, which keeps [member decay]. 0 to 1. Default 0.3.
+		</member>
+		<member name="damping_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] behind [member damping] (name [code]damping[/code]), with its modulation source and range. Voices get copies.
+		</member>
+		<member name="decay" type="float" setter="set_base_value" getter="get_base_value" default="3.0">
+			Seconds for a held note to fall by 60 dB, 0.01 to 30. Default 3.
+		</member>
+		<member name="decay_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] behind [member decay] (name [code]decay[/code]), with its modulation source and range. Voices get copies.
+		</member>
+		<member name="effect_chain" type="EffectChain" setter="set_effect_chain" getter="get_effect_chain">
+			Per-voice [EffectChain]; every voice runs its own copy.
+		</member>
+		<member name="material" type="float" setter="set_base_value" getter="get_base_value" default="0.0">
+			Modal mode: 0 wood bar, 1 metal bar, 2 glass, 3 bell, 4 membrane, 5 tube. Values in between blend the two. Default 0.
+		</member>
+		<member name="material_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] behind [member material] (name [code]material[/code]), with its modulation source and range. Voices get copies.
+		</member>
+		<member name="mode" type="int" setter="set_mode" getter="get_mode" enum="ResonatorEngine.Mode" default="0">
+			A [enum ResonatorEngine.Mode]: string (default) or modal. It is not modulated; set it before assigning the configuration to a player.
+		</member>
+		<member name="noise" type="float" setter="set_base_value" getter="get_base_value" default="0.5">
+			Kind of pick or mallet: 0 a smooth pulse, 1 a burst of noise. Default 0.5.
+		</member>
+		<member name="noise_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] behind [member noise] (name [code]noise[/code]), with its modulation source and range. Voices get copies.
+		</member>
+		<member name="parameters" type="Dictionary" setter="" getter="get_parameters" overrides="SynthConfiguration" />
+		<member name="pick_position" type="float" setter="set_base_value" getter="get_base_value" default="0.2">
+			String mode: where the string is plucked, as a fraction of its length, 0 to 0.5. Partials with a node there are missing; 0 turns this off. Default 0.2.
+		</member>
+		<member name="pick_position_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] behind [member pick_position] (name [code]pick_position[/code]), with its modulation source and range. Voices get copies.
+		</member>
+		<member name="pitch" type="float" setter="set_base_value" getter="get_base_value" default="0.0">
+			Offset in semitones from the played note, -24 to 24. Default 0.
+		</member>
+		<member name="pitch_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] behind [member pitch] (name [code]pitch[/code]), with its modulation source and range. Voices get copies.
+		</member>
+		<member name="preset" type="ResonatorSynthPreset" setter="set_preset" getter="get_preset">
+			Assigning a [ResonatorSynthPreset] copies its mode, parameters and effect chain into this configuration and drops earlier modulation. The preset itself is not kept: reading this property returns [code]null[/code].
+		</member>
+		<member name="release" type="float" setter="set_base_value" getter="get_base_value" default="0.15">
+			Seconds to fall by 60 dB after note-off, 0.005 to 2. Default 0.15.
+		</member>
+		<member name="release_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] behind [member release] (name [code]release[/code]), with its modulation source and range. Voices get copies.
+		</member>
+		<member name="stiffness" type="float" setter="set_base_value" getter="get_base_value" default="0.0">
+			String mode: raises the upper partials, as in a stiff string. 0 to 1. Default 0.
+		</member>
+		<member name="stiffness_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] behind [member stiffness] (name [code]stiffness[/code]), with its modulation source and range. Voices get copies.
+		</member>
+		<member name="strike_position" type="float" setter="set_base_value" getter="get_base_value" default="0.2">
+			Modal mode: where the object is struck, from near the edge (0) to the centre (1). Default 0.2.
+		</member>
+		<member name="strike_position_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] behind [member strike_position] (name [code]strike_position[/code]), with its modulation source and range. Voices get copies.
+		</member>
+	</members>
+</class>

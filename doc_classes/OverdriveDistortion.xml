@@ -36,8 +36,7 @@
 			The [ModulatedParameter] behind [member output_gain] (name [code]output_gain[/code]), with its modulation source and clamp range 0..1.5.
 		</member>
 		<member name="tone" type="float" setter="set_tone_base_value" getter="get_tone_base_value" default="0.5">
-			Tone of the wet signal, from dark (0) to bright (1). Default 0.5. The value used is clamped to 0..1.
-			[b]Known issue:[/b] the high-pass stage is currently a second low-pass and high values make the output much quieter; keep it at 0.5 or below.
+			Tone of the wet signal: opens a low-pass from 1 kHz (0, dark) to 16 kHz (1, bright). Default 0.5. The value used is clamped to 0..1.
 		</member>
 		<member name="tone_parameter" type="ModulatedParameter" setter="set_tone_parameter" getter="get_tone_parameter">
 			The [ModulatedParameter] behind [member tone] (name [code]tone[/code]), with its modulation source and clamp range 0..1.

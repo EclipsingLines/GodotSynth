@@ -4,11 +4,7 @@
 		Delay with wobble, filtering and saturation, like a tape echo.
 	</brief_description>
 	<description>
-		The delay line is sized from the [code]mod_max[/code] of the delay time parameter, 2 seconds by default.
-		The filtering setting shapes the tone of the echo.
-		[b]Known issue:[/b] both of its filters are currently low-passes, so echoes are dull and nearly inaudible at 0; use higher values.
-		Parameter names: [code]delay_time[/code], [code]feedback[/code], [code]mix[/code], [code]saturation[/code], [code]wow_amount[/code], [code]filtering[/code].
-		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+		The delay line is sized from the [code]mod_max[/code] of the delay time parameter, 2 seconds by default. Each echo goes through a low-pass and a high-pass, set together by the filtering parameter, then saturation; the echoes die away at every feedback setting. Parameter names: [code]delay_time[/code], [code]feedback[/code], [code]mix[/code], [code]saturation[/code], [code]wow_amount[/code], [code]filtering[/code]. Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
 	</description>
 	<tutorials>
 	</tutorials>
@@ -20,7 +16,7 @@
 			The [ModulatedParameter] behind the feedback setting (name [code]feedback[/code]), with its modulation source and clamp range 0..0.95 (default 0.3).
 		</member>
 		<member name="filtering_parameter" type="ModulatedParameter" setter="set_filtering_parameter" getter="get_filtering_parameter">
-			The [ModulatedParameter] behind the filtering setting (name [code]filtering[/code]), with its modulation source and clamp range 0..1 (changes the tone of the echo, see above; default 0.3).
+			The [ModulatedParameter] behind the filtering setting (name [code]filtering[/code]), with its modulation source and clamp range 0..1 (from 0 to 1 the low-pass falls from 8 kHz to 1 kHz and the high-pass rises from 20 Hz to 320 Hz; default 0.3).
 		</member>
 		<member name="mix_parameter" type="ModulatedParameter" setter="set_mix_parameter" getter="get_mix_parameter">
 			The [ModulatedParameter] behind the mix setting (name [code]mix[/code]), with its modulation source and clamp range 0..1 (default 0.5).

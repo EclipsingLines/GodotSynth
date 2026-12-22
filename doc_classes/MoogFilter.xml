@@ -4,11 +4,7 @@
 		Four-stage ladder low-pass filter.
 	</brief_description>
 	<description>
-		Always low-pass. Cutoff is in Hz; the audible corner does not match it exactly. Gain is not used.
-		[b]Known issue:[/b] the output is much quieter than the input, so raise the level after the filter.
-		[b]Known issue:[/b] resonance above about 0.2 can make the filter ring by itself or output invalid samples (NaN) until it is reset; keep resonance at 0.2 or below.
-		Parameter names: [code]cutoff[/code], [code]resonance[/code], [code]oversampling[/code].
-		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+		Always low-pass, with a passband level of 1. Cutoff is in Hz. Resonance 0 to 1 sets the ladder feedback: the level at the cutoff rises from -12 dB to +4 dB at 0.5, and from about 0.95 the filter oscillates by itself, held by a soft clipper at a peak of about 0.2 at full resonance. The peak sits slightly under the cutoff at medium resonance. Gain is not used. Parameter names: [code]cutoff[/code], [code]resonance[/code], [code]oversampling[/code]. Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
 	</description>
 	<tutorials>
 	</tutorials>
@@ -16,7 +12,7 @@
 		<member name="cutoff_parameter" type="ModulatedParameter" setter="set_cutoff_parameter" getter="get_cutoff_parameter" overrides="FilterEffect" />
 		<member name="gain_parameter" type="ModulatedParameter" setter="set_gain_parameter" getter="get_gain_parameter" overrides="FilterEffect" />
 		<member name="oversampling_base_value" type="float" setter="set_oversampling_base_value" getter="get_oversampling_base_value" default="2.0">
-			Times the filter runs per sample, a whole number. Default 2. The value used is clamped to 1..4.
+			Times the filter runs per sample, a whole number. Default 2. The value used is clamped to 1..4. More lowers the aliasing of a driven filter and costs some level above about a quarter of the sample rate.
 		</member>
 		<member name="oversampling_parameter" type="ModulatedParameter" setter="set_oversampling_parameter" getter="get_oversampling_parameter">
 			The [ModulatedParameter] behind [member oversampling_base_value] (name [code]oversampling[/code]), with its modulation source and clamp range 1..4.

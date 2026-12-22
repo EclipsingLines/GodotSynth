@@ -14,7 +14,7 @@
 		<method name="get_has_active_tail" qualifiers="const">
 			<return type="bool" />
 			<description>
-				Returns [code]true[/code] while the voice's effects are still within their tail time after note-off.
+				Returns [code]true[/code] while the voice's effects are still ringing out after the note has ended.
 			</description>
 		</method>
 		<method name="get_note_state" qualifiers="const">
@@ -33,7 +33,7 @@
 		<method name="is_fully_released" qualifiers="const">
 			<return type="bool" />
 			<description>
-				Returns [code]true[/code] once the envelope has fallen below 0.001 during the release, or 5 seconds after note-off.
+				Returns [code]true[/code] once the engine has reported the note as silent after note-off (an amplitude below 0.001), or 5 seconds after note-off.
 			</description>
 		</method>
 		<method name="is_note_active_state" qualifiers="const">
@@ -45,7 +45,7 @@
 		<method name="is_note_finished" qualifiers="const">
 			<return type="bool" />
 			<description>
-				Returns [code]true[/code] in the finished state, when the voice is free.
+				Returns [code]true[/code] in the finished state: the voice has left the mix, after its effects have been heard out, or the note was dropped.
 			</description>
 		</method>
 		<method name="is_note_ready" qualifiers="const">
@@ -96,7 +96,7 @@
 			<param index="0" name="note" type="float" />
 			<param index="1" name="velocity" type="float" />
 			<description>
-				Starts the note immediately and resets its clock to 0. Prefer [method note_on_deferred] while a player is playing, because this changes state the audio thread is reading. [param note] is a MIDI note number, [param velocity] is 0 to 1.
+				Starts the note immediately and resets its clock to 0. Prefer [method note_on_deferred] while a player is playing, because this changes state the audio thread is reading. [param note] is a MIDI note number, [param velocity] is 0 to 1. Calling it again on a playing context retriggers that note; a sustaining envelope stays in sustain. A held note that has ended by itself (sustain 0) does not sound again: take a new context.
 			</description>
 		</method>
 		<method name="note_on_deferred">
@@ -138,7 +138,7 @@
 			<return type="void" />
 			<param index="0" name="amplitude" type="float" />
 			<description>
-				Records the envelope level, 0 to 1. Used by [ADSR] to detect the end of the release.
+				Records the level the engine plays, 0 to 1. Engines call it to end a released note: below 0.001 the release is over.
 			</description>
 		</method>
 		<method name="update_time">

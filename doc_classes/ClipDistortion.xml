@@ -5,7 +5,7 @@
 	</brief_description>
 	<description>
 		The soft curve is meant to level off at 1, like tanh.
-		[b]Known issue:[/b] it keeps rising for loud input and high drive, so lower [member DistortionEffect.output_gain] or [member drive] if it gets too loud.
+		[b]Known issue:[/b] it keeps rising for loud input and high drive, so lower [member output_gain] or [member drive] if it gets too loud.
 		Parameter names: [code]drive[/code], [code]mix[/code], [code]output_gain[/code], [code]threshold[/code], [code]hardness[/code].
 		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
 	</description>

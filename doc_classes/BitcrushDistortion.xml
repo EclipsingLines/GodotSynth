@@ -4,9 +4,7 @@
 		Reduces bit depth and sample rate.
 	</brief_description>
 	<description>
-		Small values of [member sample_rate] give the usual crushed sound.
-		Parameter names: [code]drive[/code], [code]mix[/code], [code]output_gain[/code], [code]bit_depth[/code], [code]sample_rate[/code].
-		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+		Low values of [member sample_rate] and [member bit_depth] give the usual crushed sound. Parameter names: [code]drive[/code], [code]mix[/code], [code]output_gain[/code], [code]bit_depth[/code], [code]sample_rate[/code]. Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
 	</description>
 	<tutorials>
 	</tutorials>
@@ -37,8 +35,7 @@
 			The [ModulatedParameter] behind [member output_gain] (name [code]output_gain[/code]), with its modulation source and clamp range 0..1.5.
 		</member>
 		<member name="sample_rate" type="float" setter="set_sample_rate_base_value" getter="get_sample_rate_base_value" default="0.5">
-			Amount of sample rate reduction, not a rate: 0 is the least, 1 the most. This property does not change the rate in Hz set with [method SynthAudioEffect.set_sample_rate]. The value used is clamped to 0..1.
-			[b]Known issue:[/b] the default is so strong that short sounds can go silent; start near 0.05.
+			Sets the rate the signal is resampled to, [code]750 * 64^sample_rate[/code] Hz at every mix rate: 750 Hz at 0, 6 kHz at 0.5 (default), about 32 kHz at 0.9. At 1 nothing is held. This property does not change the rate set with [method SynthAudioEffect.set_sample_rate]. The value used is clamped to 0..1.
 		</member>
 		<member name="sample_rate_parameter" type="ModulatedParameter" setter="set_sample_rate_parameter" getter="get_sample_rate_parameter">
 			The [ModulatedParameter] behind [member sample_rate] (name [code]sample_rate[/code]), with its modulation source and clamp range 0..1.

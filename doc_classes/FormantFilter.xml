@@ -4,11 +4,7 @@
 		Three band-pass filters tuned to a vowel.
 	</brief_description>
 	<description>
-		Cutoff, resonance and gain are not used.
-		[b]Known issue:[/b] the vowel is read only when a voice takes its copy of the effect, so modulation and live changes have no effect; set it before the voices are built.
-		[b]Known issue:[/b] a position of exactly 4 gives O instead of U; use a value just below 4, such as 3.999.
-		Parameter names: [code]vowel_position[/code].
-		Property changes affect copies of the effect made afterwards.
+		Cutoff, resonance and gain are not used. The vowel can be modulated and changed while notes play. Parameter names: [code]vowel_position[/code]. Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
 	</description>
 	<tutorials>
 	</tutorials>

@@ -14,6 +14,12 @@
 			<description>
 			</description>
 		</method>
+		<method name="get_clipped_sample_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Number of output samples the clip stage has limited.
+			</description>
+		</method>
 		<method name="get_late_event_count" qualifiers="const">
 			<return type="int" />
 			<description>
@@ -24,9 +30,21 @@
 			<description>
 			</description>
 		</method>
+		<method name="get_non_finite_sample_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Number of bad samples silenced, as in [method AudioSynthPlayer.get_non_finite_sample_count].
+			</description>
+		</method>
 		<method name="get_pending_event_count" qualifiers="const">
 			<return type="int" />
 			<description>
+			</description>
+		</method>
+		<method name="is_master_chain_bypassed" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while the master effect chain is left out, as in [method AudioSynthPlayer.is_master_chain_bypassed].
 			</description>
 		</method>
 		<method name="queue_note">
@@ -63,6 +81,14 @@
 			<return type="PackedVector2Array" />
 			<param index="0" name="frames" type="int" />
 			<description>
+			</description>
+		</method>
+		<method name="set_output_stage">
+			<return type="void" />
+			<param index="0" name="soft_clip" type="bool" />
+			<param index="1" name="headroom_db" type="float" />
+			<description>
+				Sets the soft clip and the headroom in dB, from the next mixed block. A player calls it with the values of its [SynthConfiguration].
 			</description>
 		</method>
 	</methods>

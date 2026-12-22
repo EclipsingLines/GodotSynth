@@ -161,11 +161,9 @@ The bitcrusher's `bit_depth` goes from 1 bit (0) to 16 bits (1). Its `sample_rat
 
 ### Spatial
 
-> The reverb effect is currently disabled due to CPU performance.
+- Reverb: Room simulation with adjustable parameters. It is expensive, so put it on the `master_effect_chain`.
 
-- ~~Reverb: Room simulation with adjustable parameters~~
-
-Where `Reverb` is used, `pre_delay` (0 to 0.1 s) holds back the late reverb by that long, after the early reflections that feed it. At 0 the dry signal feeds the late reverb directly.
+Its `pre_delay` (0 to 0.1 s) holds back the late reverb by that long, after the early reflections that feed it. At 0 the dry signal feeds the late reverb directly.
 
 ## Using Effects
 

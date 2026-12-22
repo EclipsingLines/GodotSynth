@@ -1,13 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="MS20Filter" inherits="FilterEffect" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
 	<brief_description>
-		Experimental filter modelled on the MS-20 low-pass.
+		Resonant low-pass modelled on the MS-20.
 	</brief_description>
 	<description>
-		Cutoff is in Hz. Resonance and saturation run from 0 to 1. Gain is not used.
-		[b]Known issue:[/b] the filter may output invalid samples (NaN) or run away, also at its default settings; use another filter for now.
-		Parameter names: [code]cutoff[/code], [code]resonance[/code], [code]saturation[/code].
-		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+		Cutoff is in Hz. Resonance 0 to 1 goes from a flat response to self-oscillation from 0.95, held by a soft clipper. [member saturation_base_value] soft clips the input. Gain is not used. Parameter names: [code]cutoff[/code], [code]resonance[/code], [code]saturation[/code]. Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
 	</description>
 	<tutorials>
 	</tutorials>

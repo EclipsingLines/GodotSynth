@@ -1,14 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="SteinerParkerFilter" inherits="FilterEffect" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
 	<brief_description>
-		Low-pass filter in the style of Steiner-Parker.
+		Resonant low-pass in the style of Steiner-Parker, with a drive stage.
 	</brief_description>
 	<description>
-		Cutoff is in Hz. Resonance, 0 to 1, is meant to emphasise the cutoff. Gain is not used.
-		[b]Known issue:[/b] resonance currently works as damping and 0 rings on and on; use a value above 0.
-		[b]Known issue:[/b] high cutoffs with resonance above 0 can give invalid samples (NaN); keep the cutoff at about 1 kHz or below.
-		Parameter names: [code]cutoff[/code], [code]resonance[/code], [code]drive[/code].
-		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+		Cutoff is in Hz. Resonance 0 to 1 sets Q from 0.707 to 10.7; it does not oscillate by itself. Drive saturates the input and damps a loud resonance. Gain is not used. Parameter names: [code]cutoff[/code], [code]resonance[/code], [code]drive[/code]. Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
 	</description>
 	<tutorials>
 	</tutorials>

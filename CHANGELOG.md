@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- An in-editor class reference: press F1 or Ctrl+click a class in the script editor to read about it, its properties and methods, with units, ranges and defaults. It is built into the editor and `template_debug` libraries. Current defects are marked "Known issue".
-- Editor icons for the extension's classes
+- An in-editor class reference: press F1 or Ctrl+click a class in the script editor to read about it, its properties and methods, with units, ranges and defaults. It covers the extension's classes, resonator engine included, and `CuePlayer`, `CueFile` and `SynthImpactSounder`. The extension's reference is built into the editor and `template_debug` libraries. Current defects are marked "Known issue".
+- Editor icons for the extension's classes and for `CuePlayer`, `CueFile` and `SynthImpactSounder`
 - When the native library is missing, the editor plugin now shows one dialog with links to the releases and build instructions, instead of failing while loading its inspector scripts
 - `Chorus`, `Flanger` and `Phaser` effects with modulated parameters, true stereo on `master_effect_chain` and mono processing on a voice. Chorus is meant for the master chain, as a copy per voice is costly (`tests/test_modulation_effects.gd`)
 - `SynthOfflineRenderer.render_note(config, note, velocity, duration, release_at, sample_rate, block_size)` renders one note to a `PackedFloat32Array` without an audio device, and `tests/offline_render.gd` uses it as a headless regression test
