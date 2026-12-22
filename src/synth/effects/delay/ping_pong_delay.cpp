@@ -42,12 +42,6 @@ void PingPongDelay::_bind_methods() {
 }
 
 PingPongDelay::PingPongDelay() {
-    // Initialize delay buffers (MAX_DELAY_SECONDS at the current sample rate)
-    delay_buffer_1.resize(static_cast<size_t>(MAX_DELAY_SECONDS * sample_rate), 0.0f);
-    delay_buffer_2.resize(static_cast<size_t>(MAX_DELAY_SECONDS * sample_rate), 0.0f);
-    buffer_position_1 = 0;
-    buffer_position_2 = 0;
-    
     // Create default parameters
     Ref<ModulatedParameter> delay_time_param = memnew(ModulatedParameter);
     delay_time_param->set_base_value(0.4f); // 400ms delay
@@ -116,40 +110,13 @@ PingPongDelay::Settings PingPongDelay::read_settings(const Ref<SynthNoteContext>
 }
 
 void PingPongDelay::step(float input, const Settings &s, float &delayed_sample_1, float &delayed_sample_2) {
-    // Calculate delay in samples at the current sample rate
-    int delay_samples_1 = static_cast<int>(s.delay_time * sample_rate);
-    if (delay_samples_1 >= (int)delay_buffer_1.size()) {
-        delay_samples_1 = delay_buffer_1.size() - 1;
-    }
-
-    // Calculate second delay with offset
-    int delay_samples_2 = static_cast<int>(s.delay_time * (1.0f + s.offset * 0.5f) * sample_rate);
-    if (delay_samples_2 >= (int)delay_buffer_2.size()) {
-        delay_samples_2 = delay_buffer_2.size() - 1;
-    }
-
-    // Calculate read positions with wraparound
-    int read_pos_1 = buffer_position_1 - delay_samples_1;
-    if (read_pos_1 < 0) {
-        read_pos_1 += delay_buffer_1.size();
-    }
-
-    int read_pos_2 = buffer_position_2 - delay_samples_2;
-    if (read_pos_2 < 0) {
-        read_pos_2 += delay_buffer_2.size();
-    }
-
-    // Read delayed samples
-    delayed_sample_1 = delay_buffer_1[read_pos_1];
-    delayed_sample_2 = delay_buffer_2[read_pos_2];
+    // The second line is longer by the offset
+    delayed_sample_1 = line_1.read_linear(bias_1.apply(s.delay_time * sample_rate));
+    delayed_sample_2 = line_2.read_linear(bias_2.apply(s.delay_time * (1.0f + s.offset * 0.5f) * sample_rate));
 
     // Write to delay buffers with cross-feedback
-    delay_buffer_1[buffer_position_1] = input + delayed_sample_2 * s.feedback * s.cross_feedback;
-    delay_buffer_2[buffer_position_2] = delayed_sample_1 * s.feedback;
-
-    // Increment and wrap buffer positions
-    buffer_position_1 = (buffer_position_1 + 1) % delay_buffer_1.size();
-    buffer_position_2 = (buffer_position_2 + 1) % delay_buffer_2.size();
+    line_1.push(input + delayed_sample_2 * s.feedback * s.cross_feedback);
+    line_2.push(delayed_sample_1 * s.feedback);
 }
 
 float PingPongDelay::process_sample(float sample, const Ref<SynthNoteContext> &context) {
@@ -186,22 +153,29 @@ void PingPongDelay::process_stereo(float &left, float &right, const Ref<SynthNot
 }
 
 void PingPongDelay::reset() {
-    // Clear delay buffers
-    std::fill(delay_buffer_1.begin(), delay_buffer_1.end(), 0.0f);
-    std::fill(delay_buffer_2.begin(), delay_buffer_2.end(), 0.0f);
-    buffer_position_1 = 0;
-    buffer_position_2 = 0;
+    line_1.clear();
+    line_2.clear();
+    bias_1.reset();
+    bias_2.reset();
+}
 
+void PingPongDelay::size_lines() {
+    const float delay_limit = get_parameter_limit(PARAM_DELAY_TIME, 1.5f);
+    const float offset_limit = MAX(0.0f, get_parameter_limit(PARAM_OFFSET, 1.0f));
+    line_1.set_max_delay(DelayLine::samples_for(delay_limit, sample_rate));
+    line_2.set_max_delay(DelayLine::samples_for(delay_limit * (1.0f + offset_limit * 0.5f), sample_rate));
+}
+
+void PingPongDelay::parameters_changed() {
+    size_lines();
 }
 
 void PingPongDelay::set_sample_rate(float p_sample_rate) {
     SynthAudioEffect::set_sample_rate(p_sample_rate);
 
     // Main thread only, before playback: reallocating here is allowed
-    delay_buffer_1.assign(static_cast<size_t>(MAX_DELAY_SECONDS * sample_rate), 0.0f);
-    delay_buffer_2.assign(static_cast<size_t>(MAX_DELAY_SECONDS * sample_rate), 0.0f);
-    buffer_position_1 = 0;
-    buffer_position_2 = 0;
+    size_lines();
+    reset();
 }
 
 float PingPongDelay::get_tail_length() const {
