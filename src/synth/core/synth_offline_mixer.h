@@ -1,6 +1,7 @@
 #ifndef SYNTH_OFFLINE_MIXER_H
 #define SYNTH_OFFLINE_MIXER_H
 
+#include "modulated_parameter.h"
 #include "synth_audio_stream_playback.h"
 #include "synth_configuration.h"
 #include "synth_voice.h"
@@ -8,6 +9,7 @@
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace godot {
@@ -35,8 +37,19 @@ private:
 		Ref<SynthAudioStreamPlayback> playback;
 		std::vector<Ref<SynthVoice>> voices;
 		std::vector<int64_t> busy_until; // per voice: frame the last scheduled note is released at (INT64_MAX = held)
-		// Frames after which a held note is over by itself (sustain 0); -1 = never.
+		// Per voice, for NoteEnding's rules, which depend on the amplitude's base
+		// value: the voice's amplitude parameter and the values scheduled for it,
+		// as (frame, value). Controls stay on the voice.
+		std::vector<Ref<ModulatedParameter>> amplitudes;
+		std::vector<std::vector<std::pair<int64_t, float>>> levels;
+		std::vector<int64_t> rest_frame; // Held sustain-0 note: its envelope is at rest from here; -1 otherwise
+		std::vector<int64_t> ends_at; // When the last scheduled note is over and the voice only rings out
+		// A copy of the amplitude parameter to evaluate base values with.
+		Ref<ModulatedParameter> probe;
+		float configured_level = 0.0f;
+		// Frames after which the envelope of a held note rests at zero (sustain 0); -1 = never.
 		int64_t held_frames = -1;
+		int64_t release_frames = 0;
 		std::vector<SynthNoteEvent> queue; // events not yet handed to the playback
 		size_t queue_head = 0; // queue[0..queue_head) were already pushed
 	};
@@ -47,6 +60,8 @@ private:
 	std::vector<Track> tracks;
 
 	void push_due_events(Track &r_track, int64_t p_until_frame);
+	// Whether an envelope at rest at p_frame leaves the voice silent.
+	static bool is_silent_at_rest(Track &r_track, int p_voice, int64_t p_frame);
 
 protected:
 	static void _bind_methods();

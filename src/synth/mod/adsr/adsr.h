@@ -14,6 +14,7 @@ class ADSR : public ModulationSource {
 public:
 	virtual bool is_release_finished() const override { return current_stage == OFF; }
 	virtual bool is_resting_at_zero() const override { return current_stage == SUSTAIN && sustain_level < NoteEnding::SILENT_AMPLITUDE; }
+	virtual float get_release_time() const override { return release; }
 	virtual float get_time_to_rest_at_zero() const override { return sustain_level < NoteEnding::SILENT_AMPLITUDE ? attack + decay : -1.0f; }
 
 	virtual Ref<ModulationSource> duplicate() const override {
