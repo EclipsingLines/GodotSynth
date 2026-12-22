@@ -97,6 +97,19 @@ func poll_window() -> CycleWindow:
 		_scheduled_to = to_cycle
 	return w
 
+## The audio clock in frames: [member frame_source], or the first player's mixed frames.
+func now_frame() -> int:
+	return _now_frame()
+
+## Moves cycle 0 to [member start_delay_sec] from now if it has already passed and no window has
+## been handed out yet (the main thread stalled between [method start] and the first poll), so
+## the first beat is not lost. Returns true if [member origin_frame] changed.
+func reanchor_if_unscheduled() -> bool:
+	if not running or _scheduled_to > 0.0 or _now_frame() <= origin_frame:
+		return false
+	origin_frame = _now_frame() + roundi(start_delay_sec * float(sample_rate))
+	return true
+
 ## Restarts every player under [method AudioServer.lock] so their clocks start together,
 ## then places cycle 0 [member start_delay_sec] in the future.
 func start() -> void:

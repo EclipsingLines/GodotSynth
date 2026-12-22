@@ -57,6 +57,7 @@ Planned:
 - Sound preloading
 - Step sequencer
 - Gold braided cable emulation
+- `CuePlayer`: after a frame stall longer than the lookahead, the missed notes no longer all fire at once. State switches, binds and gain ramps still apply; notes whose start has passed are skipped, including held notes (they return at their next onset). A hitch between `play()` and the first frame no longer costs the first beat. `get_skipped_note_count()` reports the skips
 
 ## [v0.96] - 2026-11-09
 

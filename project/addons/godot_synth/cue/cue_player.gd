@@ -109,6 +109,8 @@ func play() -> bool:
 		return false
 	transport.start()
 	_sink.origin_frame = transport.origin_frame
+	_sink.clock = transport.now_frame
+	_sink.skipped_notes = 0
 	conductor.start()
 	_log_seen = 0
 	_announce.clear()
@@ -194,9 +196,14 @@ func get_param_range(name: String) -> Vector2:
 	var p: Dictionary = params[name]
 	return Vector2(float(p["lo"]), float(p["hi"]))
 
-func _process(_delta: float) -> void:
-	if not _playing:
-		return
+## Notes skipped since play() because a stall had already carried the clock past their start.
+func get_skipped_note_count() -> int:
+	return _sink.skipped_notes if _sink != null else 0
+
+## Schedules everything up to the lookahead horizon.
+func _pump() -> void:
+	if transport.reanchor_if_unscheduled():
+		_sink.origin_frame = transport.origin_frame
 	var w := transport.poll_window()
 	if not w.is_empty():
 		conductor.process_window(w.from_cycle, w.to_cycle)
@@ -206,6 +213,11 @@ func _process(_delta: float) -> void:
 			_log_seen += 1
 			if e["type"] == "switch":
 				_announce.append({"cycle": e["cycle"], "from": e["from"], "to": e["to"]})
+
+func _process(_delta: float) -> void:
+	if not _playing:
+		return
+	_pump()
 	var now := transport.get_current_cycle()
 	while not _announce.is_empty() and now >= float(_announce[0]["cycle"]):
 		var a: Dictionary = _announce.pop_front()

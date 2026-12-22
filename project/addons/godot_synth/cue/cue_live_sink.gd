@@ -6,6 +6,11 @@ extends CueSink
 var tracks: Dictionary = {} # "group/instrument" -> AudioSynthPlayer
 var groups: Dictionary = {} # group -> Array[AudioSynthPlayer]
 var origin_frame: int = 0
+## Returns the current audio clock in frames (int), on the same scale as origin_frame.
+## Default: the mixed_frames of the note's own player.
+var clock: Callable = Callable()
+## Notes dropped because their start frame had already passed (see note()).
+var skipped_notes: int = 0
 ## The last SynthNoteContext returned per track by schedule_note (diagnostics and tests).
 var last_contexts: Dictionary = {}
 
@@ -17,6 +22,11 @@ func register_player(group: String, instrument: String, player: AudioSynthPlayer
 		groups[group] = []
 	groups[group].append(player)
 
+## A note whose start frame has already passed (the main thread stalled for longer than the
+## lookahead) is skipped, or every missed note would sound at once when the game resumes. This
+## also goes for a long held note that would still be sounding: a sink cannot tell a sustained
+## pad from a drum hit with a long step, and starting either late is audibly off the beat. It is
+## heard again from its next onset. Params and gain ramps are never skipped: they are state.
 func note(track: String, note: float, velocity: float, on_frame: int, off_frame: int, controls: Dictionary) -> void:
 	if not tracks.has(track):
 		_warn_unknown(track)
@@ -24,6 +34,10 @@ func note(track: String, note: float, velocity: float, on_frame: int, off_frame:
 	if origin_frame + on_frame < 0:
 		return
 	var player: AudioSynthPlayer = tracks[track]
+	var now: int = int(clock.call()) if clock.is_valid() else player.get_mixed_frames()
+	if origin_frame + on_frame < now:
+		skipped_notes += 1
+		return
 	var ctx: SynthNoteContext = player.schedule_note(roundi(note), velocity, origin_frame + on_frame, origin_frame + off_frame, controls)
 	if ctx != null:
 		last_contexts[track] = ctx

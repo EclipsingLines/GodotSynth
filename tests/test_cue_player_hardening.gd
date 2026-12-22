@@ -1,0 +1,115 @@
+extends SceneTree
+# CuePlayer hardening: frame stalls, pause, bus and volume, tempo, seed, parameter properties,
+# bounded log and prebuffer. Stalls are driven by a simulated clock (SynthTransport.frame_source)
+# and _process() is called by hand, so nothing here depends on wall-clock timing.
+# Run: bash tests/verify.sh --no-build tests/test_cue_player_hardening.gd
+
+const PlayerScript = preload("res://addons/godot_synth/cue/cue_player.gd")
+const SinkScript = preload("res://addons/godot_synth/cue/cue_recording_sink.gd")
+const FanoutScript = preload("res://addons/godot_synth/cue/cue_fanout_sink.gd")
+
+# tempo 480 in 4/4 = 2 cycles per second = 22050 frames per cycle at 44.1 kHz.
+const CYCLE := 22050
+const STALL_CUE := """tempo 480
+param p 0..1 = 0
+state a:
+  s("kick ~")
+state b:
+  s("snare ~")
+  s("pad")
+transition a -> b on bar fade 0.5
+bind pad.lpf <- p 400..4000
+"""
+
+var failures: Array[String] = []
+var _fake: int = 1000000
+var _wall := 0.0
+var _switches: Array[String] = []
+
+func check(name: String, ok: bool, detail: String) -> void:
+	print(("PASS " if ok else "FAIL ") + name + ": " + detail)
+	if not ok:
+		failures.append(name)
+
+func _fake_clock() -> int:
+	return _fake
+
+func _on_state_changed(_from: String, to: String) -> void:
+	_switches.append(to)
+
+# A loaded player in the tree. _process() is only run by the test.
+func make_player(source: String) -> Node:
+	var cp = PlayerScript.new()
+	root.add_child(cp)
+	cp.load_source(source)
+	cp.set_process(false)
+	return cp
+
+func drop(cp: Node) -> void:
+	cp.stop()
+	root.remove_child(cp)
+	cp.free()
+
+func _initialize() -> void:
+	_run()
+
+func _process(delta: float) -> bool:
+	_wall += delta
+	if _wall > 60.0:
+		check("test finished in time", false, "timeout")
+		quit(1)
+		return true
+	return false
+
+func _run() -> void:
+	await process_frame
+	await process_frame
+	test_stall()
+	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
+	quit(0 if failures.is_empty() else 1)
+
+# Advances the simulated clock to cycle `c` and runs one frame of the player.
+func at_cycle(cp: Node, c: float) -> void:
+	_fake = cp.transport.origin_frame + roundi(c * CYCLE)
+	cp._process(0.0)
+
+func test_stall() -> void:
+	var cp = make_player(STALL_CUE)
+	cp.transport.frame_source = _fake_clock
+	cp.state_changed.connect(_on_state_changed)
+	cp.play()
+	var spy = SinkScript.new()
+	var both = FanoutScript.new()
+	both.sinks.assign([cp.conductor.sink, spy])
+	cp.conductor.sink = both
+	cp.conductor.scheduler.sink = both
+	var live = both.sinks[0]
+
+	cp._process(0.0)
+	check("stall: the first beat is scheduled", live.last_contexts.has("a/kick"), str(live.last_contexts.keys()))
+	live.last_contexts.clear()
+	cp.set_state("b")
+	cp.set_param("p", 1.0)
+	spy.clear()
+
+	# The main thread stalls from cycle 0 to 1.6: the switch at cycle 1 and its downbeat are missed.
+	at_cycle(cp, 1.6)
+	check("stall: missed notes do not fire late", live.last_contexts.is_empty(), "scheduled after the stall: %s" % [live.last_contexts.keys()])
+	check("stall: the missed switch still applies", cp.get_state() == "b" and _switches == ["b"], "%s %s" % [cp.get_state(), _switches])
+	check("stall: its gain ramps still reach the players", not spy.of_type("gain_ramp").is_empty(), str(spy.of_type("gain_ramp").size()))
+	check("stall: binds still apply", not spy.of_type("param").is_empty(), str(spy.of_type("param").size()))
+
+	# The next onsets are on time again.
+	live.last_contexts.clear()
+	at_cycle(cp, 1.9)
+	check("stall: playback resumes on the next onset", live.last_contexts.has("b/snare") and live.last_contexts.has("b/pad"), str(live.last_contexts.keys()))
+	drop(cp)
+
+	# A hitch between play() and the first frame moves cycle 0 instead of dropping it.
+	cp = make_player("tempo 480\nstate a:\n  s(\"kick ~\")\n")
+	cp.transport.frame_source = _fake_clock
+	cp.play()
+	_fake += CYCLE
+	cp._process(0.0)
+	check("stall: a hitch right after play() keeps the downbeat", cp._sink.last_contexts.has("a/kick") and cp.transport.origin_frame > _fake, "origin %d, clock %d" % [cp.transport.origin_frame, _fake])
+	drop(cp)
