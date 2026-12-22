@@ -627,7 +627,7 @@ void ResonatorEngine::finish_note(SynthNoteContext *p_context) {
 	}
 	// The voice sets this once per block; a note ending inside a block must not
 	// skip its effect tail.
-	p_context->set_has_active_tail(get_tail_length() > 0.0f);
+	p_context->set_has_active_tail(has_effects());
 	p_context->update_amplitude(0.0f);
 }
 
@@ -709,6 +709,9 @@ void ResonatorEngine::render(float *out, int frames, const Ref<SynthNoteContext>
 				// anything else is smoothed against clicks.
 				const bool enveloped = amplitude_envelope.is_valid() &&
 						params[RESONATOR_AMPLITUDE]->get_mod_source().ptr() == amplitude_envelope.ptr();
+				if (enveloped && releasing && amplitude_envelope->is_release_finished()) {
+					ctx->update_amplitude(level);
+				}
 				if (first || enveloped) {
 					amplitude.snap(level);
 				} else {

@@ -91,13 +91,12 @@ Each parameter has a base value (`decay`) and a `ModulatedParameter` (`decay_mod
 ### Behaviour
 
 - A note ends by itself once it has fallen to about -94 dB. No ADSR or note-off is needed, so one-shot sounds are just a note-on. A velocity of 0 ends at once.
-- Note-off damps the note over `release` instead of cutting it. An ADSR somewhere else in the sound can still cut it, see below.
+- Note-off damps the note over `release` instead of cutting it.
 - Every note starts from rest with noise seeded by the note number, so the same note and velocity sound the same each time (`reset_phase_on_note` changes nothing here). The noise does not depend on velocity or time.
 - The string is in tune within 3 cents from MIDI 24 to 96 with a `decay` of 0.3 s or more, at any damping, and from MIDI 48 also with shorter ones. A very short low note lasts only a few periods and has no exact pitch. Its frequency is held between 8 Hz and a tenth of the sample rate (4410 Hz at 44.1 kHz, about MIDI 108): notes above that sound at that limit. At 192 kHz the delay line limits the low end to 23.5 Hz.
 - Modal mode plays 8 Hz up to 0.45 times the sample rate. Modes fade out as they approach Nyquist.
 - The highest string notes cannot ring as long as `decay` asks: the string loses a little on every period, and there are thousands of periods a second. At 44.1 kHz with the default damping, note 100 rings for at most about 6 s, note 104 about 2 s and note 108 about 0.6 s, whatever `decay` says.
 - Modulation is applied every `mod_update_rate` samples and smoothed over about 2 ms. A large pitch jump on a string (an octave or more) becomes a short glide. The default is 8. A rate of 1 costs several times as much CPU: with a few modulated parameters it is about eight times, and 16 such voices are more than one core can render in real time (debug build).
-- Any ADSR in the sound can end a released note, not only one on `amplitude`: an envelope that reaches zero after note-off (on `pitch`, or on a filter cutoff in `effect_chain`) marks the note as released. With a sustain of 0 it is already at zero, so note-off cuts the note at once instead of damping it over `release`. Give such an envelope a sustain above 0 and a release at least as long as you want the note to be heard. The virtual analog engine behaves the same way.
 - A note number below 0 plays as note 0, one above 127 as note 127.
 - The mode ratios and their sources are listed in `src/synth/resonator/resonator_materials.h`. The bell's note is its prime; its hum sounds an octave below.
 
