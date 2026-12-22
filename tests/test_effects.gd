@@ -467,7 +467,8 @@ func check_runtime_change(cls: String, sr: int) -> void:
 	for name in param_names(cls):
 		if name in UNUSED.get(cls, []):
 			continue
-		if name in STEREO_ONLY.get(cls, []):
+		# stereo_phase (modulation effects) only separates the two channels' LFOs.
+		if name == "stereo_phase" or name in STEREO_ONLY.get(cls, []):
 			check_stereo_param(cls, name, sr)
 			continue
 		var setup: Dictionary = RUNTIME_SETUP.get("%s.%s" % [cls, name], {})
@@ -513,14 +514,20 @@ func check_runtime_change(cls: String, sr: int) -> void:
 func check_stereo_param(cls: String, name: String, sr: int) -> void:
 	var probe: SynthAudioEffect = ClassDB.instantiate(cls)
 	var p: ModulatedParameter = probe.get_parameter(name)
+	var low := p.mod_min
+	var high := p.mod_max
+	if name == "stereo_phase":
+		# Cyclic: 0 and 1 are the same phase, so compare in phase with opposite.
+		low = 0.0
+		high = 0.5
 	# A sine note: the noise oscillator differs from render to render.
-	var a := render(make(cls, sr, {name: p.mod_min}), "sine", sr, 1.0)
-	var b := render(make(cls, sr, {name: p.mod_max}), "sine", sr, 1.0)
+	var a := render(make(cls, sr, {name: low}), "sine", sr, 1.0)
+	var b := render(make(cls, sr, {name: high}), "sine", sr, 1.0)
 	var diff := 0.0
 	for i in mini(a.size(), b.size()):
 		diff = maxf(diff, absf((a[i].x - a[i].y) - (b[i].x - b[i].y)))
 	check("%s: %s changes the stereo output @%d" % [cls, name, sr], diff > 1.0e-3,
-			"%s %s vs %s: side signal differs by %s" % [name, p.mod_min, p.mod_max, diff])
+			"%s %s vs %s: side signal differs by %s" % [name, low, high, diff])
 
 # --- filters --------------------------------------------------------------
 
