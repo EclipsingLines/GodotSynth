@@ -171,6 +171,7 @@ std::vector<int> ChordOscillatorEngine::apply_inversion(const std::vector<int> &
 
 void ChordOscillatorEngine::set_parameter(const String &name, const Ref<ModulatedParameter> &param) {
 	parameters[name] = param;
+	refresh_note_start_params(parameters);
 }
 
 Ref<ModulatedParameter> ChordOscillatorEngine::get_parameter(const String &name) const {
@@ -500,6 +501,7 @@ Ref<AudioStreamGeneratorEngine> ChordOscillatorEngine::duplicate() const {
 
 	// Copy sample rate
 	new_engine->set_sample_rate(get_sample_rate());
+	new_engine->set_reset_phase_on_note(reset_phase_on_note);
 
 	// Copy parameters
 	Dictionary params = get_parameters();

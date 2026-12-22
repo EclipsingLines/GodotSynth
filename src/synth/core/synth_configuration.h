@@ -19,6 +19,9 @@ private:
 	Ref<EffectChain> master_effect_chain;
 	String output_bus = "Master";
 	int mod_update_rate = 8; // Default to 8 - controls how often modulation values are updated
+	// Restart the oscillators' phase on every note, so each hit of a drum sounds
+	// the same. Off: a reused voice's oscillators run on from where they stopped.
+	bool reset_phase_on_note = false;
 
 protected:
 	static void _bind_methods();
@@ -43,6 +46,9 @@ public:
 
 	void set_mod_update_rate(int p_rate);
 	int get_mod_update_rate() const;
+
+	void set_reset_phase_on_note(bool p_enabled);
+	bool get_reset_phase_on_note() const;
 
 	virtual Ref<AudioStreamGeneratorEngine> create_engine() const;
 };
