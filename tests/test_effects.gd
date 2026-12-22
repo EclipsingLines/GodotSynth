@@ -24,18 +24,6 @@ const KNOWN_FAILURES := {
 	"BandPassFilter: does not grow with cutoff at mod_max @48000": ["Chamberlin SVF is unstable at high cutoff; cutoff = 20000.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
 	"BandPassFilter: stable over cutoff 20-20000 Hz at resonance 0 @48000": ["Chamberlin SVF is unstable at high cutoff; 4 of 13 cutoffs grow, the lowest 10000.0 Hz", 4.0],
 	"BandPassFilter: stable over cutoff 20-20000 Hz at resonance 1 @48000": ["Chamberlin SVF is unstable at high cutoff; 1 of 13 cutoffs grow, the lowest 20000.0 Hz", 1.0],
-	"FilteredDelay: echoes die away with delay_time at mod_min @44100": ["resonance gain inside the feedback loop (0.6 x 1.9 = 1.14 at defaults); fix together with the high-pass; delay_time = 0.00999999977648, after the input stops: 0.313611, later 0.288257; peak 0.566086", 0.71],
-	"FilteredDelay: echoes die away with feedback at mod_max @44100": ["resonance gain inside the feedback loop (0.6 x 1.9 = 1.14 at defaults); fix together with the high-pass; feedback = 0.94999998807907, after the input stops: 0.407237, later 0.466752; peak 0.466752", 0.59],
-	"FilteredDelay: echoes die away with hp_freq at mod_min @44100": ["resonance gain inside the feedback loop (0.6 x 1.9 = 1.14 at defaults); fix together with the high-pass; hp_freq = 0.0, after the input stops: 0.02849, later 0.038873; peak 0.249997", 0.32],
-	"FilteredDelay: echoes die away with hp_freq at mod_max @44100": ["resonance gain inside the feedback loop (0.6 x 1.9 = 1.14 at defaults); fix together with the high-pass; hp_freq = 0.80000001192093, after the input stops: 0.270273, later 0.279327; peak 0.279327", 0.35],
-	"FilteredDelay: echoes die away with lp_freq at mod_min @44100": ["resonance gain inside the feedback loop (0.6 x 1.9 = 1.14 at defaults); fix together with the high-pass; lp_freq = 0.10000000149012, after the input stops: 0.12972, later 0.24817; peak 0.249997", 0.32],
-	"FilteredDelay: echoes die away with lp_freq at mod_max @44100": ["resonance gain inside the feedback loop (0.6 x 1.9 = 1.14 at defaults); fix together with the high-pass; lp_freq = 1.0, after the input stops: 0.156799, later 0.249473; peak 0.249997", 0.32],
-	"FilteredDelay: echoes die away with mix at mod_max @44100": ["resonance gain inside the feedback loop (0.6 x 1.9 = 1.14 at defaults); fix together with the high-pass; mix = 1.0, after the input stops: 0.308917, later 0.498907; peak 0.498907", 0.63],
-	"FilteredDelay: echoes die away with resonance at mod_max @44100": ["resonance gain inside the feedback loop (0.6 x 1.9 = 1.14 at defaults); fix together with the high-pass; resonance = 0.89999997615814, after the input stops: 0.48507, later 0.486925; peak 0.486925", 0.61],
-	"FilteredDelay: silent after tail @44100": ["resonance gain inside the feedback loop (0.6 x 1.9 = 1.14 at defaults); fix together with the high-pass; tail 6.761 s + 0.6 s margin, then peak: render 0.002533, process_sample 0.256156", 0.33],
-	"FilteredDelay: echo high-pass cuts lows @44100": "the 'high-pass' is a second low-pass; fix together with the loop gain, or this makes it audible; 100.0 Hz echo: -14.1 dB at hp_freq 0.0, -0.0 dB at 0.8",
-	"FilteredDelay: silent after tail @48000": ["resonance gain inside the feedback loop (0.6 x 1.9 = 1.14 at defaults); fix together with the high-pass; tail 6.761 s + 0.6 s margin, then peak: render 0.002349, process_sample 0.253118", 0.32],
-	"FilteredDelay: echo high-pass cuts lows @48000": "the 'high-pass' is a second low-pass; fix together with the loop gain, or this makes it audible; 100.0 Hz echo: -14.1 dB at hp_freq 0.0, -0.0 dB at 0.8",
 	"FormantFilter: runtime change of vowel_position is heard @44100": "coefficients are only rebuilt from, and compared with, base_value; 0.0 -> 4.0: output unchanged for 3.9 s",
 	"FormantFilter: moves to the new vowel after a change @44100": "coefficients are only rebuilt from, and compared with, base_value; 270 Hz: -34.2 dB as vowel A, -34.2 dB after changing to I",
 	"FormantFilter: vowel_position 4 is vowel U @44100": "the blend factor is computed before the vowel index is clamped, so 4.0 gives O; 325 Hz -20.5 dB, 450 Hz -6.0 dB",
@@ -174,8 +162,6 @@ const KNOWN_FAILURES := {
 	"SteinerParkerFilter: silent after tail @48000": ["resonance is used as damping: none at 0, unstable when large; tail 0.000 s + 0.1 s margin, then peak: render 700.654602, process_sample 210.877701", 880.0],
 	"SteinerParkerFilter: stable over cutoff 20-20000 Hz at resonance 0 @48000": ["resonance is used as damping: none at 0, unstable when large; 4 of 13 cutoffs grow, the lowest 10000.0 Hz", 4.0],
 	"SteinerParkerFilter: stable over cutoff 20-20000 Hz at resonance 1 @48000": ["resonance is used as damping: none at 0, unstable when large; 8 of 13 cutoffs grow, the lowest 4000.0 Hz", 8.0],
-	"TapeDelay: echo high-pass cuts lows @44100": "the 'high-pass' is a second low-pass; at defaults a 1 kHz echo is 19 dB down; 40.0 Hz echo: -7.0 dB at filtering 0.0, -0.1 dB at 1.0",
-	"TapeDelay: echo high-pass cuts lows @48000": "the 'high-pass' is a second low-pass; at defaults a 1 kHz echo is 19 dB down; 40.0 Hz echo: -7.0 dB at filtering 0.0, -0.1 dB at 1.0",
 }
 
 const RATES: Array[int] = [44100, 48000]

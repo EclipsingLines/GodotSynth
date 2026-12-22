@@ -103,6 +103,8 @@ The limiter only sees what the players deliver: it cannot undo clipping inside o
 
 The delays read whole samples while the delay time holds still and interpolate between samples while it is swept, so a sweep doesn't step.
 
+Filtered Delay and Tape Delay send each echo through a low-pass and a high-pass, and their echoes die away at every feedback setting. Filtered Delay's `resonance` boosts and soft clips the echoes you hear but not what is fed back.
+
 Multi-Tap Delay keeps at most 5 seconds of signal: a tap set later than that (long base delay, wide spread and many taps together) sounds at 5 seconds.
 
 ### Modulation Effects
