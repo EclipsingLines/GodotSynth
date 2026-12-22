@@ -34,6 +34,7 @@ class ScopedDenormalGuard {
 #elif defined(SYNTH_FP_FPCR_MSVC)
 	int64_t previous;
 	static constexpr int64_t FLUSH_BITS = 1 << 24; // FZ
+	static constexpr int FPCR_REGISTER = 0x5A20; // ARM64_SYSREG(3, 3, 4, 4, 0)
 #elif defined(SYNTH_FP_FPCR)
 	uint64_t previous;
 	static constexpr uint64_t FLUSH_BITS = 1u << 24; // FZ
@@ -48,8 +49,8 @@ public:
 		previous = _mm_getcsr();
 		_mm_setcsr(previous | FLUSH_BITS);
 #elif defined(SYNTH_FP_FPCR_MSVC)
-		previous = _ReadStatusReg(ARM64_FPCR);
-		_WriteStatusReg(ARM64_FPCR, previous | FLUSH_BITS);
+		previous = _ReadStatusReg(FPCR_REGISTER);
+		_WriteStatusReg(FPCR_REGISTER, previous | FLUSH_BITS);
 #elif defined(SYNTH_FP_FPCR)
 		__asm__ __volatile__("mrs %0, fpcr" : "=r"(previous));
 		__asm__ __volatile__("msr fpcr, %0" : : "r"(previous | FLUSH_BITS));
@@ -63,7 +64,7 @@ public:
 #if defined(SYNTH_FP_MXCSR)
 		_mm_setcsr(previous);
 #elif defined(SYNTH_FP_FPCR_MSVC)
-		_WriteStatusReg(ARM64_FPCR, previous);
+		_WriteStatusReg(FPCR_REGISTER, previous);
 #elif defined(SYNTH_FP_FPCR)
 		__asm__ __volatile__("msr fpcr, %0" : : "r"(previous));
 #elif defined(SYNTH_FP_FPSCR)
