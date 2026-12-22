@@ -40,10 +40,14 @@ public:
 	// True while the chain still has a tail to play after the voices stopped.
 	bool is_ringing() const;
 
+	// Audio thread: clears the chain's delay lines and filter states.
+	void flush();
+
 	// Audio thread: mono voice mix in, stereo out. p_voices_playing restarts
 	// the tail countdown.
 	// NaN/inf output samples become silence; if the chain produced any, it is
-	// reset so it cannot stay stuck. Returns how many samples were silenced.
+	// reset so it cannot stay stuck. Returns how many samples were silenced,
+	// counted per channel.
 	int process(const float *p_mono, float *r_left, float *r_right, int p_frames, double p_start_time, double p_seconds_per_frame, bool p_voices_playing);
 };
 

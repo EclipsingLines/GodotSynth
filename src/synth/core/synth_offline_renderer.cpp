@@ -17,9 +17,10 @@ namespace {
 
 std::atomic<int64_t> offline_non_finite_samples{ 0 };
 
-// Renders one voice into a new buffer. With p_guard, NaN/inf is silenced and
-// the voice's state cleared block by block, as the live mix does.
-PackedFloat32Array render_voice(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity, double p_duration, double p_release_at, float p_sample_rate, int p_block_size, bool p_guard);
+// Renders one voice into a new buffer. With r_master_flushes, the voice is
+// screened block by block as the live mix does, and the start of every block in
+// which the live mix would flush the master effects is appended to it.
+PackedFloat32Array render_voice(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity, double p_duration, double p_release_at, float p_sample_rate, int p_block_size, std::vector<int64_t> *r_master_flushes);
 
 } // namespace
 
@@ -40,7 +41,8 @@ void SynthOfflineRenderer::_bind_methods() {
 PackedVector2Array SynthOfflineRenderer::render_note_stereo(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity, double p_duration, double p_release_at, float p_sample_rate, int p_block_size) {
 	const ScopedDenormalGuard denormal_guard;
 	PackedVector2Array output;
-	PackedFloat32Array mono = render_voice(p_config, p_note, p_velocity, p_duration, p_release_at, p_sample_rate, p_block_size, true);
+	std::vector<int64_t> master_flushes;
+	PackedFloat32Array mono = render_voice(p_config, p_note, p_velocity, p_duration, p_release_at, p_sample_rate, p_block_size, &master_flushes);
 	if (mono.is_empty()) {
 		return output;
 	}
@@ -62,9 +64,14 @@ PackedVector2Array SynthOfflineRenderer::render_note_stereo(const Ref<SynthConfi
 	std::vector<float> right(p_block_size);
 	const double seconds_per_sample = 1.0 / (double)p_sample_rate;
 
+	size_t next_flush = 0;
 	int64_t done = 0;
 	while (done < total) {
 		const int frames = (int)MIN((int64_t)p_block_size, total - done);
+		if (next_flush < master_flushes.size() && master_flushes[next_flush] == done) {
+			bus.flush();
+			next_flush++;
+		}
 		const int bad = bus.process(src + done, left.data(), right.data(), frames, (double)done * seconds_per_sample, seconds_per_sample, true);
 		if (bad > 0) {
 			offline_non_finite_samples.fetch_add(bad, std::memory_order_relaxed);
@@ -87,12 +94,12 @@ PackedVector2Array SynthOfflineRenderer::render_note_stereo(const Ref<SynthConfi
 PackedFloat32Array SynthOfflineRenderer::render_note(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity, double p_duration, double p_release_at, float p_sample_rate, int p_block_size) {
 	const ScopedDenormalGuard denormal_guard;
 	// Unguarded: these are the samples exactly as the voice produces them.
-	return render_voice(p_config, p_note, p_velocity, p_duration, p_release_at, p_sample_rate, p_block_size, false);
+	return render_voice(p_config, p_note, p_velocity, p_duration, p_release_at, p_sample_rate, p_block_size, nullptr);
 }
 
 namespace {
 
-PackedFloat32Array render_voice(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity, double p_duration, double p_release_at, float p_sample_rate, int p_block_size, bool p_guard) {
+PackedFloat32Array render_voice(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity, double p_duration, double p_release_at, float p_sample_rate, int p_block_size, std::vector<int64_t> *r_master_flushes) {
 	PackedFloat32Array output;
 	ERR_FAIL_COND_V_MSG(p_config.is_null(), output, "SynthOfflineRenderer: config is null.");
 	ERR_FAIL_COND_V_MSG(p_sample_rate <= 0.0f, output, "SynthOfflineRenderer: sample_rate must be positive.");
@@ -137,8 +144,12 @@ PackedFloat32Array render_voice(const Ref<SynthConfiguration> &p_config, float p
 		for (int i = count; i < frames; i++) {
 			dst[written + i] = 0.0f;
 		}
-		if (p_guard) {
-			const int bad = voice->silence_non_finite(dst + written, frames);
+		if (r_master_flushes) {
+			bool flush = false;
+			const int bad = voice->screen(dst + written, frames, flush);
+			if (flush) {
+				r_master_flushes->push_back(written);
+			}
 			if (bad > 0) {
 				offline_non_finite_samples.fetch_add(bad, std::memory_order_relaxed);
 			}

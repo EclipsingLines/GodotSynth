@@ -1,12 +1,11 @@
 #pragma once
+#include "audio_stream_generator_engine.h"
 #include "synth_note_context.h" // Include the full definition instead of forward declaration
 #include <godot_cpp/classes/resource.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
 #include <atomic>
 
 namespace godot {
-
-class AudioStreamGeneratorEngine;
 
 class SynthVoice : public Resource {
 	GDCLASS(SynthVoice, Resource);
@@ -19,6 +18,25 @@ private:
 	bool fast = true;
 	Ref<AudioStreamGeneratorEngine> engine;
 	Ref<SynthNoteContext> context;
+
+	// Audio thread only (see screen()). A muted voice still runs, so its note
+	// ends and it is freed as usual; its output is silence until the next note.
+	// Counted in frames, so that blocks split at events count the same.
+	static constexpr int BAD_FRAMES_TO_MUTE = 1536;
+	bool muted = false;
+	int bad_frames = 0;
+	int clean_frames = 0;
+	float last_peak = 0.0f;
+
+	void clear_bad_state() {
+		if ((muted || bad_frames > 0) && engine.is_valid()) {
+			engine->reset_realtime();
+		}
+		muted = false;
+		bad_frames = 0;
+		clean_frames = 0;
+		last_peak = 0.0f;
+	}
 
 protected:
 	static void _bind_methods();
@@ -72,6 +90,7 @@ public:
 		}
 		context = p_context;
 		active = true;
+		clear_bad_state();
 	}
 
 	void reset() {
@@ -83,9 +102,15 @@ public:
 
 	PackedFloat32Array process_block(int buffer_size, double p_time);
 
-	// Audio thread: silences NaN/inf in a block render() just produced and, if
-	// there were any, clears the engine's state. Returns how many there were.
-	int silence_non_finite(float *out, int frames);
+	// Audio thread: checks a block render() just produced, before it is mixed.
+	// NaN, inf and runaway samples (OutputStage::silence_bad) are silenced and
+	// the engine's state is cleared. The voice is muted until its next note at
+	// the first runaway, or once BAD_FRAMES_TO_MUTE frames of bad blocks have
+	// piled up with less than a second of clean output between them. Returns the
+	// number of bad samples.
+	// Sets r_flush_master when the runaway had already sent samples over full
+	// scale into the mix, so the master effects hold them.
+	int screen(float *out, int frames, bool &r_flush_master);
 
 	// Audio thread: renders `frames` samples into `out` without allocating
 	// (process_block() is the scripting wrapper around it).

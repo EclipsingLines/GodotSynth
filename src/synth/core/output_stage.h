@@ -14,6 +14,10 @@ namespace OutputStage {
 // Level below which soft_clip() returns its input unchanged (about -2.5 dBFS).
 constexpr float SOFT_CLIP_KNEE = 0.75f;
 constexpr float MAX_HEADROOM_DB = 24.0f;
+// A sample louder than this (+160 dBFS) can only be a filter that has run away.
+// The loudest stable patches measured: built-in presets peak under 4, resonant
+// filters under 15, one +24 dB shelf at 251, three stacked at about 1e7.
+constexpr float RUNAWAY_LIMIT = 1.0e8f;
 
 // True for NaN and +/-inf. Tests the exponent bits, so compiler float
 // optimisations cannot remove it.
@@ -24,7 +28,7 @@ inline bool is_non_finite(float p_x) {
 }
 
 // Replaces every NaN/inf in the buffer with silence and returns how many there
-// were. The clean case is one branch-free pass.
+// were. The clean case is one branch-free pass. Used on the master bus output.
 inline int silence_non_finite(float *p_buffer, int p_frames) {
 	uint32_t any = 0;
 	for (int i = 0; i < p_frames; i++) {
@@ -39,6 +43,47 @@ inline int silence_non_finite(float *p_buffer, int p_frames) {
 			p_buffer[i] = 0.0f;
 			count++;
 		}
+	}
+	return count;
+}
+
+// The sample's bits without the sign. Integer comparisons of these order the
+// magnitudes, with inf and then NaN above every finite value.
+inline uint32_t magnitude_bits(float p_x) {
+	uint32_t bits;
+	std::memcpy(&bits, &p_x, sizeof(bits));
+	return bits & 0x7fffffffu;
+}
+
+// For one voice's block: silences the bad samples (NaN, inf, or louder than
+// RUNAWAY_LIMIT) and returns how many there were. A finite sample over the
+// limit means the signal ran away: the climb up to it is noise as well, so the
+// whole buffer is silenced and r_runaway is set. r_peak is the largest magnitude
+// of a clean buffer. The clean case is one branch-free pass.
+inline int silence_bad(float *p_buffer, int p_frames, bool &r_runaway, float &r_peak) {
+	const uint32_t limit = magnitude_bits(RUNAWAY_LIMIT);
+	uint32_t largest = 0;
+	for (int i = 0; i < p_frames; i++) {
+		const uint32_t magnitude = magnitude_bits(p_buffer[i]);
+		largest = magnitude > largest ? magnitude : largest;
+	}
+	r_runaway = false;
+	r_peak = 0.0f;
+	if (largest <= limit) {
+		std::memcpy(&r_peak, &largest, sizeof(r_peak));
+		return 0;
+	}
+	int count = 0;
+	for (int i = 0; i < p_frames; i++) {
+		const uint32_t magnitude = magnitude_bits(p_buffer[i]);
+		if (magnitude > limit) {
+			r_runaway = r_runaway || !is_non_finite(p_buffer[i]);
+			p_buffer[i] = 0.0f;
+			count++;
+		}
+	}
+	if (r_runaway) {
+		std::memset(p_buffer, 0, sizeof(float) * p_frames);
 	}
 	return count;
 }

@@ -49,6 +49,12 @@ bool SynthMasterBus::is_ringing() const {
 	return chain.is_valid() && tail_frames_left > 0;
 }
 
+void SynthMasterBus::flush() {
+	if (chain.is_valid()) {
+		chain->reset_realtime();
+	}
+}
+
 int SynthMasterBus::process(const float *p_mono, float *r_left, float *r_right, int p_frames, double p_start_time, double p_seconds_per_frame, bool p_voices_playing) {
 	if (chain.is_null()) {
 		for (int i = 0; i < p_frames; i++) {

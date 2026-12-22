@@ -8,6 +8,7 @@
 #include "synth_note_context.h"
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
+#include <cstring>
 
 namespace godot {
 
@@ -89,6 +90,11 @@ void SynthVoice::render(float *out, int frames, double p_time) {
 		return;
 	}
 
+	// A note_on since the last block (also on the same context) is a new note.
+	if (context->get_is_note_triggered()) {
+		clear_bad_state();
+	}
+
 	// Check for active tails and update context
 	context->set_has_active_tail(engine->has_active_tail(context));
 
@@ -100,12 +106,38 @@ void SynthVoice::render(float *out, int frames, double p_time) {
 	}
 }
 
-int SynthVoice::silence_non_finite(float *out, int frames) {
-	const int count = OutputStage::silence_non_finite(out, frames);
-	if (count > 0 && engine.is_valid()) {
-		engine->reset_realtime();
+int SynthVoice::screen(float *out, int frames, bool &r_flush_master) {
+	r_flush_master = false;
+	bool runaway = false;
+	float peak = 0.0f;
+	const int bad = OutputStage::silence_bad(out, frames, runaway, peak);
+
+	if (bad > 0) {
+		if (engine.is_valid()) {
+			engine->reset_realtime();
+			clean_frames = 0;
+		}
+		bad_frames = MIN(bad_frames + frames, BAD_FRAMES_TO_MUTE);
+		if (runaway) {
+			r_flush_master = !muted && last_peak > 1.0f;
+		}
+		muted = muted || runaway || bad_frames >= BAD_FRAMES_TO_MUTE;
+		last_peak = 0.0f;
+	} else {
+		last_peak = peak;
+		if (bad_frames > 0 && engine.is_valid()) {
+			clean_frames += frames;
+			if (clean_frames >= (int)engine->get_sample_rate()) {
+				bad_frames = 0;
+			}
+		}
 	}
-	return count;
+
+	if (muted) {
+		std::memset(out, 0, sizeof(float) * frames);
+		last_peak = 0.0f;
+	}
+	return bad;
 }
 
 } // namespace godot

@@ -442,6 +442,7 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames) {
 	// Process each voice, removing the ones that are completely finished
 	const bool voices_playing = active_voice_count > 0;
 	int non_finite = 0;
+	bool flush_master = false;
 	int i = 0;
 	while (i < active_voice_count) {
 		const Ref<SynthVoice> &voice = active_voices[i];
@@ -449,7 +450,9 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames) {
 		if (voice.is_valid()) {
 			voice->render(voice_buffer, p_frames, now);
 			// Before the sum: one bad voice must not reach the master chain.
-			non_finite += voice->silence_non_finite(voice_buffer, p_frames);
+			bool flush = false;
+			non_finite += voice->screen(voice_buffer, p_frames, flush);
+			flush_master = flush_master || flush;
 			for (int j = 0; j < p_frames; j++) {
 				mono_mix[j] += voice_buffer[j];
 			}
@@ -462,6 +465,11 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames) {
 		}
 
 		remove_active_voice_at(i);
+	}
+
+	// A runaway voice has already fed the master effects: drop what they hold.
+	if (flush_master) {
+		master_bus.flush();
 	}
 
 	// Master effect chain (or a plain copy to both sides), then the output stage.
