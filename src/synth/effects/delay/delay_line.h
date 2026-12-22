@@ -112,24 +112,59 @@ private:
 	}
 };
 
-// Turns a delay in samples into a read position that moves smoothly.
+// Turns a delay in samples into a read position: whole samples while the delay
+// time holds still, moving smoothly while it is swept.
 //
 // The delay effects used to truncate the delay to whole samples. To sound the
-// same at a constant delay time, but not step while it is swept, the fraction
-// that truncation dropped from the first delay after reset() is remembered and
-// subtracted from every later one: a constant time reads exactly the same whole
-// sample as before, and a changing time moves continuously (at most one sample
-// away from the exact value).
+// same at a constant time, but not step while it is swept, the fraction that
+// truncation would drop (the bias) is subtracted from the delay, and it only
+// changes while the delay time holds still:
+//
+// - While the time changes the bias is kept, so the read position moves exactly
+//   as the delay does, however slowly or fast.
+// - When the time holds after a jump (a change of more than a sample from one
+//   sample to the next: another note on a pooled voice, a knob, a stepped
+//   control) the bias is taken from the new time at once. The read position has
+//   just jumped, so there is no smoothness to keep.
+// - When the time holds after anything smaller (the end of a sweep) the bias
+//   glides to the new fraction, moving the read by 0.001 sample per sample
+//   (under 2 cents), which takes at most 1000 samples.
+//
+// So a constant time reads the same whole sample as before, whatever was played
+// before it. Letting the bias only glide would leave a new note reading between
+// samples for up to 1000 samples, and a tuned comb keeps that loss of treble in
+// its loop. A time that never holds still is read between samples throughout.
+//
+// The read position is at most one sample from the exact value. A jump is
+// measured in samples of delay per sample, which is the same speed (seconds per
+// second) at every sample rate; faster than that no sweep can be told from a
+// jump until it holds.
 class DelayReadBias {
-	float bias = -1.0f;
+	static constexpr float GLIDE_STEP = 0.001f;
+	static constexpr float JUMP = 1.0f;
+
+	float bias = -1.0f; // Negative: nothing read since reset()
+	float last = 0.0f;
+	bool jumped = false;
 
 public:
 	void reset() { bias = -1.0f; }
 
 	float apply(float p_samples) {
+		const float fraction = p_samples > 0.0f && std::isfinite(p_samples) ? p_samples - std::floor(p_samples) : 0.0f;
 		if (bias < 0.0f) {
-			bias = p_samples > 0.0f ? p_samples - std::floor(p_samples) : 0.0f;
+			bias = fraction;
+			jumped = false;
+		} else if (p_samples != last) {
+			jumped = std::fabs(p_samples - last) > JUMP;
+		} else if (jumped) {
+			bias = fraction;
+			jumped = false;
+		} else if (bias != fraction) {
+			const float difference = fraction - bias;
+			bias = std::fabs(difference) <= GLIDE_STEP ? fraction : bias + std::copysign(GLIDE_STEP, difference);
 		}
+		last = p_samples;
 		return p_samples - bias;
 	}
 };
