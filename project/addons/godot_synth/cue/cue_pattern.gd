@@ -7,6 +7,35 @@ class_name CuePattern extends RefCounted
 
 var query: Callable
 
+## Set when every query of an instant returns exactly one hap with the value
+## `constant`, so that app_left() can use it without querying.
+var is_constant := false
+var constant: Variant = null
+
+## What cached() needs to know, false until a constructor can promise it.
+## `time_only`: what a query returns depends on its span and nothing else, so no
+## game param is read.
+## `sliceable`: also, for any span W inside a span C, query(W) is query(C) with
+## each part clipped to W and the haps outside W dropped, in the same order. A
+## signal is not: it is valued at the middle of whatever span is asked for.
+var time_only := false
+var sliceable := false
+## Roughly how many parts this pattern cuts a cycle into, counting every step
+## and factor. Fraction math is int64: a fine enough cut with a fine window
+## overflows it, and then only the same query gives the same answer. cached()
+## therefore leaves such patterns and windows alone.
+var grid := 1
+
+## cached() computes this many equal parts of a cycle, one at a time. A part
+## costs little more to query than one of the scheduler's small windows, so
+## filling it does not make a slow frame.
+const CACHE_PARTS := 4
+## Finest grid and finest window that cached() answers for.
+const CACHE_MAX_GRID := 1024
+const CACHE_MAX_DEN := 1_000_000
+## grid saturates here.
+const GRID_CAP := 1 << 30
+
 ## For tests and the fuzzer: while `count_work` is on, every pattern built adds
 ## one to `work_done` per query, and one per hap the query returns. Those are the
 ## steps CueCost's work figures bound. It costs a playing cue nothing.
@@ -24,9 +53,8 @@ func _init(q: Callable = Callable()) -> void:
 # Entry points.
 
 func query_arc(b: CueFrac, e: CueFrac, controls: Dictionary = {}) -> Array[CueHap]:
-	var out: Array[CueHap] = []
-	out.append_array(query.call(make_state(CueSpan.make(b, e), controls)))
-	return out
+	# Every query returns an array of its own, so there is nothing to copy.
+	return query.call(make_state(CueSpan.new(b, e), controls))
 
 func onsets_in(b: CueFrac, e: CueFrac, controls: Dictionary = {}) -> Array[CueHap]:
 	var out: Array[CueHap] = []
@@ -41,25 +69,146 @@ static func make_state(span: CueSpan, controls: Dictionary) -> Dictionary:
 # Constructors.
 
 static func pure(v: Variant) -> CuePattern:
+	# The last whole cycle built. Spans are immutable, and one cycle is asked
+	# for many times in a row, so this saves three objects a time.
+	var last: Array[CueSpan] = [null]
 	var q := func(state: Dictionary) -> Array[CueHap]:
 		var out: Array[CueHap] = []
 		var span: CueSpan = state["span"]
+		if span.is_one_cycle():
+			var c := span.begin.cycle()
+			var whole := last[0]
+			if whole == null or whole.begin.num != c:
+				whole = CueSpan.new(CueFrac.new(c), CueFrac.new(c + 1))
+				last[0] = whole
+			out.append(CueHap.new(whole, span, v))
+			return out
 		for sub in span.span_cycles():
-			out.append(CueHap.make(CueSpan.make(sub.begin.sam(), sub.begin.next_sam()), sub, v))
+			out.append(CueHap.new(CueSpan.new(sub.begin.sam(), sub.begin.next_sam()), sub, v))
 		return out
-	return CuePattern.new(q)
+	var pattern := CuePattern.new(q)
+	pattern.is_constant = true
+	pattern.constant = v
+	pattern.time_only = true
+	pattern.sliceable = true
+	return pattern
 
 static func silence() -> CuePattern:
 	var q := func(_state: Dictionary) -> Array[CueHap]:
 		var out: Array[CueHap] = []
 		return out
-	return CuePattern.new(q)
+	var pattern := CuePattern.new(q)
+	pattern.time_only = true
+	pattern.sliceable = true
+	return pattern
+
+# Marks `out` with what it keeps from the patterns it is built of.
+static func _keeping(out: CuePattern, parts: Array[CuePattern]) -> CuePattern:
+	out.time_only = true
+	out.sliceable = true
+	for p: CuePattern in parts:
+		out.time_only = out.time_only and p.time_only
+		out.sliceable = out.sliceable and p.sliceable
+		out.grid = _lcm(out.grid, p.grid)
+	return out
+
+static func _lcm(a: int, b: int) -> int:
+	return _times(a, b / CueFrac._gcd(a, b))
+
+static func _times(a: int, b: int) -> int:
+	a = absi(a)
+	b = absi(b)
+	if a >= GRID_CAP or b >= GRID_CAP:
+		return GRID_CAP
+	return mini(a * b, GRID_CAP)
+
+static func _can_cache(p: CuePattern) -> bool:
+	# count_work measures the work the pattern itself does.
+	return p.sliceable and p.grid <= CACHE_MAX_GRID and not count_work
+
+## `p`, answering small queries from the last parts of a cycle it computed. The
+## player asks for many windows in each, and most of the cost of a query does not
+## depend on how wide it is. Returns `p` itself unless it is sliceable and its
+## grid is coarse enough.
+## It keeps two parts, so its memory is bounded by the events in half a cycle.
+static func cached(p: CuePattern) -> CuePattern:
+	if not _can_cache(p):
+		return p
+	var inner := p.query
+	var part_of: Array[int] = [0, 0]
+	var haps_of: Array = [null, null]
+	var q := func(state: Dictionary) -> Array[CueHap]:
+		var span: CueSpan = state["span"]
+		var b := span.begin
+		var e := span.end
+		var k := _floor_div(b.num * CACHE_PARTS, b.den)
+		# Instants, spans that leave the part and very fine spans are queried directly.
+		if b.den > CACHE_MAX_DEN or e.den > CACHE_MAX_DEN or not b.lt(e) or e.num * CACHE_PARTS > (k + 1) * e.den:
+			return inner.call(state)
+		var slot := posmod(k, 2)
+		if haps_of[slot] == null or part_of[slot] != k:
+			var whole_part := CueSpan.new(CueFrac.new(k, CACHE_PARTS), CueFrac.new(k + 1, CACHE_PARTS))
+			haps_of[slot] = inner.call(make_state(whole_part, state["controls"]))
+			part_of[slot] = k
+		var out: Array[CueHap] = []
+		for h: CueHap in haps_of[slot]:
+			var part := h.part
+			# Outside the window, or only touching it.
+			if part.begin.num * e.den >= e.num * part.begin.den or part.end.num * b.den <= b.num * part.end.den:
+				continue
+			var from := part.begin if part.begin.num * b.den >= b.num * part.begin.den else b
+			var to := part.end if part.end.num * e.den <= e.num * part.end.den else e
+			var v: Variant = h.value
+			# A caller owns the values it gets, as it does without the cache.
+			if typeof(v) == TYPE_DICTIONARY:
+				v = (v as Dictionary).duplicate()
+			out.append(CueHap.new(h.whole, CueSpan.new(from, to), v))
+		return out
+	return _keeping(CuePattern.new(q), [p])
 
 static func seq(pats: Array[CuePattern]) -> CuePattern:
 	var n := pats.size()
 	if n == 0:
 		return silence()
-	return cat(pats).fast(CueFrac.make(n))
+	if n == 1:
+		return pats[0]
+	# cat(pats).fast(n) written as one query: every time is then mapped once
+	# instead of twice. A time t of step cycle k is (t + shift) / n here, with
+	# shift = k - floor(k / n).
+	var q := func(state: Dictionary) -> Array[CueHap]:
+		var span: CueSpan = state["span"]
+		var b := span.begin
+		var e := span.end
+		var mapped := CueSpan.new(CueFrac.new(b.num * n, b.den), CueFrac.new(e.num * n, e.den))
+		var out: Array[CueHap] = []
+		for sub: CueSpan in mapped.span_cycles():
+			var k := sub.begin.cycle()
+			var shift := k - _floor_div(k, n)
+			var sub_span := sub
+			if shift != 0:
+				sub_span = CueSpan.new(
+					CueFrac.new(sub.begin.num - shift * sub.begin.den, sub.begin.den),
+					CueFrac.new(sub.end.num - shift * sub.end.den, sub.end.den))
+			for h: CueHap in pats[posmod(k, n)].query.call(make_state(sub_span, state["controls"])):
+				var pb := h.part.begin
+				var pe := h.part.end
+				var part := CueSpan.new(
+					CueFrac.new(pb.num + shift * pb.den, pb.den * n),
+					CueFrac.new(pe.num + shift * pe.den, pe.den * n))
+				var whole := h.whole
+				if whole != null:
+					var wb := part.begin
+					if whole.begin.num != pb.num or whole.begin.den != pb.den:
+						wb = CueFrac.new(whole.begin.num + shift * whole.begin.den, whole.begin.den * n)
+					var we := part.end
+					if whole.end.num != pe.num or whole.end.den != pe.den:
+						we = CueFrac.new(whole.end.num + shift * whole.end.den, whole.end.den * n)
+					whole = CueSpan.new(wb, we)
+				out.append(CueHap.new(whole, part, h.value))
+		return out
+	var out_pattern := _keeping(CuePattern.new(q), pats)
+	out_pattern.grid = _times(out_pattern.grid, n)
+	return out_pattern
 
 static func cat(pats: Array[CuePattern]) -> CuePattern:
 	var n := pats.size()
@@ -69,20 +218,17 @@ static func cat(pats: Array[CuePattern]) -> CuePattern:
 		return pats[0]
 	var q := func(state: Dictionary) -> Array[CueHap]:
 		var span: CueSpan = state["span"]
-		var controls: Dictionary = state["controls"]
 		var c := span.begin.cycle()
 		var i := posmod(c, n)
-		var offset := CueFrac.make(c - _floor_div(c, n))
-		var sub_span := span.with_time(func(t: CueFrac) -> CueFrac: return t.sub(offset))
-		var sub: Array[CueHap] = []
-		sub.append_array(pats[i].query.call(make_state(sub_span, controls)))
-		var shift := func(s: CueSpan) -> CueSpan:
-			return s.with_time(func(t: CueFrac) -> CueFrac: return t.add(offset))
-		var out: Array[CueHap] = []
-		for h in sub:
-			out.append(h.with_span(shift))
-		return out
-	return CuePattern.new(q).split_queries()
+		var shift := c - _floor_div(c, n)
+		# The first n cycles map onto themselves: nothing to move.
+		if shift == 0:
+			return pats[i].query.call(state)
+		var back := CueFrac.new(-shift)
+		var sub_span := CueSpan.new(span.begin.add(back), span.end.add(back))
+		var sub: Array[CueHap] = pats[i].query.call(make_state(sub_span, state["controls"]))
+		return _shifted_haps(sub, CueFrac.new(shift))
+	return _keeping(CuePattern.new(q).split_queries(), pats)
 
 static func timecat(weighted: Array) -> CuePattern:
 	var total := CueFrac.zero()
@@ -105,7 +251,7 @@ static func stack(pats: Array[CuePattern]) -> CuePattern:
 		for p in pats:
 			out.append_array(p.query.call(state))
 		return out
-	return CuePattern.new(q)
+	return _keeping(CuePattern.new(q), pats)
 
 static func to_frac(v: Variant) -> CueFrac:
 	if v is CueFrac:
@@ -144,7 +290,9 @@ static func make_signal(f: Callable) -> CuePattern:
 		var out: Array[CueHap] = []
 		out.append(CueHap.make(null, span, f.call(span.midpoint())))
 		return out
-	return CuePattern.new(q)
+	var pattern := CuePattern.new(q)
+	pattern.time_only = true
+	return pattern
 
 # One pattern per cycle, with no cycle offsetting (Strudel's slowcatPrime).
 static func slowcat_prime(pats: Array[CuePattern]) -> CuePattern:
@@ -158,7 +306,7 @@ static func slowcat_prime(pats: Array[CuePattern]) -> CuePattern:
 		var out: Array[CueHap] = []
 		out.append_array(pats[i].query.call(make_state(span, state["controls"])))
 		return out
-	return CuePattern.new(q).split_queries()
+	return _keeping(CuePattern.new(q).split_queries(), pats)
 
 # Bjorklund's Euclidean rhythm, returning one 1/0 bit per step.
 static func bjorklund(k: int, n: int) -> Array[int]:
@@ -256,7 +404,11 @@ static func _app_left_whole(left: CuePattern, right: CuePattern, fn: Callable) -
 				if part != null:
 					out.append(CueHap.make(hl.whole, part, fn.call(hl.value, hr.value)))
 		return out
-	return CuePattern.new(q)
+	var out_pattern := CuePattern.new(q)
+	out_pattern.time_only = left.time_only and right.time_only
+	out_pattern.sliceable = left.sliceable and right.time_only
+	out_pattern.grid = _lcm(left.grid, right.grid)
+	return out_pattern
 
 # Combinators.
 
@@ -264,10 +416,10 @@ func fmap(f: Callable) -> CuePattern:
 	var inner := query
 	var q := func(state: Dictionary) -> Array[CueHap]:
 		var out: Array[CueHap] = []
-		for h in inner.call(state):
-			out.append(h.with_value(f))
+		for h: CueHap in inner.call(state):
+			out.append(CueHap.new(h.whole, h.part, f.call(h.value)))
 		return out
-	return CuePattern.new(q)
+	return _keeping(CuePattern.new(q), [self])
 
 func filter_values(f: Callable) -> CuePattern:
 	var inner := query
@@ -277,7 +429,7 @@ func filter_values(f: Callable) -> CuePattern:
 			if f.call(h.value):
 				out.append(h)
 		return out
-	return CuePattern.new(q)
+	return _keeping(CuePattern.new(q), [self])
 
 func with_query_span(f: Callable) -> CuePattern:
 	var inner := query
@@ -307,26 +459,13 @@ func split_queries() -> CuePattern:
 	var inner := query
 	var q := func(state: Dictionary) -> Array[CueHap]:
 		var span: CueSpan = state["span"]
+		if span.is_one_cycle():
+			return inner.call(state)
 		var out: Array[CueHap] = []
 		for sub in span.span_cycles():
 			out.append_array(inner.call(make_state(sub, state["controls"])))
 		return out
-	return CuePattern.new(q)
-
-# Like with_query_span, but a null mapped span means the query misses the
-# pattern entirely (the gap after fast_gap's compressed portion).
-func _with_query_span_maybe(f: Callable) -> CuePattern:
-	var inner := query
-	var q := func(state: Dictionary) -> Array[CueHap]:
-		var mapped = f.call(state["span"])
-		if mapped == null:
-			var empty: Array[CueHap] = []
-			return empty
-		var span: CueSpan = mapped
-		var out: Array[CueHap] = []
-		out.append_array(inner.call(make_state(span, state["controls"])))
-		return out
-	return CuePattern.new(q)
+	return _keeping(CuePattern.new(q), [self])
 
 func compress(b: CueFrac, e: CueFrac) -> CuePattern:
 	if b.gt(e) or b.gt(CueFrac.one()) or e.gt(CueFrac.one()):
@@ -341,38 +480,76 @@ func fast_gap(factor: CueFrac) -> CuePattern:
 	if factor.le(CueFrac.zero()):
 		return silence()
 	factor = factor.max(CueFrac.one())
-	var qf := func(span: CueSpan) -> CueSpan:
-		var cycle := span.begin.sam()
-		var bpos := span.begin.sub(cycle).mul(factor).min(CueFrac.one())
-		var epos := span.end.sub(cycle).mul(factor).min(CueFrac.one())
-		if bpos.ge(CueFrac.one()):
-			return null
-		return CueSpan.make(cycle.add(bpos), cycle.add(epos))
-	var ef := func(hap: CueHap) -> CueHap:
-		var b := hap.part.begin
-		var e := hap.part.end
-		var cycle := b.sam()
-		var bpos := b.sub(cycle).div(factor).min(CueFrac.one())
-		var epos := e.sub(cycle).div(factor).min(CueFrac.one())
-		var new_part := CueSpan.make(cycle.add(bpos), cycle.add(epos))
-		var new_whole: CueSpan = null
-		if hap.whole != null:
-			new_whole = CueSpan.make(
-				new_part.begin.sub(b.sub(hap.whole.begin).div(factor)),
-				new_part.end.add(hap.whole.end.sub(e).div(factor)))
-		return CueHap.make(new_whole, new_part, hap.value)
-	var inner := _with_query_span_maybe(qf).query
+	# Written as one query with no helper lambdas: every step of a sequence with
+	# weights goes through here.
+	var inner := query
+	var shrink := CueFrac.one().div(factor)
 	var q := func(state: Dictionary) -> Array[CueHap]:
 		var out: Array[CueHap] = []
-		for h in inner.call(state):
-			out.append(ef.call(h))
+		var span: CueSpan = state["span"]
+		var c := span.begin.cycle()
+		var cycle := CueFrac.new(c)
+		var one := CueFrac.new(1)
+		var bpos := span.begin.sub(cycle).mul(factor).min(one)
+		# The query falls in the gap after the compressed portion.
+		if bpos.ge(one):
+			return out
+		var epos := span.end.sub(cycle).mul(factor).min(one)
+		var mapped := CueSpan.new(cycle.add(bpos), cycle.add(epos))
+		for hap: CueHap in inner.call(make_state(mapped, state["controls"])):
+			var b := hap.part.begin
+			var e := hap.part.end
+			var base := b.sam()
+			var new_part := CueSpan.new(
+				base.add(b.sub(base).mul(shrink).min(one)),
+				base.add(e.sub(base).mul(shrink).min(one)))
+			var new_whole: CueSpan = null
+			var whole := hap.whole
+			if whole != null:
+				# Usually the event is not cut, and whole and part end alike.
+				var wb := new_part.begin
+				if whole.begin.num != b.num or whole.begin.den != b.den:
+					wb = new_part.begin.sub(b.sub(whole.begin).mul(shrink))
+				var we := new_part.end
+				if whole.end.num != e.num or whole.end.den != e.den:
+					we = new_part.end.add(whole.end.sub(e).mul(shrink))
+				new_whole = CueSpan.new(wb, we)
+			out.append(CueHap.new(new_whole, new_part, hap.value))
 		return out
-	return CuePattern.new(q).split_queries()
+	var pattern := _keeping(CuePattern.new(q).split_queries(), [self])
+	pattern.grid = _times(grid, _times(factor.num, factor.den))
+	return pattern
+
+# fast() and early() map times themselves rather than through with_query_time()
+# and with_hap_time(), which call two or three lambdas for every time value.
 
 func fast(k: CueFrac) -> CuePattern:
 	if k.le(CueFrac.zero()):
 		return silence()
-	return with_query_time(func(t: CueFrac) -> CueFrac: return t.mul(k)).with_hap_time(func(t: CueFrac) -> CueFrac: return t.div(k))
+	if k.num == 1 and k.den == 1:
+		return self
+	var inner := query
+	var shrink := CueFrac.one().div(k)
+	var q := func(state: Dictionary) -> Array[CueHap]:
+		var span: CueSpan = state["span"]
+		var mapped := CueSpan.new(span.begin.mul(k), span.end.mul(k))
+		var out: Array[CueHap] = []
+		for h: CueHap in inner.call(make_state(mapped, state["controls"])):
+			var part := CueSpan.new(h.part.begin.mul(shrink), h.part.end.mul(shrink))
+			var whole := h.whole
+			if whole != null:
+				var b := part.begin
+				if whole.begin.num != h.part.begin.num or whole.begin.den != h.part.begin.den:
+					b = whole.begin.mul(shrink)
+				var e := part.end
+				if whole.end.num != h.part.end.num or whole.end.den != h.part.end.den:
+					e = whole.end.mul(shrink)
+				whole = CueSpan.new(b, e)
+			out.append(CueHap.new(whole, part, h.value))
+		return out
+	var pattern := _keeping(CuePattern.new(q), [self])
+	pattern.grid = _times(grid, _times(k.num, k.den))
+	return pattern
 
 func slow(k: CueFrac) -> CuePattern:
 	if k.is_zero():
@@ -380,7 +557,34 @@ func slow(k: CueFrac) -> CuePattern:
 	return fast(CueFrac.one().div(k))
 
 func early(c: CueFrac) -> CuePattern:
-	return with_query_time(func(t: CueFrac) -> CueFrac: return t.add(c)).with_hap_time(func(t: CueFrac) -> CueFrac: return t.sub(c))
+	if c.num == 0:
+		return self
+	var inner := query
+	var back := c.neg()
+	var q := func(state: Dictionary) -> Array[CueHap]:
+		var span: CueSpan = state["span"]
+		var mapped := CueSpan.new(span.begin.add(c), span.end.add(c))
+		return _shifted_haps(inner.call(make_state(mapped, state["controls"])), back)
+	var pattern := _keeping(CuePattern.new(q), [self])
+	pattern.grid = _lcm(grid, c.den)
+	return pattern
+
+# The haps moved by `by`.
+static func _shifted_haps(haps: Array[CueHap], by: CueFrac) -> Array[CueHap]:
+	var out: Array[CueHap] = []
+	for h: CueHap in haps:
+		var part := CueSpan.new(h.part.begin.add(by), h.part.end.add(by))
+		var whole := h.whole
+		if whole != null:
+			var b := part.begin
+			if whole.begin.num != h.part.begin.num or whole.begin.den != h.part.begin.den:
+				b = whole.begin.add(by)
+			var e := part.end
+			if whole.end.num != h.part.end.num or whole.end.den != h.part.end.den:
+				e = whole.end.add(by)
+			whole = CueSpan.new(b, e)
+		out.append(CueHap.new(whole, part, h.value))
+	return out
 
 func late(c: CueFrac) -> CuePattern:
 	return early(c.neg())
@@ -392,17 +596,17 @@ func rev() -> CuePattern:
 	var inner := query
 	var q := func(state: Dictionary) -> Array[CueHap]:
 		var span: CueSpan = state["span"]
-		var cycle := span.begin.sam()
-		var next := span.begin.next_sam()
-		var reflect := func(s: CueSpan) -> CueSpan:
-			return CueSpan.make(cycle.add(next).sub(s.end), cycle.add(next).sub(s.begin))
-		var sub: Array[CueHap] = []
-		sub.append_array(inner.call(make_state(reflect.call(span), state["controls"])))
+		# A time t in cycle c reflects to (2c + 1) - t.
+		var pivot := CueFrac.new(2 * span.begin.cycle() + 1)
+		var mirrored := CueSpan.new(pivot.sub(span.end), pivot.sub(span.begin))
 		var out: Array[CueHap] = []
-		for h in sub:
-			out.append(h.with_span(reflect))
+		for h: CueHap in inner.call(make_state(mirrored, state["controls"])):
+			var whole := h.whole
+			if whole != null:
+				whole = CueSpan.new(pivot.sub(whole.end), pivot.sub(whole.begin))
+			out.append(CueHap.new(whole, CueSpan.new(pivot.sub(h.part.end), pivot.sub(h.part.begin)), h.value))
 		return out
-	return CuePattern.new(q).split_queries()
+	return _keeping(CuePattern.new(q).split_queries(), [self])
 
 func struct(bools: CuePattern) -> CuePattern:
 	return _app_left_whole(bools.filter_values(truthy), self, func(_b: Variant, v: Variant) -> Variant: return v)
@@ -419,7 +623,7 @@ func mask(bools: CuePattern) -> CuePattern:
 					if p != null:
 						out.append(CueHap.make(h.whole, p, h.value))
 		return out
-	return CuePattern.new(q)
+	return _keeping(CuePattern.new(q), [self, bools])
 
 func segment(k: CueFrac) -> CuePattern:
 	return struct(pure(true).fast(k))
@@ -442,24 +646,38 @@ func range_pat(lo: CuePattern, hi: CuePattern) -> CuePattern:
 # is sampled at each receiver hap's whole begin (part begin for a signal), never
 # over a span. A silent argument or a null fn result drops the hap.
 func app_left(arg: CuePattern, fn: Callable) -> CuePattern:
-	var inner := query
+	# A game param keeps this pattern out of the cache, but not what it is
+	# applied to.
+	var source := self if arg.time_only else cached(self)
+	var inner := source.query
 	var arg_query := arg.query
+	var constant_arg := arg.is_constant
+	var constant_value: Variant = arg.constant
 	var q := func(state: Dictionary) -> Array[CueHap]:
 		var out: Array[CueHap] = []
 		for h: CueHap in inner.call(state):
-			var t: CueFrac = h.part.begin
-			if h.whole != null:
-				t = h.whole.begin
-			var hits: Array[CueHap] = []
-			hits.append_array(arg_query.call(make_state(CueSpan.make(t, t), state["controls"])))
-			if hits.is_empty():
-				continue
-			var v: Variant = fn.call(h.value, hits[0].value)
+			var v: Variant
+			# A number, a sound name or a scale is the same at every instant:
+			# querying it would build a span, a state and a hap for each event.
+			if constant_arg:
+				v = fn.call(h.value, constant_value)
+			else:
+				var t: CueFrac = h.part.begin
+				if h.whole != null:
+					t = h.whole.begin
+				var hits: Array[CueHap] = arg_query.call(make_state(CueSpan.new(t, t), state["controls"]))
+				if hits.is_empty():
+					continue
+				v = fn.call(h.value, hits[0].value)
 			if typeof(v) == TYPE_NIL:
 				continue
-			out.append(CueHap.make(h.whole, h.part, v))
+			out.append(CueHap.new(h.whole, h.part, v))
 		return out
-	return CuePattern.new(q)
+	var pattern := CuePattern.new(q)
+	pattern.time_only = time_only and arg.time_only
+	pattern.sliceable = sliceable and arg.time_only
+	pattern.grid = grid
+	return pattern
 
 func ply(k: int) -> CuePattern:
 	if k <= 0:
@@ -478,7 +696,9 @@ func ply(k: int) -> CuePattern:
 				if p != null:
 					out.append(CueHap.make(w, p, h.value))
 		return out
-	return CuePattern.new(q)
+	var pattern := _keeping(CuePattern.new(q), [self])
+	pattern.grid = _times(grid, k)
+	return pattern
 
 # Replicate the pattern k times within each cycle, each copy early by i/k, then
 # pick one copy per cycle (cat's own offsetting is part of Strudel's iter).
@@ -511,7 +731,7 @@ func degrade_by(p: float, seed: int, site: int, invert: bool = false) -> CuePatt
 			if keep:
 				out.append(h)
 		return out
-	return CuePattern.new(q)
+	return _keeping(CuePattern.new(q), [self])
 
 static func _floor_div(n: int, d: int) -> int:
 	var q := n / d

@@ -23,6 +23,11 @@ var num: int
 var den: int
 
 func _init(n: int = 0, d: int = 1) -> void:
+	# Whole numbers are in lowest terms already: no gcd to run.
+	if d == 1:
+		num = n
+		den = 1
+		return
 	if d == 0:
 		push_error("CueFrac: zero denominator for numerator %d" % n)
 		num = 0
@@ -31,7 +36,15 @@ func _init(n: int = 0, d: int = 1) -> void:
 	if d < 0:
 		n = -n
 		d = -d
-	var g: int = _gcd(absi(n), d)
+	# The gcd is written out here: construction is the engine's commonest
+	# operation, and a call costs more than the loop.
+	var g: int = absi(n)
+	var rest: int = d
+	while rest != 0:
+		var t: int = g % rest
+		g = rest
+		rest = t
+	g = absi(g)
 	num = n / g
 	den = d / g
 
@@ -67,28 +80,36 @@ static func from_float(f: float) -> CueFrac:
 	return make(neg_sign * h1, k1)
 
 static func zero() -> CueFrac:
-	return make(0)
+	return CueFrac.new(0)
 
 static func one() -> CueFrac:
-	return make(1)
+	return CueFrac.new(1)
+
+# The operations call CueFrac.new() rather than make(), which saves a call each.
 
 func add(o: CueFrac) -> CueFrac:
 	if den == o.den:
-		return make(num + o.num, den)
+		return CueFrac.new(num + o.num, den)
 	var g: int = _gcd(den, o.den)
 	var n: int = num * (o.den / g) + o.num * (den / g)
-	return make(n, (den / g) * o.den)
+	return CueFrac.new(n, (den / g) * o.den)
 
+# Not add(o.neg()), which would build a second object.
 func sub(o: CueFrac) -> CueFrac:
-	return add(o.neg())
+	if den == o.den:
+		return CueFrac.new(num - o.num, den)
+	var g: int = _gcd(den, o.den)
+	var n: int = num * (o.den / g) - o.num * (den / g)
+	return CueFrac.new(n, (den / g) * o.den)
 
 func mul(o: CueFrac) -> CueFrac:
-	if is_zero() or o.is_zero():
-		return zero()
-	# Cross-reduce first to keep the products small.
-	var g1: int = _gcd(absi(num), o.den)
-	var g2: int = _gcd(absi(o.num), den)
-	return make((num / g1) * (o.num / g2), (den / g2) * (o.den / g1))
+	if num == 0 or o.num == 0:
+		return CueFrac.new(0)
+	# Cross-reduce first to keep the products small. A 1 on either side has
+	# nothing to share, so those gcds are not run.
+	var g1: int = 1 if o.den == 1 or num == 1 else _gcd(absi(num), o.den)
+	var g2: int = 1 if den == 1 or o.num == 1 else _gcd(absi(o.num), den)
+	return CueFrac.new((num / g1) * (o.num / g2), (den / g2) * (o.den / g1))
 
 func div(o: CueFrac) -> CueFrac:
 	if o.is_zero():
@@ -122,10 +143,10 @@ func max(o: CueFrac) -> CueFrac:
 
 # Floor to an integer cycle, as a CueFrac.
 func sam() -> CueFrac:
-	return make(cycle())
+	return CueFrac.new(cycle())
 
 func next_sam() -> CueFrac:
-	return make(cycle() + 1)
+	return CueFrac.new(cycle() + 1)
 
 func cycle() -> int:
 	return _floor_div(num, den)

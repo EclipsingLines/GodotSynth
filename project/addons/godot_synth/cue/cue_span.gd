@@ -18,6 +18,10 @@ func duration() -> CueFrac:
 	return end.sub(begin)
 
 func midpoint() -> CueFrac:
+	# An instant is its own midpoint: signals are sampled at instants once per
+	# event, and this saves them three fractions each time.
+	if begin.num == end.num and begin.den == end.den:
+		return begin
 	return begin.add(end).div(CueFrac.make(2))
 
 func eq(o: CueSpan) -> bool:
@@ -26,10 +30,17 @@ func eq(o: CueSpan) -> bool:
 func with_time(f: Callable) -> CueSpan:
 	return CueSpan.make(f.call(begin), f.call(end))
 
+## True when span_cycles() would return this span and nothing else, which is the
+## usual case for a player's small windows.
+func is_one_cycle() -> bool:
+	if begin.num == end.num and begin.den == end.den:
+		return true
+	return begin.lt(end) and end.num <= (begin.cycle() + 1) * end.den
+
 # Split at integer cycle boundaries. A zero-width span stays whole.
 func span_cycles() -> Array[CueSpan]:
 	var out: Array[CueSpan] = []
-	if begin.eq(end):
+	if is_one_cycle():
 		out.append(self)
 		return out
 	var b := begin
