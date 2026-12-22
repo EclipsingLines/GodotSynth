@@ -54,7 +54,7 @@ A voice with effects then stays in the mix until their output has been silent (b
 
 Stopping an `AudioSynthPlayer`'s stream (`stop()`) drops the notes it holds, scheduled ones included: their contexts read as finished, and the next playback has every voice.
 
-When every voice is busy, a new note first takes one that only rings out its effects (the one that has done so longest; its echoes go on), and only then one that is still sounding.
+When every voice is busy, a new note first takes one that only rings out its effects (the one that has done so longest; its echoes go on), and only then one that is still sounding, the one taken longest ago in a player.
 
 ### Engines
 

@@ -281,7 +281,7 @@ Ref<SynthVoice> AudioSynthPlayer::allocate_voice() {
 		// A voice stolen for a later note can finish its old one first: it is
 		// still taken.
 		if (!voice->is_active() && !voice->is_reserved()) {
-			voice->reserve();
+			voice->reserve(++last_taken);
 			return voice;
 		}
 	}
@@ -300,21 +300,29 @@ Ref<SynthVoice> AudioSynthPlayer::allocate_voice() {
 	}
 	if (ringing >= 0) {
 		Ref<SynthVoice> voice = voice_pool[ringing];
-		voice->reserve();
+		voice->reserve(++last_taken);
 		return voice;
 	}
 
-	// Otherwise steal the next one in round-robin order, passing over voices that
-	// were handed out for a note that has not started (notes started together,
-	// after the ringing voices ran out), unless all of them are. The audio thread swaps
-	// its context when it applies the START_VOICE event, so the voice is not
-	// touched here while it may still be mixing.
-	for (int n = 0; n < pool_size && voice_pool[next_voice_index]->is_reserved(); n++) {
-		next_voice_index = (next_voice_index + 1) % pool_size;
+	// Otherwise steal the one that was taken longest ago, passing over voices whose
+	// note has not started, unless all of them wait. Going by age keeps the notes
+	// of a chord apart even when the audio thread starts the first ones while the
+	// others are still being handed out. The audio thread swaps the context when it
+	// applies the START_VOICE event, so the voice is not touched here while it may
+	// still be mixing.
+	int oldest = -1;
+	int oldest_waiting = 0;
+	for (int i = 0; i < pool_size; i++) {
+		const int64_t taken = voice_pool[i]->get_taken();
+		if (taken < voice_pool[oldest_waiting]->get_taken()) {
+			oldest_waiting = i;
+		}
+		if (!voice_pool[i]->is_reserved() && (oldest < 0 || taken < voice_pool[oldest]->get_taken())) {
+			oldest = i;
+		}
 	}
-	Ref<SynthVoice> voice = voice_pool[next_voice_index];
-	next_voice_index = (next_voice_index + 1) % pool_size;
-	voice->reserve();
+	Ref<SynthVoice> voice = voice_pool[oldest >= 0 ? oldest : oldest_waiting];
+	voice->reserve(++last_taken);
 	return voice;
 }
 

@@ -28,7 +28,8 @@ private:
 	// Voice pool management
 	int polyphony = 8; // Default polyphony
 	Vector<Ref<SynthVoice>> voice_pool;
-	int next_voice_index = 0; // For round-robin allocation
+	int next_voice_index = 0; // Where the search for a free voice goes on
+	int64_t last_taken = 0; // Counts the voices handed out
 	int64_t next_voice_id = 1; // Unique, monotonically increasing note/voice id
 
 	// How long a stopped stream keeps its playback before _process() releases it.

@@ -531,9 +531,12 @@ func short_notes(player: AudioSynthPlayer, count: int) -> void:
 		context.note_off(context.absolute_time)
 		wait(player, 0.07)
 
-# A chord as large as the pool, with voices held and ringing in every position.
+# A chord as large as the pool, with voices held and ringing in every position. With
+# `split`, the audio thread starts the first notes before the others have a voice.
 func test_chords() -> void:
-	for held_count: int in [1, 2]:
+	for row: Array in [[1, 0], [2, 0], [1, 1], [2, 1], [2, 2], [2, 3]]:
+		var held_count: int = row[0]
+		var split: int = row[1]
 		for turn in 4:
 			var player := ready_player(with_effect(enveloped(0.001, 0.02, 1.0, 0.02), echo(0.2, 0.6, 0.5)), 4)
 			var first: Array[SynthNoteContext] = []
@@ -547,8 +550,10 @@ func test_chords() -> void:
 			var chord: Array[SynthNoteContext] = []
 			for i in 4:
 				chord.append(start_note(player, 60.0 + i))
+				if i + 1 == split:
+					wait(player, 0.03)
 			wait(player, 0.1)
-			check("live: every note of a chord sounds, %d held from voice %d" % [held_count, turn], chord.all(sounding), states(chord))
+			check("live: every note of a chord sounds, %d held from voice %d, split after %d" % [held_count, turn, split], chord.all(sounding), states(chord))
 			player.free()
 
 # A voice taken for a later note is not free when its old note ends.

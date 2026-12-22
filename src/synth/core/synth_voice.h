@@ -51,6 +51,7 @@ private:
 	int64_t silent_frames = 0; // Since the last audible sample
 	// The longest ring-out limit asked for since the note ended, in seconds.
 	double ring_limit = 0.0;
+	int64_t taken = 0; // Main thread only (see reserve())
 
 	void follow_tail(float *out, int frames);
 	void leave();
@@ -122,10 +123,15 @@ public:
 
 	// Main thread: mark the voice as taken so the allocator skips it until the
 	// audio thread starts it (see SynthAudioStreamPlayback::start_voice).
-	void reserve() {
+	// p_taken is the player's count of voices handed out; only a player steals by it.
+	void reserve(int64_t p_taken = 0) {
 		pending_starts.fetch_add(1, std::memory_order_relaxed);
 		active = true;
+		taken = p_taken;
 	}
+
+	// Main thread: when the voice was last handed out, for stealing.
+	int64_t get_taken() const { return taken; }
 
 	// Audio thread: attach a new note context and make the voice audible. The
 	// engine's note_start() runs here, so live and offline renders share it.
