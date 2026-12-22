@@ -148,12 +148,15 @@ func test_pause() -> void:
 	var metronome := AudioSynthPlayer.new()
 	metronome.process_mode = Node.PROCESS_MODE_ALWAYS
 	root.add_child(metronome)
+	# Children are notified in the order they were added, so the probe has to go in before them.
+	var probe := PauseProbe.new()
+	cp.add_child(probe)
+	for player: AudioSynthPlayer in cp.players.values():
+		cp.remove_child(player)
+		cp.add_child(player)
 	cp.play()
 	await mix_on(first, 2048)
 
-	var probe := PauseProbe.new()
-	cp.add_child(probe)
-	cp.move_child(probe, 0)
 	paused = true
 	paused = false
 	check("pause: all players change state together, before their own notifications", probe.seen == [[true, true, true, true], [false, false, false, false]], str(probe.seen))
