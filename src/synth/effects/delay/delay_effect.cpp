@@ -48,10 +48,6 @@ void DelayEffect::_bind_methods() {
 }
 
 DelayEffect::DelayEffect() {
-	// Initialize delay buffer (MAX_DELAY_SECONDS at the current sample rate)
-	delay_buffer.resize(static_cast<size_t>(MAX_DELAY_SECONDS * sample_rate), 0.0f);
-	buffer_position = 0;
-
 	// Create default parameters
 	Ref<ModulatedParameter> delay_time_param = memnew(ModulatedParameter);
 	delay_time_param->set_base_value(0.5f); // 500ms delay
@@ -100,45 +96,35 @@ float DelayEffect::process_sample(float sample, const Ref<SynthNoteContext> &con
 		mix = mix_param->get_value(context);
 	}
 
-	// Calculate delay in samples at the current sample rate
-	int delay_samples = int(delay_time * sample_rate);
-	if (delay_samples >= delay_buffer.size()) {
-		delay_samples = delay_buffer.size() - 1;
-	}
-
-	// Calculate read position with wraparound
-	int read_pos = buffer_position - delay_samples;
-	if (read_pos < 0) {
-		read_pos += delay_buffer.size();
-	}
-
-	// Read delayed sample
-	float delayed_sample = delay_buffer[read_pos];
+	// Read before writing, so the delay is counted from this sample
+	float delayed_sample = line.read_linear(read_bias.apply(delay_time * sample_rate));
 
 	// Write to delay buffer with feedback
-	delay_buffer[buffer_position] = sample + delayed_sample * feedback;
-
-	// Increment and wrap buffer position
-	buffer_position = (buffer_position + 1) % delay_buffer.size();
+	line.push(sample + delayed_sample * feedback);
 
 	// Mix dry and wet signals
 	return sample * (1.0f - mix) + delayed_sample * mix;
 }
 
 void DelayEffect::reset() {
-	// Clear delay buffer
-	std::fill(delay_buffer.begin(), delay_buffer.end(), 0.0f);
-	buffer_position = 0;
+	line.clear();
+	read_bias.reset();
+}
 
-	// Log that the delay effect has been reset
+int DelayEffect::get_line_samples() const {
+	return DelayLine::samples_for(get_parameter_limit(PARAM_DELAY_TIME, 2.0f), sample_rate);
+}
+
+void DelayEffect::parameters_changed() {
+	line.set_max_delay(get_line_samples());
 }
 
 void DelayEffect::set_sample_rate(float p_sample_rate) {
 	SynthAudioEffect::set_sample_rate(p_sample_rate);
 
 	// Main thread only, before playback: reallocating here is allowed
-	delay_buffer.assign(static_cast<size_t>(MAX_DELAY_SECONDS * sample_rate), 0.0f);
-	buffer_position = 0;
+	line.set_max_delay(get_line_samples());
+	DelayEffect::reset();
 }
 
 float DelayEffect::get_tail_length() const {

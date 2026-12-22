@@ -32,6 +32,14 @@ protected:
 	mutable ParamCacheEntry param_cache[PARAM_CACHE_SIZE];
 	mutable int param_cache_count = 0;
 
+	// Called by set_parameter() and add_parameter(), on the main thread.
+	// Effects whose buffer sizes depend on parameter ranges resize here.
+	virtual void parameters_changed() {}
+
+	// The largest value the named parameter can return from get_value(), or
+	// p_fallback if there is no such parameter. Main thread.
+	float get_parameter_limit(const char *p_name, float p_fallback) const;
+
 public:
 	// Add this declaration:
 	void add_parameter(const String &p_name, const Ref<ModulatedParameter> &p_param);

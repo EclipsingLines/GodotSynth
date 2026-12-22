@@ -4,7 +4,7 @@
 #include "../../core/modulated_parameter.h"
 #include "../../core/synth_note_context.h"
 #include "../synth_audio_effect.h"
-#include <vector>
+#include "delay_line.h"
 
 namespace godot {
 
@@ -12,10 +12,10 @@ class FilteredDelay : public SynthAudioEffect {
 	GDCLASS(FilteredDelay, SynthAudioEffect)
 
 private:
-	// Delay buffer, sized to MAX_DELAY_SECONDS at the current sample rate
-	static constexpr float MAX_DELAY_SECONDS = 2.0f;
-	std::vector<float> delay_buffer;
-	int buffer_position = 0;
+	DelayLine line;
+	DelayReadBias read_bias;
+
+	int get_line_samples() const;
 
 	// Filter state variables
 	float lp_state = 0.0f;
@@ -32,6 +32,7 @@ public:
 
 protected:
 	static void _bind_methods();
+	void parameters_changed() override;
 
 public:
 	FilteredDelay();
