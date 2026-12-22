@@ -8,10 +8,39 @@ extends RefCounted
 ## bind conflict and invalid mini-notation modifier as a diagnostic with a stable
 ## code and a 1-based file position.
 
+# Safety limits: a cue past one of them is rejected instead of freezing or
+# crashing the game. docs/cue-language.md says what each one counts and why it
+# has this value.
+const MAX_SOURCE_LENGTH: int = 32768
+const MAX_NESTING: int = 32
+const MAX_DEPTH: int = 128
+const MAX_REPEAT: int = 1024
+const MAX_NUMBER: int = 1000000000
+const MAX_EVENTS_PER_CYCLE: int = 512
+const MAX_QUERY_WORK: int = 8000
+const MAX_WORK_PER_SECOND: int = 15000
+## The work per second is computed at the cue's tempo, or at this many cycles per
+## second if the cue is slower, so that a game can speed a slow cue up.
+const MIN_CHARGED_CPS: float = 1.0
+## Scheduler windows per second (one per process frame).
+const WINDOWS_PER_SECOND: int = 60
+## AudioSynthPlayer nodes a loaded cue creates.
+const MAX_PLAYERS: int = 128
+const MAX_PATTERN_SIZE: int = 20000
+const MAX_TIME_RESOLUTION: int = 32000000
+## The parts a cycle may be cut into when a signal or game() value is also used
+## as a time factor.
+const MAX_SIGNAL_GRID: int = 1024
+const MAX_BPM: int = 1000
+const MAX_BEATS: int = 64
+
 ## Returns diagnostics sorted by (line, col, code). Empty when the file is clean.
 static func validate(ast: Dictionary, catalog: Dictionary) -> Array[Dictionary]:
 	var run := _Run.new(catalog)
 	run.run(ast)
+	# Cost is only defined for a program that means something.
+	if not run.diags.any(func(d: Dictionary) -> bool: return d["severity"] == "error"):
+		run.diags.append_array(CueCost.check(ast))
 	var sorted: Array[Dictionary] = []
 	for diagnostic: Dictionary in run.diags:
 		sorted.append(diagnostic)
@@ -40,10 +69,10 @@ class _Run:
 
 	var diags: Array[Dictionary] = []
 	var lets: Dictionary = {}
-	var let_nodes: Dictionary = {}
 	var let_uses: Dictionary = {}
 	var let_cols: Dictionary = {}
 	var let_lines: Dictionary = {}
+	var let_info: Dictionary = {}
 	var states: Dictionary = {}
 	var params: Dictionary = {}
 	var stingers: Dictionary = {}
@@ -175,10 +204,10 @@ class _Run:
 		var expr: Variant = node.get("expr", {})
 		var kind := _expr(expr)
 		lets[name] = kind
-		let_nodes[name] = expr
 		let_uses[name] = 0
 		let_cols[name] = int(node.get("name_col", _node_col(node)))
 		let_lines[name] = _node_line(node)
+		let_info[name] = _info(expr)
 		_warn_n_without_scale(expr)
 
 	func _check_playing_expr(node: Variant, playing: Array[Dictionary]) -> void:
@@ -475,7 +504,7 @@ class _Run:
 			return
 		var infos: Array[Dictionary] = []
 		for expr: Dictionary in playing:
-			infos.append(_info(expr, {}))
+			infos.append(_info(expr))
 		for bind: Dictionary in binds:
 			var inst := String(bind.get("inst", ""))
 			var control := String(bind.get("control", ""))
@@ -491,7 +520,9 @@ class _Run:
 					inst, control,
 				], _node_line(bind), _node_col(bind))
 
-	func _info(node: Variant, seen_lets: Dictionary) -> Dictionary:
+	## The instruments and controls an expression plays. Lets are looked up, not
+	## walked again: each was summarised when it was declared.
+	func _info(node: Variant) -> Dictionary:
 		var info := {"insts": {}, "controls": {}}
 		if not (node is Dictionary):
 			return info
@@ -499,10 +530,8 @@ class _Run:
 		match String(expr.get("type", "")):
 			"name":
 				var name := String(expr.get("name", ""))
-				if let_nodes.has(name) and not seen_lets.has(name):
-					var next_seen := seen_lets.duplicate()
-					next_seen[name] = true
-					return _info(let_nodes[name], next_seen)
+				if let_info.has(name):
+					return let_info[name]
 				return info
 			"call":
 				var call_name := String(expr.get("name", ""))
@@ -510,7 +539,7 @@ class _Run:
 				if call_name == "s":
 					var receiver: Variant = expr.get("receiver")
 					if receiver is Dictionary:
-						_merge_info(info, _info(receiver, seen_lets))
+						_merge_info(info, _info(receiver))
 					for arg: Variant in args:
 						if arg is Dictionary \
 								and String((arg as Dictionary).get("type", "")) == "string":
@@ -521,11 +550,11 @@ class _Run:
 					return info
 				if call_name == "stack" or call_name == "cat" or call_name == "seq":
 					for arg: Variant in args:
-						_merge_info(info, _info(arg, seen_lets))
+						_merge_info(info, _info(arg))
 					return info
 				var receiver: Variant = expr.get("receiver")
 				if receiver is Dictionary:
-					_merge_info(info, _info(receiver, seen_lets))
+					_merge_info(info, _info(receiver))
 				if control_names.has(call_name):
 					(info["controls"] as Dictionary)[call_name] = true
 				if CueLib.FUNCTIONS.has(call_name):
@@ -535,7 +564,7 @@ class _Run:
 						if arg_kinds.is_empty():
 							break
 						if String(arg_kinds[min(i, arg_kinds.size() - 1)]) == "transform":
-							var transform_info := _info(args[i], seen_lets)
+							var transform_info := _info(args[i])
 							_merge_controls(info, transform_info)
 				return info
 		return info

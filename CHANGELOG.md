@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A physical modelling engine for plucked strings and struck objects: `ResonatorSynthConfiguration` with a string mode (extended Karplus-Strong) and a modal mode (ten resonators with tables for wood, metal, glass, bell, membrane and tube), the presets `NylonStringPreset`, `HarpPreset`, `MarimbaPreset`, `BellPreset` and `GlassPreset`, and notes that end by themselves once they have rung out. `SynthImpactSounder`, added as a child of a `RigidBody2D` or `RigidBody3D`, turns its collisions into notes (`tests/test_resonator_engine.gd`)
 - The ADSR graph in the inspector has drag handles for attack, decay, sustain and release. One drag is one undo step, a right click or Escape cancels it, and the handles don't edit read-only resources
 - `SynthAudioStreamPlayback.get_mixed_frames()` counts every frame a playback has mixed, silent or not, so a transport can use it as a sample-exact clock. `render_offline(frames)` mixes a playback on the calling thread without the audio server, and `queue_note()` / `queue_note_off()` feed it notes headlessly (see `tests/test_transport_clock.gd`)
+- An audition strip at the top of every `SynthConfiguration` in the inspector: Play, Once, Loop, Stop, velocity, octave and two octaves of keys, played by mouse, by the computer keyboard while the keys have focus, or by MIDI (off by default). Base value edits reach held notes at once; other edits restart the held or last note. It never changes the resource (`tests/test_audition.gd`)
 - Events in `SynthAudioStreamPlayback` now honour their `frame`: a `SynthNoteEvent` stamped mid-block takes effect on exactly that frame, `queue_note_at()` schedules note-on and note-off frames, and `get_late_event_count()` reports events that arrived after their frame (see `tests/test_transport_schedule.gd`)
 - `AudioSynthPlayer.get_mixed_frames()` reads its playback's audio clock, `schedule_note()` queues a note-on, note-off and per-voice controls at exact frames, `schedule_parameter()` queues a parameter change at a frame, and `restart_stream()` restarts the player and re-acquires its playback so several players can start together inside one `AudioServer.lock()` (see `tests/test_player_schedule.gd`)
 - `SynthOfflineMixer` renders several tracks of frame-scheduled notes and parameter changes to a `PackedVector2Array` without an audio device. Each track goes through its own `SynthAudioStreamPlayback`, so offline output uses the same voice, effect and master-chain path as live play. Two mixers given the same calls produce bit-identical output; splitting one long `render()` into several calls is not guaranteed bit-identical, because the engine's modulation update phase restarts per chunk. Frames are samples at `init()`'s rate, and per-note controls persist on the voice like in `AudioSynthPlayer` (`tests/test_offline_mixer.gd`)
@@ -37,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CuePlayer.prebuffer(seconds)` schedules further ahead once, before a blocking load, and returns how far it got (also `get_scheduled_ahead()`); `CuePlayer.lookahead` is exported; `get_late_event_count()` (late or refused events) on `AudioSynthPlayer` and, summed over its players, on `CuePlayer`; `AudioSynthPlayer.get_free_event_slots()`
 - `docs/adaptive-music.md`, a quickstart for `CuePlayer`
 - `tools/cue_render.gd`, a headless cue-plus-scenario to WAV renderer; `--analysis <json>` also writes a JSON report that combines the audio and event analysis per section with plain-English summary lines
+- `tools/cue_fuzz.gd`, a grammar-driven fuzzer for the cue language that runs cases in child processes and minimises failures, and `CueGbnf.generate()`, which draws random sentences from a GBNF grammar (`tests/test_cue_fuzz.gd`)
+- Safety limits for cues: source length, nesting depth, repeat counts, events per cycle, query work per cycle and per second, time resolution and the number of players. A cue past one is rejected with an `E_LIMIT_*` error when it is loaded (section 10 of `docs/cue-language.md`). `CuePlayer.set_tempo()` refuses a tempo at which the loaded cue would pass the work limit
 - `docs/cue-language.md`, the cue language reference, with its function table generated from `CueLib.FUNCTIONS` and its instrument table generated from the catalog. `tools/cue_reference.gd` regenerates both tables, and `--check` fails when the page is out of date
 - `.cue` files are resources (`CueFile`): they show in the FileSystem dock, load with `load()`, and are part of an export without an include filter. `CuePlayer` has a new `cue` property, which wins over `cue_path`, and `load_assigned()`. With the plugin enabled, the editor warns about errors in a new or saved cue with file, line and column (`tests/test_cue_resource.gd`)
 - A provider-neutral cue prompt pack under `prompts/cue/`: a system prompt, six request/cue examples and `pack.json`, assembled by `CuePrompt` and printed as one text block by `tools/cue_prompt.gd`
@@ -54,13 +57,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Catalog instruments (`bass`, `lead`, `pad`, `kick`, `snare`, `arp`) are quieter and level matched through their new `trim_db`. The preset classes themselves are unchanged.
 - The clip stage now comes after the output gain, so a gain above 1 can no longer push the output past full scale. At a gain of 1 or less the output is as before.
 - Denormals are flushed to zero while mixing, so long tails end in exact silence. This changes samples only far below audibility.
+- After note-off, a patch whose amplitude does not fall by itself (no modulation source, or an LFO) fades out over 8 ms instead of sounding on for 5 seconds
+- `WindPreset`'s amplitude follows its envelope (it had been replaced by a gust LFO), so the wind dies away over its 3 second release
+- A release still running after 5 seconds is faded out on a voice without effects, not cut
+- When all voices are busy, `AudioSynthPlayer` and `SynthOfflineMixer` take a voice whose note is over before one that still sounds
+- Stopping an `AudioSynthPlayer`'s stream drops its notes, scheduled ones included: their contexts read as finished
+- A held note at sustain 0 ends once its decay is over: `is_note_on()` turns false, `is_note_finished()` true and the voice is free. `note_on()` on that context no longer sounds
+- Modulation sources no longer call `SynthNoteContext.update_amplitude()`. A custom engine that relied on an ADSR to end its notes has to report its own level
+- Envelopes and LFOs ran one sample late for every block mixed. They now keep exact time, and `SynthOfflineRenderer`, `SynthOfflineMixer` and the live player give the same samples whatever the block size, for patches without pitch modulation
+- `SynthOfflineRenderer` releases on the first sample at `release_at`, not at the next block boundary
+- The oscillators stop where their note ends, so without `reset_phase_on_note` the next note on that voice can start at another phase than before
 - `SynthOfflineRenderer.render_note_stereo()` silences NaN and infinite samples, as the live mix does
 - A change of `SynthConfiguration.reset_phase_on_note` reaches the voices a player already has
 
 ### Fixed
 
+- Quitting while an `AudioSynthPlayer` was in the scene could crash Godot during its cleanup
+- Renaming an audio bus logged an error for every `SynthConfiguration` and `AudioSynthPlayer`, and the bus list of a configuration in the inspector kept the old name
 - A reused or stolen voice could start a note with the previous note's envelope still in sustain or decay, so the new note skipped its attack or was silent. Envelopes on the voice and its effects now restart with every note; delay tails are kept.
 - `AudioSynthPlayer.stop_all_notes()` reset note contexts before releasing them: modulation driven by note time jumped back to the start, and stopping while a note was ringing out its effect tail could leave the voice stuck as busy
+- An envelope on pitch, filter cutoff or another parameter could end a note that was still sounding. Only the amplitude the engine plays decides now (`tests/test_note_endings.gd`)
+- A note without an envelope on its amplitude kept sounding for 5 seconds after note-off, a note with sustain 0 or velocity 0 and no note-off kept its voice busy for ever, and an amplitude envelope resting above silence was cut off while audible
+- Effect tails were estimated from the note-off time. A voice now stays until its effects have been heard out, so filter ring-outs and slow echoes are no longer cut, and leaves as soon as that is done
+- Echoes of delays in series, or of a delay whose time is modulated upwards, could be lost, in a voice and on the master chain
+- Echoes that came after a modulation had closed a delay's `mix`, a multi-tap's `decay` or `taps`, or a distortion's `output_gain` for a while could be lost
+- `AudioSynthPlayer.restart_stream()` could reset voices while the audio thread was still fading the old playback out
 - The musical presets (`BassPreset`, `LeadSynthPreset`, `PadSynthPreset`, `KickDrumPreset`, `SnareDrumPreset`, `HiHatPreset`, `ArpeggiatorPreset`) had a filter cutoff in the old 0..1 unit, which pinned the filter at its 20 Hz floor, and a `pitch` that was an absolute MIDI number, which the engine clamped to +24 semitones. Their cutoff is now in Hz (20..20000) and their `pitch` is a 0 semitone offset, so they play at the pitch of the note you give them and sound different (as intended).
 - Engines are created through the configuration's own `create_engine()`, so a custom `SynthConfiguration` gets its own engine instead of the built-in one picked by type (#3)
 - Notes played at the wrong pitch when the mix rate was not 44100 Hz (48 kHz played about 1.5 semitones sharp). Oscillators, LFOs and every delay, filter and distortion effect now use the real mix rate.
@@ -68,6 +89,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `AudioSynthPlayer.stop_all_notes()` (and stopping the player) did nothing; it now releases every playing voice
 - `AudioSynthPlayer.set_parameter()` only changed notes started afterwards; it now also reaches voices that are already playing, applied on the audio thread
 - `SUB_SQUARE` output a constant DC level instead of a square an octave below the note
+- `BitcrushDistortion` held a value for up to half a second (one tone at -70 dB at the defaults), and one sample too long. `sample_rate` now sets a resampling rate of 750 Hz to 48 kHz on an exponential scale, with 1 leaving the signal alone. `HiHatPreset` and the `hat` instrument, silent as single hits and thumping in a cue, now sound like a closed hi-hat
+- `FilteredDelay` and `TapeDelay` cut highs where their echo high-pass should cut lows, so echoes were much duller than asked. `FilteredDelay` echoes did not die away with resonance, which now stays out of the feedback path, and both report a tail that covers the last echo
+- `ReverseDelay` only recorded anew every 2 s, so input arriving in between was never echoed. It now plays each segment of `delay_time` backwards while recording the next, crossfades between them, and applies a new `delay_time` at the next segment
+- `OverdriveDistortion`'s `tone` had a second low-pass for a high-pass, at 20 Hz when bright (1 kHz at -29 dB at tone 1). `tone` now goes from dark to bright at a steady level. `BassPreset` sounds slightly brighter
+- `MultiTapDelay` ran away from a `feedback` of about 0.4 at the default taps. The loop gain now stays below 0.95 (settings that had it at 0.8 or less sound as before), and the reported tail covers the echoes
+- `MultiTapDelay` allocated on the audio thread when `taps` was modulated or raised above its starting value
+- An `LFO` with the super saw wave swung to about twice its `amplitude`
+- `Reverb`'s `pre_delay` only switched between two feeds of the late reverb. It is now a delay of that length, so sounds with the 20 ms default (`PadSynthPreset`, `SnareDrumPreset` and others) have their late reverb 20 ms later
+- `ArticulationModSource` ignored `min_value`, `max_value` and `bipolar`. They now mean what they do on `VelocityModSource`
 - `SUPER_SAW` did not detune: its saws now run at 0, ±8, ±16 and ±24 cents, which gives the usual moving, chorused sound. Presets using it sound different (as intended).
 - The `NOISE` waveform repeated a cached 4096-sample cycle instead of being random
 - The inspector can edit a `ModulatedParameter`'s base value again, within `mod_min`..`mod_max`
@@ -79,6 +109,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The per-voice copies of the filtered, multi-tap, ping-pong and tape delays and of the bitcrush, clip, foldback, overdrive and wave-shaper distortions lost each parameter's modulation amount, type and invert setting, so modulation set on those effects was not heard. They now copy parameters in full.
 - The formant filter's per-voice copy kept the default vowel's coefficients instead of the configured vowel
 - Reverse and tape delays could read outside their buffers at very short or rounded delay times
+- Cue language: `sometimesBy` and `someCyclesBy` accept a patterned probability, as documented; they validated and then failed to compile
+- Cue language: `s`, `n` and `note` can follow a transform, as in `rev().note(48)`; this validated and then failed to compile
+- Cue language: a sound pattern where a number is expected no longer raises a script error: it reads as 0, and `range` passes the sound through unchanged
+- Cue language: integers past 64 bits raised a script error while being read
+- Cue validator: a chain of lets that each use the one before twice no longer takes exponential time
 - `VAOscillatorEngine.duplicate()` dropped the modulation update rate, and a rate of 0 crashed
 - `Reverb` could build up instead of decaying (its feedback loop gain was above 1 at the default settings), and its `reset()` printed to the console
 - `CuePlayer`: after a frame stall longer than the lookahead, the missed notes no longer all fire at once. State switches, binds and gain ramps still apply; notes whose start has passed are skipped, including held notes (they return at their next onset). A hitch between `play()` and the first frame no longer costs the first beat. `get_skipped_note_count()` reports the skips

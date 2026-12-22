@@ -46,14 +46,14 @@ void SynthConfiguration::_bind_methods() {
 SynthConfiguration::SynthConfiguration() {
 	// Connect to AudioServer signals to update bus options when they change
 	AudioServer::get_singleton()->connect("bus_layout_changed", Callable(this, "notify_property_list_changed"));
-	AudioServer::get_singleton()->connect("bus_renamed", Callable(this, "notify_property_list_changed"));
+	AudioServer::get_singleton()->connect("bus_renamed", Callable(this, "notify_property_list_changed").unbind(3));
 }
 
 SynthConfiguration::~SynthConfiguration() {
 	// Disconnect from AudioServer signals
 	if (AudioServer::get_singleton()) {
 		AudioServer::get_singleton()->disconnect("bus_layout_changed", Callable(this, "notify_property_list_changed"));
-		AudioServer::get_singleton()->disconnect("bus_renamed", Callable(this, "notify_property_list_changed"));
+		AudioServer::get_singleton()->disconnect("bus_renamed", Callable(this, "notify_property_list_changed").unbind(3));
 	}
 }
 

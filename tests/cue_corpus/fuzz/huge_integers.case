@@ -1,0 +1,5 @@
+// expect: ok
+// Integers past int64 used to raise a script error while being read.
+seed 99999999999999999999
+state a:
+  s("hat:99999999999999999999")

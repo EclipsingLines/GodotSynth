@@ -181,11 +181,13 @@ float FilteredDelay::process_sample(float sample, const Ref<SynthNoteContext> &c
 	// Low-pass filter
 	lp_state = lp_state * lp_coeff + delayed_sample * (1.0f - lp_coeff);
 
-	// High-pass filter (applied to low-passed signal)
+	// High-pass filter: the low-passed signal less what a second low-pass
+	// keeps of it
 	hp_state = hp_state * hp_coeff + lp_state * (1.0f - hp_coeff);
+	const float filtered = lp_state - hp_state;
 
 	// Apply resonance
-	float filtered_sample = hp_state;
+	float filtered_sample = filtered;
 	if (resonance > 0.0f) {
 		// Simple resonance implementation - boost around cutoff
 		filtered_sample = filtered_sample * res_factor;
@@ -193,8 +195,9 @@ float FilteredDelay::process_sample(float sample, const Ref<SynthNoteContext> &c
 		filtered_sample = std::tanh(filtered_sample);
 	}
 
-	// Write to delay buffer with feedback
-	line.push(input + filtered_sample * feedback);
+	// Write to delay buffer with feedback. The resonance boost stays out of the
+	// loop: the filters never amplify, so the loop gain is at most `feedback`.
+	line.push(input + filtered * feedback);
 
 	// Mix dry and wet signals
 	return input * (1.0f - mix) + filtered_sample * mix;
@@ -232,12 +235,12 @@ float FilteredDelay::get_tail_length() const {
 
 	Ref<ModulatedParameter> delay_param = get_parameter(PARAM_DELAY_TIME);
 	if (delay_param.is_valid()) {
-		delay_time = delay_param->get_base_value();
+		delay_time = get_parameter_reach(PARAM_DELAY_TIME, delay_time);
 	}
 
 	Ref<ModulatedParameter> fb_param = get_parameter(PARAM_FEEDBACK);
 	if (fb_param.is_valid()) {
-		feedback = fb_param->get_base_value();
+		feedback = get_parameter_reach(PARAM_FEEDBACK, feedback);
 	}
 
 	// Calculate tail length based on delay time and feedback
@@ -245,14 +248,24 @@ float FilteredDelay::get_tail_length() const {
 		return delay_time; // Just one repeat
 	}
 
-	// Calculate number of repeats to reach -60dB
-	float repeats = std::log(0.001f) / std::log(feedback);
-	if (repeats < 0) {
-		repeats = 10.0f;
+	// The first echo comes out as loud as the resonance boost makes it, and each
+	// later one is at least `feedback` times quieter: count down to -60dB.
+	float gain = 1.0f;
+	Ref<ModulatedParameter> res_param = get_parameter(PARAM_RESONANCE);
+	if (res_param.is_valid() && res_param->get_base_value() > 0.0f) {
+		gain = 1.0f + res_param->get_base_value() * 3.0f;
 	}
+	const float repeats = std::log(0.001f / gain) / std::log(MIN(feedback, 0.999f));
 
-	// Return total tail length: delay_time * repeats
-	return delay_time * repeats;
+	return delay_time * (1.0f + repeats);
+}
+
+float FilteredDelay::get_echo_gap() const {
+	return get_parameter_reach(PARAM_DELAY_TIME, 0.5f);
+}
+
+bool FilteredDelay::can_mute_output() const {
+	return is_modulated(PARAM_MIX);
 }
 
 Ref<SynthAudioEffect> FilteredDelay::duplicate() const {

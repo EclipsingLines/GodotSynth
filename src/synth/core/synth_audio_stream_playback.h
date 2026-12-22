@@ -110,6 +110,7 @@ private:
 	std::atomic<int64_t> mixed_frames{ 0 };
 	float sample_rate = 44100.0f;
 	bool active = false;
+	bool abandoned = false; // Main thread only (see abandon())
 
 	// Audio thread scratch buffers (see MIX_CHUNK).
 	float voice_buffer[MIX_CHUNK];
@@ -135,9 +136,6 @@ private:
 	// advancing a running ramp.
 	void apply_output_stage(AudioFrame *p_buffer, int p_frames, bool p_silent);
 
-	// Helper function to check if a voice has active delay tails
-	bool has_active_tail(const Ref<SynthVoice> &voice) const;
-
 	// Audio thread helpers
 	void process_events(int64_t p_block_start);
 	void apply_event(SynthNoteEvent &p_event);
@@ -158,6 +156,14 @@ public:
 	SynthAudioStreamPlayback();
 	~SynthAudioStreamPlayback();
 
+	/**
+	 * @brief Leaks every playback that still exists. Call when the extension shuts down.
+	 *
+	 * The AudioServer can hold a playback that was sounding at quit, and lets go of it only
+	 * after the extension's classes are gone. Freeing it then would crash.
+	 */
+	static void keep_remaining_alive();
+
 	void set_generator(const Ref<AudioStreamGenerator> &p_generator);
 	void set_sample_rate(float p_sample_rate);
 
@@ -176,6 +182,12 @@ public:
 	// Main thread: soft clip and headroom (see SynthConfiguration). Takes
 	// effect at the next mixed chunk.
 	void set_output_stage(bool p_soft_clip, float p_headroom_db);
+
+	// Main thread, with AudioServer::lock() held, when the player gives this
+	// playback up: every note it holds or has queued is dropped (its context
+	// reads as finished) and its voices are let go. The master chain rings on.
+	void abandon();
+	bool is_abandoned() const { return abandoned; }
 
 	// Mixes p_frames on the calling thread. Only for a playback that is NOT registered with
 	// the AudioServer (one made with SynthAudioStreamPlayback.new()): it calls _mix directly.

@@ -516,20 +516,13 @@ public:
 		adsr->set_sustain(0.7f);
 		adsr->set_release(3.0f);
 
-		// Amplitude setup with LFO modulation for gusts
+		// The amplitude follows the envelope, so the wind dies away with its release
 		Ref<ModulatedParameter> amp_param = memnew(ModulatedParameter);
 		amp_param->set_base_value(0.0f);
 		amp_param->set_mod_min(0.0f);
 		amp_param->set_mod_max(0.8f);
 		amp_param->set_mod_type(ModulationType::MODULATION_ABSOLUTE);
 		amp_param->set_mod_source(adsr);
-		amp_param->set_mod_amount(1.0f);
-
-		// Add LFO for wind gusts
-		Ref<LFO> amp_lfo = memnew(LFO);
-		amp_lfo->set_rate(0.3f); // Slow modulation
-		amp_lfo->set_wave_type(WaveHelper::SINE);
-		amp_param->set_mod_source(amp_lfo);
 		amp_param->set_mod_amount(0.3f);
 
 		va_config->amplitude = amp_param;
@@ -1598,6 +1591,17 @@ public:
 		Ref<ModulatedParameter> bit_depth = memnew(ModulatedParameter);
 		bit_depth->set_base_value(0.7f);
 		distortion->set_parameter(BitcrushDistortion::PARAM_BIT_DEPTH, bit_depth);
+
+		// Resampled at about 32 kHz: a little metallic grit that keeps the top end
+		Ref<ModulatedParameter> crush_rate = memnew(ModulatedParameter);
+		crush_rate->set_base_value(0.9f);
+		distortion->set_parameter(BitcrushDistortion::PARAM_SAMPLE_RATE, crush_rate);
+
+		// The high-passed noise and the drive are loud: bring the hit to the other drums' level
+		Ref<ModulatedParameter> output_gain = memnew(ModulatedParameter);
+		output_gain->set_base_value(0.1f);
+		output_gain->set_mod_max(1.5f);
+		distortion->set_parameter(BitcrushDistortion::PARAM_OUTPUT_GAIN, output_gain);
 
 		Ref<EffectChain> effects = memnew(EffectChain);
 		effects->add_effect(filter);

@@ -1,0 +1,4 @@
+// expect: ok
+// Two ply counts cut at different places, which the piece estimate missed.
+state a:
+  s("hat snare arp").ply("<51 50>*109")

@@ -205,7 +205,6 @@ float ADSR::get_value(const Ref<SynthNoteContext> &context) const {
 			break;
 	}
 
-	context->update_amplitude(current_level);
 	return current_level;
 }
 

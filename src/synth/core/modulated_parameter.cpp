@@ -106,31 +106,31 @@ bool ModulatedParameter::get_invert_mod() const {
 }
 
 float ModulatedParameter::get_value(const Ref<SynthNoteContext> &context) const {
+	if (mod_source.is_valid() && context.is_valid()) {
+		return get_value_for(mod_source->get_value(context));
+	}
+	return Math::clamp(base_value, mod_min, mod_max);
+}
+
+float ModulatedParameter::get_value_for(float p_mod_value) const {
 	float value = base_value;
-	// Debug base value
-	if (get_mod_source().is_valid() && context.is_valid()) {
-		float mod_value = get_mod_source()->get_value(context);
+	// Apply inversion if needed
+	const float mod_value = invert_mod ? 1.0f - p_mod_value : p_mod_value;
 
-		// Apply inversion if needed
-		if (invert_mod) {
-			mod_value = 1.0f - mod_value;
-		}
-
-		// Apply modulation based on selected type
-		switch (mod_type) {
-			case MODULATION_ADDITIVE:
-				value += mod_value * mod_amount;
-				break;
-			case MODULATION_MULTIPLICATIVE:
-				value *= 1.0f + (mod_value * mod_amount);
-				break;
-			case MODULATION_ABSOLUTE:
-				value = mod_value * mod_amount;
-				break;
-			case MODULATION_GATE:
-				value = (mod_value > 0.5f) ? base_value + mod_amount : base_value;
-				break;
-		}
+	// Apply modulation based on selected type
+	switch (mod_type) {
+		case MODULATION_ADDITIVE:
+			value += mod_value * mod_amount;
+			break;
+		case MODULATION_MULTIPLICATIVE:
+			value *= 1.0f + (mod_value * mod_amount);
+			break;
+		case MODULATION_ABSOLUTE:
+			value = mod_value * mod_amount;
+			break;
+		case MODULATION_GATE:
+			value = (mod_value > 0.5f) ? base_value + mod_amount : base_value;
+			break;
 	}
 
 	return Math::clamp(value, mod_min, mod_max);
