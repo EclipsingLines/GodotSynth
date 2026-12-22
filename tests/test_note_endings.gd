@@ -354,6 +354,7 @@ func test_no_echo_is_lost() -> void:
 	sparse.get_parameter("base_delay").base_value = 0.6
 	sparse.get_parameter("spread").base_value = 2.0
 	sparse.get_parameter("taps").base_value = 3.0
+	sparse.get_parameter("feedback").base_value = 0.0
 	sparse.get_parameter("mix").base_value = 1.0
 	var reverse := ReverseDelay.new()
 	reverse.delay_time_parameter.base_value = 0.7
@@ -443,7 +444,7 @@ func test_stealing() -> void:
 		at_once.append(player.get_context())
 		at_once[i].note_on(60.0 + i, 0.5)
 	wait(player, 0.1)
-	check("live: notes started together take different voices", at_once.all(func(c: SynthNoteContext) -> bool: return c.is_note_on()) and held.is_note_on(),
+	check("live: notes started together take different voices", at_once.all(func(c: SynthNoteContext) -> bool: return c.is_note_on() and not c.is_note_finished()) and held.is_note_on(),
 			str(at_once.map(func(c: SynthNoteContext) -> String: return c.get_note_state_name())))
 	player.free()
 
@@ -470,24 +471,25 @@ func test_stealing() -> void:
 
 # The offline mixer picks voices as the player does.
 func test_mixer_stealing() -> void:
-	# A held note, one with a long release and a short one; then a fourth note.
+	# A held note, one with a long release and a silent one; then a fourth note. It
+	# must sound as if every note had a voice of its own.
 	for at: float in [0.3, 1.0]:
-		var outs: Array[PackedVector2Array] = []
-		for pool: int in [3, 4]:
-			var sound := enveloped(0.001, 0.02, 1.0, 3.0)
-			sound.reset_phase_on_note = true
-			var mixer := SynthOfflineMixer.new()
-			mixer.init(SR)
-			var track := mixer.add_track(sound, pool)
-			mixer.schedule_note(track, 45.0, 1.0, 0, -1)
-			mixer.schedule_note(track, 52.0, 1.0, 0, frame(0.1))
-			# Silent, and over at once.
-			mixer.schedule_note(track, 57.0, 0.0, 0, frame(0.1))
-			mixer.schedule_note(track, 64.0, 1.0, frame(at), -1)
-			outs.append(mixer.render(frame(at + 0.3)))
+		var sound := enveloped(0.001, 0.02, 1.0, 3.0)
+		sound.reset_phase_on_note = true
+		var notes := [[45.0, 0.2, 0, -1], [52.0, 0.2, 0, frame(0.1)], [57.0, 0.0, 0, frame(0.1)], [64.0, 0.2, frame(at), -1]]
+		var pooled := SynthOfflineMixer.new()
+		pooled.init(SR)
+		var track := pooled.add_track(sound, 3)
+		var apart := SynthOfflineMixer.new()
+		apart.init(SR)
+		for n: Array in notes:
+			pooled.schedule_note(track, n[0], n[1], n[2], n[3])
+			apart.schedule_note(apart.add_track(sound, 1), n[0], n[1], n[2], n[3])
+		var out := pooled.render(frame(at + 0.3))
+		var expected := apart.render(frame(at + 0.3))
 		var worst := 0.0
-		for i in outs[0].size():
-			worst = maxf(worst, absf(outs[0][i].x - outs[1][i].x))
+		for i in out.size():
+			worst = maxf(worst, absf(out[i].x - expected[i].x))
 		check("mixer at %.1f s: the voice that is over is taken, not one that sounds" % at, worst < 1.0e-5, "differs by %f" % worst)
 
 	# A control that holds the amplitude up keeps a sustain-0 note, and its voice.
