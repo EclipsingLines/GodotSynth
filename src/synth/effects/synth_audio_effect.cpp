@@ -30,6 +30,16 @@ float SynthAudioEffect::get_sample_rate() const {
 void SynthAudioEffect::add_parameter(const String &p_name, const Ref<ModulatedParameter> &p_param) {
 	parameters[p_name] = p_param;
 	param_cache_count = 0;
+	parameters_changed();
+}
+
+float SynthAudioEffect::get_parameter_limit(const char *p_name, float p_fallback) const {
+	const Ref<ModulatedParameter> param = get_parameter(String(p_name));
+	if (param.is_null()) {
+		return p_fallback;
+	}
+	// get_value() clamps to mod_min first, so an inverted range returns mod_min.
+	return MAX(param->get_mod_min(), param->get_mod_max());
 }
 
 SynthAudioEffect::SynthAudioEffect() {
@@ -77,6 +87,7 @@ void SynthAudioEffect::set_parameter(const String &name, const Ref<ModulatedPara
 	if (param.is_valid()) {
 		parameters[name] = param;
 		param_cache_count = 0; // Main thread, before playback (see param_cache)
+		parameters_changed();
 	}
 }
 

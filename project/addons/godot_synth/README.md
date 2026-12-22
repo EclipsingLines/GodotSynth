@@ -61,6 +61,10 @@ The synth engine includes a variety of audio effects:
 - DelayEffect, PingPongDelay, FilteredDelay, MultiTapDelay
 - TapeDelay, ReverseDelay, CombFilterDelay
 
+### Modulation Effects
+
+- Chorus, Flanger, Phaser
+
 ### Distortion
 
 - ClipDistortion, WaveShaperDistortion, FoldbackDistortion
