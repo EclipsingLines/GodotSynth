@@ -1,10 +1,14 @@
 class_name CueGbnf
 extends RefCounted
-## Recognizer for the llama.cpp GBNF grammar dialect.
+## Recognizer and random generator for the llama.cpp GBNF grammar dialect.
 ##
 ## Compiles a grammar to a small BNF and runs an Earley recognizer over Unicode
 ## code points. It only answers whether a string is accepted; it builds no parse
 ## tree. `error_position()` reports the first character no live parse accepts.
+## `generate()` draws a random sentence from the same productions.
+
+## Expansions after which generate() only takes the shortest way out.
+const GENERATE_STEP_BUDGET: int = 600
 
 var _names: Dictionary = {}
 var _prods: Array = []
@@ -96,6 +100,103 @@ func accepts(text: String, start_rule: String = "root") -> bool:
 			return true
 	_error_pos = n
 	return false
+
+
+## A random sentence of the grammar, drawn with `rng`.
+##
+## The derivation always ends: past `max_depth` nested rules, or past
+## GENERATE_STEP_BUDGET expansions, only the productions with the shortest
+## derivation are taken. `hook`, when valid, is called with the name of every
+## named rule about to be expanded; a returned String replaces that expansion,
+## null derives it from the grammar. Returns "" when the grammar cannot generate.
+func generate(rng: RandomNumberGenerator, max_depth: int, start_rule: String = "root",
+		hook: Callable = Callable()) -> String:
+	if _load_error != "" or not _names.has(start_rule):
+		return ""
+	var heights := _compute_heights()
+	var start: int = _names[start_rule]
+	if int(heights[start]) < 0:
+		return ""
+	var rule_names: Dictionary = {}
+	for name: String in _names:
+		rule_names[_names[name]] = name
+	var out := PackedStringArray()
+	# Explicit stack of [symbol, depth]: repetitions recurse one level per item.
+	var stack: Array = [[start, 0]]
+	var steps := 0
+	while not stack.is_empty():
+		var entry: Array = stack.pop_back()
+		var symbol: Variant = entry[0]
+		var depth: int = entry[1]
+		if symbol is Dictionary:
+			out.append(String.chr(_random_code_point(rng, symbol)))
+			continue
+		var nt: int = symbol
+		if rule_names.has(nt):
+			depth += 1
+			if hook.is_valid():
+				var replacement: Variant = hook.call(rule_names[nt])
+				if replacement is String:
+					out.append(replacement)
+					continue
+		steps += 1
+		var shortest := depth >= max_depth or steps >= GENERATE_STEP_BUDGET
+		var choices: Array = []
+		for p: int in _prods_of[nt]:
+			var height := _production_height(p, heights)
+			# A production of height h makes its rule's height at most h; taking only
+			# the lowest ones strictly descends, so the derivation terminates.
+			if height >= 0 and (not shortest or height == int(heights[nt])):
+				choices.append(p)
+		if choices.is_empty():
+			return ""
+		var rhs: Array = _prods[choices[rng.randi_range(0, choices.size() - 1)]]["rhs"]
+		for i: int in range(rhs.size() - 1, -1, -1):
+			stack.append([rhs[i], depth])
+	return "".join(out)
+
+
+## Per nonterminal, the height of its shortest derivation; -1 when it has none.
+func _compute_heights() -> Array:
+	var heights: Array = []
+	heights.resize(_prods_of.size())
+	heights.fill(-1)
+	var changed := true
+	while changed:
+		changed = false
+		for p: int in range(_prods.size()):
+			var height := _production_height(p, heights)
+			var lhs: int = _prods[p]["lhs"]
+			if height >= 0 and (int(heights[lhs]) < 0 or height < int(heights[lhs])):
+				heights[lhs] = height
+				changed = true
+	return heights
+
+
+func _production_height(p: int, heights: Array) -> int:
+	var height := 1
+	for symbol: Variant in _prods[p]["rhs"]:
+		if symbol is int:
+			if int(heights[symbol]) < 0:
+				return -1
+			height = maxi(height, int(heights[symbol]) + 1)
+	return height
+
+
+## A code point the terminal accepts. Negated classes draw mostly printable
+## ASCII, with a tail of tabs and non-ASCII characters.
+func _random_code_point(rng: RandomNumberGenerator, symbol: Dictionary) -> int:
+	var ranges: PackedInt32Array = symbol["set"]
+	if not bool(symbol["neg"]):
+		var pair := rng.randi_range(0, ranges.size() / 2 - 1)
+		return rng.randi_range(ranges[pair * 2], ranges[pair * 2 + 1])
+	for attempt: int in range(64):
+		var cp := rng.randi_range(32, 126)
+		if attempt == 0 and rng.randi_range(0, 19) == 0:
+			cp = [9, 0xE9, 0x3BB, 0x1F3B5][rng.randi_range(0, 3)]
+		if _terminal_matches(symbol, cp):
+			return cp
+	return 32
 
 
 func _load(text: String) -> void:
