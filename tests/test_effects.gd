@@ -899,6 +899,17 @@ func check_ping_pong_sides(cls: String, sr: int) -> void:
 			left[0] > SILENCE and left[0] > 10.0 * right[0] and right[1] > SILENCE and right[1] > 10.0 * left[1],
 			"first echo left %s right %s, second left %s right %s" % [level_text(left[0]), level_text(right[0]), level_text(left[1]), level_text(right[1])])
 
+# Every setting that feeds the loop or the output at once: the reported tail still covers the
+# last echo above -60 dBFS.
+func check_long_tail(cls: String, sr: int, values: Dictionary) -> void:
+	var fx := make(cls, sr, values)
+	var tail := fx.get_tail_length()
+	var active := int(EXCITE_SECONDS * sr)
+	var from := active + int((tail + TAIL_MARGIN) * sr)
+	var left := peak(process(fx, signal_of("noise", sr, active, from + sr / 2, 1000.0, 1.0)), from)
+	check("%s: silent after tail at high feedback @%d" % [cls, sr], left < SILENCE,
+			"tail %.3f s, then peak %s; limit %s" % [tail, level_text(left), str(SILENCE)], left)
+
 # --- class-specific checks -------------------------------------------------
 
 func check_specific(cls: String, sr: int) -> void:
@@ -961,8 +972,10 @@ func check_specific(cls: String, sr: int) -> void:
 					0.0 if finite else INF)
 		"FilteredDelay":
 			check_echo_highpass(cls, sr, "hp_freq", 0.0, 0.8, 100.0, {"resonance": 0.0, "lp_freq": 1.0})
+			check_long_tail(cls, sr, {"delay_time": 0.05, "feedback": 0.95, "resonance": 0.9, "lp_freq": 1.0, "hp_freq": 0.0, "mix": 1.0})
 		"TapeDelay":
 			check_echo_highpass(cls, sr, "filtering", 0.0, 1.0, 40.0, {"saturation": 0.0, "wow_amount": 0.0})
+			check_long_tail(cls, sr, {"delay_time": 0.05, "feedback": 0.95, "saturation": 0.0, "wow_amount": 0.5, "filtering": 0.0, "mix": 1.0})
 		"FormantFilter":
 			# Vowel I has its first formant at 270 Hz, vowel A at 800 Hz.
 			var a := gains(cls, sr, {"vowel_position": 0.0}, [270.0, 800.0])
