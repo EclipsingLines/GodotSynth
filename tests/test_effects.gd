@@ -692,6 +692,7 @@ func check_filter_stability(cls: String, sr: int) -> void:
 const TUNING_RATES: Array[int] = [44100, 96000]
 const TUNING_CUTOFFS: Array[float] = [200.0, 1000.0, 5000.0]
 const MODULATION_RATES: Array[int] = [8000, 44100, 192000]
+const JUMP_LIMIT := 0.017
 
 # Gain in dB of a small sine at `freq` once the filter has settled, small enough that no
 # clipper acts.
@@ -824,6 +825,36 @@ func check_fast_modulation(cls: String, sr: int) -> void:
 		var top := modulated_peak(cls, sr, row[1], row[2], sr / 200 if row[0].begins_with("1 ms") else 0)
 		check("%s: bounded under a %s @%d" % [cls, row[0], sr], top <= BOUND,
 				"peak %s, limit %.0f" % [level_text(top), BOUND], top)
+
+# A cutoff that jumps must not click: the second difference of a 200 Hz sine stays small.
+# Without the glide in filter_math.h a jump gives 0.025 or more.
+func check_cutoff_jump(cls: String, sr: int) -> void:
+	if FILTER_KIND[cls] == "formant":
+		return # no cutoff
+	var fx := make(cls, sr, {"cutoff": 200.0, "resonance": 0.0})
+	var input := signal_of("sine", sr, sr / 2, sr / 2, 200.0)
+	var ctx := context()
+	var last := [0.0, 0.0]
+	var worst := 0.0
+	for i in input.size():
+		if i % (sr / 50) == 0:
+			set_param(fx, "cutoff", 3000.0 if (i / (sr / 50)) % 2 == 1 else 200.0)
+		var y := fx.process_sample(input[i], ctx)
+		if i > sr / 100:
+			worst = maxf(worst, absf(y - 2.0 * last[1] + last[0]))
+		last = [last[1], y]
+	check("%s: a cutoff jump does not click @%d" % [cls, sr], worst < JUMP_LIMIT,
+			"largest second difference %.4f, limit %.3f" % [worst, JUMP_LIMIT], worst)
+
+# A loud 5 kHz sine drives the clipper; its seventh harmonic folds back to 9.1 kHz.
+func check_moog_oversampling() -> void:
+	var levels: Array[float] = []
+	for factor: float in [1.0, 4.0]:
+		var fx := make("MoogFilter", 44100, {"cutoff": 12000.0, "resonance": 0.7, "oversampling": factor})
+		var out := process(fx, signal_of("sine", 44100, 22050, 22050, 5000.0, 2.0))
+		levels.append(linear_to_db(tone_level(out, 11025, 22050, 9100.0, 44100)))
+	check("MoogFilter: oversampling lowers aliasing", levels[1] < levels[0] - 6.0,
+			"9.1 kHz at %.1f dB with 1x, %.1f dB with 4x" % levels)
 
 # Finite, very large input must leave the output finite, during it and after it.
 func check_extreme_input(cls: String, sr: int) -> void:
@@ -1129,6 +1160,7 @@ func _initialize() -> void:
 				check_filter_sides(cls, sr)
 				check_filter_hz(cls, sr)
 				check_filter_stability(cls, sr)
+				check_cutoff_jump(cls, sr)
 			check_delay_late_input(cls, sr)
 			check_delay_time(cls, sr)
 			check_specific(cls, sr)
@@ -1140,6 +1172,7 @@ func _initialize() -> void:
 				check_fast_modulation(cls, sr)
 				check_extreme_input(cls, sr)
 
+	check_moog_oversampling()
 	check_modulation_sources()
 
 	for name: String in KNOWN_FAILURES:

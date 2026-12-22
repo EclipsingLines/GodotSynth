@@ -97,7 +97,7 @@ The limiter only sees what the players deliver: it cannot undo clipping inside o
 
 #### Filter parameters
 
-`cutoff` is in Hz, from 20 to 20,000, and never goes above 0.49 of the sample rate. All filters stay stable while their parameters are modulated. A parameter that jumps is followed over about half a millisecond, so it does not click.
+`cutoff` is in Hz, from 20 to 20,000, and never goes above 0.49 of the sample rate. All filters stay stable while their parameters are modulated. A parameter that jumps during a note is followed over about half a millisecond, so it does not click. A new note takes its settings at once, which can step if the filter is still ringing from the note before.
 
 `resonance` runs from 0 to 1. What it sets depends on the filter:
 

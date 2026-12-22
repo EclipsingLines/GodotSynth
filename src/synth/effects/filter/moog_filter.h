@@ -17,8 +17,8 @@ namespace godot {
 // for loud signals. The resonant peak sits a little under the cutoff until the
 // resonance is high (4 % under at 0.8, under 1 % from 0.93).
 //
-// Oversampling (1..4) runs the ladder that often per sample on a held input and
-// keeps the last value. It lowers the aliasing of a driven filter; above about
+// Oversampling (1..4) runs the ladder that often per sample, on an input that
+// moves in a straight line between samples, and keeps the last value. It lowers the aliasing of a driven filter; above about
 // a quarter of the sample rate it costs some level.
 class MoogFilter : public FilterEffect {
 	GDCLASS(MoogFilter, FilterEffect)
@@ -29,6 +29,7 @@ public:
 private:
 	// Integrator states of the four stages.
 	float stage[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	float previous_input = 0.0f;
 
 	// G = g / (1 + g) and the feedback k, and the values they were computed from
 	// (a sample rate of 0 means none yet).

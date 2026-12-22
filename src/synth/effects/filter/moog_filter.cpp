@@ -77,7 +77,8 @@ float MoogFilter::process_sample(float sample, const Ref<SynthNoteContext> &cont
 	const float G = glide.value[0];
 	const float k = glide.value[1];
 
-	const float input = filter_math::limit_input(sample) * (1.0f + k);
+	const float input = filter_math::limit_input(sample);
+	const float input_step = (input - previous_input) / oversampling;
 	const float G2 = G * G;
 	const float loop = 1.0f / (1.0f + k * G2 * G2);
 	float output = 0.0f;
@@ -85,7 +86,8 @@ float MoogFilter::process_sample(float sample, const Ref<SynthNoteContext> &cont
 		// What the fourth stage puts out for a zero input, from the states alone.
 		const float held = (1.0f - G) * (G2 * G * stage[0] + G2 * stage[1] + G * stage[2] + stage[3]);
 		// The ladder input with the feedback solved, soft clipped at 2.
-		float u = (input - k * held) * loop;
+		const float in = (previous_input + input_step * (j + 1)) * (1.0f + k);
+		float u = (in - k * held) * loop;
 		u *= filter_math::tanh_gain(0.5f * u);
 
 		for (int i = 0; i < 4; i++) {
@@ -95,6 +97,7 @@ float MoogFilter::process_sample(float sample, const Ref<SynthNoteContext> &cont
 		}
 		output = u;
 	}
+	previous_input = input;
 
 	return output;
 }
@@ -109,6 +112,7 @@ void MoogFilter::reset() {
 	for (int i = 0; i < 4; i++) {
 		stage[i] = 0.0f;
 	}
+	previous_input = 0.0f;
 	glide.reset();
 	applied_rate = 0.0f;
 }
