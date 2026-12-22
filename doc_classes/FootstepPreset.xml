@@ -5,9 +5,7 @@
 	</brief_description>
 	<description>
 		Assign it to [member VASynthConfiguration.preset].
-		The pitch is meant to drop by 5 semitones.
-		[b]Known issue:[/b] this movement is not heard, because only the noise waveforms sound at the preset's waveform position and noise has no pitch.
-		[b]Known issue:[/b] the filter cutoff is currently far too low, so the sound is very quiet and dull; on the first effect of [member VASynthConfiguration.effect_chain], raise [code]cutoff_parameter.mod_max[/code] to 20000, then set [code]cutoff_base_value[/code] in Hz.
+		Under the noise is a low sine that starts two octaves below the played note and falls by 5 semitones.
 	</description>
 	<tutorials>
 	</tutorials>

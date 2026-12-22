@@ -5,8 +5,7 @@
 	</brief_description>
 	<description>
 		Assign it to [member VASynthConfiguration.preset].
-		The pitch is meant to rise by a major third (4 semitones).
-		[b]Known issue:[/b] the pitch is currently stuck about two octaves up, so this movement is not heard; set [code]pitch_modulation.base_value[/code] to 0 after assigning the preset.
+		It plays two notes: an octave above the played note and, after 100 ms, a major third (4 semitones) higher.
 	</description>
 	<tutorials>
 	</tutorials>

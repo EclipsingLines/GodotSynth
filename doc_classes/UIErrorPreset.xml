@@ -5,8 +5,7 @@
 	</brief_description>
 	<description>
 		Assign it to [member VASynthConfiguration.preset].
-		The pitch is meant to fall by a tritone (6 semitones).
-		[b]Known issue:[/b] the pitch is currently stuck about two octaves up, so this movement is not heard; set [code]pitch_modulation.base_value[/code] to 0 after assigning the preset.
+		It plays two buzzes: 5 semitones above the played note and, after 100 ms, a tritone (6 semitones) lower.
 	</description>
 	<tutorials>
 	</tutorials>
