@@ -77,6 +77,11 @@
 #include "chord/chord_synth_configuration.h"
 #include "chord/chord_synth_preset.h"
 
+// Include resonator (physical modelling) classes
+#include "resonator/resonator_engine.h"
+#include "resonator/resonator_synth_configuration.h"
+#include "resonator/resonator_synth_preset.h"
+
 // Include wave helper
 #include "core/wave_helper.h"
 
@@ -210,6 +215,18 @@ void register_chord_classes() {
 	GDREGISTER_CLASS(ChordDefaultPreset);
 }
 
+void register_resonator_classes() {
+	GDREGISTER_CLASS(ResonatorEngine);
+	GDREGISTER_CLASS(ResonatorConfigurationPrototype);
+	GDREGISTER_CLASS(ResonatorSynthConfiguration);
+	GDREGISTER_ABSTRACT_CLASS(ResonatorSynthPreset);
+	GDREGISTER_CLASS(NylonStringPreset);
+	GDREGISTER_CLASS(HarpPreset);
+	GDREGISTER_CLASS(MarimbaPreset);
+	GDREGISTER_CLASS(BellPreset);
+	GDREGISTER_CLASS(GlassPreset);
+}
+
 void register_sequencer() {
 	GDREGISTER_CLASS(BPMManager);
 	GDREGISTER_CLASS(BPMEvent);
@@ -232,6 +249,9 @@ void initialize_gdextension_types(ModuleInitializationLevel p_level) {
 		// Register Chord synth classes
 		// TODO: fix chord engine
 		// register_chord_classes();
+
+		// Register the resonator engine
+		register_resonator_classes();
 
 		register_sequencer();
 	}
