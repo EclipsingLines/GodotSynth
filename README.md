@@ -227,6 +227,12 @@ config.master_effect_chain = master
 
 Small collection of predefined set of parameters, can be used directly or as a starting point for more complex sounds.
 
+- UI: `UIAcceptPreset`, `UIDeclinePreset`, `UIHoverPreset`, `UIConfirmPreset`, `UIErrorPreset`, `UINotificationPreset`
+- Sound effects: `WindPreset`, `FootstepPreset`, `WaterDropPreset`, `LaserBeamPreset`, `ExplosionPreset`, `GunShotPreset`
+- Music: `BassPreset`, `LeadSynthPreset`, `PadSynthPreset`, `KickDrumPreset`, `SnareDrumPreset`, `HiHatPreset`, `ArpeggiatorPreset`
+
+All of them take their pitch from the note you play; many sound effects sit some octaves above or below it. A resource saved with a preset keeps the values it was saved with, so assign the preset again to pick up changes.
+
 > [!WARNING]
 > The current presets are part of the public beta and will most likely change.
 > Do not rely on these for production sounds and always save your own sound resources

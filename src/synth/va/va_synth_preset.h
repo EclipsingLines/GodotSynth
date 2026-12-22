@@ -12,6 +12,7 @@
 #include "../effects/filter/low_pass_filter.h"
 #include "../effects/spatial/reverb.h"
 #include "../mod/duration/note_duration_mod_source.h"
+#include "../mod/keyboard/keyboard_tracking_mod_source.h"
 #include "../mod/lfo/lfo.h"
 #include "va_configuration_prototype.h"
 
@@ -128,19 +129,21 @@ public:
 		amp_param->set_mod_max(1.0f);
 		amp_param->set_mod_type(ModulationType::MODULATION_ABSOLUTE);
 		amp_param->set_mod_source(adsr);
-		amp_param->set_mod_amount(1.0f);
+		amp_param->set_mod_amount(0.4f);
 		va_config->amplitude = amp_param;
 
-		// Pitch rise
+		// Pitch rise: an octave up from the note (absolute mode ignores the base value)
 		Ref<ModulatedParameter> pitch_param = memnew(ModulatedParameter);
-		pitch_param->set_base_value(60.0f); // C4
+		pitch_param->set_base_value(0.0f);
 		pitch_param->set_mod_min(-24.0f);
 		pitch_param->set_mod_max(24.0f);
 
 		Ref<NoteDurationModSource> pitch_mod = memnew(NoteDurationModSource);
+		pitch_mod->set_attack_time(0.1f); // attack == max: one straight ramp
+		pitch_mod->set_max_time(0.1f);
 		pitch_param->set_mod_source(pitch_mod);
 		pitch_param->set_mod_type(ModulationType::MODULATION_ABSOLUTE);
-		pitch_param->set_mod_amount(12.0f); // +1 octave
+		pitch_param->set_mod_amount(12.0f);
 		va_config->pitch = pitch_param;
 
 		return va_config;
@@ -189,19 +192,21 @@ public:
 		amp_param->set_mod_max(1.0f);
 		amp_param->set_mod_type(ModulationType::MODULATION_ABSOLUTE);
 		amp_param->set_mod_source(adsr);
-		amp_param->set_mod_amount(1.0f);
+		amp_param->set_mod_amount(0.4f);
 		va_config->amplitude = amp_param;
 
-		// Descending pitch
+		// Descending pitch: falls an octave and stays there
 		Ref<ModulatedParameter> pitch_param = memnew(ModulatedParameter);
-		pitch_param->set_base_value(64.0f); // E4
+		pitch_param->set_base_value(0.0f);
 		pitch_param->set_mod_min(-24.0f);
 		pitch_param->set_mod_max(24.0f);
 
 		Ref<NoteDurationModSource> pitch_mod = memnew(NoteDurationModSource);
+		pitch_mod->set_attack_time(0.25f); // attack == max: one straight ramp
+		pitch_mod->set_max_time(0.25f);
 		pitch_param->set_mod_source(pitch_mod);
 		pitch_param->set_mod_type(ModulationType::MODULATION_ABSOLUTE);
-		pitch_param->set_mod_amount(-12.0f); // -1 octave
+		pitch_param->set_mod_amount(-12.0f);
 		va_config->pitch = pitch_param;
 
 		return va_config;
@@ -244,23 +249,23 @@ public:
 		Ref<ModulatedParameter> amp_param = memnew(ModulatedParameter);
 		amp_param->set_base_value(0.0f);
 		amp_param->set_mod_min(0.0f);
-		amp_param->set_mod_max(0.7f); // Quieter than other UI sounds
+		amp_param->set_mod_max(1.0f);
 		amp_param->set_mod_type(ModulationType::MODULATION_ABSOLUTE);
 		amp_param->set_mod_source(adsr);
-		amp_param->set_mod_amount(1.0f);
+		amp_param->set_mod_amount(0.6f);
 		va_config->amplitude = amp_param;
 
-		// Slight upward pitch
+		// Slight upward pitch, an octave above the note
 		Ref<ModulatedParameter> pitch_param = memnew(ModulatedParameter);
-		pitch_param->set_base_value(72.0f); // C5
+		pitch_param->set_base_value(12.0f);
 		pitch_param->set_mod_min(-24.0f);
 		pitch_param->set_mod_max(24.0f);
 
 		Ref<NoteDurationModSource> pitch_mod = memnew(NoteDurationModSource);
-		pitch_mod->set_attack_time(0.05f);
-		pitch_mod->set_max_time(0.1f);
+		pitch_mod->set_attack_time(0.05f); // attack == max: one straight ramp
+		pitch_mod->set_max_time(0.05f);
 		pitch_param->set_mod_source(pitch_mod);
-		pitch_param->set_mod_amount(2.0f); // Small pitch rise
+		pitch_param->set_mod_amount(2.0f);
 		va_config->pitch = pitch_param;
 
 		return va_config;
@@ -304,20 +309,21 @@ public:
 		amp_param->set_mod_max(1.0f);
 		amp_param->set_mod_type(ModulationType::MODULATION_ABSOLUTE);
 		amp_param->set_mod_source(adsr);
-		amp_param->set_mod_amount(1.0f);
+		amp_param->set_mod_amount(0.6f);
 		va_config->amplitude = amp_param;
 
-		// Two-note arpeggio effect
+		// Two-note arpeggio effect: the note, then a fifth above after 80 ms
 		Ref<ModulatedParameter> pitch_param = memnew(ModulatedParameter);
-		pitch_param->set_base_value(60.0f); // C4
+		pitch_param->set_base_value(0.0f);
 		pitch_param->set_mod_min(-24.0f);
 		pitch_param->set_mod_max(24.0f);
 
 		Ref<NoteDurationModSource> pitch_mod = memnew(NoteDurationModSource);
-		pitch_mod->set_attack_time(0.1f);
-		pitch_mod->set_max_time(0.2f);
+		pitch_mod->set_attack_time(0.16f); // attack == max: one straight ramp
+		pitch_mod->set_max_time(0.16f);
 		pitch_param->set_mod_source(pitch_mod);
-		pitch_param->set_mod_amount(7.0f); // Perfect fifth
+		pitch_param->set_mod_type(ModulationType::MODULATION_GATE);
+		pitch_param->set_mod_amount(7.0f);
 		va_config->pitch = pitch_param;
 
 		// Add reverb for a more polished sound
@@ -358,7 +364,7 @@ public:
 
 		// Waveform parameter
 		Ref<ModulatedParameter> waveform_param = memnew(ModulatedParameter);
-		waveform_param->set_base_value(0.7);
+		waveform_param->set_base_value(0.85); // mostly pulse, so the two pitches are heard
 		va_config->waveform = waveform_param;
 
 		// Quick attack, medium decay
@@ -378,17 +384,18 @@ public:
 		amp_param->set_mod_amount(1.0f);
 		va_config->amplitude = amp_param;
 
-		// Dissonant pitch movement
+		// Dissonant pitch movement: a fourth above the note, down a tritone after 120 ms
 		Ref<ModulatedParameter> pitch_param = memnew(ModulatedParameter);
-		pitch_param->set_base_value(65.0f); // F4
+		pitch_param->set_base_value(5.0f);
 		pitch_param->set_mod_min(-24.0f);
 		pitch_param->set_mod_max(24.0f);
 
 		Ref<NoteDurationModSource> pitch_mod = memnew(NoteDurationModSource);
-		pitch_mod->set_attack_time(0.05f);
-		pitch_mod->set_max_time(0.2f);
+		pitch_mod->set_attack_time(0.24f); // attack == max: one straight ramp
+		pitch_mod->set_max_time(0.24f);
 		pitch_param->set_mod_source(pitch_mod);
-		pitch_param->set_mod_amount(-6.0f); // Descending tritone
+		pitch_param->set_mod_type(ModulationType::MODULATION_GATE);
+		pitch_param->set_mod_amount(-6.0f);
 		va_config->pitch = pitch_param;
 
 		// Add distortion for harshness
@@ -400,6 +407,10 @@ public:
 		Ref<ModulatedParameter> threshold = memnew(ModulatedParameter);
 		threshold->set_base_value(0.3f);
 		distortion->set_parameter(ClipDistortion::PARAM_THRESHOLD, threshold);
+
+		Ref<ModulatedParameter> output_gain = memnew(ModulatedParameter);
+		output_gain->set_base_value(0.38f);
+		distortion->set_parameter(ClipDistortion::PARAM_OUTPUT_GAIN, output_gain);
 
 		Ref<EffectChain> effects = memnew(EffectChain);
 		effects->add_effect(distortion);
@@ -446,20 +457,21 @@ public:
 		amp_param->set_mod_max(1.0f);
 		amp_param->set_mod_type(ModulationType::MODULATION_ABSOLUTE);
 		amp_param->set_mod_source(adsr);
-		amp_param->set_mod_amount(1.0f);
+		amp_param->set_mod_amount(0.6f);
 		va_config->amplitude = amp_param;
 
-		// Two-note pattern
+		// Two-note pattern: an octave above the note, then a major third higher after 100 ms
 		Ref<ModulatedParameter> pitch_param = memnew(ModulatedParameter);
-		pitch_param->set_base_value(72.0f); // C5
+		pitch_param->set_base_value(12.0f);
 		pitch_param->set_mod_min(-24.0f);
 		pitch_param->set_mod_max(24.0f);
 
 		Ref<NoteDurationModSource> pitch_mod = memnew(NoteDurationModSource);
-		pitch_mod->set_attack_time(0.1f);
+		pitch_mod->set_attack_time(0.2f); // attack == max: one straight ramp
 		pitch_mod->set_max_time(0.2f);
 		pitch_param->set_mod_source(pitch_mod);
-		pitch_param->set_mod_amount(4.0f); // Major third up
+		pitch_param->set_mod_type(ModulationType::MODULATION_GATE);
+		pitch_param->set_mod_amount(4.0f);
 		va_config->pitch = pitch_param;
 
 		// Add ping pong delay for attention
@@ -520,45 +532,52 @@ public:
 		Ref<ModulatedParameter> amp_param = memnew(ModulatedParameter);
 		amp_param->set_base_value(0.0f);
 		amp_param->set_mod_min(0.0f);
-		amp_param->set_mod_max(0.8f);
+		amp_param->set_mod_max(1.0f);
 		amp_param->set_mod_type(ModulationType::MODULATION_ABSOLUTE);
 		amp_param->set_mod_source(adsr);
-		amp_param->set_mod_amount(0.3f);
+		amp_param->set_mod_amount(1.0f);
 
 		va_config->amplitude = amp_param;
 
-		// Low pitch for wind rumble
+		// Only noise sounds at this waveform position, so there is no pitch to move
 		Ref<ModulatedParameter> pitch_param = memnew(ModulatedParameter);
-		pitch_param->set_base_value(36.0f); // C2
-		pitch_param->set_mod_min(-12.0f);
-		pitch_param->set_mod_max(12.0f);
-
-		// Add slow LFO for pitch variation
-		Ref<LFO> pitch_lfo = memnew(LFO);
-		pitch_lfo->set_rate(0.2f);
-		pitch_lfo->set_wave_type(WaveHelper::SINE);
-		pitch_param->set_mod_source(pitch_lfo);
-		pitch_param->set_mod_amount(3.0f);
-
+		pitch_param->set_base_value(0.0f);
+		pitch_param->set_mod_min(-24.0f);
+		pitch_param->set_mod_max(24.0f);
 		va_config->pitch = pitch_param;
 
 		// Add filter to shape the noise
 		Ref<LowPassFilter> filter = memnew(LowPassFilter);
 		Ref<ModulatedParameter> cutoff = memnew(ModulatedParameter);
-		cutoff->set_base_value(0.2f);
+		cutoff->set_base_value(600.0f); // Hz
+		cutoff->set_mod_min(20.0f);
+		cutoff->set_mod_max(20000.0f);
 
-		// Modulate filter cutoff with LFO
+		// Gusts: a slow LFO opens and closes the filter
 		Ref<LFO> filter_lfo = memnew(LFO);
 		filter_lfo->set_rate(0.15f);
 		filter_lfo->set_wave_type(WaveHelper::SINE);
 		cutoff->set_mod_source(filter_lfo);
-		cutoff->set_mod_amount(0.15f);
+		cutoff->set_mod_amount(400.0f);
 
 		filter->set_parameter("cutoff", cutoff);
 
 		Ref<ModulatedParameter> resonance = memnew(ModulatedParameter);
 		resonance->set_base_value(0.1f);
 		filter->set_parameter("resonance", resonance);
+
+		// The played note sets how bright the wind is: darker below C4, brighter above
+		Ref<LowPassFilter> tone_filter = memnew(LowPassFilter);
+		Ref<ModulatedParameter> tone_cutoff = memnew(ModulatedParameter);
+		tone_cutoff->set_base_value(1600.0f); // Hz
+		tone_cutoff->set_mod_min(20.0f);
+		tone_cutoff->set_mod_max(20000.0f);
+		Ref<KeyboardTrackingModSource> tracking = memnew(KeyboardTrackingModSource);
+		tracking->set_min_value(-1.0f);
+		tracking->set_max_value(1.0f);
+		tone_cutoff->set_mod_source(tracking);
+		tone_cutoff->set_mod_amount(600.0f);
+		tone_filter->set_parameter("cutoff", tone_cutoff);
 
 		// Add reverb for spaciousness
 		Ref<Reverb> reverb = memnew(Reverb);
@@ -567,11 +586,12 @@ public:
 		reverb->set_parameter(Reverb::PARAM_ROOM_SIZE, room_size);
 
 		Ref<ModulatedParameter> mix = memnew(ModulatedParameter);
-		mix->set_base_value(0.7f);
+		mix->set_base_value(0.45f);
 		reverb->set_parameter(Reverb::PARAM_MIX, mix);
 
 		Ref<EffectChain> effects = memnew(EffectChain);
 		effects->add_effect(filter);
+		effects->add_effect(tone_filter);
 		effects->add_effect(reverb);
 		va_config->effects = effects;
 
@@ -592,14 +612,14 @@ public:
 	virtual Ref<ConfigurationPrototype> get_configuration() override {
 		Ref<VAConfigurationPrototype> va_config = memnew(VAConfigurationPrototype);
 
-		// Noise-based footstep sound
+		// Noise for the scuff, a low sine for the thud
 		va_config->bottom_wave = WaveHelper::NOISE;
 		va_config->middle_wave = WaveHelper::NOISE;
-		va_config->top_wave = WaveHelper::PULSE;
+		va_config->top_wave = WaveHelper::SINE;
 
 		// Waveform parameter
 		Ref<ModulatedParameter> waveform_param = memnew(ModulatedParameter);
-		waveform_param->set_base_value(0.1);
+		waveform_param->set_base_value(0.75); // half noise, half sine
 		va_config->waveform = waveform_param;
 
 		// Very quick attack and decay
@@ -616,35 +636,35 @@ public:
 		amp_param->set_mod_max(1.0f);
 		amp_param->set_mod_type(ModulationType::MODULATION_ABSOLUTE);
 		amp_param->set_mod_source(adsr);
-		amp_param->set_mod_amount(1.0f);
+		amp_param->set_mod_amount(0.7f);
 		va_config->amplitude = amp_param;
 
-		// Low pitch for thud
+		// Low pitch for thud, two octaves below the note, with a quick drop
 		Ref<ModulatedParameter> pitch_param = memnew(ModulatedParameter);
-		pitch_param->set_base_value(30.0f); // Very low
-		pitch_param->set_mod_min(-12.0f);
-		pitch_param->set_mod_max(12.0f);
+		pitch_param->set_base_value(-24.0f);
+		pitch_param->set_mod_min(-48.0f);
+		pitch_param->set_mod_max(48.0f);
 
-		// Quick pitch drop
 		Ref<NoteDurationModSource> pitch_mod = memnew(NoteDurationModSource);
-		pitch_mod->set_attack_time(0.01f);
+		pitch_mod->set_attack_time(0.1f); // attack == max: one straight ramp
 		pitch_mod->set_max_time(0.1f);
 		pitch_param->set_mod_source(pitch_mod);
 		pitch_param->set_mod_amount(-5.0f);
-
 		va_config->pitch = pitch_param;
 
 		// Add filter to shape the noise
 		Ref<LowPassFilter> filter = memnew(LowPassFilter);
 		Ref<ModulatedParameter> cutoff = memnew(ModulatedParameter);
-		cutoff->set_base_value(0.3f);
+		cutoff->set_base_value(1200.0f); // Hz
+		cutoff->set_mod_min(20.0f);
+		cutoff->set_mod_max(20000.0f);
 
 		// Filter envelope
 		Ref<NoteDurationModSource> filter_env = memnew(NoteDurationModSource);
-		filter_env->set_attack_time(0.001f);
+		filter_env->set_attack_time(0.1f);
 		filter_env->set_max_time(0.1f);
 		cutoff->set_mod_source(filter_env);
-		cutoff->set_mod_amount(-0.2f);
+		cutoff->set_mod_amount(-900.0f);
 
 		filter->set_parameter("cutoff", cutoff);
 
@@ -708,22 +728,20 @@ public:
 		amp_param->set_mod_max(0.8f);
 		amp_param->set_mod_type(ModulationType::MODULATION_ABSOLUTE);
 		amp_param->set_mod_source(adsr);
-		amp_param->set_mod_amount(1.0f);
+		amp_param->set_mod_amount(0.6f);
 		va_config->amplitude = amp_param;
 
-		// High pitch with quick drop
+		// A quick upward chirp, from one to two octaves above the note
 		Ref<ModulatedParameter> pitch_param = memnew(ModulatedParameter);
-		pitch_param->set_base_value(84.0f); // C6
-		pitch_param->set_mod_min(-24.0f);
-		pitch_param->set_mod_max(24.0f);
+		pitch_param->set_base_value(12.0f);
+		pitch_param->set_mod_min(-48.0f);
+		pitch_param->set_mod_max(48.0f);
 
-		// Quick pitch drop
 		Ref<NoteDurationModSource> pitch_mod = memnew(NoteDurationModSource);
-		pitch_mod->set_attack_time(0.001f);
-		pitch_mod->set_max_time(0.15f);
+		pitch_mod->set_attack_time(0.08f); // attack == max: one straight ramp
+		pitch_mod->set_max_time(0.08f);
 		pitch_param->set_mod_source(pitch_mod);
-		pitch_param->set_mod_amount(-12.0f);
-
+		pitch_param->set_mod_amount(12.0f);
 		va_config->pitch = pitch_param;
 
 		// Add reverb for wet sound
@@ -787,40 +805,40 @@ public:
 		amp_param->set_mod_max(1.0f);
 		amp_param->set_mod_type(ModulationType::MODULATION_ABSOLUTE);
 		amp_param->set_mod_source(adsr);
-		amp_param->set_mod_amount(1.0f);
+		amp_param->set_mod_amount(0.3f);
 		va_config->amplitude = amp_param;
 
-		// High pitch with rise
+		// A fast fall from two octaves above down to the note
 		Ref<ModulatedParameter> pitch_param = memnew(ModulatedParameter);
-		pitch_param->set_base_value(72.0f); // C5
-		pitch_param->set_mod_min(-24.0f);
-		pitch_param->set_mod_max(24.0f);
+		pitch_param->set_base_value(24.0f);
+		pitch_param->set_mod_min(-48.0f);
+		pitch_param->set_mod_max(48.0f);
 
-		// Quick pitch rise
 		Ref<NoteDurationModSource> pitch_mod = memnew(NoteDurationModSource);
-		pitch_mod->set_attack_time(0.05f);
-		pitch_mod->set_max_time(0.1f);
+		pitch_mod->set_attack_time(0.15f); // attack == max: one straight ramp
+		pitch_mod->set_max_time(0.15f);
 		pitch_param->set_mod_source(pitch_mod);
-		pitch_param->set_mod_amount(12.0f);
-
+		pitch_param->set_mod_amount(-24.0f);
 		va_config->pitch = pitch_param;
 
 		// Add filter for laser sound
 		Ref<BandPassFilter> filter = memnew(BandPassFilter);
 		Ref<ModulatedParameter> cutoff = memnew(ModulatedParameter);
-		cutoff->set_base_value(0.6f);
+		cutoff->set_base_value(4000.0f); // Hz
+		cutoff->set_mod_min(20.0f);
+		cutoff->set_mod_max(20000.0f);
 
-		// Filter sweep
+		// Filter sweep, down with the pitch
 		Ref<NoteDurationModSource> filter_env = memnew(NoteDurationModSource);
-		filter_env->set_attack_time(0.05f);
+		filter_env->set_attack_time(0.2f);
 		filter_env->set_max_time(0.2f);
 		cutoff->set_mod_source(filter_env);
-		cutoff->set_mod_amount(0.3f);
+		cutoff->set_mod_amount(-3200.0f);
 
 		filter->set_parameter("cutoff", cutoff);
 
 		Ref<ModulatedParameter> resonance = memnew(ModulatedParameter);
-		resonance->set_base_value(0.7f);
+		resonance->set_base_value(0.3f);
 		filter->set_parameter("resonance", resonance);
 
 		// Add distortion for edge
@@ -832,6 +850,10 @@ public:
 		Ref<ModulatedParameter> threshold = memnew(ModulatedParameter);
 		threshold->set_base_value(0.5f);
 		distortion->set_parameter(ClipDistortion::PARAM_THRESHOLD, threshold);
+
+		Ref<ModulatedParameter> output_gain = memnew(ModulatedParameter);
+		output_gain->set_base_value(0.5f);
+		distortion->set_parameter(ClipDistortion::PARAM_OUTPUT_GAIN, output_gain);
 
 		Ref<EffectChain> effects = memnew(EffectChain);
 		effects->add_effect(filter);
@@ -882,32 +904,32 @@ public:
 		amp_param->set_mod_amount(1.0f);
 		va_config->amplitude = amp_param;
 
-		// Low pitch with quick drop
+		// Low pitch, two octaves below the note, falling one more
 		Ref<ModulatedParameter> pitch_param = memnew(ModulatedParameter);
-		pitch_param->set_base_value(36.0f); // C2
-		pitch_param->set_mod_min(-24.0f);
-		pitch_param->set_mod_max(24.0f);
+		pitch_param->set_base_value(-24.0f);
+		pitch_param->set_mod_min(-48.0f);
+		pitch_param->set_mod_max(48.0f);
 
-		// Quick pitch drop
 		Ref<NoteDurationModSource> pitch_mod = memnew(NoteDurationModSource);
-		pitch_mod->set_attack_time(0.001f);
+		pitch_mod->set_attack_time(0.5f); // attack == max: one straight ramp
 		pitch_mod->set_max_time(0.5f);
 		pitch_param->set_mod_source(pitch_mod);
 		pitch_param->set_mod_amount(-12.0f);
-
 		va_config->pitch = pitch_param;
 
 		// Add filter for explosion shape
 		Ref<LowPassFilter> filter = memnew(LowPassFilter);
 		Ref<ModulatedParameter> cutoff = memnew(ModulatedParameter);
-		cutoff->set_base_value(0.8f);
+		cutoff->set_base_value(3000.0f); // Hz
+		cutoff->set_mod_min(20.0f);
+		cutoff->set_mod_max(20000.0f);
 
 		// Filter envelope
 		Ref<NoteDurationModSource> filter_env = memnew(NoteDurationModSource);
-		filter_env->set_attack_time(0.001f);
+		filter_env->set_attack_time(0.7f);
 		filter_env->set_max_time(0.7f);
 		cutoff->set_mod_source(filter_env);
-		cutoff->set_mod_amount(-0.7f);
+		cutoff->set_mod_amount(-2850.0f);
 
 		filter->set_parameter("cutoff", cutoff);
 
@@ -924,6 +946,10 @@ public:
 		Ref<ModulatedParameter> threshold = memnew(ModulatedParameter);
 		threshold->set_base_value(0.3f);
 		distortion->set_parameter(ClipDistortion::PARAM_THRESHOLD, threshold);
+
+		Ref<ModulatedParameter> output_gain = memnew(ModulatedParameter);
+		output_gain->set_base_value(0.5f);
+		distortion->set_parameter(ClipDistortion::PARAM_OUTPUT_GAIN, output_gain);
 
 		// Add reverb for size
 		Ref<Reverb> reverb = memnew(Reverb);
@@ -965,7 +991,7 @@ public:
 
 		// Waveform parameter
 		Ref<ModulatedParameter> waveform_param = memnew(ModulatedParameter);
-		waveform_param->set_base_value(0.9);
+		waveform_param->set_base_value(0.8); // noise for the crack, pulse for the thump
 		va_config->waveform = waveform_param;
 
 		// Extremely quick attack, short decay
@@ -985,19 +1011,17 @@ public:
 		amp_param->set_mod_amount(1.0f);
 		va_config->amplitude = amp_param;
 
-		// Mid-low pitch with quick drop
+		// Low thump, an octave below the note, with a quick drop
 		Ref<ModulatedParameter> pitch_param = memnew(ModulatedParameter);
-		pitch_param->set_base_value(48.0f); // C3
+		pitch_param->set_base_value(-12.0f);
 		pitch_param->set_mod_min(-24.0f);
 		pitch_param->set_mod_max(24.0f);
 
-		// Quick pitch drop
 		Ref<NoteDurationModSource> pitch_mod = memnew(NoteDurationModSource);
-		pitch_mod->set_attack_time(0.001f);
+		pitch_mod->set_attack_time(0.1f); // attack == max: one straight ramp
 		pitch_mod->set_max_time(0.1f);
 		pitch_param->set_mod_source(pitch_mod);
 		pitch_param->set_mod_amount(-8.0f);
-
 		va_config->pitch = pitch_param;
 
 		// Add distortion for impact
@@ -1009,6 +1033,10 @@ public:
 		Ref<ModulatedParameter> threshold = memnew(ModulatedParameter);
 		threshold->set_base_value(0.2f);
 		distortion->set_parameter(ClipDistortion::PARAM_THRESHOLD, threshold);
+
+		Ref<ModulatedParameter> output_gain = memnew(ModulatedParameter);
+		output_gain->set_base_value(0.45f);
+		distortion->set_parameter(ClipDistortion::PARAM_OUTPUT_GAIN, output_gain);
 
 		// Add reverb for echo
 		Ref<Reverb> reverb = memnew(Reverb);
@@ -1113,6 +1141,11 @@ public:
 		Ref<ModulatedParameter> mix = memnew(ModulatedParameter);
 		mix->set_base_value(0.2f);
 		distortion->set_parameter(OverdriveDistortion::PARAM_MIX, mix);
+
+		// The resonant low-pass adds a lot of level: keep the higher notes under full scale
+		Ref<ModulatedParameter> output_gain = memnew(ModulatedParameter);
+		output_gain->set_base_value(0.21f);
+		distortion->set_parameter(OverdriveDistortion::PARAM_OUTPUT_GAIN, output_gain);
 
 		Ref<EffectChain> effects = memnew(EffectChain);
 		effects->add_effect(filter);

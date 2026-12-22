@@ -8,7 +8,7 @@
       "description": "Low bass: square, sine and triangle layers, low-pass filter, light overdrive.",
       "polyphony": 4,
       "default_note": 36,
-      "trim_db": -13.3,
+      "trim_db": -2.8,
       "controls": {
         "lpf": {"target": "fx0.cutoff", "lo": 20, "hi": 20000, "curve": "linear", "out_lo": 20, "out_hi": 20000},
         "lpq": {"target": "fx0.resonance", "lo": 0, "hi": 1, "curve": "linear", "out_lo": 0, "out_hi": 1}

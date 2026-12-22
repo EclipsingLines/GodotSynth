@@ -25,9 +25,7 @@ const HITS := 31
 
 # Known failures, "<name>/<check>". Each prints XFAIL while it fails and FAIL once
 # it passes, so that the entry gets removed.
-const KNOWN_FAILURES := {
-	"BassPreset/no clipping": "over full scale at C4; under it at the catalog note C2",
-}
+const KNOWN_FAILURES := {}
 
 var failures: Array[String] = []
 var known_seen: Array[String] = []

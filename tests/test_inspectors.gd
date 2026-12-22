@@ -73,7 +73,7 @@ func test_pitch() -> void:
 
 	config.preset = LaserBeamPreset.new()
 	var parameter := config.pitch_modulation
-	check("preset pitch reads back", config.pitch == parameter.base_value and parameter.mod_min == -24.0 and parameter.mod_max == 24.0,
+	check("preset pitch reads back", config.pitch == parameter.base_value and parameter.mod_min == -48.0 and parameter.mod_max == 48.0,
 			"%s %s %s..%s" % [config.pitch, parameter.base_value, parameter.mod_min, parameter.mod_max])
 	config.pitch = -12.0
 	check("negative pitch is stored", parameter.base_value == -12.0, str(parameter.base_value))
