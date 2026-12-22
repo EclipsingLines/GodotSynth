@@ -72,6 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ReverseDelay` only recorded anew every 2 s, so input arriving in between was never echoed. It now plays each segment of `delay_time` backwards while recording the next, crossfades between them, and applies a new `delay_time` at the next segment
 - `OverdriveDistortion`'s `tone` had a second low-pass for a high-pass, at 20 Hz when bright (1 kHz at -29 dB at tone 1). `tone` now goes from dark to bright at a steady level. `BassPreset` sounds slightly brighter
 - `MultiTapDelay` ran away from a `feedback` of about 0.4 at the default taps. The loop gain now stays below 0.95 (settings that had it at 0.8 or less sound as before), and the reported tail covers the echoes
+- `MultiTapDelay` allocated on the audio thread when `taps` was modulated or raised above its starting value
 - `SUPER_SAW` did not detune: its saws now run at 0, ±8, ±16 and ±24 cents, which gives the usual moving, chorused sound. Presets using it sound different (as intended).
 - The `NOISE` waveform repeated a cached 4096-sample cycle instead of being random
 - The inspector can edit a `ModulatedParameter`'s base value again, within `mod_min`..`mod_max`

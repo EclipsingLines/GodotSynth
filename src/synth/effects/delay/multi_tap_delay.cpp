@@ -187,8 +187,8 @@ float MultiTapDelay::process_sample(float sample, const Ref<SynthNoteContext> &c
 	Ref<ModulatedParameter> taps_param = get_parameter(PARAM_TAPS);
 	if (taps_param.is_valid()) {
 		num_taps = static_cast<int>(taps_param->get_value(context));
-		// Ensure we have at least 2 taps
-		num_taps = std::max(2, num_taps);
+		// Ensure we have at least 2 taps, and no more than there is room for
+		num_taps = CLAMP(num_taps, 2, static_cast<int>(tap_bias.size()));
 	}
 
 	Ref<ModulatedParameter> decay_param = get_parameter(PARAM_DECAY);
@@ -237,6 +237,7 @@ void MultiTapDelay::size_line() {
 	const float longest = MIN(MAX_LINE_SECONDS, delay_limit * (1.0f + (taps_limit - 1) * spread_limit));
 	line.set_max_delay(DelayLine::samples_for(longest, sample_rate));
 	tap_bias.resize(taps_limit);
+	taps.reserve(taps_limit); // update_taps() runs on the audio thread
 }
 
 void MultiTapDelay::parameters_changed() {
