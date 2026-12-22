@@ -582,6 +582,20 @@ func check_tail(cls: String, sr: int) -> void:
 	check("%s: silent after tail @%d" % [cls, sr], maxf(rendered, direct) < SILENCE,
 			"tail %.3f s + %.1f s margin, then peak: render %s, process_sample %s; limit %s" % [tail, margin, level_text(rendered), level_text(direct), str(SILENCE)], maxf(rendered, direct))
 
+# After reset() a used effect has to behave like a new one.
+func check_reset(cls: String, sr: int) -> void:
+	var input := signal_of("noise", sr, int(0.2 * sr), int(1.2 * sr))
+	var used := make(cls, sr)
+	noise_burst(used, context(), sr)
+	used.reset()
+	var again := process(used, input)
+	var fresh := process(make(cls, sr), input)
+	var diff := 0.0
+	for i in input.size():
+		diff = maxf(diff, sample_diff(again[i], fresh[i]))
+	check("%s: reset() clears the state @%d" % [cls, sr], diff == 0.0,
+			"largest difference from a new effect: %s" % level_text(diff))
+
 # Each parameter moved 10% of its range (at least 1 for the stepped and wide ones) toward the
 # farther end: enough that a duplicate() which drops one shows, without leaving the stable region.
 func non_default_values(cls: String) -> Dictionary:
@@ -882,12 +896,35 @@ func check_echo_highpass(cls: String, sr: int, name: String, low: float, high: f
 	check("%s: echo high-pass cuts lows @%d" % [cls, sr], finite and levels[1] <= levels[0] - 12.0,
 			"%s Hz echo: %.1f dB at %s %s, %.1f dB at %s%s" % [freq, levels[0], name, low, levels[1], high, "" if finite else ", non-finite output"], 0.0 if finite else INF)
 
+# The first echo of a centred signal is on the left, the second on the right.
+func check_ping_pong_sides(cls: String, sr: int) -> void:
+	var out := render(make(cls, sr, {"delay_time": 0.4, "offset": 0.5, "mix": 1.0}), "impulse", sr, 1.2)
+	var left: Array[float] = []
+	var right: Array[float] = []
+	# The click's echoes: after the first line (0.4 s), then after the second, which is longer by
+	# half the offset (0.4 + 0.5 s).
+	for at: float in [0.4, 0.9]:
+		var from := int((at - 0.05) * sr)
+		var to := mini(int((at + 0.05) * sr), out.size())
+		var l := 0.0
+		var r := 0.0
+		for i in range(from, to):
+			l = maxf(l, absf(out[i].x))
+			r = maxf(r, absf(out[i].y))
+		left.append(l)
+		right.append(r)
+	check("%s: first echo left, second right @%d" % [cls, sr],
+			left[0] > SILENCE and left[0] > 10.0 * right[0] and right[1] > SILENCE and right[1] > 10.0 * left[1],
+			"first echo left %s right %s, second left %s right %s" % [level_text(left[0]), level_text(right[0]), level_text(left[1]), level_text(right[1])])
+
 # --- class-specific checks -------------------------------------------------
 
 func check_specific(cls: String, sr: int) -> void:
 	var n := int(0.5 * sr)
 	var sine := signal_of("sine", sr, n, n)
 	match cls:
+		"PingPongDelay":
+			check_ping_pong_sides(cls, sr)
 		"BitcrushDistortion":
 			var out := process(make(cls, sr, {}, true), sine)
 			var level := linear_to_db(maxf(tone_level(out, 0, n, 1000.0, sr), 1.0e-9) / 0.5)
@@ -1092,6 +1129,7 @@ func _initialize() -> void:
 			check_bounded(cls, sr)
 			check_settles(cls, sr)
 			check_tail(cls, sr)
+			check_reset(cls, sr)
 			check_duplicate(cls, sr)
 			check_runtime_change(cls, sr)
 			if is_filter and FILTER_KIND.has(cls):
