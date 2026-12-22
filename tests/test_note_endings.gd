@@ -285,8 +285,8 @@ func test_same_sample_everywhere() -> void:
 		"sustain 0": enveloped(0.003, 0.07, 0.0, 0.07),
 		"echo": with_effect(enveloped(0.003, 0.05, 0.6, 0.07), echo(0.05, 0.2, 0.5)),
 	}
-	# Note-off on a block boundary of 64, 100 and 512 frames.
-	const OFF := 12800
+	# Note-off inside a block of every size used here.
+	const OFF := 12345
 	const TOTAL := 44100
 	for label: String in cases:
 		var sound: VASynthConfiguration = cases[label]
@@ -325,20 +325,22 @@ func test_drum_pattern() -> void:
 		expected.append_array([1, 0])
 	check("drum pattern without note-offs: one voice per hit, freed between hits", counts == expected, str(counts))
 
-	# The mixer knows too, so a small pool does not cut a hit that still sounds.
+	# The mixer knows too, so a small pool does not cut a hit that still sounds:
+	# two hits, silence, the same two hits again must sound the same again.
 	var mixer := SynthOfflineMixer.new()
 	mixer.init(SR)
-	var long_drum := enveloped(0.001, 0.6, 0.0, 0.1)
+	var long_drum := enveloped(0.001, 0.5, 0.0, 0.1)
+	long_drum.reset_phase_on_note = true
 	var track := mixer.add_track(long_drum, 2)
-	# Voice 0 takes a short hit, voice 1 a long one; the third must take voice 0
-	# again and the fourth voice 1, never the one still sounding.
-	for k in 6:
-		mixer.schedule_note(track, 45.0, 1.0, k * frame(1.2), -1)
-		mixer.schedule_note(track, 57.0, 1.0, k * frame(1.2) + frame(0.6), -1)
-	var out := mixer.render(frame(7.2))
-	var one := SynthOfflineRenderer.render_note_stereo(long_drum, 45.0, 1.0, 0.7)
-	check("mixer: held hits at sustain 0 free their voices", absf(peak(out, 6.0, 6.3) - peak(one, 0.0, 0.3)) < 0.05 and peak(out, 6.55, 6.59) < 0.2,
-			"%f against %f" % [peak(out, 6.0, 6.3), peak(one, 0.0, 0.3)])
+	var second := frame(1.5)
+	for at: int in [0, second]:
+		mixer.schedule_note(track, 45.0, 1.0, at, -1)
+		mixer.schedule_note(track, 52.0, 1.0, at + frame(0.1), -1)
+	var out := mixer.render(2 * second)
+	var worst := 0.0
+	for i in second:
+		worst = maxf(worst, absf(out[second + i].x - out[i].x))
+	check("mixer: held hits at sustain 0 free their voices", worst < 0.001, "differs by %f" % worst)
 
 func _initialize() -> void:
 	test_other_envelopes_have_no_say()

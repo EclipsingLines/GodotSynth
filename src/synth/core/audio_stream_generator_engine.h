@@ -83,9 +83,6 @@ public:
 	// Get the maximum tail length from all effects
 	float get_tail_length() const;
 
-	// Check if this engine has an active tail
-	bool has_active_tail(const Ref<SynthNoteContext> &context) const;
-
 	// Effect chain management
 	void set_effect_chain(const Ref<EffectChain> &p_chain);
 	Ref<EffectChain> get_effect_chain() const;

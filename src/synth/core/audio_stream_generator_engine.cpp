@@ -214,20 +214,6 @@ float AudioStreamGeneratorEngine::get_tail_length() const {
 	return max_tail_length;
 }
 
-bool AudioStreamGeneratorEngine::has_active_tail(const Ref<SynthNoteContext> &context) const {
-	if (!context.is_valid() || !context->is_note_off()) {
-		return false;
-	}
-
-	// Get the time since note off
-	double note_off_time = context->get_note_off_time();
-	double current_time = context->get_absolute_time();
-	double time_since_note_off = current_time - note_off_time;
-
-	// Check if we're still within the tail length
-	return time_since_note_off < get_tail_length();
-}
-
 Dictionary AudioStreamGeneratorEngine::get_parameters() const {
 	return parameters;
 }
