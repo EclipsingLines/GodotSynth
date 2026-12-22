@@ -223,7 +223,7 @@ Every diagnostic is `{code, message, line, col, severity}` with 1-based line and
 | `E_NO_STATE` | The file declares no state. |
 | `E_BIND_CONFLICT` | A bind targets a control that a pattern also sets on the same instrument. |
 | `E_MINI` | A mini-notation semantic error such as Euclidean `n = 0`. A mini syntax error is `E_SYNTAX` at the string's column plus the offset inside it. |
-| `E_LIMIT_SOURCE` `E_LIMIT_DEPTH` `E_LIMIT_REPEAT` `E_LIMIT_NUMBER` `E_LIMIT_DENSITY` `E_LIMIT_COMPLEXITY` `E_LIMIT_RESOLUTION` `E_LIMIT_TEMPO` | The cue is past a safety limit (section 9). |
+| `E_LIMIT_SOURCE` `E_LIMIT_DEPTH` `E_LIMIT_REPEAT` `E_LIMIT_NUMBER` `E_LIMIT_DENSITY` `E_LIMIT_COMPLEXITY` `E_LIMIT_RESOLUTION` `E_LIMIT_PLAYERS` `E_LIMIT_TEMPO` | The cue is past a safety limit (section 9). |
 | `W_N_WITHOUT_SCALE` | `n()` is used without `scale()`. |
 | `W_UNUSED_LET` | A let is never used. |
 
@@ -247,7 +247,7 @@ snare | drums | punchy, noisy | gain, velocity, legato, hpf | Snare drum: noise 
 
 ## 9. Safety limits
 
-A game may load any text as a cue, so a cue that would freeze or bring it down is rejected with an `E_LIMIT_*` error before anything is compiled or played. The limits are the constants of `CueValidator`.
+A game may load any text as a cue, so `CuePlayer.load_source()` rejects a cue that is estimated to be too heavy with an `E_LIMIT_*` error, before anything is compiled or played. The limits are the constants of `CueValidator`.
 
 | Limit | Value | Code |
 |---|---|---|
@@ -258,18 +258,25 @@ A game may load any text as a cue, so a cue that would freeze or bring it down i
 | A repeat count or speed-up: `fast ply segment iter run euclid every`, `* ! @ (k,n)`, and the size of an `early late off` shift | 1024 | `E_LIMIT_REPEAT` |
 | Any number | 1000000000 | `E_LIMIT_NUMBER` |
 | Events in one cycle of a state (all layers), a stinger or a fill | 512 | `E_LIMIT_DENSITY` |
-| Work to query one cycle of a state, a stinger or a fill (below) | 2000 | `E_LIMIT_COMPLEXITY` |
+| Work to query one cycle of a state, a stinger or a fill (below) | 8000 | `E_LIMIT_COMPLEXITY` |
+| Work per second of the same | 15000 | `E_LIMIT_COMPLEXITY` |
 | Pattern objects the file builds | 20000 | `E_LIMIT_COMPLEXITY` |
-| Parts a cycle is cut into | 32000000 | `E_LIMIT_RESOLUTION` |
+| Parts a cycle is cut into by constant steps and factors | 32000000 | `E_LIMIT_RESOLUTION` |
+| The same when a signal or `game()` value is also used as a time factor | 1024 | `E_LIMIT_RESOLUTION` |
+| Players: instruments per state, summed over the states, the transitions and the stingers | 128 | `E_LIMIT_PLAYERS` |
 | Tempo | 1000 bpm, 64 beats per bar | `E_LIMIT_TEMPO` |
 
-The figures are computed from the source, not measured, and are upper bounds: a cue can be rejected although it would in fact be a little cheaper than the limit. The first limit found is reported.
+The figures are estimated from the source, not measured. The estimate of pieces (below) is meant as an upper bound, which the tests and the fuzzer check against real queries; the work figures are calibrated on measurements and are not a proof. A cue can be rejected although it would in fact run. The first limit found is reported, and for a state, stinger or fill the message names the heaviest layer, its line and the figure.
 
-- **Events** multiply through `fast ply segment * ! euclid`, and add up through `stack superimpose off sometimes` (and `often`, `rarely` and the like). Slowing a pattern down does not lower its bound.
-- **Work** is roughly one unit per pattern step visited. It grows with events, with arguments that are patterns (`gain(s("..."))`), with chains of `sometimes`, and with `struct` or `segment` over events that last many cycles.
-- **Parts of a cycle** multiply through nested subdivisions and time factors. A signal or `game()` value used as a time factor counts as 1000000 parts, so one of them fits and two nested ones do not. Exact time arithmetic is safe for about 9000 cycles at this limit (five hours at 120 bpm in 4/4).
+- **Events** are onsets. They multiply through `fast ply segment * ! euclid`, and add up through `stack superimpose off sometimes` (and `often`, `rarely` and the like). Slowing a pattern down does not lower its bound.
+- **Pieces** are what a query returns: onsets and the fragments of longer or cut events (`segment`, `struct`, `mask`, `euclid`, patterned arguments). Whatever follows runs once for each piece.
+- **Work** is about one unit for one piece passing one step, roughly 10 to 35 microseconds in a debug build. A patterned argument of a control is charged the cost of reading it at one instant; a time argument (`iter`, `every`, `ply` and so on) is charged what it builds again at every query.
+- **Work per second** is the work of one cycle times the cycles per second, plus the cost of a small query times 60 scheduler windows per second. A cue slower than one cycle per second (240 bpm in 4/4) is charged as if it ran at that rate, so a game may speed it up that far with `transport.set_cps()`; a tempo above it is not covered.
+- **Parts of a cycle**: constant grids combine by their least common multiple and constant time factors multiply. One signal or `game()` time factor is allowed; two nested ones are rejected.
 - **`slow()`** of a signal or a `game()` value that can come arbitrarily close to 0 is rejected with `E_LIMIT_DENSITY`, because it is an unbounded speed-up: write `slow(sine.range(1, 4))`, or give the param a range that does not reach 0.
 
-The limits stop freezes, not all stutter: a cue close to the event or work limit can cost tens to a few hundred milliseconds per scheduler window in a debug build. For scale, the largest example cues use about 110 events, 400 work units and a depth of 9.
+**What the limits leave.** The heaviest accepted cue found by searching near the limits used about 40% of real time in a debug build on a 4-core Linux machine, and 74 musical test cues used at most 8%. The limits apply to each state, stinger and fill on its own: during a crossfade two states, a fill and any stingers play together, so their costs add up.
+
+Time fractions are exact while their numbers stay small. A signal or `game()` value with many decimals used as a time factor, such as a param set to 1.234567 passed to `fast()`, can lose onsets: this is a known limitation of the time arithmetic, not something these limits prevent.
 
 `tools/cue_fuzz.gd` is the fuzzer for the language (`--seed`, `--count`, `--budget-ms`; `--case` repeats one case).
