@@ -1,6 +1,7 @@
 #ifndef REVERB_H
 #define REVERB_H
 
+#include "../delay/delay_line.h"
 #include "../synth_audio_effect.h"
 #include <vector>
 
@@ -21,6 +22,17 @@ private:
 	// Feedback filters
 	std::vector<float> lp_states;
 	std::vector<float> hp_states;
+
+	// Pre-delay: holds what goes into the late network. Its delay in samples is
+	// faded from pre_delay_from to pre_delay_to when the parameter changes; 0 is
+	// no pre-delay, -1 nothing processed since a reset.
+	static constexpr float PRE_DELAY_FADE_SECONDS = 0.01f;
+	DelayLine pre_delay_line;
+	int pre_delay_from = -1;
+	int pre_delay_to = -1;
+	int pre_delay_fade_left = 0;
+	void size_pre_delay_line();
+	float pre_delayed(float input, float early, float pre_delay_seconds);
 
 	// The delay line lengths are prime sample counts tuned at this rate; other
 	// rates scale them so the reflection times in seconds stay the same
@@ -54,6 +66,7 @@ public:
 
 protected:
 	static void _bind_methods();
+	void parameters_changed() override;
 
 public:
 	Reverb();

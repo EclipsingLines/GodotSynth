@@ -77,6 +77,49 @@ void Reverb::allocate_delay_lines() {
     hp_states.assign(4, 0.0f);
 }
 
+void Reverb::size_pre_delay_line() {
+    // One sample more than the longest pre-delay (see pre_delayed)
+    const float seconds = get_parameter_limit(PARAM_PRE_DELAY, 0.1f);
+    pre_delay_line.set_max_delay(DelayLine::samples_for(seconds, sample_rate) + 1);
+}
+
+void Reverb::parameters_changed() {
+    size_pre_delay_line();
+}
+
+float Reverb::pre_delayed(float input, float early, float pre_delay_seconds) {
+    pre_delay_line.push(early);
+
+    int target = 0;
+    if (pre_delay_seconds > 0.0f) {
+        const int longest = pre_delay_line.get_max_delay() - 1;
+        target = static_cast<int>(Math::round(pre_delay_seconds * sample_rate));
+        target = CLAMP(target, 1, longest);
+    }
+
+    const int fade_length = MAX(1, static_cast<int>(PRE_DELAY_FADE_SECONDS * sample_rate));
+    if (pre_delay_from < 0) {
+        pre_delay_from = target; // Nothing sounding yet: no fade
+        pre_delay_to = target;
+    } else if (pre_delay_fade_left == 0 && target != pre_delay_from) {
+        pre_delay_to = target;
+        pre_delay_fade_left = fade_length;
+    }
+
+    // Without a pre-delay the late network is fed the dry input. With one, it is
+    // fed the early reflections (which start 14 ms or more later), delayed.
+    // (read(1) is the sample pushed just now.)
+    float fed = pre_delay_from == 0 ? input : pre_delay_line.read(pre_delay_from + 1);
+    if (pre_delay_fade_left > 0) {
+        const float next = pre_delay_to == 0 ? input : pre_delay_line.read(pre_delay_to + 1);
+        fed += (next - fed) * (1.0f - static_cast<float>(pre_delay_fade_left - 1) / fade_length);
+        if (--pre_delay_fade_left == 0) {
+            pre_delay_from = pre_delay_to;
+        }
+    }
+    return fed;
+}
+
 Reverb::Reverb() {
     allocate_delay_lines();
 
@@ -195,9 +238,8 @@ void Reverb::process_wet(float input, const Settings &s, float &wet_left, float 
     early_left *= 0.5f;
     early_right *= 0.5f;
 
-    // Late reverb input. With a pre-delay, the late network is fed from the
-    // early reflections (which start 14 ms or more later) instead of the dry input.
-    const float late_input = (s.pre_delay > 0.0f) ? 0.5f * (early_left + early_right) : input;
+    // Late reverb input, through the pre-delay
+    const float late_input = pre_delayed(input, 0.5f * (early_left + early_right), s.pre_delay);
 
     // Feedback delay network: read and damp every line first...
     float damped[4];
@@ -287,6 +329,11 @@ void Reverb::reset() {
     std::fill(early_positions.begin(), early_positions.end(), 0);
     std::fill(late_positions.begin(), late_positions.end(), 0);
     
+    pre_delay_line.clear();
+    pre_delay_from = -1;
+    pre_delay_to = -1;
+    pre_delay_fade_left = 0;
+
     // Reset filter states
     std::fill(lp_states.begin(), lp_states.end(), 0.0f);
     std::fill(hp_states.begin(), hp_states.end(), 0.0f);
@@ -297,6 +344,8 @@ void Reverb::set_sample_rate(float p_sample_rate) {
 
     // Main thread only, before playback: reallocating here is allowed
     allocate_delay_lines();
+    size_pre_delay_line();
+    reset();
 }
 
 float Reverb::get_tail_length() const {
@@ -313,7 +362,12 @@ float Reverb::get_tail_length() const {
     const float feedback = 0.7f + Math::clamp(room_size, 0.0f, 1.0f) * 0.25f;
     const float average_late_seconds = 1666.0f / DELAY_TUNING_RATE;
     const float passes = std::log(0.001f) / std::log(feedback);
-    return passes * average_late_seconds + 1327.0f / DELAY_TUNING_RATE;
+    float pre_delay = 0.02f;
+    Ref<ModulatedParameter> pre_delay_param = get_parameter(PARAM_PRE_DELAY);
+    if (pre_delay_param.is_valid()) {
+        pre_delay = MAX(pre_delay_param->get_base_value(), 0.0f);
+    }
+    return passes * average_late_seconds + 1327.0f / DELAY_TUNING_RATE + pre_delay;
 }
 
 Ref<SynthAudioEffect> Reverb::duplicate() const {

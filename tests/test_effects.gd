@@ -133,8 +133,6 @@ const KNOWN_FAILURES := {
 	"NotchFilter: cutoff 1500 Hz acts in Hz @48000": "omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 375.0 Hz -0.0 dB, 1500.0 Hz -0.0 dB, 6000.0 Hz -0.0 dB",
 	"NotchFilter: stable over cutoff 20-20000 Hz at resonance 0 @48000": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 7 of 13 cutoffs grow, the lowest 333.3 Hz", 8.0],
 	"NotchFilter: stable over cutoff 20-20000 Hz at resonance 1 @48000": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 7 of 13 cutoffs grow, the lowest 333.3 Hz", 8.0],
-	"Reverb: runtime change of pre_delay is heard @44100": "pre_delay is only tested for > 0, its length is unused; 0.01999999955297 -> 0.10000000149012: output unchanged for 3.9 s",
-	"Reverb: runtime change of pre_delay is heard @48000": "pre_delay is only tested for > 0, its length is unused; 0.01999999955297 -> 0.10000000149012: output unchanged for 3.9 s",
 	"ShelfFilter: runtime change of resonance is heard @44100": "resonance is never read, the slope is fixed; 0.0 -> 1.0: output unchanged for 3.9 s",
 	"ShelfFilter: gain acts in dB @44100": "A should be 10^(gain/40), so the dB gain is doubled; asked for -12 dB, 100 Hz is at -23.7 dB",
 	"ShelfFilter: runtime change of resonance is heard @48000": "resonance is never read, the slope is fixed; 0.0 -> 1.0: output unchanged for 3.9 s",
@@ -971,6 +969,68 @@ func check_multi_tap_loop(cls: String, sr: int) -> void:
 	var tail := make(cls, sr, long).get_tail_length()
 	check("%s: tail stops at the line's length @%d" % [cls, sr], tail <= 5.01 and tail >= 4.99, "%.3f s" % tail)
 
+# The wet impulse response of `fx`, `length` samples.
+func impulse_response(fx: SynthAudioEffect, length: int) -> PackedFloat32Array:
+	var input := PackedFloat32Array()
+	input.resize(length)
+	input[0] = 1.0
+	return process(fx, input)
+
+# pre_delay holds back the late reverb by that long, and nothing else: the difference from the
+# response at another pre_delay has to start where the shorter of the two late reverbs does, and
+# the late part alone (room_size at its largest) has to move by exactly the difference.
+func check_pre_delay(cls: String, sr: int) -> void:
+	var length := int(0.4 * sr)
+	var base := {"mix": 1.0, "room_size": 1.0, "diffusion": 0.0, "damping": 0.0}
+	var starts: Array[int] = []
+	for seconds: float in [0.001, 0.02, 0.1]:
+		var values := base.duplicate()
+		values["pre_delay"] = seconds
+		# room_size 1 mutes the early reflections, so the first output is the late reverb.
+		var fx: SynthAudioEffect = make(cls, sr)
+		(fx.get_parameter("room_size") as ModulatedParameter).mod_max = 1.0
+		for k: String in values:
+			set_param(fx, k, values[k])
+		var out := impulse_response(fx, length)
+		var first := -1
+		for i in out.size():
+			if absf(out[i]) > 1.0e-6:
+				first = i
+				break
+		starts.append(first)
+	var expected: Array[int] = [roundi(0.019 * sr), roundi(0.099 * sr)]
+	var got: Array[int] = [starts[1] - starts[0], starts[2] - starts[0]]
+	check("%s: pre_delay is a delay of that length @%d" % [cls, sr],
+			starts[0] > 0 and absi(got[0] - expected[0]) <= 1 and absi(got[1] - expected[1]) <= 1,
+			"late reverb starts at %s samples for 1, 20, 100 ms: %s after the first, expected %s" % [starts, got, expected])
+	# A sine through changes of pre_delay, to and from 0: no step may be larger than the largest
+	# one with pre_delay holding still at any of those values.
+	var values: Array[float] = [0.02, 0.0713, 0.0, 0.1, 0.0, 0.001]
+	var still := 0.0
+	for seconds in values:
+		still = maxf(still, largest_step(cls, sr, [seconds]))
+	var changing := largest_step(cls, sr, values)
+	check("%s: changing pre_delay does not click @%d" % [cls, sr], changing <= 1.5 * still,
+			"largest step %.5f while changing, %.5f holding still" % [changing, still])
+
+# Largest step in the wet output of a 440 Hz sine while pre_delay takes `values` in turn, 130 ms
+# each.
+func largest_step(cls: String, sr: int, values: Array[float]) -> float:
+	var n := int(1.5 * sr)
+	var input := signal_of("sine", sr, n, n, 440.0, 0.5)
+	var fx := make(cls, sr, {"mix": 1.0, "pre_delay": values[0]})
+	var time: ModulatedParameter = fx.get_parameter("pre_delay")
+	var ctx := context()
+	var last := 0.0
+	var worst := 0.0
+	for i in n:
+		time.base_value = values[(i / int(0.13 * sr)) % values.size()]
+		var y: float = fx.process_sample(input[i], ctx)
+		if i > sr / 10:
+			worst = maxf(worst, absf(y - last))
+		last = y
+	return worst
+
 # --- class-specific checks -------------------------------------------------
 
 func check_specific(cls: String, sr: int) -> void:
@@ -979,6 +1039,8 @@ func check_specific(cls: String, sr: int) -> void:
 	match cls:
 		"PingPongDelay":
 			check_ping_pong_sides(cls, sr)
+		"Reverb":
+			check_pre_delay(cls, sr)
 		"MultiTapDelay":
 			check_multi_tap_loop(cls, sr)
 		"ReverseDelay":
