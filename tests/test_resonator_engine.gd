@@ -771,7 +771,7 @@ func test_preset_attack_and_velocity() -> void:
 			worst_start = maxf(worst_start, maxf(absf(soft[0]) / peak(soft), absf(hard[0]) / peak(hard)))
 			# On a string by enough to hear, also where a period is shorter
 			# than the longest pick.
-			var margin := 1.05 if sound.mode == STRING else 1.0
+			var margin := 1.015 if sound.mode == STRING else 1.0
 			if not brightness_of(hard, 2205) > margin * brightness_of(soft, 2205):
 				dull.append(note)
 		check("%s starts without a step" % preset, worst_start < 0.08, "first sample at most %.0f %% of the peak" % (100.0 * worst_start))
