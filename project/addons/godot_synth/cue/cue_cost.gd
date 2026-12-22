@@ -462,7 +462,9 @@ func _join(arg: Dictionary, inner: Dictionary, objects: float) -> Dictionary:
 	var voices := maxf(arg["q"], 1.0)
 	var each: float = objects * BUILD_COST + inner["pw"] + 1.0
 	out["e"] = inner["e"] * voices
-	out["h"] = inner["h"] * voices + haps * maxf(inner["q"], 1.0)
+	# Patterns built from different values do not cut at the same places, so each
+	# hap of the argument can cut a piece off at both of its ends.
+	out["h"] = inner["h"] * voices + 2.0 * haps * maxf(inner["q"], 1.0)
 	out["q"] = inner["q"] * voices
 	out["w"] = arg["w"] + haps * each + inner["w"] * voices + out["h"]
 	out["pw"] = arg["pw"] + voices * each

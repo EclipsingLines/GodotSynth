@@ -246,6 +246,7 @@ func _test_estimates() -> void:
 		"mask with a dense rhythm": "s(\"hat\").mask(\"1*64\")",
 		"euclid over a dense source": "s(\"hat*64\").euclid(1, 1)",
 		"patterned speed": "s(\"hat*16\").fast(\"2 3\".fast(8).segment(1))",
+		"patterned ply with two grids": "s(\"hat snare arp\").ply(\"<51 50>*109\")",
 		"odd speed of a lopsided pattern": "cat(s(\"hat*32\"), silence).fast(1.5)",
 		"shift of a lopsided pattern": "cat(s(\"hat*32\"), silence).late(0.5)",
 		"nested every": "s(\"hat*16\").every(\"<2 3>*4\", iter(4)).sometimesBy(\"0.5 0.2\", ply(3))",
