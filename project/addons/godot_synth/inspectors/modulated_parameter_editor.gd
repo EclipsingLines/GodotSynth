@@ -1,130 +1,62 @@
 @tool
 extends EditorProperty
+# Editor for base_value and mod_amount, whose ranges depend on the parameter's
+# limits and modulation type. base_value also gets the modulation range graph.
 
-var updating = false
-var parameter: ModulatedParameter
-var visualization_slider: Control
-var base_value_slider: EditorSpinSlider
+const InspectorMath := preload("inspector_math.gd")
+const Refresh := preload("inspector_refresh.gd")
+const ModulationGraph := preload("modulated_slider.gd")
 
-# Import the ModulationType enum constants
-const MODULATION_ADDITIVE = 0
-const MODULATION_MULTIPLICATIVE = 1
-const MODULATION_ABSOLUTE = 2
-const MODULATION_GATE = 3
+var _property: String
+var _slider := EditorSpinSlider.new()
+var _graph: ModulationGraph
+var _updating := false
 
-func _init():
-    pass
+func _init(property: String) -> void:
+	_property = property
+	_slider.flat = true
+	_slider.value_changed.connect(_on_value_changed)
+	add_child(_slider)
+	add_focusable(_slider)
 
-func _init_param(param: ModulatedParameter):
-    parameter = param
-    
-    # Connect to parameter's property change signal
-    parameter.connect("changed", Callable(self, "update_property"))
-    
-    # Create the main container
-    var main_container = VBoxContainer.new()
-    # We no longer need a base value slider here as it's moved to the configuration
-    
-    # Create the visualization slider (non-interactive)
-    visualization_slider = load("res://addons/godot_synth/inspectors/modulated_slider.gd").new(parameter)
-    main_container.add_child(visualization_slider)
-    
-    # Add modulation controls directly to main container
-    _setup_modulation_controls(main_container)
-    
-    add_child(main_container)
+func _ready() -> void:
+	if _property == "base_value":
+		_graph = ModulationGraph.new(get_edited_object() as ModulatedParameter)
+		add_child(_graph)
+		set_bottom_editor(_graph)
 
-func _setup_modulation_controls(container):
-    # Add controls for mod_amount, mod_min, mod_max, mod_type, mod_source, etc.
-    # Mod Amount
-    var amount_container = HBoxContainer.new()
-    var amount_label = Label.new()
-    amount_label.text = "Amount"
-    amount_container.add_child(amount_label)
-    
-    var amount_edit = EditorSpinSlider.new()
-    amount_edit.min_value = 0
-    amount_edit.max_value = 1
-    amount_edit.step = 0.01
-    amount_edit.value = parameter.get_mod_amount()
-    amount_edit.size_flags_horizontal = SIZE_EXPAND_FILL
-    amount_edit.connect("value_changed", Callable(self, "_on_mod_amount_changed"))
-    amount_container.add_child(amount_edit)
-    
-    container.add_child(amount_container)
-    
-    # Min and Max values are now defined by code and not editable by users
-    
-    # Mod Type
-    var type_container = HBoxContainer.new()
-    var type_label = Label.new()
-    type_label.text = "Type"
-    type_container.add_child(type_label)
-    
-    var type_option = OptionButton.new()
-    type_option.add_item("Additive", MODULATION_ADDITIVE)
-    type_option.add_item("Multiplicative", MODULATION_MULTIPLICATIVE)
-    type_option.add_item("Absolute", MODULATION_ABSOLUTE)
-    type_option.add_item("Gate", MODULATION_GATE)
-    type_option.selected = parameter.get_mod_type()
-    type_option.size_flags_horizontal = SIZE_EXPAND_FILL
-    type_option.connect("item_selected", Callable(self, "_on_mod_type_changed"))
-    type_container.add_child(type_option)
-    
-    container.add_child(type_container)
-    
-    # Invert Modulation
-    var invert_container = HBoxContainer.new()
-    var invert_label = Label.new()
-    invert_label.text = "Invert"
-    invert_container.add_child(invert_label)
-    
-    var invert_check = CheckBox.new()
-    invert_check.button_pressed = parameter.get_invert_mod()
-    invert_check.size_flags_horizontal = SIZE_EXPAND_FILL
-    invert_check.connect("toggled", Callable(self, "_on_invert_mod_changed"))
-    invert_container.add_child(invert_check)
-    
-    container.add_child(invert_container)
-    
-# Base value is now controlled by the configuration
+func _enter_tree() -> void:
+	Refresh.watch(_refresh)
 
-func _on_mod_amount_changed(value):
-    if updating:
-        return
-    
-    updating = true
-    emit_changed("mod_amount", value)
-    visualization_slider.update_from_parameter()
-    updating = false
+func _exit_tree() -> void:
+	Refresh.unwatch(_refresh)
 
-# Min and Max values are now defined by code and not editable by users
+func _refresh() -> void:
+	if get_edited_object() != null:
+		_update_property()
 
-func _on_mod_type_changed(index):
-    if updating:
-        return
-    
-    updating = true
-    emit_changed("mod_type", index)
-    visualization_slider.update_from_parameter()
-    updating = false
+func _update_property() -> void:
+	var parameter := get_edited_object() as ModulatedParameter
+	var value: float = parameter.get(_property)
+	var bounds := Vector2(parameter.mod_min, parameter.mod_max)
+	if _property == "mod_amount":
+		bounds = InspectorMath.amount_range(parameter.mod_type, parameter.mod_min, parameter.mod_max)
+	var step := InspectorMath.step_for(bounds)
+	bounds = InspectorMath.fit_bounds(bounds, value, step)
+	# Changing the limits of a Range can change its value: don't write that back.
+	_updating = true
+	_slider.step = step
+	_slider.min_value = bounds.x
+	_slider.max_value = bounds.y
+	_slider.set_value_no_signal(value)
+	_slider.queue_redraw()
+	_updating = false
+	if _graph:
+		_graph.queue_redraw()
 
-func _on_invert_mod_changed(button_pressed):
-    if updating:
-        return
-    
-    updating = true
-    emit_changed("invert_mod", button_pressed)
-    visualization_slider.update_from_parameter()
-    updating = false
+func _set_read_only(value: bool) -> void:
+	_slider.read_only = value
 
-
-func update_property():
-    updating = true
-    
-    # No need to update base value slider as it's removed
-    
-    # Update visualization
-    visualization_slider.update_from_parameter()
-    
-    updating = false
+func _on_value_changed(value: float) -> void:
+	if not _updating:
+		emit_changed(get_edited_property(), value)
