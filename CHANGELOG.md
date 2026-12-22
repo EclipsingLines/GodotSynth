@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docs/adaptive-music.md`, a quickstart for `CuePlayer`
 - `tools/cue_render.gd`, a headless cue-plus-scenario to WAV renderer; `--analysis <json>` also writes a JSON report that combines the audio and event analysis per section with plain-English summary lines
 - `docs/cue-language.md`, the cue language reference, with its function table generated from `CueLib.FUNCTIONS` and its instrument table generated from the catalog. `tools/cue_reference.gd` regenerates both tables, and `--check` fails when the page is out of date
+- `.cue` files are resources (`CueFile`): they show in the FileSystem dock, load with `load()`, and are part of an export without an include filter. `CuePlayer` has a new `cue` property, which wins over `cue_path`, and `load_assigned()`. With the plugin enabled, the editor warns about errors in a new or saved cue with file, line and column (`tests/test_cue_resource.gd`)
 - A provider-neutral cue prompt pack under `prompts/cue/`: a system prompt, six request/cue examples and `pack.json`, assembled by `CuePrompt` and printed as one text block by `tools/cue_prompt.gd`
 - A playable adaptive cue demo: the scene `addons/godot_synth/cue/demo/cue_demo.tscn` and `forest_demo.cue` (`tests/test_cue_demo.gd`)
 - `SynthConfiguration.reset_phase_on_note` restarts the oscillators at the same phase on every note. It is off by default and on in `KickDrumPreset`, so kicks start the same way every time (`tests/test_note_start.gd`)

@@ -245,3 +245,32 @@ pad | pad | soft, slow, ambient | gain, velocity, legato, lpf, lpq | Slow pad: 1
 snare | drums | punchy, noisy | gain, velocity, legato, hpf | Snare drum: noise and square layers, high-pass filter, clip distortion, short reverb.
 ```
 <!-- END GENERATED: instruments -->
+
+## 9. Using and exporting cue files
+
+A `.cue` file is a Godot resource of type `CueFile`, whose `source` property is the file's text. Nothing is imported or converted, and you edit the file in any text editor. The inspector shows the text read-only.
+
+There are two ways to give a `CuePlayer` its cue:
+
+- `cue`: drag the `.cue` from the FileSystem dock onto this property. The scene then depends on the file.
+- `cue_path`: a `res://`, `user://` or absolute path, read as a plain file.
+
+When both are set, `cue` wins. `autoplay` and `load_assigned()` follow that rule, while `load_cue(path)` and `load_source(text)` load exactly what you pass them, whatever the properties say.
+
+Changing `cue` while the game runs has no effect until you call `load_assigned()`. With neither property set, `load_assigned()` keeps the cue that is already loaded.
+
+```gdscript
+$CuePlayer.load_assigned()                 # the cue property, else cue_path
+$CuePlayer.load_cue("user://my_song.cue")  # any path, also in an exported game
+var cue: CueFile = load("res://music/forest.cue")
+$CuePlayer.load_source(cue.source)
+```
+
+**Errors in the editor.** With the Godot Synth plugin enabled, a `.cue` that is added or saved with errors is reported as a warning in the Output panel, one line per error: `res://music/forest.cue:3:6: E_UNKNOWN_INSTRUMENT: unknown instrument 'gong'`. The editor notices outside changes when its window regains focus. A file with errors still loads as a `CueFile`; `CuePlayer` refuses to play it and returns the diagnostics.
+
+**Exporting.** With the default export mode, "Export all resources in the project", `.cue` files are included without an include filter. The source text is what ends up in the game, so `FileAccess` and `load_cue` work on the same `res://` paths as in the editor. In the "selected scenes" and "selected resources" modes:
+
+- A cue assigned to a `cue` property is exported with its scene. A cue that is only loaded by path has to be selected yourself.
+- Godot does not follow script class names, so also select the `addons/godot_synth` scripts, `godot_synth.gdextension` and `cue/catalog/instruments.json`.
+
+If you export a project that has no `.godot/` folder yet (a fresh clone or a CI job), either run `godot --headless --import` first or keep the plugin enabled. Godot's first scan does not know the `.cue` extension, and without one of those two the export silently leaves the files out. With the plugin, the preset's export mode and filters apply to cues as they do in an imported project.
