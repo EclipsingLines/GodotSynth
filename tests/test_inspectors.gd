@@ -1,10 +1,15 @@
 extends SceneTree
-# Inspector logic (ranges, ADSR handle maths), the range hints the stock editors
+# Inspector logic (ranges, ADSR handle maths and dragging), the range hints the stock editors
 # rely on, and preset values reading back.
 # Run: Godot --headless --path project -s ../tests/test_inspectors.gd
 # Exits with code 0 when every check passes, 1 otherwise.
 
 const Math := preload("res://addons/godot_synth/inspectors/inspector_math.gd")
+const Drag := preload("res://addons/godot_synth/inspectors/adsr_drag.gd")
+
+const PLOT := Rect2(10.0, 10.0, 300.0, 70.0)
+const HIT := 10.0
+const THRESHOLD := 4.0
 
 var failures: Array[String] = []
 
@@ -75,12 +80,12 @@ func test_pitch() -> void:
 
 func test_modulation_span() -> void:
 	var cases := [
-		["additive envelope", Math.modulation_span(0.5, 0.25, Math.ADDITIVE, false, false, 0.0, 1.0), Vector2(0.5, 0.75)],
-		["additive LFO", Math.modulation_span(0.5, 0.25, Math.ADDITIVE, false, true, 0.0, 1.0), Vector2(0.25, 0.75)],
-		["negative amount", Math.modulation_span(2000.0, -1000.0, Math.ADDITIVE, false, false, 20.0, 20000.0), Vector2(1000.0, 2000.0)],
-		["multiplicative inverted", Math.modulation_span(100.0, -1.0, Math.MULTIPLICATIVE, true, false, 0.0, 200.0), Vector2(0.0, 100.0)],
-		["absolute", Math.modulation_span(0.0, 12.0, Math.ABSOLUTE, false, false, -24.0, 24.0), Vector2(0.0, 12.0)],
-		["gate", Math.modulation_span(0.2, 0.5, Math.GATE, false, false, 0.0, 1.0), Vector2(0.2, 0.7)],
+		["additive envelope", Math.modulation_span(0.5, 0.25, Math.ADDITIVE, false, Vector2(0.0, 1.0), 0.0, 1.0), Vector2(0.5, 0.75)],
+		["additive LFO", Math.modulation_span(0.5, 0.25, Math.ADDITIVE, false, Vector2(-1.0, 1.0), 0.0, 1.0), Vector2(0.25, 0.75)],
+		["negative amount", Math.modulation_span(2000.0, -1000.0, Math.ADDITIVE, false, Vector2(0.0, 1.0), 20.0, 20000.0), Vector2(1000.0, 2000.0)],
+		["multiplicative inverted", Math.modulation_span(100.0, -1.0, Math.MULTIPLICATIVE, true, Vector2(0.0, 1.0), 0.0, 200.0), Vector2(0.0, 100.0)],
+		["absolute", Math.modulation_span(0.0, 12.0, Math.ABSOLUTE, false, Vector2(0.0, 1.0), -24.0, 24.0), Vector2(0.0, 12.0)],
+		["gate", Math.modulation_span(0.2, 0.5, Math.GATE, false, Vector2(0.0, 1.0), 0.0, 1.0), Vector2(0.2, 0.7)],
 	]
 	for c: Array in cases:
 		check("span " + c[0], (c[1] as Vector2).is_equal_approx(c[2]), "%s, expected %s" % [c[1], c[2]])
@@ -109,6 +114,135 @@ func test_adsr_handles() -> void:
 	for i in 4:
 		check("label %s at its stage middle" % "ADSR"[i], is_equal_approx(times[i], expected[i]), "%s, expected %s" % [times[i], expected[i]])
 
+func envelope(release: float) -> Dictionary:
+	return {"attack": 0.2, "decay": 0.4, "sustain_level": 0.6, "release": release}
+
+# A drag that has just grabbed the named handle, and where it grabbed it.
+func grab(values: Dictionary, handle: String) -> Array:
+	var drag := Drag.new()
+	var pos: Vector2 = Math.handle_positions(values, Math.view_span(values), PLOT)[handle]
+	drag.start(pos, values, PLOT, HIT, THRESHOLD)
+	return [drag, pos]
+
+# The change committed after moving the handle through the given offsets.
+func dragged(values: Dictionary, handle: String, offsets: Array[Vector2]) -> Dictionary:
+	var grabbed := grab(values, handle)
+	var drag: Drag = grabbed[0]
+	for offset in offsets:
+		drag.move((grabbed[1] as Vector2) + offset, PLOT, true)
+	return drag.commit(values)
+
+func test_drag_commit() -> void:
+	var values := envelope(0.8)
+	var change := dragged(values, "release", [Vector2(-40.0, 0.0)])
+	check("drag commits one change", change.get("property") == "release" and change.get("from") == 0.8 and change.get("to", 1.0) < 0.8, str(change))
+	check("drag leaves the input alone", values.release == 0.8, str(values))
+	change = dragged(values, "sustain_level", [Vector2(0.0, 20.0)])
+	check("sustain drag commits", change.get("property") == "sustain_level" and change.get("to", 1.0) < 0.6, str(change))
+	check("still click writes nothing", dragged(values, "release", []).is_empty(), "wrote")
+	check("no handle, no drag", not Drag.new().start(Vector2(-100.0, -100.0), values, PLOT, HIT, THRESHOLD), "started")
+
+func test_drag_long_stage() -> void:
+	var values := envelope(8.0)
+	var cases: Dictionary[String, Array] = {
+		"1 px outwards": [Vector2(1.0, 0.0)],
+		"shaky click": [Vector2(-2.0, 1.0)],
+		"there and back": [Vector2(5.0, 0.0), Vector2.ZERO],
+		"far outwards": [Vector2(100.0, 0.0)],
+	}
+	for name: String in cases:
+		var offsets: Array[Vector2] = []
+		offsets.assign(cases[name])
+		var change := dragged(values, "release", offsets)
+		check("8 s release kept: " + name, change.is_empty(), str(change))
+	var shorter := dragged(values, "release", [Vector2(-40.0, 0.0)])
+	check("8 s release can be shortened", shorter.get("to", 9.0) > Math.MAX_TIME and shorter.get("to", 9.0) < 8.0, str(shorter))
+	var back := grab(values, "release")
+	var drag: Drag = back[0]
+	drag.move((back[1] as Vector2) - Vector2(100.0, 0.0), PLOT, true)
+	drag.move((back[1] as Vector2) + Vector2(100.0, 0.0), PLOT, true)
+	check("8 s release can be dragged back up", drag.values.release == 8.0, str(drag.values.release))
+	var short := dragged(envelope(0.8), "release", [Vector2(10000.0, 0.0)])
+	check("shorter stage still stops at the range limit", short.get("to") == Math.MAX_TIME, str(short))
+	var unsnapped := envelope(0.80001)
+	check("exact value when back at the start", dragged(unsnapped, "release", [Vector2(20.0, 0.0), Vector2(0.0, 9.0)]).is_empty(), "snapped")
+
+func test_drag_interrupted() -> void:
+	var values := envelope(0.8)
+	var grabbed := grab(values, "release")
+	var drag: Drag = grabbed[0]
+	var pos: Vector2 = grabbed[1]
+	drag.move(pos - Vector2(40.0, 0.0), PLOT, true)
+	drag.cancel()
+	check("cancelled drag commits nothing", not drag.is_active() and drag.commit(values).is_empty(), "wrote")
+
+	grabbed = grab(values, "release")
+	drag = grabbed[0]
+	drag.move(pos - Vector2(40.0, 0.0), PLOT, true)
+	drag.move(pos - Vector2(60.0, 0.0), PLOT, false)
+	check("motion without the button cancels", not drag.is_active() and drag.commit(values).is_empty(), "still dragging")
+
+	grabbed = grab(values, "release")
+	drag = grabbed[0]
+	drag.move(pos - Vector2(40.0, 0.0), PLOT, true)
+	drag.start(Vector2(-100.0, -100.0), values, PLOT, HIT, THRESHOLD)
+	check("a new click drops the old drag", not drag.is_active() and drag.commit(values).is_empty(), "still dragging")
+
+	# An undo during the drag: of the dragged property, or of another one.
+	for property: String in ["release", "attack"]:
+		grabbed = grab(values, "release")
+		drag = grabbed[0]
+		drag.move((grabbed[1] as Vector2) - Vector2(40.0, 0.0), PLOT, true)
+		var undone := values.duplicate()
+		undone[property] = 0.1
+		check("no commit after %s changed" % property, drag.commit(undone).is_empty(), "wrote")
+		grabbed = grab(values, "release")
+		drag = grabbed[0]
+		drag.cancel_if_changed(values)
+		check("refresh without a change keeps the drag (%s)" % property, drag.is_active(), "cancelled")
+		drag.cancel_if_changed(undone)
+		check("refresh after %s changed cancels" % property, not drag.is_active(), "still dragging")
+
+# A right click on a slider sets the value the drag started from.
+func test_slider_cancel() -> void:
+	var limits := Vector2(-1.0, 1.0)
+	var step := Math.step_for(limits)
+	var slider := HSlider.new()
+	slider.step = step
+	var show_value := func(value: float, held: bool) -> void:
+		var bounds := Math.slider_bounds(Vector2(slider.min_value, slider.max_value), Math.fit_bounds(limits, value, step), held)
+		slider.min_value = bounds.x
+		slider.max_value = bounds.y
+		slider.set_value_no_signal(value)
+	show_value.call(-1000.0, false)
+	show_value.call(-895.0, true)
+	check("bounds don't shrink while held", is_equal_approx(slider.min_value, -1000.0), str(slider.min_value))
+	slider.value = -1000.0
+	check("cancel restores -1000", is_equal_approx(slider.value, -1000.0), str(slider.value))
+	show_value.call(0.5, false)
+	check("bounds refit after release", Vector2(slider.min_value, slider.max_value).is_equal_approx(limits), "%s..%s" % [slider.min_value, slider.max_value])
+	slider.free()
+
+func test_source_range() -> void:
+	var velocity := VelocityModSource.new()
+	check("default velocity range", Math.source_range(velocity) == Vector2(0.0, 1.0), str(Math.source_range(velocity)))
+	velocity.min_value = -1.0
+	check("velocity range follows its limits", Math.source_range(velocity) == Vector2(-1.0, 1.0), str(Math.source_range(velocity)))
+	velocity.min_value = 0.5
+	velocity.bipolar = true
+	check("bipolar velocity passes through 0", Math.source_range(velocity) == Vector2(0.0, 1.0), str(Math.source_range(velocity)))
+	var tracking := KeyboardTrackingModSource.new()
+	tracking.min_value = 2.0
+	tracking.max_value = -0.5
+	check("keyboard tracking range", Math.source_range(tracking) == Vector2(-0.5, 2.0), str(Math.source_range(tracking)))
+	var duration := NoteDurationModSource.new()
+	duration.min_value = -2.0
+	check("note duration range", Math.source_range(duration).x == -2.0, str(Math.source_range(duration)))
+	var lfo := LFO.new()
+	lfo.amplitude = 0.5
+	check("LFO range follows its amplitude", Math.source_range(lfo) == Vector2(-0.5, 0.5), str(Math.source_range(lfo)))
+	check("ADSR range", Math.source_range(ADSR.new()) == Vector2(0.0, 1.0), str(Math.source_range(ADSR.new())))
+
 # The inspectors use the stock editors, so the class hint is what they offer.
 # (A -s script can't instantiate the inspector plugins themselves.)
 func test_waveforms() -> void:
@@ -122,6 +256,11 @@ func _initialize() -> void:
 	test_pitch()
 	test_modulation_span()
 	test_adsr_handles()
+	test_drag_commit()
+	test_drag_long_stage()
+	test_drag_interrupted()
+	test_slider_cancel()
+	test_source_range()
 	test_waveforms()
 	if failures.is_empty():
 		print("All inspector checks passed")
