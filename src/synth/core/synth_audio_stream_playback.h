@@ -158,6 +158,14 @@ public:
 	SynthAudioStreamPlayback();
 	~SynthAudioStreamPlayback();
 
+	/**
+	 * @brief Leaks every playback that still exists. Call when the extension shuts down.
+	 *
+	 * The AudioServer can hold a playback that was sounding at quit, and lets go of it only
+	 * after the extension's classes are gone. Freeing it then would crash.
+	 */
+	static void keep_remaining_alive();
+
 	void set_generator(const Ref<AudioStreamGenerator> &p_generator);
 	void set_sample_rate(float p_sample_rate);
 
