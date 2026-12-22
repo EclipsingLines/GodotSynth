@@ -59,10 +59,12 @@ var players: Dictionary = {}          # "group/instrument" -> AudioSynthPlayer
 var pairs: Dictionary = {}            # CueScan result: {group: PackedStringArray}
 var diagnostics: Array[Dictionary] = []   # of the last load (errors and warnings)
 
-## The most prebuffer() schedules ahead: each player queues only so many events at once.
+## The most prebuffer() schedules ahead. A dense cue gets less: see prebuffer().
 const MAX_PREBUFFER_SEC := 10.0
 ## The highest tempo set_tempo() accepts, in beats per minute.
 const MAX_TEMPO_BPM := 1000.0
+const _PREBUFFER_STEP_SEC := 0.25
+const _PREBUFFER_WAIT_MSEC := 100   # for the mixer to take events off a full queue
 
 var _sink: CueLiveSink
 var _loaded: bool = false
@@ -172,6 +174,8 @@ func play() -> bool:
 	_sink.origin_frame = transport.origin_frame
 	_sink.clock = transport.now_frame
 	_sink.skipped_notes = 0
+	_sink.sent_notes = 0
+	_sink.clear_held()
 	conductor.start(_state_preset)
 	for name: String in _param_presets:
 		conductor.set_param(name, _param_presets[name])
@@ -187,6 +191,8 @@ func stop() -> void:
 	_playing = false
 	if transport != null:
 		transport.stop()
+	if _sink != null:
+		_sink.clear_held()
 	if was_running:
 		_wait_for_reaped_playbacks()
 
@@ -280,11 +286,12 @@ func get_param_range(name: String) -> Vector2:
 	var p: Dictionary = params[name]
 	return Vector2(float(p["lo"]), float(p["hi"]))
 
-## Notes skipped since play() because a stall had already carried the clock past their start.
+## Notes skipped since play() because a stall had already carried the clock past their start,
+## including notes that were held back for room until it was too late.
 func get_skipped_note_count() -> int:
 	return _sink.skipped_notes if _sink != null else 0
 
-## Events the players received too late, or had to drop, since play(). Notes a stall skipped are
+## Events the players received too late, or refused because too many were waiting, since play(). Notes a stall skipped are
 ## not events and are counted by get_skipped_note_count().
 func get_late_event_count() -> int:
 	var total := 0
@@ -292,23 +299,62 @@ func get_late_event_count() -> int:
 		total += (players[key] as AudioSynthPlayer).get_late_event_count()
 	return total
 
-## Schedules the cue `seconds` ahead (at most MAX_PREBUFFER_SEC), once. Call it right before a
-## load that blocks the main thread, and the music plays through it. What is already scheduled
+## Schedules the cue up to `seconds` ahead (at most MAX_PREBUFFER_SEC), once. Call it right before
+## a load that blocks the main thread, and the music plays through it. What is already scheduled
 ## cannot change: a later set_state(), stinger() or param takes effect after it.
-func prebuffer(seconds: float) -> bool:
+##
+## Returns how far ahead the players are now scheduled, in seconds (get_scheduled_ahead()), or 0.0
+## when refused. A dense cue can fill the players before `seconds` is reached; scheduling stops
+## there, nothing is lost, and later frames schedule the rest. It may take up to 0.1 s.
+func prebuffer(seconds: float) -> float:
 	if not _playing:
 		push_warning("CuePlayer: prebuffer before play")
-		return false
+		return 0.0
 	if not is_finite(seconds):
 		push_warning("CuePlayer: prebuffer needs a finite number of seconds, got %f" % seconds)
-		return false
-	_pump(clampf(seconds, 0.0, MAX_PREBUFFER_SEC))
-	return true
+		return 0.0
+	var target := clampf(seconds, 0.0, MAX_PREBUFFER_SEC)
+	_pump()
+	var deadline := Time.get_ticks_msec() + _PREBUFFER_WAIT_MSEC
+	var ahead := lookahead
+	# In small steps, so that little has to be held back when the players fill up.
+	while ahead < target and _send_held(deadline):
+		ahead = minf(ahead + _PREBUFFER_STEP_SEC, target)
+		_schedule_window(ahead)
+	_send_held(deadline)
+	return get_scheduled_ahead()
 
-## Schedules everything up to the lookahead horizon, or `at_least_sec` ahead if that is further.
-func _pump(at_least_sec: float = 0.0) -> void:
+## How far ahead of the audio clock every player has its events, in seconds. 0 while stopped.
+func get_scheduled_ahead() -> float:
+	if not _playing:
+		return 0.0
+	var frame := transport.cycle_to_absolute_frame(conductor.get_scheduled_to())
+	var held := _sink.get_first_held_frame()
+	if held >= 0:
+		frame = mini(frame, held)
+	return maxf(0.0, float(frame - transport.now_frame())) / float(transport.sample_rate)
+
+# Retries held events until they are all sent (true) or the deadline passes (false). The mixer
+# makes room by taking events off the queue; events still waiting for their frame do not move.
+func _send_held(deadline_msec: int) -> bool:
+	while true:
+		_sink.flush()
+		if _sink.get_held_count() == 0:
+			return true
+		if Time.get_ticks_msec() >= deadline_msec:
+			return false
+		OS.delay_usec(1000)
+	return false
+
+## Sends what was held back, then schedules everything up to the lookahead horizon.
+func _pump() -> void:
 	if transport.reanchor_if_unscheduled():
 		_sink.origin_frame = transport.origin_frame
+	_sink.flush()
+	_schedule_window()
+
+## Schedules up to the lookahead horizon, or `at_least_sec` ahead if that is further.
+func _schedule_window(at_least_sec: float = 0.0) -> void:
 	var w := transport.poll_window(at_least_sec)
 	if not w.is_empty():
 		conductor.process_window(w.from_cycle, w.to_cycle)

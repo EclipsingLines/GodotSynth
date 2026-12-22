@@ -72,6 +72,9 @@ func _run() -> void:
 	test_properties()
 	test_bounded_log()
 	await test_prebuffer()
+	test_full_queue()
+	test_full_playback()
+	test_dense_prebuffer()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
 	quit(0 if failures.is_empty() else 1)
 
@@ -215,6 +218,21 @@ func test_pause() -> void:
 	cp.keep_playing_when_paused = false
 	check("pause: turning it off restores process_mode", cp.process_mode == Node.PROCESS_MODE_INHERIT and not cp.can_process(), str(cp.process_mode))
 	paused = false
+
+	for mode: Node.ProcessMode in [Node.PROCESS_MODE_INHERIT, Node.PROCESS_MODE_PAUSABLE, Node.PROCESS_MODE_ALWAYS]:
+		var original = PlayerScript.new()
+		original.process_mode = mode
+		original.keep_playing_when_paused = true
+		var copy = original.duplicate()
+		var packed := PackedScene.new()
+		packed.pack(original)
+		var loaded = packed.instantiate()
+		var restored: Array = []
+		for node: Node in [original, copy, loaded]:
+			node.keep_playing_when_paused = false
+			restored.append(node.process_mode)
+			node.free()
+		check("pause: a copy and a saved scene restore process_mode %d" % mode, restored == [mode, mode, mode], str(restored))
 	drop(cp)
 	root.remove_child(metronome)
 	metronome.free()
@@ -260,6 +278,28 @@ func test_bus_and_volume() -> void:
 		root.remove_child(player)
 		player.free()
 
+	# A configured bus that is removed reads as "Master": the player still follows.
+	add_bus("Tmp")
+	var gone := VASynthConfiguration.new()
+	gone.output_bus = "Tmp"
+	var follower := AudioSynthPlayer.new()
+	follower.configuration = gone
+	root.add_child(follower)
+	AudioServer.remove_bus(AudioServer.get_bus_index("Tmp"))
+	follower.configuration = other
+	check("bus: still follows after its configuration's bus is removed", follower.bus == &"Music", String(follower.bus))
+	root.remove_child(follower)
+	follower.free()
+
+	# A bus set before it exists also reads as "Master", and is the user's all the same.
+	var early := AudioSynthPlayer.new()
+	early.bus = &"Later"
+	early.configuration = config
+	add_bus("Later")
+	check("bus: one set before it exists is kept", early.bus == &"Later", String(early.bus))
+	early.free()
+	AudioServer.remove_bus(AudioServer.get_bus_index("Later"))
+
 	var cp = make_player("tempo 480\nstate a:\n  s(\"kick\")\n  s(\"hat\")\n")
 	check("bus: defaults are unchanged", outputs(cp) == [["Master", 0.0]], str(outputs(cp)))
 	cp.bus = &"Music"
@@ -286,6 +326,13 @@ func test_tempo() -> void:
 	check("tempo: it forwards to the transport", is_equal_approx(t.get_cps(), 1.0) and is_equal_approx(cp.get_tempo(), 240.0), str(t.get_cps()))
 	check("tempo: it starts at the next bar", t.cycle_to_frame(1.0) == CYCLE and t.cycle_to_frame(2.0) == 3 * CYCLE, "%d %d" % [t.cycle_to_frame(1.0), t.cycle_to_frame(2.0)])
 	check("tempo: nonsense is refused", not cp.set_tempo(0.0) and not cp.set_tempo(-10.0) and not cp.set_tempo(NAN) and is_equal_approx(cp.get_tempo(), 240.0), str(cp.get_tempo()))
+
+	check("tempo: there is an upper limit", not cp.set_tempo(1000000.0) and not cp.set_tempo(INF) and not cp.set_tempo(cp.MAX_TEMPO_BPM + 1.0) and is_equal_approx(cp.get_tempo(), 240.0), str(cp.get_tempo()))
+
+	# Scheduling is past the tempo change at cycle 1, the clock is not: the old segment is still needed.
+	at_cycle(cp, 0.8)
+	at_cycle(cp, 0.9)
+	check("tempo: a segment is kept until the clock has passed it", absf(cp.get_current_cycle() - 0.9) < 0.001, str(cp.get_current_cycle()))
 
 	# A tempo change every bar must not grow the tempo map.
 	var largest := 0
@@ -422,7 +469,7 @@ func test_prebuffer() -> void:
 	var cue := "tempo 480\nstate a:\n  s(\"kick*2\")\n  s(\"hat\")\n"
 	var cp = make_player(cue)
 	cp.transport.frame_source = _fake_clock
-	check("prebuffer: refused before play", not cp.prebuffer(2.0), "")
+	check("prebuffer: refused before play", cp.prebuffer(2.0) == 0.0, "")
 	cp.play()
 	var spy = SinkScript.new()
 	var both = FanoutScript.new()
@@ -430,9 +477,12 @@ func test_prebuffer() -> void:
 	cp.conductor.scheduler.sink = both
 	cp._process(0.0)
 	var normal: int = spy.of_type("note").size()
-	check("prebuffer: accepted", cp.prebuffer(2.0), "")
+	var got: float = cp.prebuffer(2.0)
+	check("prebuffer: reaches what was asked", is_equal_approx(got, cp.get_scheduled_ahead()) and got > 1.99 and got < 2.01, str(got))
 	var ahead: int = spy.of_type("note").back()["on_frame"]
 	check("prebuffer: schedules that much further ahead", ahead > int(1.5 * 44100) and spy.of_type("note").size() > normal, "%d notes up to frame %d" % [spy.of_type("note").size(), ahead])
+	var offered: int = spy.of_type("note").size()
+	check("prebuffer: refuses what is not a number", cp.prebuffer(NAN) == 0.0 and cp.prebuffer(INF) == 0.0 and spy.of_type("note").size() == offered, "")
 	_fake += int(1.8 * 44100)   # the blocking load
 	cp._process(0.0)
 	var kicks: Array = []
@@ -464,4 +514,134 @@ func test_prebuffer() -> void:
 	await mix_on(kick, 1024)
 	await mix_on(hat, 1024)
 	check("late events: summed over the players", cp.get_late_event_count() - before == 3, "%d -> %d" % [before, cp.get_late_event_count()])
+	drop(cp)
+
+# A sine with an envelope, so that a note-off ends the voice, and with the parameters controls name.
+func make_config() -> VASynthConfiguration:
+	var sound := VASynthConfiguration.new()
+	sound.waveform_modulation = ModulatedParameter.new()
+	var amp := ModulatedParameter.new()
+	amp.base_value = 0.0
+	amp.mod_amount = 1.0
+	var adsr := ADSR.new()
+	adsr.attack = 0.01
+	adsr.decay = 0.05
+	adsr.sustain_level = 1.0
+	adsr.release = 0.05
+	amp.source = adsr
+	sound.amplitude_modulation = amp
+	sound.pitch_modulation = ModulatedParameter.new()
+	sound.pulse_width_modulation = ModulatedParameter.new()
+	sound.top_waveform = 0
+	sound.middle_waveform = 0
+	sound.bottom_waveform = 0
+	return sound
+
+# A full player takes a whole note or none of it, and counts what it refuses. AudioServer is
+# locked so that the mixer cannot make room meanwhile; the frames are far ahead of it.
+func test_full_queue() -> void:
+	var player := AudioSynthPlayer.new()
+	player.configuration = make_config()
+	root.add_child(player)
+	var held := player.get_context()
+	const FAR := 1 << 40
+	var controls := {"pulse_width": 0.3, "pitch": 0.0}
+
+	AudioServer.lock()
+	var before := player.get_late_event_count()
+	var room := player.get_free_event_slots()
+	var accepted := 0
+	while accepted < 1000 and player.schedule_note(60, 1.0, FAR, FAR + 100, controls) != null:
+		accepted += 1
+	var left := player.get_free_event_slots()
+	check("full: every accepted note took all 5 of its events", accepted > 0 and left == room - 5 * accepted and left < 5, "%d notes, %d -> %d slots" % [accepted, room, left])
+	check("late events: a refused note counts its events", player.get_late_event_count() - before == 5, str(player.get_late_event_count() - before))
+	while player.get_free_event_slots() > 0:
+		player.schedule_gain_ramp(1.0, FAR, 0)
+	before = player.get_late_event_count()
+	player.schedule_gain_ramp(1.0, FAR, 0)
+	player.schedule_parameter("pulse_width", 0.5, FAR)
+	var refused_context := player.get_context()
+	check("late events: refused ramps, parameters and contexts count too", refused_context == null and player.get_late_event_count() - before == 1 + 8 + 1, str(player.get_late_event_count() - before))
+	before = player.get_late_event_count()
+	player.play_note_off_context(held)
+	check("full: a note-off still gets through", player.get_late_event_count() == before, str(player.get_late_event_count() - before))
+	AudioServer.unlock()
+	root.remove_child(player)
+	player.free()
+
+# The same on the audio thread's side, rendered offline: fill the queue, let it drain into the
+# pending array, and fill again until that is full too. Every accepted note must end.
+func test_full_playback() -> void:
+	var playback := SynthAudioStreamPlayback.new()
+	var config := make_config()
+	var accepted := 0
+	var refused := 0
+	for round_index in 4:
+		while accepted < 1000:
+			var on := 100000 + accepted * 500
+			if playback.queue_note_at(config, 60.0, 1.0, on, on + 200) == null:
+				refused += 1
+				break
+			accepted += 1
+		playback.render_offline(64)
+	var limit: int = (2048 - 128) / 3
+	check("full: the pending array bounds what is accepted", accepted == limit and playback.get_pending_event_count() == 3 * accepted, "%d notes, %d pending" % [accepted, playback.get_pending_event_count()])
+	check("full: nothing accepted is dropped later", playback.get_late_event_count() == 3 * refused, "%d refused, %d counted" % [refused, playback.get_late_event_count()])
+	playback.render_offline(100000 + accepted * 500 + 3 * 44100)
+	check("full: no note without its note-off", playback.get_pending_event_count() == 0 and playback.get_active_voice_count() == 0, "%d pending, %d voices" % [playback.get_pending_event_count(), playback.get_active_voice_count()])
+
+# 96 pad notes a cycle with two controls each, plus a second instrument: more than a player holds.
+const DENSE_CUE := """tempo 140
+state a:
+  note("[c3,e3,g3]*32").s("pad").lpf(900).lpq(0.3)
+  s("hat*4")
+"""
+
+# Plays the cue with a fake clock and records what the scheduler offers.
+func make_dense() -> Array:
+	var cp = make_player(DENSE_CUE)
+	_fake = 1000000
+	cp.transport.frame_source = _fake_clock
+	cp.play()
+	var spy = SinkScript.new()
+	var both = FanoutScript.new()
+	both.sinks.assign([cp.conductor.sink, spy])
+	cp.conductor.scheduler.sink = both
+	cp._process(0.0)
+	return [cp, spy]
+
+func test_dense_prebuffer() -> void:
+	var made := make_dense()
+	var cp = made[0]
+	var spy = made[1]
+	var got: float = cp.prebuffer(10.0)
+	var offered: int = spy.of_type("note").size()
+	var held: int = cp._sink.get_held_count()
+	check("dense: prebuffer stops where the players are full, and says where", got > 1.0 and got < 9.0 and held > 0, "%f s, %d held" % [got, held])
+	check("dense: every note is sent or held", offered == cp._sink.sent_notes + held, "%d offered, %d sent, %d held" % [offered, cp._sink.sent_notes, held])
+	check("dense: nothing refused or skipped", cp.get_late_event_count() == 0 and cp.get_skipped_note_count() == 0, "%d %d" % [cp.get_late_event_count(), cp.get_skipped_note_count()])
+
+	# A new playback stands in for the mixer catching up: later frames send the rest.
+	for i in 20:
+		if cp._sink.get_held_count() == 0:
+			break
+		for player: AudioSynthPlayer in cp.players.values():
+			player.restart_stream()
+		cp._process(0.0)
+	check("dense: later frames send the rest", cp._sink.get_held_count() == 0 and cp._sink.sent_notes == spy.of_type("note").size() and cp.get_late_event_count() == 0, "%d of %d sent" % [cp._sink.sent_notes, spy.of_type("note").size()])
+	drop(cp)
+
+	# What is still held when its time has passed counts as skipped, like any late note.
+	made = make_dense()
+	cp = made[0]
+	spy = made[1]
+	cp.prebuffer(10.0)
+	held = cp._sink.get_held_count()
+	_fake += 20 * 44100
+	cp._sink.flush()
+	check("dense: a held note that has become late is skipped and counted", held > 0 and cp.get_skipped_note_count() == held and cp._sink.get_held_count() == 0, "%d held, %d skipped" % [held, cp.get_skipped_note_count()])
+	cp.stop()
+	cp.play()
+	check("dense: a new play() holds nothing over", cp._sink.get_held_count() == 0, "")
 	drop(cp)
