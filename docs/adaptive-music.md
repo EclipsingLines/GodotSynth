@@ -104,6 +104,6 @@ var ahead: float = music.prebuffer(3.0)   # up to 10 seconds
 load_level()
 ```
 
-`prebuffer` returns how many seconds are scheduled. Each instrument can only have so many events waiting, so a dense cue may get less than you ask for (it takes up to 0.1 s to try). Nothing is lost: the rest is scheduled on later frames.
+`prebuffer` returns how many seconds are scheduled. Each instrument can only have so many events waiting, so a dense cue may get less than you ask for (it takes up to 0.1 s to try). No notes are lost: the rest is scheduled on later frames (of held params and gain ramps, only the newest are kept).
 
 Whatever is already scheduled can no longer change, so a `set_state` or `set_param` right after this takes effect about three seconds later. `get_skipped_note_count()` counts notes that were passed over because their time had gone by, and `get_late_event_count()` counts events that arrived late or were refused because an instrument had too many waiting.

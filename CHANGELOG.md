@@ -60,7 +60,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Scheduling on a paused `AudioSynthPlayer` started a second, running playback and reset its `get_mixed_frames()` clock; `restart_stream()` now also replaces a paused playback. Notes played on a paused player (`get_context()`, `schedule_note()`) now wait until it resumes; give a player that should sound during a pause `PROCESS_MODE_ALWAYS`
 - The cue conductor's log grew without limit when a param was set every frame. It now keeps the newest entries, 1024 at most (`CueConductor.log_limit`; offline rendering keeps everything)
 - A note that did not fit in a full event queue could be queued without its note-off and sound for good. `AudioSynthPlayer.schedule_note()` (and `SynthAudioStreamPlayback.queue_note_at()`) now queue a whole note or none of it, and `schedule_parameter()` reaches every voice or none. 128 slots of a player's queue are kept for note-offs
-- A dense cue no longer loses notes when a player's queue is full: `CuePlayer` holds them back and sends them on later frames
+- A player now holds at most 2048 events that have not been applied yet, and refuses new ones once 1920 are waiting (note-offs may use the rest): `schedule_note()` and `get_context()` return null with a warning. Before, they were accepted and what did not fit was dropped later
+- A dense cue no longer loses notes when a player's queue is full: `CuePlayer` holds them back and sends them on later frames. Of held params and gain ramps only the newest are kept
 - A player whose configuration's bus had been removed stopped following later configurations
 
 Planned:

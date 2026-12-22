@@ -74,7 +74,11 @@ func _run() -> void:
 	await test_prebuffer()
 	test_full_queue()
 	test_full_playback()
+	test_event_count()
+	await test_master_chain()
 	test_dense_prebuffer()
+	test_held_order()
+	await test_held_bounds()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
 	quit(0 if failures.is_empty() else 1)
 
@@ -300,6 +304,8 @@ func test_bus_and_volume() -> void:
 	early.free()
 	AudioServer.remove_bus(AudioServer.get_bus_index("Later"))
 
+	test_bus_from_scene(gone, other)
+
 	var cp = make_player("tempo 480\nstate a:\n  s(\"kick\")\n  s(\"hat\")\n")
 	check("bus: defaults are unchanged", outputs(cp) == [["Master", 0.0]], str(outputs(cp)))
 	cp.bus = &"Music"
@@ -314,6 +320,49 @@ func test_bus_and_volume() -> void:
 	drop(cp)
 	AudioServer.remove_bus(AudioServer.get_bus_index("Sfx"))
 	AudioServer.remove_bus(AudioServer.get_bus_index("Music"))
+
+# Saving a scene stores the bus a configuration wrote, and loading writes it back as a property.
+func test_bus_from_scene(gone: VASynthConfiguration, other: VASynthConfiguration) -> void:
+	add_bus("Tmp")
+	var source := AudioSynthPlayer.new()
+	source.configuration = gone
+	var scene := PackedScene.new()
+	scene.pack(source)
+	var live: AudioSynthPlayer = source.duplicate()
+	AudioServer.remove_bus(AudioServer.get_bus_index("Tmp"))
+
+	var loaded: AudioSynthPlayer = scene.instantiate()
+	var copies: Array[AudioSynthPlayer] = [loaded, loaded.duplicate(), live, source.duplicate()]
+	var names: Array[String] = ["loaded from a scene", "duplicate of a loaded one", "duplicate made before the removal", "duplicate made after it"]
+	for i in copies.size():
+		copies[i].configuration = other
+		check("bus: follows after removal, " + names[i], copies[i].bus == &"Music", String(copies[i].bus))
+
+	# The saved value is spent once the player has followed: a detour over Master does not revive it.
+	loaded.configuration = VASynthConfiguration.new()
+	loaded.configuration = other
+	check("bus: a loaded player follows on after a configuration without a bus", loaded.bus == &"Music", String(loaded.bus))
+	for player: AudioSynthPlayer in copies:
+		player.free()
+	source.free()
+
+	# A bus of the old configuration's name cannot be told from one that a scene saved: it follows.
+	var same := AudioSynthPlayer.new()
+	same.bus = &"Tmp"
+	same.configuration = gone
+	same.configuration = other
+	check("bus: one named like the configuration's bus follows the configuration", same.bus == &"Music", String(same.bus))
+	same.free()
+
+	# A bus of the user's own that does not exist yet is kept over several configurations.
+	var own := AudioSynthPlayer.new()
+	own.bus = &"Later"
+	own.configuration = gone
+	own.configuration = other
+	add_bus("Later")
+	check("bus: a user's bus set before it exists survives a change of configuration", own.bus == &"Later", String(own.bus))
+	own.free()
+	AudioServer.remove_bus(AudioServer.get_bus_index("Later"))
 
 func test_tempo() -> void:
 	var cp = make_player("tempo 480\nstate a:\n  s(\"kick*4\")\n")
@@ -645,3 +694,96 @@ func test_dense_prebuffer() -> void:
 	cp.play()
 	check("dense: a new play() holds nothing over", cp._sink.get_held_count() == 0, "")
 	drop(cp)
+
+# Many more events than a player holds at once go through it, so a count that did not come back
+# down would end in refusals.
+func test_event_count() -> void:
+	var playback := SynthAudioStreamPlayback.new()
+	var config := make_config()
+	var accepted := 0
+	for round_index in 8:
+		var on := playback.get_mixed_frames() + 64
+		for i in 100:
+			if playback.queue_note_at(config, 60.0, 1.0, on, on + 64) != null:
+				accepted += 1
+		playback.render_offline(4096)
+	check("event count: applied events free their room", accepted == 800 and playback.get_pending_event_count() == 0, "%d of 800 notes, %d pending" % [accepted, playback.get_pending_event_count()])
+
+# A master chain is installed straight from the queue, so events that wait for their frame must
+# not stand in its way.
+func test_master_chain() -> void:
+	var player := AudioSynthPlayer.new()
+	player.configuration = make_config()
+	root.add_child(player)
+	const FAR := 1 << 40
+	var notes := 0
+	for i in 40:
+		if notes == 640:
+			break
+		while notes < 640 and player.get_free_event_slots() >= 3:
+			player.schedule_note(60, 1.0, FAR, FAR + 100)
+			notes += 1
+		await mix_on(player, 1024)
+	var chained := make_config()
+	var chain := EffectChain.new()
+	chain.add_effect(PingPongDelay.new())
+	chained.master_effect_chain = chain
+	var before := player.get_late_event_count()
+	player.configuration = chained
+	check("master chain: accepted with 1920 events waiting", notes == 640 and player.get_late_event_count() == before, "%d notes, %d refused" % [notes, player.get_late_event_count() - before])
+	root.remove_child(player)
+	player.free()
+
+	var fresh := AudioSynthPlayer.new()
+	fresh.configuration = chained
+	root.add_child(fresh)
+	await mix_on(fresh, 2048)
+	var room := fresh.get_free_event_slots()
+	for i in 3:
+		fresh.configuration = chained
+	await mix_on(fresh, 2048)
+	check("master chain: leaves the event count as it was", room == 896 and fresh.get_free_event_slots() == room, "%d -> %d" % [room, fresh.get_free_event_slots()])
+	root.remove_child(fresh)
+	fresh.free()
+
+# A sink and one player with room for `room` more events. The caller holds the audio lock.
+func make_full_sink(player: AudioSynthPlayer, room: int) -> CueLiveSink:
+	var sink := CueLiveSink.new()
+	sink.register_player("a", "x", player)
+	while player.get_free_event_slots() > room:
+		player.schedule_gain_ramp(1.0, 1 << 40, 0)
+	return sink
+
+func test_held_order() -> void:
+	var player := AudioSynthPlayer.new()
+	player.configuration = make_config()
+	root.add_child(player)
+	AudioServer.lock()
+	var sink := make_full_sink(player, 2)
+	sink.note("a/x", 60.0, 1.0, 1 << 40, (1 << 40) + 100, {})   # takes 3
+	sink.gain_ramp("a", 0.5, 1 << 40, 0)   # takes 1, and would fit
+	check("held: a later event does not overtake a held one", sink.get_held_count() == 2 and player.get_free_event_slots() == 2, "%d held, %d free" % [sink.get_held_count(), player.get_free_event_slots()])
+	AudioServer.unlock()
+	root.remove_child(player)
+	player.free()
+
+# One player that stops mixing while the cue goes on: what waits for it must not pile up.
+func test_held_bounds() -> void:
+	var player := AudioSynthPlayer.new()
+	player.configuration = make_config()
+	root.add_child(player)
+	AudioServer.lock()
+	var sink := make_full_sink(player, 0)
+	for i in 100:
+		sink.param("a/x", "pulse_width", i / 200.0, (1 << 40) + i)
+		sink.param("a/x", "pitch", i / 100.0, (1 << 40) + i)
+		sink.gain_ramp("a", i / 100.0, (1 << 40) + i, 0)
+	check("held: the newest value of each param and the last few ramps", sink.get_held_count() == 2 + CueLiveSink.MAX_HELD_RAMPS, str(sink.get_held_count()))
+	check("held: what is kept is the newest", sink.get_first_held_frame() == (1 << 40) + 100 - CueLiveSink.MAX_HELD_RAMPS, str(sink.get_first_held_frame() - (1 << 40)))
+	AudioServer.unlock()
+	# A new playback stands in for the player mixing again: everything held is then sent.
+	player.restart_stream()
+	sink.flush()
+	check("held: and it is all sent once there is room", sink.get_held_count() == 0, str(sink.get_held_count()))
+	root.remove_child(player)
+	player.free()
