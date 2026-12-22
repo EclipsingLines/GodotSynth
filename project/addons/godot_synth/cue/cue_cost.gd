@@ -17,6 +17,8 @@ extends RefCounted
 ##       where that happens inside a patterned argument)
 ##   g   grid: the cycle is cut into g equal parts by constant steps and factors
 ##   c   extra factor from signal or game() values used as times, 1 if none
+##   gv, gn  the written number that cuts time finest, and into how many parts
+##   rv  the value that has the denominator r
 ##   d   nesting depth, through lets
 ##   l   longest event in cycles (struct and segment query their source over it)
 ##   mn, mx  range of the numeric values (INF, -INF: no values)
@@ -32,6 +34,9 @@ extends RefCounted
 const CONTINUOUS: float = 1000000.0
 ## Bounds saturate here so that they cannot overflow.
 const HUGE: float = 1e18
+## A written number that cuts a cycle into this many parts is named in the
+## resolution message.
+const FINE_DECIMAL: float = 50.0
 ## Work of building one pattern object, in units of one hap passing one step.
 const BUILD_COST: float = 1.0
 ## Methods that change values only: the argument is sampled once per hap.
@@ -257,14 +262,30 @@ func _checked(sum: Dictionary) -> Dictionary:
 	elif sum["c"] > CONTINUOUS:
 		_report("E_LIMIT_RESOLUTION", "two signal or game() time factors are nested; only one can keep time exact")
 	elif sum["c"] > 1.0 and sum["g"] > CueValidator.MAX_SIGNAL_GRID:
-		_report("E_LIMIT_RESOLUTION", "a signal or game() time factor over a cycle cut into about %s parts, limit %d" % [
-			_about(sum["g"]), CueValidator.MAX_SIGNAL_GRID])
+		_report("E_LIMIT_RESOLUTION", "a signal or game() time factor over a cycle cut into about %s parts, limit %d%s" % [
+			_about(sum["g"]), CueValidator.MAX_SIGNAL_GRID, _rounder(sum)])
 	elif sum["g"] > CueValidator.MAX_TIME_RESOLUTION:
-		_report("E_LIMIT_RESOLUTION", "a cycle is divided into about %s parts, limit %d" % [
-			_about(sum["g"]), CueValidator.MAX_TIME_RESOLUTION])
+		_report("E_LIMIT_RESOLUTION", "a cycle is divided into about %s parts, limit %d%s" % [
+			_about(sum["g"]), CueValidator.MAX_TIME_RESOLUTION, _rounder(sum)])
 	elif sum["s"] > CueValidator.MAX_PATTERN_SIZE:
 		_report("E_LIMIT_COMPLEXITY", "too large: more than %d pattern objects" % CueValidator.MAX_PATTERN_SIZE)
 	return sum
+
+
+## The decimal behind a fine grid, and a number near it that cuts in sixteenths.
+static func _rounder(sum: Dictionary) -> String:
+	if sum["gn"] < FINE_DECIMAL:
+		return ""
+	var value: float = sum["gv"]
+	var near := signf(value) * maxf(roundf(absf(value) * 16.0) / 16.0, 0.015625)
+	return "; %s alone cuts a cycle into %d parts, so use a rounder number such as %s" % [
+		String.num(value), int(sum["gn"]), String.num(near)]
+
+
+static func _finest(out: Dictionary, value: float, parts: float) -> void:
+	if parts > out["gn"]:
+		out["gv"] = value
+		out["gn"] = parts
 
 
 func _build(count: float) -> void:
@@ -292,7 +313,7 @@ func _count(value: float, what: String) -> float:
 static func _leaf(events: float = 1.0) -> Dictionary:
 	var haps := minf(events, 1.0)
 	return {"e": events, "h": haps, "q": haps, "w": 1.0, "pw": 1.0, "s": 1.0, "b": 0.0,
-		"g": 1.0, "c": 1.0, "d": 1, "l": 1.0, "mn": INF, "mx": -INF, "r": 1.0, "lo": INF, "snd": false}
+		"g": 1.0, "c": 1.0, "gv": 0.0, "gn": 0.0, "rv": 0.0, "d": 1, "l": 1.0, "mn": INF, "mx": -INF, "r": 1.0, "lo": INF, "snd": false}
 
 
 func _number(value: float) -> Dictionary:
@@ -303,6 +324,7 @@ func _number(value: float) -> Dictionary:
 	out["mn"] = value
 	out["mx"] = value
 	out["r"] = _denominator(value)
+	out["rv"] = value
 	if value != 0.0:
 		out["lo"] = absf(value)
 	return out
@@ -339,7 +361,9 @@ static func _values(out: Dictionary, parts: Array) -> void:
 		out["mn"] = minf(out["mn"], part["mn"])
 		out["mx"] = maxf(out["mx"], part["mx"])
 		out["lo"] = minf(out["lo"], part["lo"])
-		out["r"] = maxf(out["r"], part["r"])
+		if part["r"] > out["r"]:
+			out["r"] = part["r"]
+			out["rv"] = part["rv"]
 		out["d"] = maxi(out["d"], part["d"] + 1)
 		out["l"] = maxf(out["l"], part["l"])
 		sounds = sounds and (part["snd"] or part["h"] == 0.0)
@@ -357,6 +381,7 @@ static func _lcm(a: float, b: float) -> float:
 ## Two grids in one pattern. A signal time already covers any constant grid it
 ## is compared with, so those do not multiply.
 static func _join_grid(out: Dictionary, other: Dictionary) -> void:
+	_finest(out, other["gv"], other["gn"])
 	if out["c"] > 1.0 or other["c"] > 1.0:
 		out["g"] = maxf(out["g"], other["g"])
 		out["c"] = maxf(out["c"], other["c"])
@@ -371,6 +396,8 @@ static func _beside_grid(out: Dictionary, part: Dictionary) -> void:
 	if (out["c"] > 1.0) == (part["c"] > 1.0):
 		_join_grid(out, part)
 	elif part["c"] > 1.0:
+		out["gv"] = part["gv"]
+		out["gn"] = part["gn"]
 		out["g"] = part["g"]
 		out["c"] = part["c"]
 
@@ -613,14 +640,18 @@ static func _cut(out: Dictionary, arg: Dictionary, node: Dictionary, shift: bool
 		if arg["r"] >= CONTINUOUS:
 			out["c"] *= CONTINUOUS
 		elif shift:
+			_finest(out, arg["rv"], arg["r"])
 			out["g"] = _lcm(out["g"], arg["r"])
 		else:
+			_finest(out, arg["rv"], arg["r"])
 			out["g"] *= arg["r"] * maxf(ceilf(_magnitude(arg)), 1.0)
 		return
 	var all := 1.0
 	for value: float in values:
 		if value != 0.0:
-			all = _lcm(all, _denominator(value) if shift else _parts(value))
+			var parts := _denominator(value) if shift else _parts(value)
+			_finest(out, value, parts)
+			all = _lcm(all, parts)
 	if shift:
 		out["g"] = _lcm(out["g"], all)
 	else:
@@ -1126,7 +1157,8 @@ func _mini_step(step: Dictionary) -> Dictionary:
 	return _checked(out)
 
 
-func _mini_factor(sum: Dictionary, mod: Dictionary) -> Dictionary:
+func _mini_factor(source: Dictionary, mod: Dictionary) -> Dictionary:
+	var sum := source.duplicate()
 	var arg: Dictionary = mod["arg"]
 	var values: Array[float] = []
 	if arg["type"] == "number":
@@ -1146,6 +1178,7 @@ func _mini_factor(sum: Dictionary, mod: Dictionary) -> Dictionary:
 		speed = maxf(speed, factor)
 		slowest = minf(slowest, factor)
 		cuts = _lcm(cuts, _parts(value))
+		_finest(sum, value, _parts(value))
 	speed = _count(speed, "mini factor speed-up")
 	var out := _sped(sum, speed)
 	out["l"] *= 0.0 if is_inf(slowest) else 1.0 / slowest

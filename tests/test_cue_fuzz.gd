@@ -317,6 +317,16 @@ func _test_messages() -> void:
 	check("a limit message names the heaviest layer and the figure",
 		diagnostics.size() == 1 and diagnostics[0]["line"] == 3 and message.contains("about 610 events")
 		and message.contains("limit 512") and message.contains("line 3"), message)
+	text = "param x 1..2 = 1\n" + _state("s(\"hat*16\").off(0.333, gain(0.5)).fast(game(\"x\"))")
+	diagnostics = CueValidator.validate(CueParser.parse(text)["ast"], fuzzer.catalog.validator_catalog())
+	message = diagnostics[0]["message"] if diagnostics.size() == 1 else str(diagnostics)
+	check("a resolution message names the decimal and a rounder one",
+		message.contains("0.333 alone") and message.contains("such as 0.3125"), message)
+	text = text.replace("off(0.333, gain(0.5))", "late(\"0 0.021\".fast(8))")
+	diagnostics = CueValidator.validate(CueParser.parse(text)["ast"], fuzzer.catalog.validator_catalog())
+	message = diagnostics[0]["message"] if diagnostics.size() == 1 else str(diagnostics)
+	check("a resolution message names a decimal inside a patterned argument",
+		message.contains("0.021 alone"), message)
 
 
 ## Every real cue stays at least a factor of 4 inside the limits.
