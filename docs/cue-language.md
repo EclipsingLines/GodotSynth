@@ -223,6 +223,7 @@ Every diagnostic is `{code, message, line, col, severity}` with 1-based line and
 | `E_NO_STATE` | The file declares no state. |
 | `E_BIND_CONFLICT` | A bind targets a control that a pattern also sets on the same instrument. |
 | `E_MINI` | A mini-notation semantic error such as Euclidean `n = 0`. A mini syntax error is `E_SYNTAX` at the string's column plus the offset inside it. |
+| `E_LIMIT_SOURCE` `E_LIMIT_DEPTH` `E_LIMIT_REPEAT` `E_LIMIT_NUMBER` `E_LIMIT_DENSITY` `E_LIMIT_COMPLEXITY` `E_LIMIT_RESOLUTION` `E_LIMIT_TEMPO` | The cue is past a safety limit (section 9). |
 | `W_N_WITHOUT_SCALE` | `n()` is used without `scale()`. |
 | `W_UNUSED_LET` | A let is never used. |
 
@@ -243,3 +244,32 @@ pad | pad | soft, slow, ambient | gain, velocity, legato, lpf, lpq | Slow pad: 1
 snare | drums | punchy, noisy | gain, velocity, legato, hpf | Snare drum: noise and square layers, high-pass filter, clip distortion, short reverb.
 ```
 <!-- END GENERATED: instruments -->
+
+## 9. Safety limits
+
+A game may load any text as a cue, so a cue that would freeze or crash it is rejected with an `E_LIMIT_*` error before anything is compiled or played. The limits are the constants of `CueValidator`.
+
+| Limit | Value | Code |
+|---|---|---|
+| Length of the source, in characters | 32768 | `E_LIMIT_SOURCE` |
+| Calls and parentheses nested inside each other (the outermost expression counts as one level) | 32 | `E_LIMIT_DEPTH` |
+| `[ ]` and `< >` nested inside one string | 32 | `E_LIMIT_DEPTH` |
+| Total depth: chain links, calls, brackets and the lets they go through | 128 | `E_LIMIT_DEPTH` |
+| A repeat count or speed-up: `fast ply segment iter run euclid every`, `* ! @ (k,n)`, and the size of an `early late off` shift | 1024 | `E_LIMIT_REPEAT` |
+| Any number | 1000000000 | `E_LIMIT_NUMBER` |
+| Events in one cycle of a state (all layers), a stinger or a fill | 512 | `E_LIMIT_DENSITY` |
+| Work to query one cycle of a state, a stinger or a fill (below) | 5000 | `E_LIMIT_COMPLEXITY` |
+| Pattern objects the file builds | 20000 | `E_LIMIT_COMPLEXITY` |
+| Parts a cycle is cut into | 32000000 | `E_LIMIT_RESOLUTION` |
+| Tempo | 1000 bpm, 64 beats per bar | `E_LIMIT_TEMPO` |
+
+The figures are computed from the source, not measured, and are upper bounds: a cue can be rejected although it would in fact be a little cheaper than the limit. The first limit found is reported.
+
+- **Events** multiply through `fast ply segment * ! euclid`, and add up through `stack superimpose off sometimes` (and `often`, `rarely` and the like). Slowing a pattern down does not lower its bound.
+- **Work** is roughly one unit per pattern step visited. It grows with events, with arguments that are patterns (`gain(s("..."))`), with chains of `sometimes`, and with `struct` or `segment` over events that last many cycles.
+- **Parts of a cycle** multiply through nested subdivisions and time factors. A signal or `game()` value used as a time factor counts as 1000000 parts, so one of them fits and two nested ones do not. Exact time arithmetic is safe for about 9000 cycles at this limit (five hours at 120 bpm in 4/4).
+- **`slow()`** of a signal or a `game()` value that can come arbitrarily close to 0 is rejected with `E_LIMIT_DENSITY`, because it is an unbounded speed-up: write `slow(sine.range(1, 4))`, or give the param a range that does not reach 0.
+
+The limits stop freezes, not all stutter: a cue close to the event or work limit can cost tens of milliseconds per scheduler window. For scale, the largest example cues use about 110 events, 400 work units and a depth of 9.
+
+`tools/cue_fuzz.gd` is the fuzzer for the language (`--seed`, `--count`, `--budget-ms`; `--case` repeats one case).

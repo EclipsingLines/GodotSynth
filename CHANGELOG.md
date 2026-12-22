@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docs/cue-language.md`, the cue language reference, with its function table generated from `CueLib.FUNCTIONS` and its instrument table generated from the catalog. `tools/cue_reference.gd` regenerates both tables, and `--check` fails when the page is out of date
 - A provider-neutral cue prompt pack under `prompts/cue/`: a system prompt, six request/cue examples and `pack.json`, assembled by `CuePrompt` and printed as one text block by `tools/cue_prompt.gd`
 - A playable adaptive cue demo: the scene `addons/godot_synth/cue/demo/cue_demo.tscn` and `forest_demo.cue` (`tests/test_cue_demo.gd`)
+- `tools/cue_fuzz.gd`, a grammar-driven fuzzer for the cue language that runs cases in child processes and minimises failures, and `CueGbnf.generate()`, which draws random sentences from a GBNF grammar (`tests/test_cue_fuzz.gd`)
+- Safety limits for cues: source length, nesting depth, repeat counts, events per cycle, query work and time resolution. A cue past one is rejected with an `E_LIMIT_*` error instead of freezing or crashing the game (section 9 of `docs/cue-language.md`)
 
 ### Changed
 
@@ -33,6 +35,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Cue language: `sometimesBy` and `someCyclesBy` accept a patterned probability, as documented; they validated and then failed to compile
+- Cue language: `s`, `n` and `note` can follow a transform, as in `rev().note(48)`; this validated and then failed to compile
+- Cue language: a sound pattern where a number is expected, such as `s("kick").range(0, 1)`, counts as 0 instead of raising a script error
+- Cue language: integers past 64 bits raised a script error while being read
+- Cue validator: a chain of lets that each use the one before twice no longer takes exponential time
 - The musical presets (`BassPreset`, `LeadSynthPreset`, `PadSynthPreset`, `KickDrumPreset`, `SnareDrumPreset`, `HiHatPreset`, `ArpeggiatorPreset`) had a filter cutoff in the old 0..1 unit, which pinned the filter at its 20 Hz floor, and a `pitch` that was an absolute MIDI number, which the engine clamped to +24 semitones. Their cutoff is now in Hz (20..20000) and their `pitch` is a 0 semitone offset, so they play at the pitch of the note you give them and sound different (as intended).
 - Engines are created through the configuration's own `create_engine()`, so a custom `SynthConfiguration` gets its own engine instead of the built-in one picked by type (#3)
 - Notes played at the wrong pitch when the mix rate was not 44100 Hz (48 kHz played about 1.5 semitones sharp). Oscillators, LFOs and every delay, filter and distortion effect now use the real mix rate.
