@@ -4,6 +4,7 @@
 #include "../../core/modulated_parameter.h"
 #include "../../core/synth_note_context.h"
 #include "../synth_audio_effect.h"
+#include "delay_line.h"
 #include <vector>
 
 namespace godot {
@@ -12,10 +13,13 @@ class MultiTapDelay : public SynthAudioEffect {
 	GDCLASS(MultiTapDelay, SynthAudioEffect)
 
 private:
-	// Delay buffer, sized to MAX_DELAY_SECONDS at the current sample rate
-	static constexpr float MAX_DELAY_SECONDS = 3.0f;
-	std::vector<float> delay_buffer;
-	int buffer_position = 0;
+	static constexpr float MAX_LINE_SECONDS = 5.0f;
+
+	DelayLine line;
+	// One per tap the taps parameter allows
+	std::vector<DelayReadBias> tap_bias;
+
+	void size_line();
 
 	// Define multiple taps with different times and levels
 	struct DelayTap {
@@ -36,6 +40,7 @@ public:
 
 protected:
 	static void _bind_methods();
+	void parameters_changed() override;
 
 public:
 	MultiTapDelay();

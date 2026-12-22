@@ -4,18 +4,24 @@
 #include "../../core/modulated_parameter.h"
 #include "../../core/synth_note_context.h"
 #include "../synth_audio_effect.h"
-#include <vector>
+#include "delay_line.h"
 
 namespace godot {
 
 class DelayEffect : public SynthAudioEffect {
 	GDCLASS(DelayEffect, SynthAudioEffect)
 
+protected:
+	// The delay line, also used by ReverseDelay and CombFilterDelay. It holds
+	// get_line_samples() samples.
+	DelayLine line;
+
+	// Line length needed for the current parameters and sample rate.
+	virtual int get_line_samples() const;
+	void parameters_changed() override;
+
 private:
-	// Delay buffer, sized to MAX_DELAY_SECONDS at the current sample rate
-	static constexpr float MAX_DELAY_SECONDS = 2.0f;
-	std::vector<float> delay_buffer;
-	int buffer_position = 0;
+	DelayReadBias read_bias;
 
 public:
 	// Parameter names
