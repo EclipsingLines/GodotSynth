@@ -40,7 +40,23 @@ sound.headroom_db = 6.0
 sound.soft_clip = true
 ```
 
-`AudioSynthPlayer.get_clipped_sample_count()` counts the samples the clip stage had to limit. `get_non_finite_sample_count()` counts NaN or infinite samples: these are replaced by silence, and the effect chain that produced them is reset. Both count from the start of the current playback, so `restart_stream()` sets them back to 0.
+A player follows later changes to both properties. They take effect at once, without a ramp, so a large change of `headroom_db` while notes are sounding can click. To fade a player, use `schedule_gain_ramp`. `SynthOfflineMixer` reads both only in `add_track()`, so later changes do not reach a track.
+
+`AudioSynthPlayer.get_clipped_sample_count()` counts the samples the clip stage had to limit. `get_non_finite_sample_count()` counts the bad samples the guards below silenced. A bad voice sample counts once, a bad master chain sample once per channel. Both counters start from 0 with each playback, so `restart_stream()` resets them.
+
+### Broken voices and values
+
+A filter pushed past its stable range, for example the low-pass of the `bass` preset with a cutoff of 16000 Hz, grows without limit. Each voice is checked before it is mixed:
+
+- NaN and infinite samples become silence, and the voice's oscillators and effects are reset.
+- A sample above 100,000,000 (+160 dBFS) means the voice has run away. The whole block becomes silence and the voice stays muted until its next note. If the climb had already reached the master chain, the master effects are cleared, which also cuts the tails of other notes.
+- A voice that keeps producing NaN or infinite samples (about 35 ms of blocks, with less than a second of clean output between them) is muted the same way.
+
+A muted note still ends and frees its voice as usual. Stable patches stay far below the limit: a filter with a +24 dB shelf peaks around 250.
+
+The master chain is only checked for NaN and infinite samples, and is reset when it produces one. An unstable filter **in the master chain** can still be very loud.
+
+Calls that send a value to the audio thread (`set_parameter`, `schedule_parameter`, `schedule_note` and its controls, `schedule_gain_ramp`, `play_note_on_context`) refuse NaN and infinity with a warning, and the previous value stays.
 
 `SynthOfflineRenderer.render_note_stereo()` applies `headroom_db` and `soft_clip` but never hard clamps, so peaks above 1.0 show you a sound that would clip.
 

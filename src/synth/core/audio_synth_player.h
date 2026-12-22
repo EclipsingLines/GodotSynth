@@ -68,6 +68,9 @@ public:
 	// clip stage had to limit, and NaN/inf samples silenced.
 	int64_t get_late_event_count() const;
 	int64_t get_clipped_sample_count() const;
+	// Bad samples silenced by the output guards: NaN, inf and, in a voice,
+	// anything over OutputStage::RUNAWAY_LIMIT. A bad voice sample counts once,
+	// a bad master bus sample once per channel.
 	int64_t get_non_finite_sample_count() const;
 	// Allocates a voice now (round robin / stealing at schedule time) and queues, in this order:
 	// START_VOICE at p_on_frame, one SET_PARAMETER at p_on_frame per entry of p_controls,

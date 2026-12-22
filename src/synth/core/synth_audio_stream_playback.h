@@ -155,6 +155,8 @@ public:
 	int64_t get_late_event_count() const;
 	int get_pending_event_count() const;
 	int64_t get_clipped_sample_count() const;
+	// A bad voice sample counts once, a bad master sample once per channel
+	// (see AudioSynthPlayer).
 	int64_t get_non_finite_sample_count() const;
 	float get_sample_rate() const;
 
