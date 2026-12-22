@@ -54,6 +54,7 @@ func _run(ast: Dictionary) -> Dictionary:
 		if _failed:
 			break
 		_at = item
+		_statement_numbers(item)
 		match String(item["type"]):
 			"tempo":
 				if float(item["bpm"]) > CueValidator.MAX_BPM or int(item["beats"]) > CueValidator.MAX_BEATS:
@@ -75,6 +76,19 @@ func _run(ast: Dictionary) -> Dictionary:
 					_playing(_pattern(_eval(item["fill"])), peak)
 	peak["size"] = _built
 	return peak
+
+
+## The numbers that sit in a statement rather than in an expression.
+func _statement_numbers(item: Dictionary) -> void:
+	var values: Array = []
+	for key: String in ["lo", "hi", "default", "fade", "len"]:
+		if item.get(key) != null:
+			values.append(float(item[key]))
+	if item.get("quant") != null:
+		values.append(float(item["quant"]["count"]))
+	for value: float in values:
+		if absf(value) > CueValidator.MAX_NUMBER:
+			_report("E_LIMIT_NUMBER", "number is above %d" % CueValidator.MAX_NUMBER)
 
 
 ## Checks what plays at one time: a state's layers together, a stinger or a fill.

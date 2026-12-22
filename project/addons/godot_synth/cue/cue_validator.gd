@@ -19,7 +19,7 @@ const MAX_NUMBER: int = 1000000000
 const MAX_EVENTS_PER_CYCLE: int = 512
 const MAX_QUERY_WORK: int = 5000
 const MAX_PATTERN_SIZE: int = 20000
-const MAX_TIME_RESOLUTION: int = 100000000
+const MAX_TIME_RESOLUTION: int = 32000000
 const MAX_BPM: int = 1000
 const MAX_BEATS: int = 64
 
