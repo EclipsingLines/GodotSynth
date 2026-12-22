@@ -43,11 +43,36 @@ static func fit_bounds(bounds: Vector2, value: float, step: float) -> Vector2:
 	return Vector2(floorf(low / step + 0.001) * step, ceilf(high / step - 0.001) * step)
 
 
+# Slider bounds to apply while showing a value. While the slider is held they
+# only widen: a right click has to restore the value the drag started from.
+static func slider_bounds(shown: Vector2, fitted: Vector2, held: bool) -> Vector2:
+	if not held:
+		return fitted
+	return Vector2(minf(shown.x, fitted.x), maxf(shown.y, fitted.y))
+
+
+# Lowest and highest value a modulation source returns. Sources without range
+# settings of their own, apart from LFO, stay in 0..1.
+static func source_range(source: ModulationSource) -> Vector2:
+	if source is LFO:
+		var amplitude := absf((source as LFO).amplitude)
+		return Vector2(-amplitude, amplitude)
+	if source is VelocityModSource or source is KeyboardTrackingModSource or source is NoteDurationModSource:
+		var low: float = source.get("min_value")
+		var high: float = source.get("max_value")
+		var result := Vector2(minf(low, high), maxf(low, high))
+		# A bipolar velocity source runs from min_value to 0, then from 0 to max_value.
+		if source is VelocityModSource and (source as VelocityModSource).bipolar:
+			result = Vector2(minf(result.x, 0.0), maxf(result.y, 0.0))
+		return result
+	return Vector2(0.0, 1.0)
+
+
 # Lowest and highest result of ModulatedParameter::get_value while its source
-# moves over -1..1 (bipolar) or 0..1.
-static func modulation_span(base: float, amount: float, mod_type: int, invert: bool, bipolar: bool, mod_min: float, mod_max: float) -> Vector2:
+# moves over source_values (lowest, highest).
+static func modulation_span(base: float, amount: float, mod_type: int, invert: bool, source_values: Vector2, mod_min: float, mod_max: float) -> Vector2:
 	var results: Array[float] = []
-	for source: float in [-1.0 if bipolar else 0.0, 1.0]:
+	for source: float in [source_values.x, source_values.y]:
 		var m := 1.0 - source if invert else source
 		match mod_type:
 			ADDITIVE:

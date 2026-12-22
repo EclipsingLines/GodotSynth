@@ -11,11 +11,16 @@ var _property: String
 var _slider := EditorSpinSlider.new()
 var _graph: ModulationGraph
 var _updating := false
+var _held := false # The slider is being dragged.
 
 func _init(property: String) -> void:
 	_property = property
 	_slider.flat = true
 	_slider.value_changed.connect(_on_value_changed)
+	_slider.grabbed.connect(_on_grabbed)
+	_slider.ungrabbed.connect(_on_ungrabbed)
+	# A click without movement opens the text field and never emits ungrabbed.
+	_slider.value_focus_entered.connect(_on_ungrabbed)
 	add_child(_slider)
 	add_focusable(_slider)
 
@@ -31,6 +36,19 @@ func _enter_tree() -> void:
 func _exit_tree() -> void:
 	Refresh.unwatch(_refresh)
 
+func _notification(what: int) -> void:
+	# A hidden slider may never report the end of its drag.
+	if what == NOTIFICATION_VISIBILITY_CHANGED and not is_visible_in_tree():
+		_held = false
+
+func _on_grabbed() -> void:
+	_held = true
+
+func _on_ungrabbed() -> void:
+	_held = false
+	# Deferred: a right click restores the old value after this signal.
+	_refresh.call_deferred()
+
 func _refresh() -> void:
 	if get_edited_object() != null:
 		_update_property()
@@ -42,7 +60,8 @@ func _update_property() -> void:
 	if _property == "mod_amount":
 		bounds = InspectorMath.amount_range(parameter.mod_type, parameter.mod_min, parameter.mod_max)
 	var step := InspectorMath.step_for(bounds)
-	bounds = InspectorMath.fit_bounds(bounds, value, step)
+	bounds = InspectorMath.slider_bounds(Vector2(_slider.min_value, _slider.max_value),
+			InspectorMath.fit_bounds(bounds, value, step), _held)
 	# Changing the limits of a Range can change its value: don't write that back.
 	_updating = true
 	_slider.step = step

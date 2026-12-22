@@ -9,7 +9,7 @@ var sample_count := 100 # Number of points to sample
 
 func _init(p_lfo: LFO) -> void:
 	lfo = p_lfo
-	custom_minimum_size = Vector2(0, 80) # Set minimum height
+	custom_minimum_size = Vector2(0, 80.0 * EditorInterface.get_editor_scale()) # Set minimum height
 	_generate_points()
 
 func _enter_tree() -> void:
@@ -38,7 +38,7 @@ func _draw() -> void:
 	if points.size() < 2:
 		return
 	
-	var padding := 10.0
+	var padding := 10.0 * EditorInterface.get_editor_scale()
 	var plot := Rect2(Vector2(padding, padding), size - Vector2(padding, padding) * 2.0)
 	
 	# Draw background
@@ -55,4 +55,4 @@ func _draw() -> void:
 		# Map value from -1,1 to plot y coordinates (inverted)
 		var y := center_y - clampf(point.y, -1.0, 1.0) * plot.size.y / 2.0
 		line.append(Vector2(x, y))
-	draw_polyline(line, Color.WHITE, 2.0)
+	draw_polyline(line, Color.WHITE, 2.0 * EditorInterface.get_editor_scale())
