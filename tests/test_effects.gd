@@ -5,6 +5,7 @@ extends SceneTree
 
 # Checks that fail today, as "check name": "reason; evidence". A listed check that fails
 # prints XFAIL. One that passes, or never runs, fails the run: remove it from this table.
+# XFAIL lines are printed last, so that verify.sh's first 40 matching lines show real failures.
 const KNOWN_FAILURES := {
 	"ArticulationModSource: within range when configured": "min_value and max_value are ignored; finite values 0.000..1.000, range 0.200..0.700",
 	"BandPassFilter: bounded with cutoff at mod_max @44100": "Chamberlin SVF is unstable at high cutoff; cutoff = 20000.0, peak non-finite",
@@ -186,7 +187,7 @@ const FILTER_KIND := {
 
 var failures: Array[String] = []
 var ran := {}
-var xfails := 0
+var xfails: Array[String] = []
 var finished := false
 
 func check(name: String, ok: bool, detail: String) -> void:
@@ -196,8 +197,7 @@ func check(name: String, ok: bool, detail: String) -> void:
 			print("FAIL " + name + ": unexpectedly passes, remove it from the known failures")
 			failures.append(name)
 		else:
-			print("XFAIL " + name + ": " + detail)
-			xfails += 1
+			xfails.append("XFAIL " + name + ": " + detail)
 		return
 	print(("PASS " if ok else "FAIL ") + name + ": " + detail)
 	if not ok:
@@ -827,7 +827,9 @@ func _initialize() -> void:
 			print("FAIL %s: listed as a known failure but never ran" % name)
 			failures.append(name)
 
-	print("%d checks, %d known failures" % [ran.size(), xfails])
+	for line in xfails:
+		print(line)
+	print("%d checks, %d known failures" % [ran.size(), xfails.size()])
 	print("ALL PASS" if failures.is_empty() else "FAILED: %d checks" % failures.size())
 	finished = true
 	quit(0 if failures.is_empty() else 1)
