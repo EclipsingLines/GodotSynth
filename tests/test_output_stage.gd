@@ -192,6 +192,17 @@ func test_soft_clip_and_headroom() -> void:
 			"slope %f to %f over %d samples" % [slope_low, slope_high, near])
 	check("soft clip bends everything above the knee", drive > 0 and bent == drive and louder == 0, "%d of %d, %d louder" % [bent, drive, louder])
 
+	# Slope 1 on both sides of the knee: a sine peaking just above it gives a
+	# gain of 0.75..0.80 samples that the curve must barely touch.
+	var near_knee := make_config(0.78)
+	var clean := SynthOfflineRenderer.render_note_stereo(near_knee, 69.0, 1.0, 0.1)
+	near_knee.soft_clip = true
+	var shaped := SynthOfflineRenderer.render_note_stereo(near_knee, 69.0, 1.0, 0.1)
+	var bend := 0.0
+	for i in clean.size():
+		bend = maxf(bend, absf(shaped[i].x - clean[i].x))
+	check("soft clip has no kink at the knee", bend > 0.0 and bend < 0.002, "worst %f" % bend)
+
 	var padded := make_config()
 	padded.headroom_db = 6.0
 	var attenuated: PackedVector2Array = mix(padded, 1, N)[0]
@@ -533,6 +544,78 @@ func test_rejected_values() -> void:
 	check("rejected values and controls change nothing", out == clean and peak(out) > 0.05 and m.get_non_finite_sample_count() == 0,
 			"peak %f, %d non-finite" % [peak(out), m.get_non_finite_sample_count()])
 
+# A bad stretch in one note must leave the next ones on the same voice as they
+# were. NaN controls are refused, so the square gets a pitch that overflows. A
+# NaN vowel position can then only come from the parameter itself.
+func test_recovery() -> void:
+	var m := SynthOfflineMixer.new()
+	m.init(SR)
+	var t := m.add_track(wide_pitch(make_config(0.5, SQUARE)), 1)
+	for k in 3:
+		m.schedule_note(t, 69.0, 1.0, k * SR, k * SR + SR / 2, {"pitch": BAD_PITCH if k == 1 else 0.0})
+	var out := m.render(3 * SR)
+	check_recovery("square pitch", out, peak(out, 1000, SR / 2), peak(out, 2 * SR + 1000, 2 * SR + SR / 2), m.get_non_finite_sample_count())
+
+	# Three notes on one voice, straight into its own filter.
+	var filter := FormantFilter.new()
+	var vowel := filter.get_parameter("vowel_position")
+	var cfg := make_config(0.5, SQUARE)
+	var engine := VAOscillatorEngine.new()
+	engine.set_parameter("amplitude", cfg.amplitude_modulation)
+	engine.set_effect_chain(chain_of(filter))
+	var voice := SynthVoice.new()
+	voice.set_engine(engine)
+	var context: SynthNoteContext = voice.get_context()
+	var notes: Array[PackedFloat32Array] = []
+	for k in 3:
+		vowel.base_value = NAN if k == 1 else 1.0
+		engine.reset() # As the guard does after a bad block.
+		context.note_on(69.0, 1.0)
+		notes.append(voice.process_block(4096, 0.0))
+	var levels: Array[float] = []
+	var finite := true
+	for note in [notes[0], notes[2]]:
+		var loudest := 0.0
+		for v in note:
+			finite = finite and is_finite(v)
+			loudest = maxf(loudest, absf(v))
+		levels.append(loudest)
+	check("formant vowel recovers on the next note", is_nan(notes[1][100]) and finite and levels[0] > 0.01 and absf(levels[1] - levels[0]) < 0.1 * levels[0],
+			"peak %f then %f" % levels)
+
+	# Through the mix, the same bad parameter is silenced and counted.
+	vowel.base_value = NAN
+	cfg.effect_chain = chain_of(filter)
+	var result := mix(cfg, 1, 4096)
+	var mixer: SynthOfflineMixer = result[1]
+	check("formant vowel NaN is counted", mixer.get_non_finite_sample_count() > 0 and all_finite(result[0]), str(mixer.get_non_finite_sample_count()))
+
+func check_recovery(label: String, out: PackedVector2Array, first: float, third: float, counted: int) -> void:
+	check(label + " NaN is counted", counted > 0 and all_finite(out), str(counted))
+	check(label + " recovers on the next note", first > 0.01 and absf(third - first) < 0.1 * first, "peak %f then %f" % [first, third])
+
+# The low pass runs away near the top of its range. That must not come out as
+# noise, neither from the voice nor from a master tail fed by it.
+func test_runaway_sine() -> void:
+	for cutoff: float in [16000.0, 20000.0]:
+		var cfg := make_config(0.3)
+		cfg.effect_chain = chain_of(low_pass(cutoff))
+		cfg.master_effect_chain = chain_of(Reverb.new())
+		var m := SynthOfflineMixer.new()
+		m.init(SR)
+		var t := m.add_track(cfg, 1)
+		m.schedule_note(t, 69.0, 1.0, 0, SR)
+		var out := m.render(3 * SR)
+		var label := "runaway voice at %d Hz" % int(cutoff)
+		check(label + " is counted", m.get_non_finite_sample_count() > 0, str(m.get_non_finite_sample_count()))
+		var sum := 0.0
+		for i in range(SR / 4, SR):
+			sum += out[i].x * out[i].x
+		var level := sqrt(sum / float(SR - SR / 4))
+		check(label + " is muted", level < 0.05, "rms %f" % level)
+		check(label + " leaves no tail", peak(out, 2 * SR) < 0.05, "peak %f" % peak(out, 2 * SR))
+
+
 func test_denormals() -> void:
 	# A short note into a reverb, then a long tail: it has to end in exact zeros.
 	var cfg := make_config(0.5)
@@ -576,6 +659,8 @@ func _initialize() -> void:
 	test_muting_threshold()
 	test_hot_signals_untouched()
 	test_rejected_values()
+	test_recovery()
+	test_runaway_sine()
 	test_denormals()
 
 	# AudioSynthPlayer: the settings and counters reach the live playback.
