@@ -30,7 +30,7 @@ func check_paths(paths: PackedStringArray) -> PackedStringArray:
 			continue
 		var source := file.get_as_text()
 		file.close()
-		var stamp := "%d:%d" % [FileAccess.get_modified_time(path), source.hash()]
+		var stamp := _stamp(path, source)
 		if _seen.get(path, "") == stamp:
 			continue
 		if catalog.is_empty():
@@ -38,6 +38,16 @@ func check_paths(paths: PackedStringArray) -> PackedStringArray:
 		_seen[path] = stamp
 		out.append_array(error_lines(source, path, catalog))
 	return out
+
+static func _stamp(path: String, source: String) -> String:
+	return "%d:%d" % [FileAccess.get_modified_time(path), source.hash()]
+
+## Records a file as checked, so that it is not reported until it changes again.
+## For the cue editor, which shows the errors of what it saves itself.
+func mark_checked(path: String) -> void:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file != null:
+		_seen[path] = _stamp(path, file.get_as_text())
 
 ## Checks every .cue file the editor lists and pushes the warnings.
 func check_project(fs: EditorFileSystem) -> void:

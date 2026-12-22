@@ -12,6 +12,7 @@ var cue_check
 var cue_export
 var audition
 var audition_inspector
+var cue_editor
 
 
 func _enter_tree() -> void:
@@ -39,6 +40,11 @@ func _enter_tree() -> void:
 	cue_export = load("res://addons/godot_synth/cue/cue_export_plugin.gd").new(cue_check)
 	add_export_plugin(cue_export)
 	
+	# The bottom dock that edits .cue files
+	cue_editor = load("res://addons/godot_synth/cue/editor/cue_editor_dock.gd").new(cue_check)
+	add_dock(cue_editor)
+	cue_editor.connect_editor()
+	
 	var fs := EditorInterface.get_resource_filesystem()
 	fs.filesystem_changed.connect(_check_cues)
 	# An edit to a cue that is not loaded raises only this one
@@ -57,6 +63,11 @@ func _exit_tree() -> void:
 		fs.sources_changed.disconnect(_on_sources_changed)
 	if fs.resources_reload.is_connected(_on_resources_reload):
 		fs.resources_reload.disconnect(_on_resources_reload)
+	if cue_editor != null:
+		cue_editor.disconnect_editor()
+		remove_dock(cue_editor)
+		cue_editor.queue_free()
+		cue_editor = null
 	if cue_export != null:
 		remove_export_plugin(cue_export)
 		cue_export = null
@@ -75,6 +86,31 @@ func _exit_tree() -> void:
 	if missing_library_dialog != null:
 		missing_library_dialog.queue_free()
 		missing_library_dialog = null
+
+
+# The cue editor's part of the plugin. cue_editor is null without the library.
+func _handles(object: Object) -> bool:
+	return cue_editor != null and object is CueFile
+
+
+func _edit(object: Object) -> void:
+	if cue_editor != null and object is CueFile and not object.resource_path.is_empty() \
+			and not "::" in object.resource_path:
+		cue_editor.edit(object.resource_path)
+
+
+# Ctrl+S, Save All and quitting with "Save".
+func _save_external_data() -> void:
+	if cue_editor == null:
+		return
+	for path: String in cue_editor.panel.save_all():
+		push_warning("Cue editor: not saved: " + path)
+
+
+func _get_unsaved_status(for_scene: String) -> String:
+	if cue_editor == null or not for_scene.is_empty():
+		return ""
+	return cue_editor.unsaved_message()
 
 
 func _report_missing_library() -> void:

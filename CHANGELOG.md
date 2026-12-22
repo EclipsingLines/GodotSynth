@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A cue editor in the **Cue** bottom dock: double-click a `.cue` file to edit it with highlighting, comment toggling and find. Errors and warnings from the same check as `cue_check` mark their lines while you type and are listed below the text. It handles several open files, files changed, moved or deleted by other programs, and read-only files (`tests/test_cue_editor.gd`)
+
 Planned:
 
 - Chord Engine Implementation

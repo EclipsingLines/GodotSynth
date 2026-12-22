@@ -48,6 +48,18 @@ func _ready() -> void:
 
 You can also add a `CuePlayer` node in the editor, set its `cue_path` and turn on `autoplay`. When exporting the game, add `*.cue` to the export preset's non-resource include filter.
 
+### Editing cues in Godot
+
+With the Godot Synth plugin enabled, double-click a `.cue` file in the FileSystem dock to open it in the **Cue** bottom dock. The dock's **New** button creates a small working cue.
+
+- Errors and warnings appear shortly after you stop typing: the line is marked, and the list below the text gives line, column and code. Click a message to jump there. A syntax error is reported one at a time.
+- Ctrl+S saves the cue you are typing in, and saving the scene saves every changed cue. Undo and redo belong to the text. Ctrl+K (or Ctrl+/) comments lines out and Ctrl+F finds (Cmd on macOS).
+- A file changed by another program is reloaded if you have no unsaved text (undo brings the old text back). Otherwise the dock asks whether to reload or keep yours.
+- A moved file keeps its tab. A deleted one keeps its text until you save it again or close the tab.
+- Text left unsaved when the editor closes or the plugin is disabled is offered again the next time.
+
+There is no code completion, hover help or playback in the editor yet. The text control, `addons/godot_synth/cue/editor/cue_code_editor.gd`, does not depend on the Godot editor, so a game can use it too.
+
 ## 2. Change state
 
 ```gdscript
