@@ -27,6 +27,7 @@ func _initialize() -> void:
 	_test_regressions()
 	_test_minimise()
 	_test_limits()
+	_test_headroom()
 	_test_player()
 	fuzzer.close()
 	quit(0 if failures.is_empty() else 1)
@@ -172,6 +173,25 @@ func _test_limits() -> void:
 		_state("s(\"hat\").slow(sine.range(1, 4))"), _state("s(\"hat\").slow(sine)"))
 	_limit("tempo", "E_LIMIT_TEMPO",
 		"tempo %d %d/4\n" % [v.MAX_BPM, v.MAX_BEATS] + head, "tempo %d\n" % (v.MAX_BPM + 1) + head)
+
+
+## Every real cue stays at least a factor of 4 inside the limits.
+func _test_headroom() -> void:
+	var dir := ProjectSettings.globalize_path("res://").path_join("../tests/cue_corpus/valid")
+	var files: Array[String] = ["res://addons/godot_synth/cue/demo/forest_demo.cue"]
+	for name: String in DirAccess.get_files_at(dir):
+		files.append(dir.path_join(name))
+	var v := CueValidator
+	for path: String in files:
+		var source := FileAccess.get_file_as_string(path)
+		var parsed := CueParser.parse(source)
+		# The corpus files are written for the fixture catalog, so only the
+		# limits are looked at here.
+		var cost := CueCost.measure(parsed["ast"])
+		check("headroom " + path.get_file(), source.length() * 4 <= v.MAX_SOURCE_LENGTH
+			and cost["events"] * 4 <= v.MAX_EVENTS_PER_CYCLE and cost["work"] * 4 <= v.MAX_QUERY_WORK
+			and cost["size"] * 4 <= v.MAX_PATTERN_SIZE and cost["resolution"] * 4 <= v.MAX_TIME_RESOLUTION
+			and cost["depth"] * 4 <= v.MAX_DEPTH, "length %d, %s" % [source.length(), cost])
 
 
 ## A rejected cue must leave the player unloaded, with the diagnostic.
