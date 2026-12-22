@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `.cue` files are resources (`CueFile`): they show in the FileSystem dock, load with `load()`, and are part of an export without an include filter. `CuePlayer` has a new `cue` property, which wins over `cue_path`, and `load_assigned()`. With the plugin enabled, the editor warns about errors in a new or saved cue with file, line and column (`tests/test_cue_resource.gd`)
 - `SynthOfflineRenderer.render_note(config, note, velocity, duration, release_at, sample_rate, block_size)` renders one note to a `PackedFloat32Array` without an audio device, and `tests/offline_render.gd` uses it as a headless regression test
 - `SynthAudioEffect.set_sample_rate()` / `EffectChain.set_sample_rate()`
 - `SynthConfiguration.master_effect_chain`: an optional effect chain processed once on the stereo mix of all voices, after the per-voice `effect_chain`. It's off (empty) by default, so existing presets sound the same. `PingPongDelay` and `Reverb` run in true stereo there; other effects run on left and right separately.
