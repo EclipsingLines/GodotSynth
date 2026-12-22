@@ -390,8 +390,8 @@ func test_strip() -> void:
 	midi.pitch = 65
 	midi.velocity = 100
 	audition._input(midi)
-	check("MIDI inputs stay shut where opening them would crash", OS.get_name() != "Linux" or not Audition.can_open_midi()
-			or AudioServer.get_driver_name() != "Dummy")
+	check("MIDI inputs stay shut where opening them would crash", OS.get_name() != "Linux"
+			or AudioServer.get_driver_name() != "Dummy" or not Audition.can_open_midi())
 	check("MIDI off ignores events", not audition.midi_enabled and audition.lit_notes().is_empty())
 	strip.midi_button.button_pressed = true
 	audition._input(midi)
