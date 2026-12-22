@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docs/cue-language.md`, the cue language reference, with its function table generated from `CueLib.FUNCTIONS` and its instrument table generated from the catalog. `tools/cue_reference.gd` regenerates both tables, and `--check` fails when the page is out of date
 - A provider-neutral cue prompt pack under `prompts/cue/`: a system prompt, six request/cue examples and `pack.json`, assembled by `CuePrompt` and printed as one text block by `tools/cue_prompt.gd`
 - A playable adaptive cue demo: the scene `addons/godot_synth/cue/demo/cue_demo.tscn` and `forest_demo.cue` (`tests/test_cue_demo.gd`)
+- `CuePlayer.keep_playing_when_paused` keeps the cue running while the tree is paused (off by default)
 
 ### Changed
 
@@ -58,6 +59,8 @@ Planned:
 - Step sequencer
 - Gold braided cable emulation
 - `CuePlayer`: after a frame stall longer than the lookahead, the missed notes no longer all fire at once. State switches, binds and gain ramps still apply; notes whose start has passed are skipped, including held notes (they return at their next onset). A hitch between `play()` and the first frame no longer costs the first beat. `get_skipped_note_count()` reports the skips
+- `CuePlayer` under a paused `SceneTree`: its players are now paused and resumed together under one audio lock (one at a time they could drift a mix block apart and stay there), and `play()` while paused no longer starts the music. The transport is not shifted: its clock stops with the players
+- Scheduling on a paused `AudioSynthPlayer` started a second, running playback and reset its `get_mixed_frames()` clock; `restart_stream()` now also replaces a paused playback
 
 ## [v0.96] - 2026-11-09
 

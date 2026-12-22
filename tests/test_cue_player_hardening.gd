@@ -65,6 +65,7 @@ func _run() -> void:
 	await process_frame
 	await process_frame
 	test_stall()
+	await test_pause()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
 	quit(0 if failures.is_empty() else 1)
 
@@ -113,3 +114,68 @@ func test_stall() -> void:
 	cp._process(0.0)
 	check("stall: a hitch right after play() keeps the downbeat", cp._sink.last_contexts.has("a/kick") and cp.transport.origin_frame > _fake, "origin %d, clock %d" % [cp.transport.origin_frame, _fake])
 	drop(cp)
+
+func clocks(cp: Node) -> Array[int]:
+	var out: Array[int] = []
+	AudioServer.lock()
+	for player: AudioSynthPlayer in cp.players.values():
+		out.append(player.get_mixed_frames())
+	AudioServer.unlock()
+	return out
+
+# Waits for the audio thread to mix at least `frames` more frames on `player`.
+func mix_on(player: AudioSynthPlayer, frames: int) -> void:
+	var target := player.get_mixed_frames() + frames
+	while player.get_mixed_frames() < target:
+		await process_frame
+
+func test_pause() -> void:
+	var cp = make_player("tempo 480\nstate a:\n  s(\"kick\")\n  s(\"hat\")\n  s(\"snare\")\n  s(\"bass\")\n")
+	var first: AudioSynthPlayer = cp.players["a/kick"]
+	# A second player outside the cue: it keeps mixing while the tree is paused (ALWAYS), so
+	# waiting on it measures mix time without depending on the wall clock.
+	var metronome := AudioSynthPlayer.new()
+	metronome.process_mode = Node.PROCESS_MODE_ALWAYS
+	root.add_child(metronome)
+	cp.play()
+	await mix_on(first, 2048)
+
+	var spread := 0
+	for i in 40:
+		paused = not paused
+		await mix_on(metronome, 512 * (1 + i % 3))
+		var c := clocks(cp)
+		spread = maxi(spread, c.max() - c.min())
+	check("pause: players stay on one clock over 40 toggles", spread == 0, "spread %d frames" % spread)
+
+	paused = true
+	await mix_on(metronome, 2048)
+	var frozen := clocks(cp)
+	await mix_on(metronome, 4096)
+	check("pause: the clocks stop with the tree", clocks(cp) == frozen, "%s then %s" % [frozen, clocks(cp)])
+	first.schedule_gain_ramp(1.0, 0, 0)
+	await mix_on(metronome, 2048)
+	check("pause: scheduling while paused keeps the player's clock", clocks(cp) == frozen, "%s then %s" % [frozen, clocks(cp)])
+	paused = false
+	await mix_on(first, 2048)
+	var resumed := clocks(cp)
+	check("pause: they resume together", resumed.min() > frozen.max() and resumed.max() == resumed.min(), "%s -> %s" % [frozen, resumed])
+
+	paused = true
+	cp.stop()
+	cp.play()
+	await mix_on(metronome, 2048)
+	var held := clocks(cp)
+	await mix_on(metronome, 2048)
+	check("pause: play() under a paused tree stays silent", clocks(cp) == held and held.max() == held.min(), "%s then %s" % [held, clocks(cp)])
+
+	cp.keep_playing_when_paused = true
+	var before := clocks(cp)
+	await mix_on(metronome, 4096)
+	check("pause: keep_playing_when_paused plays on", clocks(cp).min() > before.max() and cp.can_process(), "%s -> %s" % [before, clocks(cp)])
+	cp.keep_playing_when_paused = false
+	check("pause: turning it off restores process_mode", cp.process_mode == Node.PROCESS_MODE_INHERIT and not cp.can_process(), str(cp.process_mode))
+	paused = false
+	drop(cp)
+	root.remove_child(metronome)
+	metronome.free()

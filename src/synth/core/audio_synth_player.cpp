@@ -206,8 +206,9 @@ Ref<SynthVoice> AudioSynthPlayer::allocate_voice() {
 
 bool AudioSynthPlayer::ensure_playback() {
 	// AudioStreamPlayer::play() creates a new playback, so re-fetch it after
-	// (re)starting the stream.
-	if (!is_playing()) {
+	// (re)starting the stream. A paused player reports is_playing() == false, and
+	// play() would give it a second, running playback with its clock back at 0.
+	if (!is_playing() && !get_stream_paused()) {
 		set_volume_db(0.0); // Ensure volume is at 0 dB (full volume)
 		play();
 		playback.unref();
@@ -422,7 +423,7 @@ void AudioSynthPlayer::restart_stream() {
 	if (stream.is_null()) {
 		return;
 	}
-	if (is_playing()) {
+	if (is_playing() || get_stream_paused()) {
 		stop();
 	}
 	set_volume_db(0.0);

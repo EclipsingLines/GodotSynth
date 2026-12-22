@@ -7,6 +7,18 @@ signal state_changed(from_state: String, to_state: String)
 
 @export_file("*.cue") var cue_path: String = ""
 @export var autoplay: bool = false
+## Keep the music running while the SceneTree is paused. Sets process_mode to ALWAYS, and puts the
+## previous mode back when turned off. Off: the cue freezes with the tree and resumes where it was.
+@export var keep_playing_when_paused: bool = false:
+	set(value):
+		if value == keep_playing_when_paused:
+			return
+		keep_playing_when_paused = value
+		if value:
+			_process_mode_before = process_mode
+			process_mode = Node.PROCESS_MODE_ALWAYS
+		else:
+			process_mode = _process_mode_before
 
 var catalog: CueCatalog
 var transport: SynthTransport
@@ -19,6 +31,7 @@ var _sink: CueLiveSink
 var _loaded: bool = false
 var _playing: bool = false
 var _log_seen: int = 0
+var _process_mode_before: ProcessMode = Node.PROCESS_MODE_INHERIT
 var _announce: Array[Dictionary] = []    # {cycle, from, to}: switches the clock has not passed yet
 
 func load_cue(path: String) -> Array[Dictionary]:
@@ -108,6 +121,8 @@ func play() -> bool:
 		push_warning("CuePlayer: play() requires the node in the scene tree")
 		return false
 	transport.start()
+	if not can_process():
+		_set_players_paused(true)   # started under a paused tree: restart_stream() made them run
 	_sink.origin_frame = transport.origin_frame
 	_sink.clock = transport.now_frame
 	_sink.skipped_notes = 0
@@ -222,6 +237,24 @@ func _process(_delta: float) -> void:
 	while not _announce.is_empty() and now >= float(_announce[0]["cycle"]):
 		var a: Dictionary = _announce.pop_front()
 		state_changed.emit(a["from"], a["to"])
+
+## Godot would pause the child players one at a time, and a mix step falling in between leaves
+## their clocks a block apart for good. A parent is notified before its children, so pausing all
+## of them here under one lock keeps them equal; the children's own pause is then a no-op.
+## The transport needs no shift: its clock is the mixed frame count, which stops with the players.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PAUSED:
+		_set_players_paused(true)
+	elif what == NOTIFICATION_UNPAUSED:
+		_set_players_paused(false)
+
+func _set_players_paused(paused: bool) -> void:
+	if players.is_empty():
+		return
+	AudioServer.lock()
+	for key: Variant in players:
+		(players[key] as AudioSynthPlayer).stream_paused = paused
+	AudioServer.unlock()
 
 func _ready() -> void:
 	if autoplay and cue_path != "":
