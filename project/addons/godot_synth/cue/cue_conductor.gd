@@ -148,10 +148,14 @@ func stinger(name: String) -> bool:
 	_log.append({"type": "stinger", "cycle": t0, "name": name, "requested": _scheduled_to})
 	return true
 
-## Sets a game param, clamped into its declared range. False when not started or unknown.
+## Sets a game param, clamped into its declared range. False when not started, unknown or
+## not finite.
 func set_param(name: String, value: float) -> bool:
 	if not _started or not compiled["params"].has(name):
 		push_warning("CueConductor: unknown param '%s'" % name)
+		return false
+	if not is_finite(value):
+		push_warning("CueConductor: param '%s' needs a finite value, got %f" % [name, value])
 		return false
 	var p: Dictionary = compiled["params"][name]
 	var v := clampf(value, float(p["lo"]), float(p["hi"]))
