@@ -4,7 +4,9 @@
 #include "audio_stream_generator_engine.h"
 #include "modulated_parameter.h"
 #include "modulation_source.h"
+#include "output_stage.h"
 #include "synth_note_context.h"
+#include <cstring>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
@@ -31,6 +33,22 @@ SynthVoice::SynthVoice() {
 }
 
 SynthVoice::~SynthVoice() {
+}
+
+void SynthVoice::start(const Ref<SynthNoteContext> &p_context) {
+	// If the voice was stolen, its previous note is cut off: mark it
+	// finished so callers waiting on is_note_finished() are not stuck.
+	if (context.is_valid() && context != p_context) {
+		context->set_note_state(SynthNoteContext::NOTE_STATE_FINISHED);
+	}
+	context = p_context;
+	active = true;
+	// First drop what a runaway left in the effects (a healthy voice keeps its
+	// tails), then restart the modulation sources for the new note.
+	clear_bad_state();
+	if (engine.is_valid()) {
+		engine->note_start();
+	}
 }
 
 void SynthVoice::set_engine(const Ref<AudioStreamGeneratorEngine> &p_engine) {
@@ -88,6 +106,11 @@ void SynthVoice::render(float *out, int frames, double p_time) {
 		return;
 	}
 
+	// A note_on since the last block (also on the same context) is a new note.
+	if (context->get_is_note_triggered()) {
+		clear_bad_state();
+	}
+
 	// Check for active tails and update context
 	context->set_has_active_tail(engine->has_active_tail(context));
 
@@ -97,6 +120,58 @@ void SynthVoice::render(float *out, int frames, double p_time) {
 	if (context->is_note_finished()) {
 		active = false;
 	}
+}
+
+int SynthVoice::screen(float *out, int frames, bool &r_flush_master) {
+	r_flush_master = flush_pending;
+	flush_pending = false;
+	bool runaway = false;
+	float peak = 0.0f;
+	int bad = OutputStage::silence_bad(out, frames, runaway, peak);
+
+	// Read before reset_realtime() clears them.
+	const EffectChain::Levels levels = engine.is_valid() ? engine->take_effect_levels() : EffectChain::Levels();
+	// A later effect kept the output in range while the signal ran away.
+	const bool hidden = levels.runaway && !runaway;
+	if (levels.runaway || (levels.non_finite && bad == 0)) {
+		runaway = runaway || levels.runaway;
+		bad = bad > 0 ? bad : frames;
+		std::memset(out, 0, sizeof(float) * frames);
+	}
+
+	if (bad > 0) {
+		if (engine.is_valid()) {
+			engine->reset_realtime();
+			clean_frames = 0;
+		}
+		bad_frames = MIN(bad_frames + frames, BAD_FRAMES_TO_MUTE);
+		if (runaway && !muted) {
+			r_flush_master = r_flush_master || last_peak > 1.0f || (hidden && last_peak > 0.0f);
+		}
+		muted = muted || runaway || bad_frames >= BAD_FRAMES_TO_MUTE;
+		last_peak = 0.0f;
+		steep = false;
+		steep_peak = 0.0f;
+	} else {
+		last_peak = peak;
+		// A finished voice in its tail renders no samples: keep the last answer.
+		if (levels.processed) {
+			steep = levels.steep;
+			steep_peak = steep && !muted ? peak : 0.0f;
+		}
+		if (bad_frames > 0 && engine.is_valid()) {
+			clean_frames += frames;
+			if (clean_frames >= (int)engine->get_sample_rate()) {
+				bad_frames = 0;
+			}
+		}
+	}
+
+	if (muted) {
+		std::memset(out, 0, sizeof(float) * frames);
+		last_peak = 0.0f;
+	}
+	return bad;
 }
 
 } // namespace godot

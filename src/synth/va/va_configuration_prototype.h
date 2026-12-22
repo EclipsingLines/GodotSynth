@@ -29,6 +29,9 @@ public:
 	// Effects
 	Ref<EffectChain> effects;
 
+	// See SynthConfiguration::reset_phase_on_note.
+	bool reset_phase_on_note = false;
+
 	VAConfigurationPrototype() {
 		bottom_wave = WaveHelper::SINE;
 		middle_wave = WaveHelper::SINE;

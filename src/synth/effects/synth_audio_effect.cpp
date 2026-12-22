@@ -30,6 +30,7 @@ float SynthAudioEffect::get_sample_rate() const {
 void SynthAudioEffect::add_parameter(const String &p_name, const Ref<ModulatedParameter> &p_param) {
 	parameters[p_name] = p_param;
 	param_cache_count = 0;
+	refresh_note_start_params();
 	parameters_changed();
 }
 
@@ -57,6 +58,23 @@ float SynthAudioEffect::process_sample(float sample, const Ref<SynthNoteContext>
 
 void SynthAudioEffect::reset() {
 	// Base implementation does nothing, to be overridden by derived classes
+}
+
+void SynthAudioEffect::note_start() {
+	for (const Ref<ModulatedParameter> &param : note_start_params) {
+		param->reset_mod_source();
+	}
+}
+
+void SynthAudioEffect::refresh_note_start_params() {
+	note_start_params.clear();
+	const Array values = parameters.values();
+	for (int i = 0; i < values.size(); i++) {
+		Ref<ModulatedParameter> param = values[i];
+		if (param.is_valid()) {
+			note_start_params.push_back(param);
+		}
+	}
 }
 
 bool SynthAudioEffect::is_stereo() const {
@@ -87,6 +105,7 @@ void SynthAudioEffect::set_parameter(const String &name, const Ref<ModulatedPara
 	if (param.is_valid()) {
 		parameters[name] = param;
 		param_cache_count = 0; // Main thread, before playback (see param_cache)
+		refresh_note_start_params();
 		parameters_changed();
 	}
 }

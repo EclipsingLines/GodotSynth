@@ -33,6 +33,10 @@ and enable the plugin
 - **Polyphonic Playback**: Support for multiple simultaneous voices
 - **Preset System**: Create and save your own sound presets
 
+## Adaptive Music
+
+`CuePlayer` plays a text cue whose states, stingers and parameters your game changes while it runs. Start with the [Adaptive Music Quickstart](docs/adaptive-music.md).
+
 ## Core Components
 
 ### AudioSynthPlayer

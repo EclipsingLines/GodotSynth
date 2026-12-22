@@ -33,6 +33,7 @@ func _initialize() -> void:
 	_test_messages()
 	_test_headroom()
 	_test_player()
+	_test_tempo()
 	fuzzer.close()
 	quit(0 if failures.is_empty() else 1)
 
@@ -293,6 +294,18 @@ func _test_headroom() -> void:
 			and cost["size"] * 4 <= v.MAX_PATTERN_SIZE and cost["resolution"] * 4 <= v.MAX_TIME_RESOLUTION
 			and cost["players"] * 4 <= v.MAX_PLAYERS
 			and cost["depth"] * 4 <= v.MAX_DEPTH, "length %d, %s" % [source.length(), cost])
+
+
+## set_tempo() must not speed a heavy cue past the work limit.
+func _test_tempo() -> void:
+	var player := CuePlayer.new()
+	player.load_source(_state("s(\"hat\")"))
+	check("a light cue takes any tempo", player.set_tempo(CuePlayer.MAX_TEMPO_BPM))
+	player.load_source(_state("s(\"hat*200\").rev().rev()"))
+	check("a heavy cue refuses a tempo past the work limit",
+		player.is_loaded() and player.set_tempo(240.0) and not player.set_tempo(1000.0)
+		and is_equal_approx(player.get_tempo(), 240.0), str(player.get_tempo()))
+	player.free()
 
 
 ## A rejected cue must leave the player unloaded, with the diagnostic.

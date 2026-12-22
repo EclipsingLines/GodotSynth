@@ -124,6 +124,7 @@ Ref<AudioStreamGeneratorEngine> VASynthConfiguration::create_engine() const {
 
 	// Set the modulation update rate
 	engine->set_mod_update_rate(get_mod_update_rate());
+	engine->set_reset_phase_on_note(get_reset_phase_on_note());
 
 	return engine;
 }
@@ -276,6 +277,7 @@ void VASynthConfiguration::set_preset(const Ref<VASynthPreset> &p_preset) {
 			set_pulse_width_parameter(source->pulse_width);
 
 			// Copy other properties as needed
+			set_reset_phase_on_note(source->reset_phase_on_note);
 			set_effect_chain(source->effects);
 		}
 	}

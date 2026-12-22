@@ -55,6 +55,7 @@ Ref<AudioStreamGeneratorEngine> EngineFactory::create_engine_from_config(const R
 	}
 
 	engine->set_effect_chain(effect_chain);
+	engine->set_reset_phase_on_note(config->get_reset_phase_on_note());
 
 	// Copy parameters from configuration
 	Dictionary config_params = config->get_parameters();

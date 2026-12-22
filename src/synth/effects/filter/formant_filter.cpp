@@ -143,11 +143,14 @@ void FormantFilter::reset() {
 	for (int i = 0; i < 3; i++) {
 		bands[i].x1 = bands[i].x2 = bands[i].y1 = bands[i].y2 = 0.0f;
 	}
+	// The coefficients are state too: a NaN vowel position stays in them, and
+	// process_sample() only recomputes them while the value differs from its
+	// base. No allocation, so this is safe on the audio thread.
+	update_coefficients();
 }
 
 void FormantFilter::set_sample_rate(float p_sample_rate) {
 	FilterEffect::set_sample_rate(p_sample_rate);
-	update_coefficients();
 	reset();
 }
 

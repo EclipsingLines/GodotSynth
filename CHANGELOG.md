@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SynthAudioEffect.set_sample_rate()` / `EffectChain.set_sample_rate()`
 - `SynthConfiguration.master_effect_chain`: an optional effect chain processed once on the stereo mix of all voices, after the per-voice `effect_chain`. It's off (empty) by default, so existing presets sound the same. `PingPongDelay` and `Reverb` run in true stereo there; other effects run on left and right separately.
 - `Reverb` is registered again, meant for `master_effect_chain` (one instance for the whole mix instead of one per voice)
+- `SynthConfiguration.soft_clip` and `headroom_db`, both off by default: a zero-latency soft clip that leaves low levels untouched and never passes full scale, and an attenuation before the clip stage
+- `AudioSynthPlayer.get_clipped_sample_count()` and `get_non_finite_sample_count()`, also on `SynthAudioStreamPlayback` and `SynthOfflineMixer`
+- `AudioSynthPlayer.is_master_chain_bypassed()` (and the same on `SynthAudioStreamPlayback`) reports that a master effect chain which ran away is being left out
+- An optional `trim_db` per instrument in the cue catalog, set from measured levels, and `tests/test_preset_levels.gd`, which checks every preset and catalog instrument for NaN, clipping and silence
+- A documentation section on the output stage and on limiting the synth bus
 - `SynthOfflineRenderer.render_note_stereo(...)` renders a note through the master chain to a `PackedVector2Array` (x = left, y = right)
 - The ADSR graph in the inspector has drag handles for attack, decay, sustain and release. One drag is one undo step, a right click or Escape cancels it, and the handles don't edit read-only resources
 - `SynthAudioStreamPlayback.get_mixed_frames()` counts every frame a playback has mixed, silent or not, so a transport can use it as a sample-exact clock. `render_offline(frames)` mixes a playback on the calling thread without the audio server, and `queue_note()` / `queue_note_off()` feed it notes headlessly (see `tests/test_transport_clock.gd`)
@@ -23,23 +28,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `AudioSynthPlayer.schedule_gain_ramp()` and `SynthOfflineMixer.schedule_gain_ramp()` queue a sample-accurate gain ramp (a step when `ramp_frames` is 0) that fades the stereo output after the master bus, so effect tails fade with it. The initial gain is 1 and the target is clamped to [0, 4] (`tests/test_gain_ramp.gd`)
 - Parameter and control names of the form `fx<i>.<param>` (for example `fx0.cutoff`) address parameter `<param>` of effect `i` (0-based, in chain order) in a voice's effect chain, in `AudioSynthPlayer.set_parameter()`, `schedule_parameter()`, `schedule_note()` controls and the same calls on `SynthOfflineMixer`. `AudioSynthPlayer.has_parameter(name)` reports whether a name resolves (`tests/test_fx_params.gd`)
 - An adaptive cue runtime: `CuePlayer` loads a `.cue`, creates one player per (group, instrument), and drives the conductor from the transport's audio clock (`tests/test_cue_player.gd`)
+- `CuePlayer.keep_playing_when_paused` keeps the cue running while the tree is paused (off by default)
+- `CuePlayer.bus` and `CuePlayer.volume_db`, applied to every player of the cue and live when changed
+- `CuePlayer.set_tempo(bpm)` (up to 1000 bpm) and `get_tempo()`; the change starts on a bar line. `SynthTransport` drops tempo segments the audio clock has passed, so changing tempo often does not grow its map
+- `CuePlayer.override_seed` and `seed_override` give a cue another seed than its file's `seed` line, from the next load
+- `CuePlayer` exposes a loaded cue as properties, `state` and `params/<name>`, so `AnimationPlayer`, `Tween` and the remote inspector can drive it; `CueConductor.start()` takes an optional starting state
+- `CuePlayer.prebuffer(seconds)` schedules further ahead once, before a blocking load, and returns how far it got (also `get_scheduled_ahead()`); `CuePlayer.lookahead` is exported; `get_late_event_count()` (late or refused events) on `AudioSynthPlayer` and, summed over its players, on `CuePlayer`; `AudioSynthPlayer.get_free_event_slots()`
+- `docs/adaptive-music.md`, a quickstart for `CuePlayer`
 - `tools/cue_render.gd`, a headless cue-plus-scenario to WAV renderer; `--analysis <json>` also writes a JSON report that combines the audio and event analysis per section with plain-English summary lines
 - `tools/cue_fuzz.gd`, a grammar-driven fuzzer for the cue language that runs cases in child processes and minimises failures, and `CueGbnf.generate()`, which draws random sentences from a GBNF grammar (`tests/test_cue_fuzz.gd`)
-- Safety limits for cues: source length, nesting depth, repeat counts, events per cycle, query work per cycle and per second, time resolution and the number of players. A cue past one is rejected with an `E_LIMIT_*` error when it is loaded (section 9 of `docs/cue-language.md`)
+- Safety limits for cues: source length, nesting depth, repeat counts, events per cycle, query work per cycle and per second, time resolution and the number of players. A cue past one is rejected with an `E_LIMIT_*` error when it is loaded (section 10 of `docs/cue-language.md`). `CuePlayer.set_tempo()` refuses a tempo at which the loaded cue would pass the work limit
 - `docs/cue-language.md`, the cue language reference, with its function table generated from `CueLib.FUNCTIONS` and its instrument table generated from the catalog. `tools/cue_reference.gd` regenerates both tables, and `--check` fails when the page is out of date
+- `.cue` files are resources (`CueFile`): they show in the FileSystem dock, load with `load()`, and are part of an export without an include filter. `CuePlayer` has a new `cue` property, which wins over `cue_path`, and `load_assigned()`. With the plugin enabled, the editor warns about errors in a new or saved cue with file, line and column (`tests/test_cue_resource.gd`)
 - A provider-neutral cue prompt pack under `prompts/cue/`: a system prompt, six request/cue examples and `pack.json`, assembled by `CuePrompt` and printed as one text block by `tools/cue_prompt.gd`
 - A playable adaptive cue demo: the scene `addons/godot_synth/cue/demo/cue_demo.tscn` and `forest_demo.cue` (`tests/test_cue_demo.gd`)
+- `SynthConfiguration.reset_phase_on_note` restarts the oscillators at the same phase on every note. It is off by default and on in `KickDrumPreset`, so kicks start the same way every time (`tests/test_note_start.gd`)
 
 ### Changed
 
 - The delay effects share one interpolating delay line. A constant delay time sounds as before, also on a pooled voice that last played another delay time and after the time has been changed, and a swept delay time now glides instead of stepping through whole samples. A reverse delay picks up a new delay time at the start of its next segment.
 - Delay buffers are sized from each parameter's `mod_max`, so delays that used to be cut short now play at their full length: a second ping-pong line longer than 2 s, multi-tap taps between 3 and 5 s (the multi-tap line stops at 5 s, and later taps sound there), and a delay of exactly 2 s (was one sample short). A tape delay at or just under 2 s now gets its full wow, which used to be cut off at 2 s, so it sounds different there (up to about 0.1 per sample on a test signal). This changes memory use per instance; at 48 kHz with default ranges a multi-tap delay grows from about 0.6 MB to 1 MB and a comb filter delay shrinks from 0.6 MB to 16 KB. If you raise `mod_max` on a parameter that is already assigned, assign the parameter again (or set the sample rate) to resize the buffer.
 - Saw, square, pulse, sub square and super saw are band-limited (PolyBLEP), so high notes no longer alias. Aliasing at A7 dropped from about −26 dB to below −80 dB. High notes sound slightly cleaner than before.
+- `AudioSynthPlayer` no longer resets `volume_db` to 0 dB when it starts or restarts its stream, and a `bus` you set on the player is no longer overwritten by the configuration's `output_bus`. A player whose `bus` is still `Master` (or the one it took from its previous configuration) follows the configuration as before. A bus saved in a scene now counts as yours; to force `Master` on a player whose configuration names another bus, set `bus` after `configuration`
 - Faster audio path. The mixer no longer allocates per block, voices render straight into a fixed buffer, engines and effects cache their parameter pointers instead of looking them up by name every sample, and effect chains dispatch through raw pointers. In a debug build, a C4 saw renders at about 309× realtime instead of 84×, and with a low-pass filter and ping-pong delay at about 26× instead of 6×.
 - The ADSR and LFO inspectors use the stock property editors below their graphs, so every LFO waveform is offered and the `ModulationSource` resource fields are editable
+- Catalog instruments (`bass`, `lead`, `pad`, `kick`, `snare`, `arp`) are quieter and level matched through their new `trim_db`. The preset classes themselves are unchanged.
+- The clip stage now comes after the output gain, so a gain above 1 can no longer push the output past full scale. At a gain of 1 or less the output is as before.
+- Denormals are flushed to zero while mixing, so long tails end in exact silence. This changes samples only far below audibility.
+- `SynthOfflineRenderer.render_note_stereo()` silences NaN and infinite samples, as the live mix does
+- A change of `SynthConfiguration.reset_phase_on_note` reaches the voices a player already has
 
 ### Fixed
 
+- A reused or stolen voice could start a note with the previous note's envelope still in sustain or decay, so the new note skipped its attack or was silent. Envelopes on the voice and its effects now restart with every note; delay tails are kept.
+- `AudioSynthPlayer.stop_all_notes()` reset note contexts before releasing them: modulation driven by note time jumped back to the start, and stopping while a note was ringing out its effect tail could leave the voice stuck as busy
 - The musical presets (`BassPreset`, `LeadSynthPreset`, `PadSynthPreset`, `KickDrumPreset`, `SnareDrumPreset`, `HiHatPreset`, `ArpeggiatorPreset`) had a filter cutoff in the old 0..1 unit, which pinned the filter at its 20 Hz floor, and a `pitch` that was an absolute MIDI number, which the engine clamped to +24 semitones. Their cutoff is now in Hz (20..20000) and their `pitch` is a 0 semitone offset, so they play at the pitch of the note you give them and sound different (as intended).
 - Engines are created through the configuration's own `create_engine()`, so a custom `SynthConfiguration` gets its own engine instead of the built-in one picked by type (#3)
 - Notes played at the wrong pitch when the mix rate was not 44100 Hz (48 kHz played about 1.5 semitones sharp). Oscillators, LFOs and every delay, filter and distortion effect now use the real mix rate.
@@ -65,6 +87,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cue validator: a chain of lets that each use the one before twice no longer takes exponential time
 - `VAOscillatorEngine.duplicate()` dropped the modulation update rate, and a rate of 0 crashed
 - `Reverb` could build up instead of decaying (its feedback loop gain was above 1 at the default settings), and its `reset()` printed to the console
+- `CuePlayer`: after a frame stall longer than the lookahead, the missed notes no longer all fire at once. State switches, binds and gain ramps still apply; notes whose start has passed are skipped, including held notes (they return at their next onset). A hitch between `play()` and the first frame no longer costs the first beat. `get_skipped_note_count()` reports the skips
+- `CuePlayer` under a paused `SceneTree`: its players are now paused and resumed together under one audio lock (one at a time they could drift a mix block apart and stay there), and `play()` while paused no longer starts the music. The transport is not shifted: its clock stops with the players
+- Scheduling on a paused `AudioSynthPlayer` started a second, running playback and reset its `get_mixed_frames()` clock; `restart_stream()` now also replaces a paused playback. Notes played on a paused player (`get_context()`, `schedule_note()`) now wait until it resumes; give a player that should sound during a pause `PROCESS_MODE_ALWAYS`
+- The cue conductor's log grew without limit when a param was set every frame. It now keeps the newest entries, 1024 at most (`CueConductor.log_limit`; offline rendering keeps everything)
+- A note that did not fit in a full event queue could be queued without its note-off and sound for good. `AudioSynthPlayer.schedule_note()` (and `SynthAudioStreamPlayback.queue_note_at()`) now queue a whole note or none of it, and `schedule_parameter()` reaches every voice or none. 128 slots of a player's queue are kept for note-offs
+- A player now holds at most 2048 events that have not been applied yet, and refuses new ones once 1920 are waiting (note-offs may use the rest): `schedule_note()` and `get_context()` return null with a warning. Before, they were accepted and what did not fit was dropped later
+- A dense cue no longer loses notes when a player's queue is full: `CuePlayer` holds them back and sends them on later frames. Of held params and gain ramps only the newest are kept
+- A player whose configuration's bus had been removed stopped following later configurations
+- A NaN or infinite sample from a voice or the master effect chain no longer reaches the output or leaves the chain stuck: it becomes silence and the state that produced it is cleared
+- A voice whose filter runs away no longer stays at full-scale noise, also behind a distortion or another effect that keeps the output in range: it is muted until its next note, and master effects it had already reached are cleared. A master chain that runs away is left out until nothing is playing or a runaway voice is muted. A slow runaway is still loud until it reaches the limit, which can take tens of seconds (see the effects documentation).
+- `CueConductor.set_param()` refuses NaN and infinity and returns `false`
+- `SynthOfflineRenderer.render_note_stereo()` renders in blocks of at most 512 frames, like the live mix, so a larger `block_size` no longer changes when a voice is muted
+- Square, pulse and sub square voices no longer stay silent for good after a NaN pitch, and `FormantFilter` no longer stays silent after a NaN vowel position
+- `set_parameter`, `schedule_parameter`, note controls, `schedule_gain_ramp` and note pitch and velocity refuse NaN and infinity with a warning. A NaN `delay_time`, `offset` or `wow_amount` sent this way could crash the engine.
 
 Planned:
 

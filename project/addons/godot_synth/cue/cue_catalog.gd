@@ -3,6 +3,8 @@ extends RefCounted
 ## The real instrument catalog of the cue language (D-239). Loaded from catalog/instruments.json.
 
 const DEFAULT_PATH := "res://addons/godot_synth/cue/catalog/instruments.json"
+## Largest cut an instrument's optional "trim_db" can ask for (SynthConfiguration.headroom_db range).
+const MAX_TRIM_DB := 24.0
 ## Scheduler-level controls: every instrument accepts them, they are never mapped to a target.
 const BASE_CONTROLS: Array[String] = ["gain", "velocity", "legato"]
 
@@ -57,6 +59,13 @@ static func from_dict(d: Dictionary) -> CueCatalog:
 				if not normalised.is_empty():
 					controls[control] = normalised
 
+		var raw_trim: Variant = entry.get("trim_db", 0.0)
+		var trim := 0.0
+		if cat._is_number(raw_trim) and float(raw_trim) <= 0.0 and float(raw_trim) >= -MAX_TRIM_DB:
+			trim = float(raw_trim)
+		else:
+			cat.errors.append(name + ": trim_db must be a number from -24 to 0")
+
 		cat._inst[name] = {
 			"preset": String(raw_preset),
 			"role": String(entry.get("role", "")),
@@ -65,6 +74,7 @@ static func from_dict(d: Dictionary) -> CueCatalog:
 			"polyphony": clampi(int(entry.get("polyphony", 4)), 1, 32),
 			"default_note": int(entry.get("default_note", 60)),
 			"controls": controls,
+			"trim_db": trim,
 		}
 	return cat
 
@@ -102,6 +112,12 @@ func default_note(name: String) -> int:
 	if not _inst.has(name):
 		return 60
 	return int(_inst[name]["default_note"])
+
+## The instrument's level trim in dB (0 or negative).
+func trim_db(name: String) -> float:
+	if not _inst.has(name):
+		return 0.0
+	return float(_inst[name]["trim_db"])
 
 func control_names(name: String) -> PackedStringArray:
 	var names := PackedStringArray()
@@ -199,6 +215,9 @@ func create_configuration(name: String) -> SynthConfiguration:
 		return null
 	var cfg := VASynthConfiguration.new()
 	cfg.set_preset(preset)
+	# The one place "trim_db" is applied: as headroom on the player's output, after every
+	# effect, so it changes the level and nothing else (live and offline alike).
+	cfg.headroom_db = -trim_db(name)
 	return cfg
 
 func validate_presets() -> Array[String]:

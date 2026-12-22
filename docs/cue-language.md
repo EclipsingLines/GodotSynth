@@ -223,7 +223,7 @@ Every diagnostic is `{code, message, line, col, severity}` with 1-based line and
 | `E_NO_STATE` | The file declares no state. |
 | `E_BIND_CONFLICT` | A bind targets a control that a pattern also sets on the same instrument. |
 | `E_MINI` | A mini-notation semantic error such as Euclidean `n = 0`. A mini syntax error is `E_SYNTAX` at the string's column plus the offset inside it. |
-| `E_LIMIT_SOURCE` `E_LIMIT_DEPTH` `E_LIMIT_REPEAT` `E_LIMIT_NUMBER` `E_LIMIT_DENSITY` `E_LIMIT_COMPLEXITY` `E_LIMIT_RESOLUTION` `E_LIMIT_PLAYERS` `E_LIMIT_TEMPO` | The cue is past a safety limit (section 9). |
+| `E_LIMIT_SOURCE` `E_LIMIT_DEPTH` `E_LIMIT_REPEAT` `E_LIMIT_NUMBER` `E_LIMIT_DENSITY` `E_LIMIT_COMPLEXITY` `E_LIMIT_RESOLUTION` `E_LIMIT_PLAYERS` `E_LIMIT_TEMPO` | The cue is past a safety limit (section 10). |
 | `W_N_WITHOUT_SCALE` | `n()` is used without `scale()`. |
 | `W_UNUSED_LET` | A let is never used. |
 
@@ -232,6 +232,8 @@ Every diagnostic is `{code, message, line, col, severity}` with 1-based line and
 ## 8. Instruments
 
 Instruments come from the catalog. The table columns are `name | role | tags | controls | description`. The controls `gain velocity legato` work on every instrument, `lpf hpf lpq` exist only where the preset has that filter, and `attack decay sustain release pan detune` are not available and are reported as `E_UNKNOWN_CONTROL`.
+
+Catalog instruments are level matched with an optional `trim_db` (0 or negative) in `catalog/instruments.json`, which becomes the configuration's `headroom_db`: sustained instruments sit at -19 LUFS on a held note, percussive ones peak at -10 dBFS. The hi-hat has no trim while its preset is silent.
 
 <!-- BEGIN GENERATED: instruments -->
 ```text
@@ -245,7 +247,36 @@ snare | drums | punchy, noisy | gain, velocity, legato, hpf | Snare drum: noise 
 ```
 <!-- END GENERATED: instruments -->
 
-## 9. Safety limits
+## 9. Using and exporting cue files
+
+A `.cue` file is a Godot resource of type `CueFile`, whose `source` property is the file's text. Nothing is imported or converted, and you edit the file in any text editor. The inspector shows the text read-only.
+
+There are two ways to give a `CuePlayer` its cue:
+
+- `cue`: drag the `.cue` from the FileSystem dock onto this property. The scene then depends on the file.
+- `cue_path`: a `res://`, `user://` or absolute path, read as a plain file.
+
+When both are set, `cue` wins. `autoplay` and `load_assigned()` follow that rule, while `load_cue(path)` and `load_source(text)` load exactly what you pass them, whatever the properties say.
+
+Changing `cue` while the game runs has no effect until you call `load_assigned()`. With neither property set, `load_assigned()` keeps the cue that is already loaded.
+
+```gdscript
+$CuePlayer.load_assigned()                 # the cue property, else cue_path
+$CuePlayer.load_cue("user://my_song.cue")  # any path, also in an exported game
+var cue: CueFile = load("res://music/forest.cue")
+$CuePlayer.load_source(cue.source)
+```
+
+**Errors in the editor.** With the Godot Synth plugin enabled, a `.cue` that is added or saved with errors is reported as a warning in the Output panel, one line per error: `res://music/forest.cue:3:6: E_UNKNOWN_INSTRUMENT: unknown instrument 'gong'`. The editor notices outside changes when its window regains focus. A file with errors still loads as a `CueFile`; `CuePlayer` refuses to play it and returns the diagnostics.
+
+**Exporting.** With the default export mode, "Export all resources in the project", `.cue` files are included without an include filter. The source text is what ends up in the game, so `FileAccess` and `load_cue` work on the same `res://` paths as in the editor. In the "selected scenes" and "selected resources" modes:
+
+- A cue assigned to a `cue` property is exported with its scene. A cue that is only loaded by path has to be selected yourself.
+- Godot does not follow script class names, so also select the `addons/godot_synth` scripts, `godot_synth.gdextension` and `cue/catalog/instruments.json`.
+
+If you export a project that has no `.godot/` folder yet (a fresh clone or a CI job), either run `godot --headless --import` first or keep the plugin enabled. Godot's first scan does not know the `.cue` extension, and without one of those two the export silently leaves the files out. With the plugin, the preset's export mode and filters apply to cues as they do in an imported project.
+
+## 10. Safety limits
 
 A game may load any text as a cue, so `CuePlayer.load_source()` rejects a cue that is estimated to be too heavy with an `E_LIMIT_*` error, before anything is compiled or played. The limits are the constants of `CueValidator`.
 
@@ -271,7 +302,7 @@ The figures are estimated from the source, not measured. The estimate of pieces 
 - **Events** are onsets. They multiply through `fast ply segment * ! euclid`, and add up through `stack superimpose off sometimes` (and `often`, `rarely` and the like). Slowing a pattern down does not lower its bound.
 - **Pieces** are what a query returns: onsets and the fragments of longer or cut events (`segment`, `struct`, `mask`, `euclid`, patterned arguments). Whatever follows runs once for each piece.
 - **Work** is about one unit for one piece passing one step, roughly 10 to 50 microseconds in a debug build. A patterned argument of a control is charged the cost of reading it at one instant; a time argument (`iter`, `every`, `ply` and so on) is charged what it builds again at every query.
-- **Work per second** is the work of one cycle times the cycles per second, plus the cost of a small query times 60 scheduler windows per second. A cue slower than one cycle per second (240 bpm in 4/4) is charged as if it ran at that rate, so a game may speed it up that far with `transport.set_cps()`; a tempo above it is not covered.
+- **Work per second** is the work of one cycle times the cycles per second, plus the cost of a small query times 60 scheduler windows per second. A cue slower than one cycle per second (240 bpm in 4/4) is charged as if it ran at that rate. `CuePlayer.set_tempo()` refuses a tempo at which the loaded cue would pass this limit; `transport.set_cps()` does not check it.
 - **Parts of a cycle**: constant grids combine by their least common multiple and constant time factors multiply. One signal or `game()` time factor is allowed; two nested ones are rejected.
 - **`slow()`** of a signal or a `game()` value that can come arbitrarily close to 0 is rejected with `E_LIMIT_DENSITY`, because it is an unbounded speed-up: write `slow(sine.range(1, 4))`, or give the param a range that does not reach 0.
 

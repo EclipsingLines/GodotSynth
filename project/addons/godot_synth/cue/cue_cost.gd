@@ -62,7 +62,8 @@ static func check(ast: Dictionary) -> Array[Dictionary]:
 
 ## The figures the limits apply to, for measuring real cues: maxima over the
 ## program of {events, pieces, work, window_work, load, size, resolution,
-## depth, players}, and under "patterns" {events, pieces, work, window_work}
+## depth, players, max_cps (the fastest tempo, in cycles per second, at which
+## the work per second stays inside its limit)}, and under "patterns" {events, pieces, work, window_work}
 ## of each "state x", "stinger y" and "fill i".
 static func measure(ast: Dictionary) -> Dictionary:
 	var run := CueCost.new()
@@ -96,7 +97,7 @@ static func missing_rules(names: Array) -> Array[String]:
 
 func _run(ast: Dictionary) -> Dictionary:
 	var peak := {"events": 0.0, "pieces": 0.0, "work": 0.0, "window_work": 0.0, "load": 0.0,
-		"size": 0.0, "resolution": 1.0, "depth": 0, "players": 0}
+		"size": 0.0, "resolution": 1.0, "depth": 0, "players": 0, "max_cps": INF}
 	var items: Array = ast.get("items", [])
 	var bpm := 120.0
 	var beats := 4
@@ -194,6 +195,9 @@ func _playing(label: String, sum: Dictionary, layers: Array, nodes: Array, peak:
 	peak["work"] = maxf(peak["work"], work)
 	peak["window_work"] = maxf(peak["window_work"], sum["pw"])
 	peak["load"] = maxf(peak["load"], load)
+	if work > 0.0:
+		peak["max_cps"] = minf(peak["max_cps"],
+			(CueValidator.MAX_WORK_PER_SECOND - sum["pw"] * CueValidator.WINDOWS_PER_SECOND) / work)
 	peak["resolution"] = maxf(peak["resolution"], sum["g"] * sum["c"])
 	peak["depth"] = maxi(peak["depth"], sum["d"])
 	if sum["e"] > CueValidator.MAX_EVENTS_PER_CYCLE:

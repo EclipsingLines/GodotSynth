@@ -1,6 +1,9 @@
 #include "synth_audio_stream_playback.h"
 #include "audio_stream_generator_engine.h"
+#include "denormal_guard.h"
 #include "engine_factory.h"
+#include "output_stage.h"
+#include "output_stage_report.h"
 #include "synth_configuration.h"
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
@@ -15,6 +18,10 @@ void SynthAudioStreamPlayback::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_mixed_frames"), &SynthAudioStreamPlayback::get_mixed_frames);
 	ClassDB::bind_method(D_METHOD("get_late_event_count"), &SynthAudioStreamPlayback::get_late_event_count);
 	ClassDB::bind_method(D_METHOD("get_pending_event_count"), &SynthAudioStreamPlayback::get_pending_event_count);
+	ClassDB::bind_method(D_METHOD("get_clipped_sample_count"), &SynthAudioStreamPlayback::get_clipped_sample_count);
+	ClassDB::bind_method(D_METHOD("get_non_finite_sample_count"), &SynthAudioStreamPlayback::get_non_finite_sample_count);
+	ClassDB::bind_method(D_METHOD("is_master_chain_bypassed"), &SynthAudioStreamPlayback::is_master_chain_bypassed);
+	ClassDB::bind_method(D_METHOD("set_output_stage", "soft_clip", "headroom_db"), &SynthAudioStreamPlayback::set_output_stage);
 	ClassDB::bind_method(D_METHOD("get_active_voice_count"), &SynthAudioStreamPlayback::get_active_voice_count);
 	ClassDB::bind_method(D_METHOD("render_offline", "frames"), &SynthAudioStreamPlayback::render_offline);
 	ClassDB::bind_method(D_METHOD("queue_note", "config", "note", "velocity"), &SynthAudioStreamPlayback::queue_note);
@@ -59,6 +66,25 @@ float SynthAudioStreamPlayback::get_sample_rate() const {
 	return sample_rate;
 }
 
+int64_t SynthAudioStreamPlayback::get_clipped_sample_count() const {
+	return clipped_samples.load(std::memory_order_relaxed);
+}
+
+int64_t SynthAudioStreamPlayback::get_non_finite_sample_count() const {
+	return non_finite_samples.load(std::memory_order_relaxed);
+}
+
+bool SynthAudioStreamPlayback::is_master_chain_bypassed() const {
+	return master_bypassed.load(std::memory_order_relaxed);
+}
+
+void SynthAudioStreamPlayback::set_output_stage(bool p_soft_clip, float p_headroom_db) {
+	ERR_FAIL_COND_MSG(!Math::is_finite(p_headroom_db), "SynthAudioStreamPlayback: headroom_db must be finite.");
+	const float db = CLAMP(p_headroom_db, 0.0f, OutputStage::MAX_HEADROOM_DB);
+	headroom_gain.store(OutputStage::headroom_to_gain(db), std::memory_order_relaxed);
+	soft_clip.store(p_soft_clip, std::memory_order_relaxed);
+}
+
 // Main thread only. Never call this on a playback the AudioServer is mixing:
 // it runs the audio thread's _mix on the calling thread.
 PackedVector2Array SynthAudioStreamPlayback::render_offline(int p_frames) {
@@ -85,6 +111,10 @@ PackedVector2Array SynthAudioStreamPlayback::render_offline(int p_frames) {
 Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity) {
 	ERR_FAIL_COND_V_MSG(p_config.is_null(), Ref<SynthNoteContext>(), "SynthAudioStreamPlayback: config is null.");
 
+	if (OutputStage::reject_non_finite(p_note, "note") || OutputStage::reject_non_finite(p_velocity, "velocity")) {
+		return Ref<SynthNoteContext>();
+	}
+
 	Ref<AudioStreamGeneratorEngine> engine = EngineFactory::create_engine_from_config(p_config);
 	ERR_FAIL_COND_V_MSG(engine.is_null(), Ref<SynthNoteContext>(), "SynthAudioStreamPlayback: the configuration produced no engine.");
 	engine->set_sample_rate(sample_rate);
@@ -97,16 +127,15 @@ Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note(const Ref<SynthConfig
 	Ref<SynthNoteContext> context;
 	context.instantiate();
 
-	if (!add_voice(voice, context)) {
-		return Ref<SynthNoteContext>();
-	}
-
-	SynthNoteEvent event;
-	event.type = SynthNoteEvent::NOTE_ON;
-	event.context = context;
-	event.note = p_note;
-	event.velocity = p_velocity;
-	if (!push_event(event)) {
+	SynthNoteEvent events[2];
+	events[0].type = SynthNoteEvent::START_VOICE;
+	events[0].voice = voice;
+	events[0].context = context;
+	events[1].type = SynthNoteEvent::NOTE_ON;
+	events[1].context = context;
+	events[1].note = p_note;
+	events[1].velocity = p_velocity;
+	if (!push_events(events, 2)) {
 		return Ref<SynthNoteContext>();
 	}
 
@@ -118,6 +147,10 @@ Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note_at(const Ref<SynthCon
 	ERR_FAIL_COND_V_MSG(p_on_frame < 0, Ref<SynthNoteContext>(), "SynthAudioStreamPlayback: on_frame must be >= 0.");
 	ERR_FAIL_COND_V_MSG(p_off_frame >= 0 && p_off_frame < p_on_frame, Ref<SynthNoteContext>(), "SynthAudioStreamPlayback: off_frame is before on_frame.");
 
+	if (OutputStage::reject_non_finite(p_note, "note") || OutputStage::reject_non_finite(p_velocity, "velocity")) {
+		return Ref<SynthNoteContext>();
+	}
+
 	Ref<AudioStreamGeneratorEngine> engine = EngineFactory::create_engine_from_config(p_config);
 	ERR_FAIL_COND_V_MSG(engine.is_null(), Ref<SynthNoteContext>(), "SynthAudioStreamPlayback: the configuration produced no engine.");
 	engine->set_sample_rate(sample_rate);
@@ -130,27 +163,21 @@ Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note_at(const Ref<SynthCon
 	Ref<SynthNoteContext> context;
 	context.instantiate();
 
-	if (!add_voice(voice, context, p_on_frame)) {
+	SynthNoteEvent events[3];
+	events[0].type = SynthNoteEvent::START_VOICE;
+	events[0].voice = voice;
+	events[0].context = context;
+	events[0].frame = p_on_frame;
+	events[1].type = SynthNoteEvent::NOTE_ON;
+	events[1].context = context;
+	events[1].note = p_note;
+	events[1].velocity = p_velocity;
+	events[1].frame = p_on_frame;
+	events[2].type = SynthNoteEvent::NOTE_OFF;
+	events[2].context = context;
+	events[2].frame = p_off_frame;
+	if (!push_events(events, p_off_frame >= 0 ? 3 : 2)) {
 		return Ref<SynthNoteContext>();
-	}
-
-	SynthNoteEvent event;
-	event.type = SynthNoteEvent::NOTE_ON;
-	event.context = context;
-	event.note = p_note;
-	event.velocity = p_velocity;
-	event.frame = p_on_frame;
-	if (!push_event(event)) {
-		return Ref<SynthNoteContext>();
-	}
-
-	if (p_off_frame >= 0) {
-		event.type = SynthNoteEvent::NOTE_OFF;
-		event.context = context;
-		event.frame = p_off_frame;
-		if (!push_event(event)) {
-			return Ref<SynthNoteContext>();
-		}
 	}
 
 	return context;
@@ -166,6 +193,9 @@ bool SynthAudioStreamPlayback::queue_note_off(const Ref<SynthNoteContext> &p_con
 }
 
 bool SynthAudioStreamPlayback::queue_gain_ramp(float p_gain, int64_t p_frame, int p_ramp_frames) {
+	if (OutputStage::reject_non_finite(p_gain, "gain")) {
+		return false;
+	}
 	SynthNoteEvent event;
 	event.type = SynthNoteEvent::GAIN_RAMP;
 	event.frame = p_frame;
@@ -179,19 +209,68 @@ bool SynthAudioStreamPlayback::queue_gain_ramp(float p_gain, int64_t p_frame, in
 // ---------------------------------------------------------------------------
 
 bool SynthAudioStreamPlayback::push_event(const SynthNoteEvent &p_event) {
-	// Producers are serialised so the queue is safe to use from any
-	// non-audio thread. The audio thread never takes this lock.
-	std::lock_guard<std::mutex> lock(producer_mutex);
+	return push_events(&p_event, 1);
+}
 
-	const uint32_t write = event_write_index.load(std::memory_order_relaxed);
-	const uint32_t read = event_read_index.load(std::memory_order_acquire);
-	if (write - read >= (uint32_t)EVENT_QUEUE_SIZE) {
-		return false; // Full: the audio thread is not draining (stream stopped?)
+bool SynthAudioStreamPlayback::push_events(const SynthNoteEvent *p_events, int p_count, bool p_count_refused) {
+	std::unique_lock<std::mutex> lock = lock_producers();
+
+	bool release = true;
+	int waiting = 0; // Events that will count against the pending array.
+	for (int i = 0; i < p_count; i++) {
+		release = release && (p_events[i].type == SynthNoteEvent::NOTE_OFF || p_events[i].type == SynthNoteEvent::RELEASE_ALL);
+		waiting += takes_pending_slot(p_events[i]) ? 1 : 0;
+	}
+	const int reserve = release ? 0 : RELEASE_RESERVE;
+	if (p_count > get_free_ring_slots() - reserve || (waiting > 0 && waiting > get_free_pending_slots() - reserve)) {
+		if (p_count_refused) {
+			count_refused(p_count);
+		}
+		return false; // Full: the audio thread is not draining, or too much is scheduled ahead.
 	}
 
-	event_queue[write & (EVENT_QUEUE_SIZE - 1)] = p_event;
-	event_write_index.store(write + 1, std::memory_order_release);
+	push_events_locked(p_events, p_count);
 	return true;
+}
+
+std::unique_lock<std::mutex> SynthAudioStreamPlayback::lock_producers() {
+	// Producers are serialised so the queue is safe to use from any
+	// non-audio thread. The audio thread never takes this lock.
+	return std::unique_lock<std::mutex>(producer_mutex);
+}
+
+// The audio thread only ever makes more room, so under lock_producers() the answers stay true.
+int SynthAudioStreamPlayback::get_free_ring_slots() const {
+	const uint32_t queued = event_write_index.load(std::memory_order_relaxed) - event_read_index.load(std::memory_order_acquire);
+	return EVENT_QUEUE_SIZE - (int)queued;
+}
+
+int SynthAudioStreamPlayback::get_free_pending_slots() const {
+	return PENDING_EVENT_CAPACITY - outstanding_events.load(std::memory_order_acquire);
+}
+
+int SynthAudioStreamPlayback::get_free_event_slots(bool p_release) const {
+	int room = MIN(get_free_ring_slots(), get_free_pending_slots());
+	if (!p_release) {
+		room -= RELEASE_RESERVE;
+	}
+	return MAX(room, 0);
+}
+
+// The caller holds lock_producers() and has checked that p_count events fit.
+void SynthAudioStreamPlayback::push_events_locked(const SynthNoteEvent *p_events, int p_count) {
+	const uint32_t write = event_write_index.load(std::memory_order_relaxed);
+	int waiting = 0;
+	for (int i = 0; i < p_count; i++) {
+		event_queue[(write + i) & (EVENT_QUEUE_SIZE - 1)] = p_events[i];
+		waiting += takes_pending_slot(p_events[i]) ? 1 : 0;
+	}
+	outstanding_events.fetch_add(waiting, std::memory_order_relaxed);
+	event_write_index.store(write + p_count, std::memory_order_release);
+}
+
+void SynthAudioStreamPlayback::count_refused(int p_count) {
+	late_events.fetch_add(p_count, std::memory_order_relaxed);
 }
 
 // Audio thread. Applies one event's effect. Master-chain events are handled in
@@ -215,7 +294,8 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 		case SynthNoteEvent::RELEASE_ALL:
 			for (int i = 0; i < active_voice_count; i++) {
 				if (active_voices[i].is_valid()) {
-					Ref<SynthNoteContext> voice_context = active_voices[i]->get_context();
+					// Not get_context(): that resets the context for a new note.
+					Ref<SynthNoteContext> voice_context = active_voices[i]->get_current_context();
 					if (voice_context.is_valid()) {
 						voice_context->note_off(voice_context->get_absolute_time());
 					}
@@ -223,7 +303,9 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 			}
 			break;
 		case SynthNoteEvent::SET_PARAMETER:
-			if (p_event.parameter.is_valid()) {
+			// The entry points report and reject non-finite values; this covers
+			// events pushed directly.
+			if (p_event.parameter.is_valid() && !OutputStage::is_non_finite(p_event.value)) {
 				p_event.parameter->set_base_value(p_event.value);
 			}
 			break;
@@ -231,6 +313,9 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 			// Applied in process_events and never queued as pending.
 			break;
 		case SynthNoteEvent::GAIN_RAMP: {
+			if (OutputStage::is_non_finite(p_event.value)) {
+				break; // CLAMP lets NaN through, and the gain would stay NaN.
+			}
 			const float target = CLAMP(p_event.value, 0.0f, 4.0f);
 			gain_start = gain_current;
 			gain_target = target;
@@ -256,8 +341,8 @@ void SynthAudioStreamPlayback::clear_event(SynthNoteEvent &p_event) {
 // No allocation and no locking: Ref copies only touch reference counts.
 //
 // Late rule: frame == -1 or frame == block_start is on time, not late.
-// 0 <= frame < block_start is applied at the block start and counted. A full
-// pending array drops the event and counts it.
+// 0 <= frame < block_start is applied at the block start and counted. Producers
+// keep outstanding_events within the pending array, so none is dropped here.
 void SynthAudioStreamPlayback::process_events(int64_t p_block_start) {
 	uint32_t read = event_read_index.load(std::memory_order_relaxed);
 	const uint32_t write = event_write_index.load(std::memory_order_acquire);
@@ -278,16 +363,20 @@ void SynthAudioStreamPlayback::process_events(int64_t p_block_start) {
 		}
 
 		int64_t frame = event.frame;
-		if (frame >= 0 && frame < p_block_start) {
+		const bool late = frame >= 0 && frame < p_block_start;
+		if (late) {
 			late_events.fetch_add(1, std::memory_order_relaxed);
 		}
 		if (frame < p_block_start) {
 			frame = p_block_start;
 		}
 
-		if (pending_count >= PENDING_EVENT_CAPACITY) {
-			late_events.fetch_add(1, std::memory_order_relaxed);
+		if (pending_count >= PENDING_EVENT_CAPACITY) { // Not reachable: see outstanding_events.
+			if (!late) { // One count per event.
+				late_events.fetch_add(1, std::memory_order_relaxed);
+			}
 			clear_event(event);
+			outstanding_events.fetch_sub(1, std::memory_order_release);
 			read++;
 			event_read_index.store(read, std::memory_order_release);
 			continue;
@@ -332,6 +421,7 @@ void SynthAudioStreamPlayback::apply_pending_until(int64_t p_frame) {
 	}
 	pending_count -= n;
 	pending_count_published.store(pending_count, std::memory_order_release);
+	outstanding_events.fetch_sub(n, std::memory_order_release);
 }
 
 void SynthAudioStreamPlayback::start_voice(const Ref<SynthVoice> &p_voice, const Ref<SynthNoteContext> &p_context) {
@@ -368,6 +458,9 @@ void SynthAudioStreamPlayback::remove_active_voice_at(int p_index) {
 }
 
 int SynthAudioStreamPlayback::_mix(AudioFrame *p_buffer, float p_rate_scale, int p_frames) {
+	// The thread belongs to Godot: restored on every exit.
+	const ScopedDenormalGuard denormal_guard;
+
 	const int64_t block_start = mixed_frames.load(std::memory_order_relaxed);
 	process_events(block_start);
 
@@ -394,12 +487,14 @@ int SynthAudioStreamPlayback::_mix(AudioFrame *p_buffer, float p_rate_scale, int
 
 void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames) {
 	if (active_voice_count == 0 && !master_bus.is_ringing()) {
+		master_bus.idle();
+		master_bypassed.store(false, std::memory_order_relaxed);
 		// Fill with silence
 		for (int i = 0; i < p_frames; i++) {
 			p_buffer[i] = AudioFrame(); // Default constructor creates a silent frame
 		}
 		// A ramp keeps advancing through silence, or a fade-out covering a gap would stall.
-		apply_gain(p_buffer, p_frames, true);
+		apply_output_stage(p_buffer, p_frames, true);
 		return;
 	}
 
@@ -415,12 +510,18 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames) {
 
 	// Process each voice, removing the ones that are completely finished
 	const bool voices_playing = active_voice_count > 0;
+	int non_finite = 0;
+	bool flush_master = false;
 	int i = 0;
 	while (i < active_voice_count) {
 		const Ref<SynthVoice> &voice = active_voices[i];
 
 		if (voice.is_valid()) {
 			voice->render(voice_buffer, p_frames, now);
+			// Before the sum: one bad voice must not reach the master chain.
+			bool flush = false;
+			non_finite += voice->screen(voice_buffer, p_frames, flush);
+			flush_master = flush_master || flush;
 			for (int j = 0; j < p_frames; j++) {
 				mono_mix[j] += voice_buffer[j];
 			}
@@ -435,44 +536,52 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames) {
 		remove_active_voice_at(i);
 	}
 
-	// Master effect chain (or a plain copy to both sides), then limiting.
-	master_bus.process(mono_mix, out_left, out_right, p_frames, start, time_per_frame, voices_playing);
-	for (int j = 0; j < p_frames; j++) {
-		p_buffer[j].left = CLAMP(out_left[j], -1.0f, 1.0f);
-		p_buffer[j].right = CLAMP(out_right[j], -1.0f, 1.0f);
+	// A runaway voice has already fed the master effects: drop what they hold.
+	if (flush_master) {
+		master_bus.flush();
 	}
 
-	apply_gain(p_buffer, p_frames, false);
+	// Master effect chain (or a plain copy to both sides), then the output stage.
+	non_finite += master_bus.process(mono_mix, out_left, out_right, p_frames, start, time_per_frame, voices_playing);
+	master_bypassed.store(master_bus.is_bypassed(), std::memory_order_relaxed);
+	if (non_finite > 0) {
+		non_finite_samples.fetch_add(non_finite, std::memory_order_relaxed);
+	}
+	for (int j = 0; j < p_frames; j++) {
+		p_buffer[j].left = out_left[j];
+		p_buffer[j].right = out_right[j];
+	}
+
+	apply_output_stage(p_buffer, p_frames, false);
 }
 
-// Audio thread. Applies the output gain after the master bus, so effect tails
-// fade with it. Advances a running ramp by the chunk's frame count.
-void SynthAudioStreamPlayback::apply_gain(AudioFrame *p_buffer, int p_frames, bool p_silent) {
-	if (ramp_total == 0) {
-		if (p_silent || gain_current == 1.0f) {
-			return;
-		}
+// Audio thread. Runs after the master bus, so effect tails fade with the output
+// gain, and limits after the gain so the result never passes full scale.
+// Advances a running ramp by the chunk's frame count.
+void SynthAudioStreamPlayback::apply_output_stage(AudioFrame *p_buffer, int p_frames, bool p_silent) {
+	const float headroom = headroom_gain.load(std::memory_order_relaxed);
+	const bool soft = soft_clip.load(std::memory_order_relaxed);
+	const bool ramping = ramp_total != 0;
+	const double delta = (double)gain_target - (double)gain_start;
+
+	if (!p_silent) {
+		int limited = 0;
 		for (int j = 0; j < p_frames; j++) {
-			p_buffer[j].left *= gain_current;
-			p_buffer[j].right *= gain_current;
+			float g = gain_current;
+			if (ramping) {
+				const int pos = ramp_pos + j;
+				g = pos >= ramp_total ? gain_target : (float)((double)gain_start + delta * (double)pos / (double)ramp_total);
+			}
+			p_buffer[j].left = OutputStage::limit(p_buffer[j].left, headroom, g, soft, limited);
+			p_buffer[j].right = OutputStage::limit(p_buffer[j].right, headroom, g, soft, limited);
 		}
-		return;
+		if (limited > 0) {
+			clipped_samples.fetch_add(limited, std::memory_order_relaxed);
+		}
 	}
 
-	// A ramp is running.
-	const double delta = (double)gain_target - (double)gain_start;
-	for (int j = 0; j < p_frames; j++) {
-		const int pos = ramp_pos + j;
-		float g;
-		if (pos >= ramp_total) {
-			g = gain_target;
-		} else {
-			g = (float)((double)gain_start + delta * (double)pos / (double)ramp_total);
-		}
-		if (!p_silent) {
-			p_buffer[j].left *= g;
-			p_buffer[j].right *= g;
-		}
+	if (!ramping) {
+		return;
 	}
 	ramp_pos += p_frames;
 	if (ramp_pos >= ramp_total) {

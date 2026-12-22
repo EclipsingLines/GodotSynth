@@ -64,6 +64,8 @@ public:
 	static const int MAX_ACTIVE_VOICES = 64;
 	static const int EVENT_QUEUE_SIZE = 1024; // Must be a power of two.
 	static const int PENDING_EVENT_CAPACITY = 2048;
+	// Slots that only note-offs may take, so that a queue filled by notes can still end them.
+	static const int RELEASE_RESERVE = 128;
 	// _mix renders in chunks of at most this many frames into fixed buffers,
 	// so it never allocates whatever block size the mixer asks for.
 	static const int MIX_CHUNK = 512;
@@ -90,7 +92,18 @@ private:
 	SynthNoteEvent pending_events[PENDING_EVENT_CAPACITY];
 	int pending_count = 0;
 	std::atomic<int64_t> late_events{ 0 };
+	// Samples the output stage had to limit, and NaN/inf samples silenced.
+	std::atomic<int64_t> clipped_samples{ 0 };
+	std::atomic<int64_t> non_finite_samples{ 0 };
+	// Output stage settings: written by the main thread, read once per chunk.
+	std::atomic<float> headroom_gain{ 1.0f };
+	std::atomic<bool> soft_clip{ false };
+	// master_bus.is_bypassed() as of the last chunk, for the main thread.
+	std::atomic<bool> master_bypassed{ false };
 	std::atomic<int> pending_count_published{ 0 }; // copy of pending_count for the main thread
+	// Events accepted and not yet applied: queued plus pending, without those applied straight
+	// from the queue (see takes_pending_slot()). Producers add, the audio thread subtracts. Keeping it within PENDING_EVENT_CAPACITY means pending_events never overflows.
+	std::atomic<int> outstanding_events{ 0 };
 
 	std::atomic<double> current_time{ 0.0 };
 	// Frames mixed so far, advanced by every _mix call whether or not anything is playing.
@@ -118,8 +131,9 @@ private:
 	// Renders one chunk (frames <= MIX_CHUNK) into p_buffer.
 	void mix_chunk(AudioFrame *p_buffer, int p_frames);
 
-	// Applies the output gain to a chunk, advancing a running ramp.
-	void apply_gain(AudioFrame *p_buffer, int p_frames, bool p_silent);
+	// Applies headroom, output gain and the limit (in that order) to a chunk,
+	// advancing a running ramp.
+	void apply_output_stage(AudioFrame *p_buffer, int p_frames, bool p_silent);
 
 	// Helper function to check if a voice has active delay tails
 	bool has_active_tail(const Ref<SynthVoice> &voice) const;
@@ -131,6 +145,11 @@ private:
 	static void clear_event(SynthNoteEvent &p_event);
 	void start_voice(const Ref<SynthVoice> &p_voice, const Ref<SynthNoteContext> &p_context);
 	void remove_active_voice_at(int p_index);
+
+	// A master chain is installed as it is read from the queue and never waits in pending_events.
+	static bool takes_pending_slot(const SynthNoteEvent &p_event) { return p_event.type != SynthNoteEvent::SET_MASTER_CHAIN; }
+	int get_free_ring_slots() const;
+	int get_free_pending_slots() const;
 
 protected:
 	static void _bind_methods();
@@ -147,7 +166,16 @@ public:
 	int64_t get_mixed_frames() const;
 	int64_t get_late_event_count() const;
 	int get_pending_event_count() const;
+	int64_t get_clipped_sample_count() const;
+	// A bad voice sample counts once, a bad master sample once per channel
+	// (see AudioSynthPlayer).
+	int64_t get_non_finite_sample_count() const;
 	float get_sample_rate() const;
+	bool is_master_chain_bypassed() const;
+
+	// Main thread: soft clip and headroom (see SynthConfiguration). Takes
+	// effect at the next mixed chunk.
+	void set_output_stage(bool p_soft_clip, float p_headroom_db);
 
 	// Mixes p_frames on the calling thread. Only for a playback that is NOT registered with
 	// the AudioServer (one made with SynthAudioStreamPlayback.new()): it calls _mix directly.
@@ -175,6 +203,17 @@ public:
 
 	// Event queue (main thread side). Returns false if the queue is full.
 	bool push_event(const SynthNoteEvent &p_event);
+	// Queues all of p_events or none of them; the audio thread sees them in one step. A refusal
+	// adds p_count to get_late_event_count() unless p_count_refused is false (the caller retries).
+	bool push_events(const SynthNoteEvent *p_events, int p_count, bool p_count_refused = true);
+	// Events that still fit. p_release: for note-offs, which may also take RELEASE_RESERVE.
+	int get_free_event_slots(bool p_release = false) const;
+
+	// For a producer that has to know there is room before it commits to anything (a voice):
+	// hold lock_producers(), ask get_free_event_slots(), then push_events_locked() or count_refused().
+	std::unique_lock<std::mutex> lock_producers();
+	void push_events_locked(const SynthNoteEvent *p_events, int p_count);
+	void count_refused(int p_count);
 
 	// Voice management (main thread side, queued)
 	bool add_voice(const Ref<SynthVoice> &p_voice, const Ref<SynthNoteContext> &p_context, int64_t p_frame = -1);
