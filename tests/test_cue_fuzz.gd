@@ -30,6 +30,7 @@ func _initialize() -> void:
 	_test_cost_rules()
 	_test_limit_sets()
 	_test_estimates()
+	_test_work()
 	_test_messages()
 	_test_headroom()
 	_test_player()
@@ -185,6 +186,9 @@ func _test_limits() -> void:
 		for i: int in range(states):
 			text += "state s%d:\n  x\n" % i
 		return text
+	# A small count and many pieces: only what is built for each piece is heavy.
+	_limit("objects built per piece", "E_LIMIT_COMPLEXITY",
+		_state("s(\"hat\").iter(\"<2 3>*200\")"), _state("s(\"hat\").iter(\"<40 39>*200\")"))
 	_limit("players", "E_LIMIT_PLAYERS", players.call(v.MAX_PLAYERS / 4), players.call(v.MAX_PLAYERS / 4 + 1))
 	_limit("long events", "E_LIMIT_COMPLEXITY",
 		_state("s(\"hat\").segment(0.01)"), _state("s(\"hat\").segment(0.0001)"))
@@ -262,6 +266,45 @@ func _test_estimates() -> void:
 		for cycle: int in range(4):
 			most = maxi(most, pattern.query_arc(CueFrac.make(cycle), CueFrac.make(cycle + 1)).size())
 		check("pieces within the estimate: " + name, most <= estimate, "%d pieces, estimate %d" % [most, estimate])
+
+
+## The estimate of work against the steps a query really takes, counted and
+## never timed. Each cue is small enough to be accepted, and repeats something
+## per hap, per piece or per level.
+func _test_work() -> void:
+	var cats := "let w0 = s(\"hat*64\")\n"
+	for i: int in range(1, 25):
+		cats += "let w%d = cat(w%d, w%d)\n" % [i, i - 1, i - 1]
+	var seqs := "let w0 = s(\"hat*64\")\n"
+	for i: int in range(1, 25):
+		seqs += "let w%d = seq(w%d)\n" % [i, i - 1]
+	var notes := "let w0 = n(\"0*64\")\n"
+	for i: int in range(1, 25):
+		notes += "let w%d = n(w%d)\n" % [i, i - 1]
+	var cases := {
+		"struct over a fragmented rhythm": _state("s(\"hat*24\").struct(\"1\".mask(\"1*96\"))"),
+		"cat ladder": cats + _state("w24"),
+		"seq ladder": seqs + _state("w24"),
+		"n of n": notes + _state("w24.s(\"arp\")"),
+		"degradeBy chain": _state("s(\"hat*64\")" + ".degradeBy(0)".repeat(24)),
+		"mini degrade chain": _state("s(\"hat*64%s\")" % "?0".repeat(24)),
+		"range chain": _state("s(\"hat*64\").gain(1)" + ".range(0, 1)".repeat(24)),
+		"palindrome chain": _state("s(\"hat*64\")" + ".palindrome()".repeat(24)),
+		"uneven source in a sampled struct": _state("s(\"hat*16 ~ ~ ~\").gain(s(\"hat*64 ~ ~ ~\").struct(\"1*4\"))"),
+	}
+	for name: String in cases:
+		var parsed := CueParser.parse(cases[name])
+		var figures: Dictionary = CueCost.measure(parsed["ast"])["patterns"]["state a"]
+		CuePattern.count_work = true
+		var pattern: CuePattern = CueLib.compile(parsed["ast"], 0)["states"]["a"]
+		var over := CueFuzzer.small_query_work(pattern, figures)
+		CuePattern.work_done = 0
+		pattern.query_arc(CueFrac.zero(), CueFrac.one())
+		var steps := CuePattern.work_done
+		CuePattern.count_work = false
+		check("work within the estimate: " + name,
+			over == "" and steps > 0 and steps <= CueFuzzer.WORK_FACTOR * figures["work"] + CueFuzzer.WORK_SLACK,
+			"%d steps in a cycle, estimate %d; %s" % [steps, figures["work"], over])
 
 
 func _test_messages() -> void:

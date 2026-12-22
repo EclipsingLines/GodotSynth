@@ -81,6 +81,10 @@ const MUSICAL: Array = [
 	["hats48 game speed", 'param speed 1..2 = 1\nstate a:\n  s("hat*48").fast(game("speed"))\n'],
 	["hats64 slow by game", 'param drag 1..2 = 1\nstate a:\n  s("hat*64").gain("[1 0.5]*8").slow(game("drag"))\n'],
 	["polymeter with humanising", 's("hat*12, hat*16").late(rand.range(0, 0.01))\n  s("kick*5")'],
+	# Layers that share no time value: one humanised, one on a fine grid.
+	["humanised hats and a late lead", 'state a:\n  s("hat*8").late(rand.range(0, 0.01))\n  n("0 2 4 7").scale("C:minor").s("lead").late(0.0833)\n'],
+	["phasing pair and humanised hats", 'state a:\n  s("kick*4")\n  s("kick*4").fast(1.01)\n  s("hat*16").late(rand.range(0, 0.01))\n'],
+	["swung hats and a speeding bass", 'param speed 1..2 = 1\nstate a:\n  s("hat*16").late("0 0.0333".fast(8))\n  n("0 0 3 5").scale("A:minor").s("bass").fast(game("speed"))\n'],
 	# Long arrange lists.
 	["arrange sixteen", 'cat(s("kick*4"), s("kick*4"), s("kick*4"), s("kick*2 snare*2"), s("hat*8"), s("hat*8"), s("hat*16"), s("hat*16"), s("kick(3,8)"), s("kick(5,8)"), s("snare*4"), s("snare*8"), s("hat*4"), s("~"), s("kick"), s("kick*8"))'],
 	["arrange phrases", 'let v = n("0 2 4 7").scale("C:minor").s("lead")\nlet w = n("7 4 2 0").scale("C:minor").s("lead")\nlet p = cat(v, v, w, v)\nstate a:\n  cat(p, p.fast(2), p.rev(), p, p, p.add(2), w, w)\n  cat(s("kick*4"), s("kick*4"), s("kick*4"), s("kick*4").ply(2))\n'],
@@ -158,6 +162,10 @@ const HOSTILE: Array = [
 	["signal factor over signal shift", "E_LIMIT_RESOLUTION", 's("hat").late(rand).fast(sine.range(1, 2))'],
 	["nested subdivisions", "E_LIMIT_RESOLUTION", '%NESTED%'],
 	["long slow", "E_LIMIT_RESOLUTION", 's("hat").slow(40000000)'],
+	# Work repeated per piece or per hap, which the number of pieces does not show.
+	["struct over a fragmented rhythm", "E_LIMIT_COMPLEXITY", 'tempo 240\nlet b = "1".mask("1*650")\nstate a:\n  s("hat*40").struct(b)\n'],
+	["cat ladder over dense hats", "E_LIMIT_COMPLEXITY", '%DEEP_CAT%'],
+	["degrade chain over dense hats", "E_LIMIT_COMPLEXITY", '%DEGRADES%'],
 	# Many sources at once.
 	["many layers", "E_LIMIT_COMPLEXITY", '%LAYERS400%'],
 	["heavy stinger", "E_LIMIT_COMPLEXITY", 'state a:\n  s("hat")\nstinger x: s("hat*400").struct("1").ply(500)\n'],
@@ -192,6 +200,13 @@ static func expand(source: String) -> String:
 				source += "state a:\n  w30.gain(sine).fast(256)\n"
 			else:
 				source += "state a:\n  w30\n"
+	if source == "%DEEP_CAT%":
+		source = "tempo 380\nlet w0 = s(\"hat*500\")\n"
+		for i: int in range(1, 101):
+			source += "let w%d = cat(w%d, w%d)\n" % [i, i - 1, i - 1]
+		source += "state a:\n  w100\n"
+	if source == "%DEGRADES%":
+		source = "s(\"hat*500\")" + ".degrade()".repeat(100)
 	if source == "%NESTED%":
 		source = "s(\"%shat hat%s\")" % ["[".repeat(30), " hat]*<1 1>".repeat(30)]
 	if source == "%SILENT%":

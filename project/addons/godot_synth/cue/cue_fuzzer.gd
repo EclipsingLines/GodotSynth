@@ -20,6 +20,11 @@ const WINDOWS_PER_CYCLE: int = 32
 ## heaviest part has more events or query work than this.
 const MAX_WINDOWED_EVENTS: int = 128
 const MAX_WINDOWED_WORK: int = 500
+## The steps really counted (CuePattern.work_done) may be this many times the
+## estimate, plus the slack: a work unit is a time, and one hap passes a few
+## pattern layers in it. Simple cues reach about 4.
+const WORK_FACTOR: float = 6.0
+const WORK_SLACK: float = 24.0
 const KINDS: Array[String] = ["program", "program", "program", "program", "grammar", "weighted", "mutation", "mutation"]
 
 const SIGNALS: Array[String] = ["sine", "saw", "tri", "square", "rand", "perlin"]
@@ -131,6 +136,7 @@ func case_source(seed: int, index: int) -> String:
 func run_case(source: String, must_parse: bool = false) -> Dictionary:
 	log.take()
 	var result := _checks(source, must_parse)
+	CuePattern.count_work = false
 	var errors := log.take()
 	if not errors.is_empty():
 		# A script error explains whatever else the case then got wrong.
@@ -164,6 +170,7 @@ func _checks(source: String, must_parse: bool) -> Dictionary:
 		return out
 	out["valid"] = true
 	out["stage"] = "compile"
+	CuePattern.count_work = true
 	var compiled: Dictionary = CueLib.compile(ast, 0)
 	if not (compiled["errors"] as Array).is_empty():
 		var e: Dictionary = compiled["errors"][0]
@@ -178,8 +185,13 @@ func _checks(source: String, must_parse: bool) -> Dictionary:
 		var pattern: CuePattern = playing[label]
 		var started := Time.get_ticks_msec()
 		var bound: float = estimates[label]["pieces"]
+		var work: float = estimates[label]["work"]
 		for cycle: int in range(QUERY_CYCLES):
+			CuePattern.work_done = 0
 			var haps := pattern.query_arc(CueFrac.make(cycle), CueFrac.make(cycle + 1), {"params": params})
+			if CuePattern.work_done > WORK_FACTOR * work + WORK_SLACK:
+				return _failed(out, "query: more work than estimated",
+					"%s: %d steps in cycle %d, estimate %d" % [label, CuePattern.work_done, cycle, int(work)])
 			# Onsets and fragments alike: whatever follows runs once for each.
 			if haps.size() > bound:
 				return _failed(out, "query: more pieces than estimated",
@@ -190,6 +202,9 @@ func _checks(source: String, must_parse: bool) -> Dictionary:
 				return _failed(out, "query: over the event budget", "%s: %d onsets in cycle %d" % [label, onsets.size(), cycle])
 			if not log.messages.is_empty():
 				return out
+		var over := small_query_work(pattern, estimates[label], {"params": params})
+		if over != "":
+			return _failed(out, "query: more work than estimated", "%s: %s" % [label, over])
 		if budget_ms > 0 and Time.get_ticks_msec() - started > budget_ms:
 			return _failed(out, "query: over the time budget", "%s: %d ms" % [label, Time.get_ticks_msec() - started])
 	out["stage"] = "conduct"
@@ -204,6 +219,27 @@ func _checks(source: String, must_parse: bool) -> Dictionary:
 			if difference != "":
 				return _failed(out, "windows: small queries differ from one large query", "%s: %s" % [label, difference])
 	return out
+
+
+## Compares the steps of small queries with the estimate, for a pattern compiled
+## while CuePattern.count_work was on: instants, and one cycle in as many windows
+## as a scheduler asks for in a second. "" when both are inside it.
+static func small_query_work(pattern: CuePattern, figures: Dictionary, controls: Dictionary = {}) -> String:
+	var instant: float = figures["window_work"]
+	for i: int in range(16):
+		var at := CueFrac.make(i, 16)
+		CuePattern.work_done = 0
+		pattern.query_arc(at, at, controls)
+		if CuePattern.work_done > WORK_FACTOR * instant + WORK_SLACK:
+			return "%d steps at instant %s, estimate %d" % [CuePattern.work_done, at, int(instant)]
+	var windows := CueValidator.WINDOWS_PER_SECOND
+	var all: float = figures["work"] + windows * instant
+	CuePattern.work_done = 0
+	for i: int in range(windows):
+		pattern.query_arc(CueFrac.make(i, windows), CueFrac.make(i + 1, windows), controls)
+	if CuePattern.work_done > WORK_FACTOR * all + WORK_SLACK:
+		return "%d steps in a cycle of windows, estimate %d" % [CuePattern.work_done, int(all)]
+	return ""
 
 
 func _failed(out: Dictionary, failure: String, detail: String) -> Dictionary:
@@ -492,6 +528,8 @@ func _program() -> String:
 		lines.append("state %s:" % state)
 		for layer: int in range(_rng.randi_range(1, 3)):
 			lines.append("  " + _pattern(3))
+		if _chance(0.04):
+			lines.append("  " + _cut_up())
 	for i: int in range(_rng.randi_range(0, 2)):
 		var line := "transition %s -> %s" % [_pick(_states + ["*"]), _pick(_states)]
 		if _chance(0.6):
@@ -513,11 +551,21 @@ func _program() -> String:
 	return "\n".join(lines) + "\n"
 
 
+## Long events cut into many pieces, and links that run once for each.
+func _cut_up() -> String:
+	var dense := "s(\"hat*%s\")" % _pick(["4", "16", "40", "200"])
+	var pieces := "\"1\".mask(\"1*%s\")" % _pick(["4", "64", "200", "650"])
+	var link: String = _pick(["", ".degrade()", ".rev()", ".palindrome()", ".ply(4)", ".gain(sine)"])
+	return _pick(["%s.struct(%s)%s" % [dense, pieces, link], "%s.mask(%s)%s" % [dense, pieces, link],
+		"s(\"hat\").struct(%s).gain(%s.struct(\"1*4\"))%s" % [pieces, dense, link]])
+
+
 ## Lets that each use the one before twice: small text, exponential meaning.
 func _let_ladder() -> PackedStringArray:
 	var out := PackedStringArray()
 	var transforms := _chance(0.3)
-	out.append("let w0 = " + ("rev()" if transforms else "s(\"hat hat\")"))
+	var dense: String = _pick(["hat hat", "hat hat", "hat*64", "hat*500"])
+	out.append("let w0 = " + ("rev()" if transforms else "s(\"%s\")" % dense))
 	for i: int in range(1, _rng.randi_range(3, 30)):
 		if transforms:
 			out.append("let w%d = %s" % [i, _pick(["superimpose(w%d)", "sometimes(w%d)", "every(1, w%d)"]) % (i - 1)])
