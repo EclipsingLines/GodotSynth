@@ -57,7 +57,7 @@
       "description": "Snare drum: noise and square layers, high-pass filter, clip distortion, short reverb.",
       "polyphony": 2,
       "default_note": 48,
-      "trim_db": -6.4,
+      "trim_db": -6.2,
       "controls": {
         "hpf": {"target": "fx0.cutoff", "lo": 20, "hi": 20000, "curve": "linear", "out_lo": 20, "out_hi": 20000}
       }
