@@ -290,6 +290,9 @@ func _test_work() -> void:
 		"mini degrade chain": _state("s(\"hat*64%s\")" % "?0".repeat(24)),
 		"range chain": _state("s(\"hat*64\").gain(1)" + ".range(0, 1)".repeat(24)),
 		"palindrome chain": _state("s(\"hat*64\")" + ".palindrome()".repeat(24)),
+		"long pulses of a patterned euclid": _state("s(\"hat*24\").struct(\"1\".euclid(1, \"<1 64>\").mask(\"1*64\"))"),
+		"long events of a patterned ply": _state("s(\"hat*200\").struct(\"1\".mask(\"1*64\").ply(\"<1 16>\"))"),
+		"long events of a patterned run": _state("s(\"hat*200\").struct(run(\"<2 64>\").add(1).mask(\"1*64\"))"),
 		"uneven source in a sampled struct": _state("s(\"hat*16 ~ ~ ~\").gain(s(\"hat*64 ~ ~ ~\").struct(\"1*4\"))"),
 	}
 	for name: String in cases:

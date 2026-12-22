@@ -729,6 +729,8 @@ func _construct(name: String, args: Array, node: Dictionary) -> Dictionary:
 			# A patterned count builds its pattern anew for every hap of it.
 			if not constant:
 				out = _join(count, out, (k if name == "run" else 1.0) + 1.0)
+				# A small count makes events as long as the whole cycle.
+				out["l"] = maxf(out["l"], 1.0 if name == "run" else 0.0)
 			return _checked(out)
 		"game":
 			return _game(node)
@@ -846,9 +848,11 @@ func _apply(link: Dictionary, sum: Dictionary) -> Dictionary:
 			out["w"] += haps * k + out["h"]
 			# The loop over the k slices runs in full in every window.
 			out["pw"] += maxf(out["q"], 1.0) * k
-			out["l"] /= maxf(k, 1.0)
 			out["g"] *= maxf(k, 1.0)
-			if not _is_constant(node, 0):
+			# A patterned count may be 1 in places, which leaves events whole.
+			if _is_constant(node, 0):
+				out["l"] /= maxf(k, 1.0)
+			else:
 				out = _join(args[0], out, 1.0)
 		"segment":
 			var k := _count(maxf(_high(args[0]), 0.0), "segment() count")
@@ -888,6 +892,9 @@ func _apply(link: Dictionary, sum: Dictionary) -> Dictionary:
 				if node["args"][i]["type"] != "number":
 					out = _join(args[i], out, objects)
 					objects = 1.0
+			if node["args"][1]["type"] != "number":
+				# With few steps a pulse is as long as the whole cycle.
+				out["l"] = maxf(out["l"], 1.0)
 		"degrade":
 			# A random draw for every hap.
 			_per_hap(out)
