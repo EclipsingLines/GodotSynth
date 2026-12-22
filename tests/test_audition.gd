@@ -12,6 +12,8 @@ const Changes := preload(DIR + "audition_changes.gd")
 const Audition := preload(DIR + "audition_player.gd")
 const Strip := preload(DIR + "audition_strip.gd")
 const BUS := "AuditionTest"
+# Below the engine's 5 s limit on a release, so a stop that cuts nothing still fails.
+const DEADLINE_MSEC := 3000
 
 var failures: Array[String] = []
 var audition: Audition
@@ -68,14 +70,43 @@ func seconds(duration: float) -> void:
 	while Time.get_ticks_msec() < until:
 		await process_frame
 
-# Loudest sample on the test bus over the next `duration` seconds.
-func peak(duration: float = 0.15) -> float:
+# Waits for a state. A slow frame only delays it, so the deadline is generous.
+func wait_for(condition: Callable) -> bool:
+	var deadline := Time.get_ticks_msec() + DEADLINE_MSEC
+	while not condition.call():
+		if Time.get_ticks_msec() >= deadline:
+			return false
+		await process_frame
+	return true
+
+# Listens to the test bus until a sample is louder than `level`. It reads what was
+# captured since the last clear_buffer(), so clear before the sound can start.
+func heard(level: float = 0.05) -> bool:
+	var deadline := Time.get_ticks_msec() + DEADLINE_MSEC
+	while Time.get_ticks_msec() < deadline:
+		await process_frame
+		for frame in capture.get_buffer(capture.get_frames_available()):
+			if maxf(absf(frame.x), absf(frame.y)) > level:
+				return true
+	return false
+
+# Listens until there are `duration` seconds of silence in a row. Counted in mixed
+# audio, not wall time: a stalled process must not pass for a silent one.
+func silent(duration: float = 0.15) -> bool:
 	capture.clear_buffer()
-	await seconds(duration)
-	var loudest := 0.0
-	for frame in capture.get_buffer(capture.get_frames_available()):
-		loudest = maxf(loudest, maxf(absf(frame.x), absf(frame.y)))
-	return loudest
+	var needed := int(duration * AudioServer.get_mix_rate())
+	var quiet := 0
+	var deadline := Time.get_ticks_msec() + DEADLINE_MSEC
+	while Time.get_ticks_msec() < deadline:
+		await process_frame
+		for frame in capture.get_buffer(capture.get_frames_available()):
+			quiet = quiet + 1 if maxf(absf(frame.x), absf(frame.y)) < 0.001 else 0
+			if quiet >= needed:
+				return true
+	return false
+
+func restart_done() -> bool:
+	return not audition.is_restart_pending()
 
 func key_event(code: Key, pressed: bool, echo: bool = false) -> InputEventKey:
 	var event := InputEventKey.new()
@@ -205,28 +236,27 @@ func test_player() -> void:
 	audition.note_on("mouse", 60, 1.0)
 	audition.note_on("mouse", 62, 1.0)
 	check("one note per source", audition.lit_notes() == [60], str(audition.lit_notes()))
-	check("held note is heard on the configuration's bus", await peak() > 0.05 and audition.get_player().bus == BUS,
+	check("held note is heard on the configuration's bus", await heard() and audition.get_player().bus == BUS,
 			str(audition.get_player().bus))
 	audition.note_off("mouse")
-	await seconds(0.3)
-	check("released note ends", await peak() < 0.001)
+	check("released note ends", await silent())
 
+	capture.clear_buffer()
 	audition.play_once(60, 1.0)
 	check("one-shot lights its key", audition.lit_notes() == [60])
-	check("one-shot is heard", await peak(0.1) > 0.05)
-	await seconds(0.6)
-	check("one-shot releases by itself", await peak() < 0.001 and audition.lit_notes().is_empty())
+	check("one-shot is heard", await heard())
+	check("one-shot releases by itself", await wait_for(func() -> bool: return audition.lit_notes().is_empty()) and await silent())
 
+	capture.clear_buffer()
 	audition.set_loop_enabled(true)
-	var period := Audition.gate_times(config)
-	await seconds(period.x + period.y + 0.1)
-	check("loop repeats the note", await peak(0.2) > 0.05)
+	# The gap between two repeats is short.
+	check("loop repeats the note", await heard() and await silent(0.05) and await heard())
 	audition.stop_all()
 	check("stop ends the loop and the player", not audition.loop_enabled and not audition.get_player().playing)
 
+	capture.clear_buffer()
 	audition.note_on("mouse", 60, 1.0)
-	await seconds(0.15)
-	check("playing again after stop", await peak() > 0.05)
+	check("playing again after stop", await heard())
 	check("playing does not change the configuration", dump(config) == before and changes[0] == 0, str(changes[0]))
 	check("no bus added", AudioServer.bus_count == buses)
 
@@ -235,52 +265,57 @@ func test_player() -> void:
 	amplitude.mod_amount = 0.0
 	amplitude.base_value = 0.5
 	audition.apply_changes()
-	await seconds(0.6)
+	await wait_for(restart_done)
+	capture.clear_buffer()
+	check("held note is back after an edit", await heard())
 	var frames := audition.get_player().get_mixed_frames()
 	amplitude.base_value = 0.0
-	await seconds(0.1)
-	check("base value edit reaches a held note", await peak() < 0.001)
-	check("and does not restart it", not audition.is_restart_pending() and audition.get_player().get_mixed_frames() > frames)
+	check("base value edit reaches a held note", await silent())
+	check("and does not restart it", not audition.is_restart_pending()
+			and await wait_for(func() -> bool: return audition.get_player().get_mixed_frames() > frames))
+	capture.clear_buffer()
 	amplitude.base_value = 0.5
-	await seconds(0.1)
-	check("base value raised again is heard", await peak() > 0.05)
+	check("base value raised again is heard", await heard())
 
-	# Anything else waits, then restarts the held note.
+	# Anything else waits, then restarts the held note. A second of audio first, so
+	# that the new stream's clock is clearly behind the old one.
+	var second := int(AudioServer.get_mix_rate())
+	await wait_for(func() -> bool: return audition.get_player().get_mixed_frames() > second)
 	frames = audition.get_player().get_mixed_frames()
 	config.top_waveform = (config.top_waveform + 1) % 3
-	audition.mark_dirty()
-	await process_frame
-	await process_frame
+	# Applied here: waiting a frame could outlast the debounce.
+	audition.apply_changes()
 	check("structural edit is debounced", audition.is_restart_pending() and audition.get_player().get_mixed_frames() >= frames)
-	await seconds(Audition.RESTART_DELAY + 0.15)
-	check("then restarts the held note", not audition.is_restart_pending() and audition.get_player().get_mixed_frames() < frames
+	check("then restarts the held note", await wait_for(restart_done) and audition.get_player().get_mixed_frames() < frames
 			and audition.lit_notes() == [60], "%d %d" % [frames, audition.get_player().get_mixed_frames()])
-	check("restarted note is heard", await peak() > 0.05)
+	capture.clear_buffer()
+	check("restarted note is heard", await heard())
 
 	# With nothing held the last note is played again.
 	audition.note_off("mouse")
-	await seconds(0.3)
+	await silent()
+	capture.clear_buffer()
 	config.reset_phase_on_note = true
 	audition.mark_dirty()
-	await seconds(Audition.RESTART_DELAY + 0.05)
-	check("edit replays the last note", audition.lit_notes() == [60] and await peak(0.1) > 0.05)
+	check("edit replays the last note", await wait_for(func() -> bool: return audition.lit_notes() == [60]) and await heard())
 	audition.stop_all()
 	config.reset_phase_on_note = false
-	audition.mark_dirty()
-	await seconds(Audition.RESTART_DELAY + 0.15)
+	audition.apply_changes()
+	await wait_for(restart_done)
 	check("no replay after stop", not audition.get_player().playing and audition.lit_notes().is_empty())
 
 	# A very long release stops at once.
 	var slow := make_config(30.0)
 	slow.output_bus = BUS
 	audition.activate(slow)
+	capture.clear_buffer()
 	audition.note_on("mouse", 60, 1.0)
-	await seconds(0.15)
+	await heard()
 	audition.note_off("mouse")
-	check("long release rings", await peak() > 0.02)
+	capture.clear_buffer()
+	check("long release rings", await heard(0.02))
 	audition.stop_all()
-	await seconds(0.15)
-	check("stop cuts a long release", await peak() < 0.001)
+	check("stop cuts a long release", await silent())
 
 	# Half set up sounds. A script error here fails the run through the log.
 	var empty := VASynthConfiguration.new()
@@ -295,8 +330,8 @@ func test_player() -> void:
 	holes.output_bus = "No such bus"
 	audition.activate(holes)
 	audition.note_on("mouse", 60, 1.0)
-	await seconds(0.1)
-	check("missing bus falls back to Master", audition.get_player().bus == "Master", audition.get_player().bus)
+	check("missing bus falls back to Master", await wait_for(func() -> bool: return audition.get_player().bus == "Master"),
+			audition.get_player().bus)
 	audition.clear()
 	check("clear lets go of everything", not audition.get_player().playing and audition.get_player().configuration == null
 			and audition.get_configuration() == null and audition.lit_notes().is_empty())
