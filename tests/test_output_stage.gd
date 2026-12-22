@@ -1,11 +1,16 @@
 extends SceneTree
-# Output stage: clip after the gain ramp, soft clip and headroom, NaN/inf guards,
-# clip and non-finite counters, denormal flushing.
+# Output stage: clip after the gain ramp, soft clip and headroom, NaN/inf and
+# runaway guards, voice muting, rejected values, clip and non-finite counters,
+# denormal flushing.
 # Run: Godot --headless --audio-driver Dummy --path project -s ../tests/test_output_stage.gd
 
 const SR := 44100
 const SINE := 0
 const SQUARE := 1
+const SUPER_SAW := 8
+# Every WaveHelper wave type.
+const WAVES: Array[int] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+const CatalogScript = preload("res://addons/godot_synth/cue/cue_catalog.gd")
 const KNEE := 0.75
 
 var failures: Array[String] = []
@@ -169,6 +174,22 @@ func test_soft_clip_and_headroom() -> void:
 		var mixer: SynthOfflineMixer = result[1]
 		check("soft clip counts samples over 1, %d voices" % voices, mixer.get_clipped_sample_count() > 0, str(mixer.get_clipped_sample_count()))
 	check("soft clip is linear at low level", worst_low < 1.0e-4, "worst error " + String.num_scientific(worst_low))
+	# Just above the knee the curve still rises at slope 1: no kink.
+	var bent_hot := make_config()
+	bent_hot.soft_clip = true
+	var at_knee: PackedVector2Array = mix(bent_hot, 1, N)[0]
+	var near := 0
+	var slope_low := 1.0
+	var slope_high := 1.0
+	for i in N:
+		var x := absf(raw[i].x)
+		if x > KNEE + 0.004 and x < KNEE + 0.02:
+			var slope := (absf(at_knee[i].x) - KNEE) / (x - KNEE)
+			slope_low = minf(slope_low, slope)
+			slope_high = maxf(slope_high, slope)
+			near += 1
+	check("soft clip has slope 1 at the knee", near > 20 and slope_low > 0.99 and slope_high < 1.01,
+			"slope %f to %f over %d samples" % [slope_low, slope_high, near])
 	check("soft clip bends everything above the knee", drive > 0 and bent == drive and louder == 0, "%d of %d, %d louder" % [bent, drive, louder])
 
 	var padded := make_config()
@@ -190,35 +211,39 @@ func test_soft_clip_and_headroom() -> void:
 		error = maxf(error, absf(live[i].x - offline[i].x))
 	check("live and offline agree", error < 1.0e-5, "worst error " + String.num_scientific(error))
 
+# A finite pitch high enough that the frequency overflows to inf.
+const BAD_PITCH := 1.0e30
+
+func wide_pitch(cfg: VASynthConfiguration) -> VASynthConfiguration:
+	cfg.pitch_modulation.mod_max = 1.0e38
+	return cfg
+
 func test_voice_non_finite() -> void:
-	# A voice whose amplitude turns NaN for a while, behind a per-voice filter.
-	var cfg := make_config(0.5)
+	# A voice that produces bad samples for two blocks, behind a per-voice filter.
+	var cfg := wide_pitch(make_config(0.5))
 	cfg.effect_chain = chain_of(low_pass(2000.0))
 	cfg.master_effect_chain = chain_of(low_pass(5000.0))
 	var m := SynthOfflineMixer.new()
 	m.init(SR)
 	var t := m.add_track(cfg, 1)
 	m.schedule_note(t, 69.0, 1.0, 0, -1)
-	m.schedule_parameter(t, "amplitude", NAN, 4096)
-	m.schedule_parameter(t, "amplitude", 0.5, 8192)
+	m.schedule_parameter(t, "pitch", BAD_PITCH, 4096)
+	m.schedule_parameter(t, "pitch", 0.0, 5120)
 	var out := m.render(16384)
 	check("NaN voice gives a finite mix", all_finite(out), "")
-	check("NaN voice samples are silent", peak(out, 4096 + 1024, 8192) < 1.0e-3, "peak " + String.num_scientific(peak(out, 4096 + 1024, 8192)))
-	# The filter outputs its cleared state first, so one sample per 512 frame
-	# chunk after each reset is already finite.
-	check("non-finite counter counts the bad voice samples", m.get_non_finite_sample_count() == 4096 - 8, str(m.get_non_finite_sample_count()))
+	check("NaN voice samples are silent", peak(out, 4096 + 512, 5120) < 1.0e-3, "peak " + String.num_scientific(peak(out, 4096 + 512, 5120)))
+	check("non-finite counter counts the bad voice samples", m.get_non_finite_sample_count() == 1024, str(m.get_non_finite_sample_count()))
 	check("voice chain is not stuck", peak(out, 12000, 16384) > 0.1, "peak %f" % peak(out, 12000, 16384))
 
-	# Without any chain every sample of the NaN stretch is counted exactly.
+	# Without any chain.
 	var bare := SynthOfflineMixer.new()
 	bare.init(SR)
-	t = bare.add_track(make_config(0.5), 1)
+	t = bare.add_track(wide_pitch(make_config(0.5)), 1)
 	bare.schedule_note(t, 69.0, 1.0, 0, -1)
-	bare.schedule_parameter(t, "amplitude", INF, 4096)
-	bare.schedule_parameter(t, "amplitude", NAN, 4096)
-	bare.schedule_parameter(t, "amplitude", 0.5, 8192)
+	bare.schedule_parameter(t, "pitch", BAD_PITCH, 4096)
+	bare.schedule_parameter(t, "pitch", 0.0, 5120)
 	out = bare.render(16384)
-	check("non-finite counter is exact", bare.get_non_finite_sample_count() == 4096 and all_finite(out), str(bare.get_non_finite_sample_count()))
+	check("non-finite counter is exact", bare.get_non_finite_sample_count() == 1024 and all_finite(out), str(bare.get_non_finite_sample_count()))
 
 func test_master_non_finite() -> void:
 	# This filter is unstable near the top of its range: it runs away to inf and
@@ -237,6 +262,276 @@ func test_master_non_finite() -> void:
 	var offline := SynthOfflineRenderer.render_note_stereo(cfg, 69.0, 1.0, 1.0)
 	check("offline render guards the same way", all_finite(offline) and SynthOfflineRenderer.get_non_finite_sample_count() > before,
 			"%d counted" % (SynthOfflineRenderer.get_non_finite_sample_count() - before))
+
+# RMS of the left channel around its mean: a stuck oscillator (pure DC) gives 0.
+func ac_rms(s: PackedVector2Array, from: int, to: int) -> float:
+	var mean := 0.0
+	var square := 0.0
+	for i in range(from, to):
+		mean += s[i].x
+		square += s[i].x * s[i].x
+	mean /= to - from
+	return sqrt(maxf(0.0, square / (to - from) - mean * mean))
+
+# Every waveform: four notes on one voice, only note 1 has a bad pitch.
+func test_bad_pitch_recovery() -> void:
+	const L := 11025
+	for wave in WAVES:
+		var cfg := wide_pitch(make_config(0.5, wave))
+		var m := SynthOfflineMixer.new()
+		m.init(SR)
+		var t := m.add_track(cfg, 1)
+		for k in 4:
+			m.schedule_note(t, 69.0, 1.0, k * L, k * L + L / 2, {"pitch": BAD_PITCH if k == 1 else 0.0})
+		var out := m.render(4 * L)
+		var levels: Array[float] = []
+		for k in 4:
+			levels.append(ac_rms(out, k * L + 600, k * L + L / 2))
+		# NOISE has no pitch of its own to compare; it only has to keep sounding.
+		var back := levels[2] > 0.7 * levels[0] and levels[3] > 0.7 * levels[0]
+		check("wave %d recovers from a bad pitch" % wave, levels[0] > 0.02 and levels[1] == 0.0 and back and all_finite(out),
+				"AC RMS %.3f %.3f %.3f %.3f" % levels)
+		check("wave %d counts the bad samples" % wave, m.get_non_finite_sample_count() > 0, str(m.get_non_finite_sample_count()))
+
+# NaN pitch and pulse width, straight into the voice (process_block is unguarded,
+# so this is the oscillator's own state).
+func test_bad_state_direct() -> void:
+	for wave in WAVES:
+		for name: String in ["pitch", "pulse_width"]:
+			var engine := VAOscillatorEngine.new()
+			engine.set_top_waveform(wave)
+			engine.set_middle_waveform(wave)
+			engine.set_bottom_waveform(wave)
+			var cfg := make_config(0.5, wave)
+			var params := {"waveform": cfg.waveform_modulation, "amplitude": cfg.amplitude_modulation,
+					"pitch": cfg.pitch_modulation, "pulse_width": cfg.pulse_width_modulation}
+			for p: String in params:
+				engine.set_parameter(p, params[p])
+			var voice := SynthVoice.new()
+			voice.set_engine(engine)
+			var context: SynthNoteContext = voice.get_context()
+			context.note_on(69.0, 1.0)
+			var target: ModulatedParameter = params[name]
+			var valid := target.base_value
+			target.base_value = NAN
+			var bad: PackedFloat32Array = voice.process_block(512, 0.0)
+			target.base_value = valid
+			var good: PackedFloat32Array = voice.process_block(512, 512.0 / SR)
+			var nan := 0
+			var low := 1.0
+			var high := -1.0
+			var finite := true
+			for i in 512:
+				nan += int(is_nan(bad[i]))
+				finite = finite and is_finite(good[i])
+				low = minf(low, good[i])
+				high = maxf(high, good[i])
+			check("wave %d: NaN %s marks its block and the next is normal" % [wave, name], nan == 512 and finite and high - low > 0.2,
+					"%d NaN, next block %f to %f" % [nan, low, high])
+
+	# A NaN pulse width set on the configuration is silenced and counted.
+	var cfg := make_config(0.5, SQUARE)
+	cfg.pulse_width_modulation.base_value = NAN
+	var result := mix(cfg, 1, 2048)
+	var mixer: SynthOfflineMixer = result[1]
+	check("NaN pulse width is silent and counted", peak(result[0]) == 0.0 and mixer.get_non_finite_sample_count() == 2048,
+			"peak %f, %d counted" % [peak(result[0]), mixer.get_non_finite_sample_count()])
+
+	# Above the sample rate the phases stay bounded, so a later valid pitch works.
+	var high := wide_pitch(make_config(0.5, SQUARE))
+	var m := SynthOfflineMixer.new()
+	m.init(SR)
+	var t := m.add_track(high, 1)
+	m.schedule_note(t, 69.0, 1.0, 0, -1)
+	m.schedule_parameter(t, "pitch", 240.0, 4096)
+	m.schedule_parameter(t, "pitch", 0.0, 8192)
+	var out := m.render(16384)
+	check("an absurd but finite pitch does not wedge the oscillator", ac_rms(out, 12000, 16384) > 0.3, "AC RMS %f" % ac_rms(out, 12000, 16384))
+
+func test_formant_recovery() -> void:
+	var filter := FormantFilter.new()
+	var vowel := filter.get_parameter("vowel_position")
+	var context := SynthNoteContext.new()
+	context.note_on(60.0, 1.0)
+	vowel.base_value = NAN
+	var poisoned := filter.process_sample(1.0, context)
+	vowel.base_value = 1.0
+	filter.reset()
+	var energy := 0.0
+	for i in 512:
+		var y := filter.process_sample(sin(i * 0.1), context)
+		energy += y * y
+	check("FormantFilter recovers from a NaN vowel", is_nan(poisoned) and is_finite(energy) and energy > 0.0, "poisoned %f, energy after reset %f" % [poisoned, energy])
+
+# Catalog bass with its low-pass set to `cutoff`; above 15 kHz the filter runs away.
+func bass(cutoff: float, master: SynthAudioEffect = null) -> SynthConfiguration:
+	var cfg: SynthConfiguration = CatalogScript.load_default().create_configuration("bass")
+	cfg.effect_chain.effects[0].get_parameter("cutoff").base_value = cutoff
+	if master:
+		cfg.master_effect_chain = chain_of(master)
+	return cfg
+
+func rms(s: PackedVector2Array, from: int, to: int) -> float:
+	var square := 0.0
+	for i in range(from, to):
+		square += s[i].x * s[i].x
+	return sqrt(square / (to - from))
+
+func test_runaway() -> void:
+	const OFF := 43 * 512
+	var normal := mix_bass([[1000.0, 0, OFF]], null)
+	var level := rms(normal[0], 0, OFF)
+	check("normal bass is audible", level > 0.05, "RMS %f" % level)
+	for cutoff: float in [16000.0, 20000.0]:
+		for master: SynthAudioEffect in [null, Reverb.new(), PingPongDelay.new()]:
+			var label := "lpf %d, %s" % [cutoff, master.get_class() if master else "no master"]
+			var result := mix_bass([[cutoff, 0, OFF]], master)
+			var out: PackedVector2Array = result[0]
+			check("runaway voice is not loud: " + label, rms(out, 0, OFF) < level and peak(out) <= 1.0,
+					"RMS %f, peak %f" % [rms(out, 0, OFF), peak(out)])
+			var tail := peak(out, OFF + SR / 2)
+			check("no master tail after a runaway: " + label, tail < 1.0e-3, "peak " + String.num_scientific(tail))
+			var mixer: SynthOfflineMixer = result[1]
+			check("runaway samples are counted: " + label, mixer.get_non_finite_sample_count() > 0, str(mixer.get_non_finite_sample_count()))
+
+	# Next to a healthy note on the same player it changes nothing.
+	var both: PackedVector2Array = mix_bass([[1000.0, 0, OFF], [20000.0, 0, OFF]], null)[0]
+	var error := 0.0
+	for i in OFF:
+		error = maxf(error, absf(both[i].x - normal[0][i].x))
+	check("a runaway voice leaves the others alone", error < 1.0e-6, "worst difference " + String.num_scientific(error))
+
+	# The same voice plays the next note.
+	var again: PackedVector2Array = mix_bass([[20000.0, 0, OFF], [1000.0, SR, SR + OFF]], null, 1)[0]
+	var second := rms(again, SR, SR + OFF)
+	check("a new note on a muted voice sounds", absf(second - level) < 0.1 * level, "RMS %f, normally %f" % [second, level])
+
+	# Live and offline give the same samples.
+	for master: SynthAudioEffect in [null, PingPongDelay.new()]:
+		var live: PackedVector2Array = mix_bass([[20000.0, 0, OFF]], master)[0]
+		var offline := SynthOfflineRenderer.render_note_stereo(bass(20000.0, master), 36.0, 0.8, float(live.size()) / SR, float(OFF) / SR)
+		error = 0.0
+		for i in mini(live.size(), offline.size()):
+			error = maxf(error, maxf(absf(live[i].x - offline[i].x), absf(live[i].y - offline[i].y)))
+		check("live and offline agree on a runaway, %s" % (master.get_class() if master else "no master"), error < 1.0e-5, "worst difference " + String.num_scientific(error))
+
+	# A muted voice still ends and is freed.
+	var playback := SynthAudioStreamPlayback.new()
+	playback.set_sample_rate(SR)
+	var context := playback.queue_note_at(bass(20000.0), 36.0, 0.8, 0, OFF)
+	playback.render_offline(4096)
+	var held := playback.get_active_voice_count()
+	for i in 16:
+		playback.render_offline(SR / 2)
+	check("a muted voice ends and is freed", held == 1 and context.is_note_finished() and playback.get_active_voice_count() == 0,
+			"%d voices while held, %d at the end, state %s" % [held, playback.get_active_voice_count(), context.get_note_state_name()])
+
+# A slow runaway: the climb is in the master delay lines before it is detected.
+func test_slow_runaway() -> void:
+	var notch := NotchFilter.new()
+	notch.get_parameter("cutoff").base_value = 200.0
+	var cfg := make_config(1.0, SQUARE)
+	cfg.effect_chain = chain_of(notch)
+	cfg.master_effect_chain = chain_of(PingPongDelay.new())
+	var out: PackedVector2Array = mix(cfg, 1, 5 * SR)[0]
+	check("slow runaway is audible first", peak(out, 0, SR) > 0.1, "peak %f" % peak(out, 0, SR))
+	var tail := peak(out, 3 * SR)
+	check("slow runaway leaves nothing in the master delay", tail == 0.0, "peak " + String.num_scientific(tail))
+	# The offline stereo render has no hard clamp, so apply it here.
+	var offline := SynthOfflineRenderer.render_note_stereo(cfg, 69.0, 1.0, 5.0)
+	var error := 0.0
+	for i in out.size():
+		var left := clampf(offline[i].x, -1.0, 1.0)
+		var right := clampf(offline[i].y, -1.0, 1.0)
+		error = maxf(error, maxf(absf(out[i].x - left), absf(out[i].y - right)))
+	check("live and offline agree on a slow runaway", error < 1.0e-5, "worst difference " + String.num_scientific(error))
+
+func test_muting_threshold() -> void:
+	var cfg := wide_pitch(make_config(0.5))
+	var m := SynthOfflineMixer.new()
+	m.init(SR)
+	var t := m.add_track(cfg, 1)
+	m.schedule_note(t, 69.0, 1.0, 0, -1)
+	# Two bad blocks, over a second of clean ones, two more: never muted.
+	for start: int in [4096, 4096 + 2 * SR]:
+		m.schedule_parameter(t, "pitch", BAD_PITCH, start)
+		m.schedule_parameter(t, "pitch", 0.0, start + 1024)
+	# Eight in a row: muted until the next note.
+	m.schedule_parameter(t, "pitch", BAD_PITCH, 3 * SR)
+	m.schedule_parameter(t, "pitch", 0.0, 3 * SR + 4096)
+	m.schedule_note(t, 69.0, 1.0, 4 * SR, -1)
+	var out := m.render(5 * SR)
+	check("brief bad stretches far apart do not mute", peak(out, 3 * SR - 4096, 3 * SR) > 0.4, "peak %f" % peak(out, 3 * SR - 4096, 3 * SR))
+	check("a voice that keeps going bad is muted", peak(out, 3 * SR + 4096, 4 * SR) == 0.0, "peak %f" % peak(out, 3 * SR + 4096, 4 * SR))
+	check("its next note sounds", peak(out, 4 * SR, 5 * SR) > 0.4, "peak %f" % peak(out, 4 * SR, 5 * SR))
+
+# Loud but stable patches must pass through untouched.
+func test_hot_signals_untouched() -> void:
+	const N := 22050
+	var patches := {}
+	for count: int in [1, 2, 3]:
+		var cfg := make_config(1.0, SUPER_SAW)
+		cfg.pulse_width_modulation.base_value = 0.99
+		var chain := EffectChain.new()
+		for i in count:
+			var shelf := ShelfFilter.new()
+			shelf.get_parameter("cutoff").base_value = 2000.0
+			shelf.get_parameter("gain").base_value = 24.0
+			chain.add_effect(shelf)
+		cfg.effect_chain = chain
+		patches["%d shelves at +24 dB" % count] = cfg
+	var resonant := make_config(1.0, SQUARE)
+	var filter := low_pass(440.0)
+	filter.get_parameter("resonance").base_value = 1.0
+	resonant.effect_chain = chain_of(filter)
+	patches["low-pass at full resonance"] = resonant
+	for label: String in patches:
+		var raw := SynthOfflineRenderer.render_note(patches[label], 69.0, 1.0, float(N) / SR)
+		var result := mix(patches[label], 1, N)
+		var out: PackedVector2Array = result[0]
+		var mixer: SynthOfflineMixer = result[1]
+		var loudest := 0.0
+		var wrong := 0
+		for i in N:
+			loudest = maxf(loudest, absf(raw[i]))
+			wrong += int(out[i].x != clampf(raw[i], -1.0, 1.0))
+		check("hot signal untouched: " + label, loudest > 1.0 and wrong == 0 and mixer.get_non_finite_sample_count() == 0,
+				"voice peak %.1f, %d samples differ" % [loudest, wrong])
+
+# Track with one note per entry [cutoff, on, off]. Returns [samples, mixer].
+func mix_bass(notes: Array, master: SynthAudioEffect, polyphony := 4) -> Array:
+	var m := SynthOfflineMixer.new()
+	m.init(SR)
+	var t := m.add_track(bass(1000.0, master), polyphony)
+	for n: Array in notes:
+		m.schedule_note(t, 36.0, 0.8, n[1], n[2], {"fx0.cutoff": n[0]})
+	return [m.render(4 * SR), m]
+
+func test_rejected_values() -> void:
+	const N := 16384
+	var cfg := make_config(0.5)
+	var ping := PingPongDelay.new()
+	var tape := TapeDelay.new()
+	var chain := chain_of(ping)
+	chain.add_effect(tape)
+	cfg.effect_chain = chain
+	var clean: PackedVector2Array = mix(cfg, 1, N)[0]
+	var m := SynthOfflineMixer.new()
+	m.init(SR)
+	var t := m.add_track(cfg)
+	var accepted: Array[String] = []
+	for name: String in ["pitch", "pulse_width", "amplitude", "fx0.delay_time", "fx0.offset", "fx1.wow_amount"]:
+		for value: float in [NAN, INF, -INF, 1.0e39]:
+			if m.schedule_parameter(t, name, value, 4096):
+				accepted.append("%s %f" % [name, value])
+	check("schedule_parameter refuses non-finite values", accepted.is_empty(), str(accepted))
+	check("schedule_gain_ramp refuses non-finite values", not m.schedule_gain_ramp(t, NAN, 4096, 0) and not m.schedule_gain_ramp(t, INF, 4096, 0), "")
+	check("schedule_note refuses a non-finite note or velocity",
+			not m.schedule_note(t, NAN, 1.0, 0, -1) and not m.schedule_note(t, 69.0, INF, 0, -1), "")
+	m.schedule_note(t, 69.0, 1.0, 0, -1, {"pitch": NAN, "fx0.delay_time": NAN, "fx0.offset": INF, "fx1.wow_amount": NAN})
+	var out := m.render(N)
+	check("rejected values and controls change nothing", out == clean and peak(out) > 0.05 and m.get_non_finite_sample_count() == 0,
+			"peak %f, %d non-finite" % [peak(out), m.get_non_finite_sample_count()])
 
 func test_denormals() -> void:
 	# A short note into a reverb, then a long tail: it has to end in exact zeros.
@@ -273,6 +568,14 @@ func _initialize() -> void:
 	test_soft_clip_and_headroom()
 	test_voice_non_finite()
 	test_master_non_finite()
+	test_bad_pitch_recovery()
+	test_bad_state_direct()
+	test_formant_recovery()
+	test_runaway()
+	test_slow_runaway()
+	test_muting_threshold()
+	test_hot_signals_untouched()
+	test_rejected_values()
 	test_denormals()
 
 	# AudioSynthPlayer: the settings and counters reach the live playback.
@@ -316,6 +619,14 @@ func _process(delta: float) -> bool:
 		return false
 	check("player counts clipped samples", player.get_clipped_sample_count() > 0, str(player.get_clipped_sample_count()))
 	check("player counts no non-finite samples", player.get_non_finite_sample_count() == 0, str(player.get_non_finite_sample_count()))
+	# Every player call that reaches the audio thread refuses NaN and inf.
+	var amplitude: ModulatedParameter = player.configuration.amplitude_modulation
+	var before := amplitude.base_value
+	player.set_parameter("amplitude", NAN)
+	player.schedule_parameter("amplitude", INF, player.get_mixed_frames())
+	player.schedule_gain_ramp(NAN, player.get_mixed_frames(), 0)
+	check("player keeps the old value on a non-finite one", amplitude.base_value == before, "%f, was %f" % [amplitude.base_value, before])
+	check("player refuses a non-finite velocity", player.schedule_note(69, NAN, player.get_mixed_frames(), -1) == null, "")
 	return finish()
 
 func finish() -> bool:
