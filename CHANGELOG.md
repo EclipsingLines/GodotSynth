@@ -45,7 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A NaN or infinite sample from a voice or the master effect chain no longer reaches the output or leaves the chain stuck: it becomes silence and the state that produced it is cleared
-- A voice whose filter runs away no longer comes out as full-scale noise: it is muted until its next note, and master effects it had already reached are cleared
+- A voice whose filter runs away no longer stays at full-scale noise, also behind a distortion or another effect that keeps the output in range: it is muted until its next note, and master effects it had already reached are cleared. A master chain that runs away is left out until nothing is playing. A slow runaway is still loud until it reaches the limit, which can take tens of seconds (see the effects documentation).
+- `CueConductor.set_param()` refuses NaN and infinity and returns `false`
+- `SynthOfflineRenderer.render_note_stereo()` renders in blocks of at most 512 frames, like the live mix, so a larger `block_size` no longer changes when a voice is muted
 - Square, pulse and sub square voices no longer stay silent for good after a NaN pitch, and `FormantFilter` no longer stays silent after a NaN vowel position
 - `set_parameter`, `schedule_parameter`, note controls, `schedule_gain_ramp` and note pitch and velocity refuse NaN and infinity with a warning. A NaN `delay_time`, `offset` or `wow_amount` sent this way could crash the engine.
 - The musical presets (`BassPreset`, `LeadSynthPreset`, `PadSynthPreset`, `KickDrumPreset`, `SnareDrumPreset`, `HiHatPreset`, `ArpeggiatorPreset`) had a filter cutoff in the old 0..1 unit, which pinned the filter at its 20 Hz floor, and a `pitch` that was an absolute MIDI number, which the engine clamped to +24 semitones. Their cutoff is now in Hz (20..20000) and their `pitch` is a 0 semitone offset, so they play at the pitch of the note you give them and sound different (as intended).
