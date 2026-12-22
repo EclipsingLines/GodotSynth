@@ -9,6 +9,7 @@ extends RefCounted
 ##   e  events in one cycle         q  events sounding at once
 ##   w  work to query one cycle     s  pattern objects compiling it builds
 ##   p  parts a cycle is cut into   d  nesting depth, through lets
+##   l  longest event in cycles (struct and segment query their source over it)
 ##   v  largest numeric value       r  largest denominator of a value
 ##   lo smallest non-zero magnitude (0: arbitrarily close to zero, INF: always 0)
 ##   neg  whether a value can be negative
@@ -104,7 +105,7 @@ func _report(code: String, message: String) -> void:
 
 ## Applies the limits that hold for every pattern, playing or not.
 func _checked(sum: Dictionary) -> Dictionary:
-	for key: String in ["e", "q", "w", "s", "p"]:
+	for key: String in ["e", "q", "w", "s", "p", "l"]:
 		sum[key] = minf(sum[key], HUGE)
 	if sum["d"] > CueValidator.MAX_DEPTH:
 		_report("E_LIMIT_DEPTH", "nesting is deeper than %d levels" % CueValidator.MAX_DEPTH)
@@ -132,7 +133,7 @@ func _count(value: float, what: String) -> float:
 
 static func _leaf(events: float = 1.0) -> Dictionary:
 	return {"e": events, "q": minf(events, 1.0), "w": 1.0, "s": 1.0, "p": 1.0, "d": 1,
-		"v": 0.0, "r": 1.0, "lo": INF, "neg": false}
+		"v": 0.0, "r": 1.0, "lo": INF, "neg": false, "l": 1.0}
 
 
 func _number(value: float) -> Dictionary:
@@ -155,6 +156,8 @@ static func _continuous(largest: float, smallest: float, negative: bool) -> Dict
 	out["lo"] = smallest
 	out["r"] = CONTINUOUS
 	out["neg"] = negative
+	# A signal has no events of its own.
+	out["l"] = 0.0
 	return out
 
 
@@ -166,6 +169,7 @@ static func _values(out: Dictionary, parts: Array) -> void:
 		out["lo"] = minf(out["lo"], part["lo"])
 		out["neg"] = out["neg"] or part["neg"]
 		out["d"] = maxi(out["d"], part["d"] + 1)
+		out["l"] = maxf(out["l"], part["l"])
 
 
 func _stack(parts: Array) -> Dictionary:
@@ -398,6 +402,11 @@ func _apply(link: Dictionary, sum: Dictionary) -> Dictionary:
 			speed = _count(speed, name + "() speed-up")
 			out["e"] *= maxf(speed, 1.0)
 			out["w"] *= maxf(speed, 1.0)
+			# Events stretch by the inverse of the slowest speed.
+			var stretch: float = arg["v"]
+			if name == "fast":
+				stretch = CONTINUOUS if arg["lo"] <= 0.0 else (0.0 if is_inf(arg["lo"]) else 1.0 / arg["lo"])
+			out["l"] *= stretch
 			# A factor a/b cuts time into up to a * b parts.
 			var parts: float = arg["r"] * (1.0 if arg["r"] >= CONTINUOUS else maxf(ceilf(arg["v"]), 1.0))
 			out["p"] *= parts
@@ -416,8 +425,12 @@ func _apply(link: Dictionary, sum: Dictionary) -> Dictionary:
 		"segment":
 			var k := _count(args[0]["v"], "segment() count")
 			_build(k)
+			# The source is queried over each of the k slots, however long they are.
+			var arg: Dictionary = args[0]
+			var length: float = CONTINUOUS if arg["lo"] <= 0.0 else (0.0 if is_inf(arg["lo"]) else 1.0 / arg["lo"])
 			out["e"] = k * maxf(sum["q"], 1.0)
-			out["w"] = sum["w"] * maxf(k, 1.0) + k
+			out["w"] = sum["w"] * maxf(k, 1.0) * maxf(length, 1.0) + k
+			out["l"] = length
 			out["p"] *= args[0]["r"] * maxf(ceilf(k), 1.0)
 			_patterned(link, 0, out, out["w"])
 		"iter":
@@ -430,7 +443,12 @@ func _apply(link: Dictionary, sum: Dictionary) -> Dictionary:
 			var bools: Dictionary = args[0]
 			var slots: float = bools["e"] * maxf(sum["q"], 1.0)
 			out["e"] = slots if name == "struct" else sum["e"] + slots
-			out["w"] += bools["w"] + maxf(bools["e"], 1.0) * sum["w"]
+			if name == "struct":
+				# The source is queried over the whole of each event of the rhythm.
+				out["w"] += bools["w"] + maxf(bools["e"], 1.0) * sum["w"] * maxf(bools["l"], 1.0)
+				out["l"] = bools["l"]
+			else:
+				out["w"] += bools["w"] + maxf(sum["e"], 1.0) * bools["w"]
 			out["p"] *= bools["p"]
 			out["s"] += bools["s"]
 		"euclid", "euclidRot":
@@ -440,6 +458,7 @@ func _apply(link: Dictionary, sum: Dictionary) -> Dictionary:
 			var onsets := minf(k, n)
 			out["e"] = onsets * maxf(sum["q"], 1.0)
 			out["w"] += n + maxf(onsets, 1.0) * sum["w"]
+			out["l"] = 1.0
 			out["s"] += n
 			out["p"] *= maxf(n, 1.0)
 			for i: int in range(args.size()):
@@ -484,6 +503,7 @@ func _higher_order(link: Dictionary, sum: Dictionary, out: Dictionary) -> Dictio
 	out["d"] = maxi(out["d"], int(changed["d"]) + 1)
 	out["p"] = maxf(out["p"], changed["p"])
 	_values(out, [changed])
+	out["l"] = maxf(sum["l"], changed["l"])
 	var alternates := name == "every" or name == "someCycles" or name == "someCyclesBy"
 	for key: String in ["e", "q", "w"]:
 		out[key] = maxf(sum[key], changed[key]) if alternates else sum[key] + changed[key]
@@ -629,6 +649,8 @@ func _mini_step(step: Dictionary) -> Dictionary:
 				out["e"] = onsets * maxf(out["q"], 1.0)
 				out["w"] = n + maxf(onsets, 1.0) * out["w"]
 				out["s"] += n
+				out["w"] *= maxf(out["l"], 1.0)
+				out["l"] = 1.0
 				out["p"] *= maxf(n, 1.0)
 				out["d"] += 1
 			"degrade":
@@ -648,16 +670,19 @@ func _mini_factor(out: Dictionary, mod: Dictionary) -> void:
 			if String(atom["text"]).is_valid_float():
 				atoms.append(_number(String(atom["text"]).to_float()))
 	var speed := 0.0
+	var slowest := INF
 	var parts := 1.0
 	for atom: Dictionary in atoms:
 		if atom["v"] == 0.0:
 			continue
 		var factor: float = 1.0 / atom["v"] if mod["op"] == "slow" else atom["v"]
 		speed = maxf(speed, factor)
+		slowest = minf(slowest, factor)
 		parts = maxf(parts, atom["r"] * maxf(ceilf(atom["v"]), 1.0))
 	speed = _count(speed, "mini factor speed-up")
 	out["e"] *= maxf(speed, 1.0)
 	out["w"] *= maxf(speed, 1.0)
+	out["l"] *= 0.0 if is_inf(slowest) else 1.0 / slowest
 	out["p"] *= parts
 	out["d"] += 1
 	if arg["type"] != "number":
