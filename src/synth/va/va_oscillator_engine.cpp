@@ -5,10 +5,10 @@
 #include "../core/synth_note_context.h"
 #include "va_synth_configuration.h"
 #include <cmath>
-#include <limits>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/templates/pair.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
+#include <limits>
 
 namespace godot {
 

@@ -6,9 +6,9 @@
 #include "modulation_source.h"
 #include "output_stage.h"
 #include "synth_note_context.h"
+#include <cstring>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
-#include <cstring>
 
 namespace godot {
 
