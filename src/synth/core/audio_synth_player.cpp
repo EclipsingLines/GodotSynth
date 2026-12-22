@@ -117,6 +117,7 @@ bool AudioSynthPlayer::_set(const StringName &p_name, const Variant &p_value) {
 }
 
 void AudioSynthPlayer::set_configuration(const Ref<SynthConfiguration> &p_config) {
+	const StringName previous_output_bus = configuration.is_valid() ? StringName(configuration->get_output_bus()) : StringName();
 	configuration = p_config;
 
 	// Stop all current voices when configuration changes
@@ -126,11 +127,13 @@ void AudioSynthPlayer::set_configuration(const Ref<SynthConfiguration> &p_config
 	// has given the player a bus of their own. get_bus() reads "Master" for a
 	// bus that does not exist, which can be the one this player took earlier
 	// (since removed: follow on) or one the user set ahead of adding it (keep).
+	// A saved scene writes the configuration's bus back to `bus`, so a value equal
+	// to the previous configuration's output_bus does not count as the user's.
 	AudioServer *server = AudioServer::get_singleton();
 	const StringName current_bus = get_bus();
 	const bool on_master = current_bus == StringName("Master");
 	const bool follows = current_bus == configured_bus || (on_master && server->get_bus_index(configured_bus) < 0);
-	const bool awaits_bus = on_master && !requested_bus.is_empty() && requested_bus != StringName("Master") && requested_bus != configured_bus && server->get_bus_index(requested_bus) < 0;
+	const bool awaits_bus = on_master && !requested_bus.is_empty() && requested_bus != StringName("Master") && requested_bus != configured_bus && requested_bus != previous_output_bus && server->get_bus_index(requested_bus) < 0;
 	if (configuration.is_valid() && follows && !awaits_bus) {
 		String bus_name = configuration->get_output_bus();
 		// Validate that the bus exists
@@ -144,6 +147,8 @@ void AudioSynthPlayer::set_configuration(const Ref<SynthConfiguration> &p_config
 		// If bus not found, default to "Master"
 		configured_bus = bus_found ? bus_name : String("Master");
 		set_bus(configured_bus);
+		// Whatever was written to `bus` before is overridden now.
+		requested_bus = StringName();
 	}
 
 	sync_master_chain();
