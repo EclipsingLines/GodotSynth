@@ -4,8 +4,8 @@
 		Delay with several taps.
 	</brief_description>
 	<description>
-		The delay line holds 3 seconds; later taps are limited to that.
-		[b]Known issue:[/b] the effect allocates memory on the audio thread, which can cause crackles; prefer one instance in a master chain.
+		The delay line is sized from the parameter ranges, up to 5 seconds; later taps sound at its end.
+		[b]Known issue:[/b] it rebuilds its list of taps for every sample on the audio thread, which costs CPU; prefer one instance in a master chain.
 		Parameter names: [code]base_delay[/code], [code]feedback[/code], [code]mix[/code], [code]spread[/code], [code]taps[/code], [code]decay[/code].
 		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
 	</description>

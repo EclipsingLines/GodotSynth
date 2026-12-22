@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An in-editor class reference: press F1 or Ctrl+click a class in the script editor to read about it, its properties and methods, with units, ranges and defaults. It is built into the editor and `template_debug` libraries. Current defects are marked "Known issue".
 - Editor icons for the extension's classes
 - When the native library is missing, the editor plugin now shows one dialog with links to the releases and build instructions, instead of failing while loading its inspector scripts
+- `Chorus`, `Flanger` and `Phaser` effects with modulated parameters, true stereo on `master_effect_chain` and mono processing on a voice. Chorus is meant for the master chain, as a copy per voice is costly (`tests/test_modulation_effects.gd`)
 - `SynthOfflineRenderer.render_note(config, note, velocity, duration, release_at, sample_rate, block_size)` renders one note to a `PackedFloat32Array` without an audio device, and `tests/offline_render.gd` uses it as a headless regression test
 - `SynthAudioEffect.set_sample_rate()` / `EffectChain.set_sample_rate()`
 - `SynthConfiguration.master_effect_chain`: an optional effect chain processed once on the stereo mix of all voices, after the per-voice `effect_chain`. It's off (empty) by default, so existing presets sound the same. `PingPongDelay` and `Reverb` run in true stereo there; other effects run on left and right separately.
@@ -31,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The delay effects share one interpolating delay line. A constant delay time sounds as before, also on a pooled voice that last played another delay time and after the time has been changed, and a swept delay time now glides instead of stepping through whole samples. A reverse delay picks up a new delay time at the start of its next segment.
+- Delay buffers are sized from each parameter's `mod_max`, so delays that used to be cut short now play at their full length: a second ping-pong line longer than 2 s, multi-tap taps between 3 and 5 s (the multi-tap line stops at 5 s, and later taps sound there), and a delay of exactly 2 s (was one sample short). A tape delay at or just under 2 s now gets its full wow, which used to be cut off at 2 s, so it sounds different there (up to about 0.1 per sample on a test signal). This changes memory use per instance; at 48 kHz with default ranges a multi-tap delay grows from about 0.6 MB to 1 MB and a comb filter delay shrinks from 0.6 MB to 16 KB. If you raise `mod_max` on a parameter that is already assigned, assign the parameter again (or set the sample rate) to resize the buffer.
 - Saw, square, pulse, sub square and super saw are band-limited (PolyBLEP), so high notes no longer alias. Aliasing at A7 dropped from about −26 dB to below −80 dB. High notes sound slightly cleaner than before.
 - Faster audio path. The mixer no longer allocates per block, voices render straight into a fixed buffer, engines and effects cache their parameter pointers instead of looking them up by name every sample, and effect chains dispatch through raw pointers. In a debug build, a C4 saw renders at about 309× realtime instead of 84×, and with a low-pass filter and ping-pong delay at about 26× instead of 6×.
 

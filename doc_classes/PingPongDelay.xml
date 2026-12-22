@@ -4,7 +4,7 @@
 		Two delay lines that pass the echo between each other.
 	</brief_description>
 	<description>
-		The input enters the first line and the second is fed only by the first. In a master effect chain the lines are the left and right outputs; in a voice chain they are averaged to mono. Each line holds 2 seconds.
+		The input enters the first line and the second is fed only by the first. In a master effect chain the lines are the left and right outputs; in a voice chain they are averaged to mono. The lines are sized from the [code]mod_max[/code] of the delay time and offset parameters.
 		Parameter names: [code]delay_time[/code], [code]feedback[/code], [code]mix[/code], [code]cross_feedback[/code], [code]offset[/code].
 		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
 	</description>

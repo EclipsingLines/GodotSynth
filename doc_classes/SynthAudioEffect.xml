@@ -40,7 +40,7 @@
 		<method name="get_tail_length" qualifiers="const">
 			<return type="float" />
 			<description>
-				Seconds the effect keeps sounding after its input stops, estimated from base values. 0 for effects without a tail.
+				Seconds the effect keeps sounding after its input stops, estimated from its parameters. 0 for effects without a tail.
 			</description>
 		</method>
 		<method name="process_sample">

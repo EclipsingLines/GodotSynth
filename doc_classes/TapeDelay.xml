@@ -4,7 +4,7 @@
 		Delay with wobble, filtering and saturation, like a tape echo.
 	</brief_description>
 	<description>
-		The delay line holds 2 seconds.
+		The delay line is sized from the [code]mod_max[/code] of the delay time parameter, 2 seconds by default.
 		The filtering setting shapes the tone of the echo.
 		[b]Known issue:[/b] both of its filters are currently low-passes, so echoes are dull and nearly inaudible at 0; use higher values.
 		Parameter names: [code]delay_time[/code], [code]feedback[/code], [code]mix[/code], [code]saturation[/code], [code]wow_amount[/code], [code]filtering[/code].

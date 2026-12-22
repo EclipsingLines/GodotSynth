@@ -4,7 +4,7 @@
 		Delay with filtering and soft clipping in the feedback loop.
 	</brief_description>
 	<description>
-		The delay line holds 2 seconds.
+		The delay line is sized from the [code]mod_max[/code] of the delay time parameter, 2 seconds by default.
 		Parameter names: [code]delay_time[/code], [code]feedback[/code], [code]mix[/code], [code]lp_freq[/code], [code]hp_freq[/code], [code]resonance[/code].
 		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
 	</description>

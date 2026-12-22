@@ -58,6 +58,11 @@
 #include "effects/distortion/rectifier_distortion.h"
 #include "effects/distortion/wave_shaper_distortion.h"
 
+#include "effects/modulation/chorus.h"
+#include "effects/modulation/flanger.h"
+#include "effects/modulation/modulation_effect.h"
+#include "effects/modulation/phaser.h"
+
 #include "effects/effect_chain.h"
 #include "effects/spatial/reverb.h"
 #include "effects/synth_audio_effect.h"
@@ -124,6 +129,13 @@ void register_delay_effects() {
 	GDREGISTER_CLASS(CombFilterDelay);
 }
 
+void register_modulation_effects() {
+	GDREGISTER_ABSTRACT_CLASS(ModulationEffect);
+	GDREGISTER_CLASS(Chorus);
+	GDREGISTER_CLASS(Flanger);
+	GDREGISTER_CLASS(Phaser);
+}
+
 void register_distortion_effects() {
 	GDREGISTER_ABSTRACT_CLASS(DistortionEffect);
 	GDREGISTER_CLASS(ClipDistortion);
@@ -144,6 +156,7 @@ void register_spatial_effects() {
 void register_effects() {
 	register_filters();
 	register_delay_effects();
+	register_modulation_effects();
 	register_distortion_effects();
 	register_spatial_effects();
 }
