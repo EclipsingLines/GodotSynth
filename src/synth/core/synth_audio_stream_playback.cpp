@@ -179,10 +179,13 @@ bool SynthAudioStreamPlayback::push_events(const SynthNoteEvent *p_events, int p
 	std::unique_lock<std::mutex> lock = lock_producers();
 
 	bool release = true;
+	int waiting = 0; // Events that will count against the pending array.
 	for (int i = 0; i < p_count; i++) {
 		release = release && (p_events[i].type == SynthNoteEvent::NOTE_OFF || p_events[i].type == SynthNoteEvent::RELEASE_ALL);
+		waiting += takes_pending_slot(p_events[i]) ? 1 : 0;
 	}
-	if (p_count > get_free_event_slots(release)) {
+	const int reserve = release ? 0 : RELEASE_RESERVE;
+	if (p_count > get_free_ring_slots() - reserve || (waiting > 0 && waiting > get_free_pending_slots() - reserve)) {
 		if (p_count_refused) {
 			count_refused(p_count);
 		}
@@ -199,10 +202,18 @@ std::unique_lock<std::mutex> SynthAudioStreamPlayback::lock_producers() {
 	return std::unique_lock<std::mutex>(producer_mutex);
 }
 
-// The audio thread only ever makes more room, so under lock_producers() the answer stays true.
-int SynthAudioStreamPlayback::get_free_event_slots(bool p_release) const {
+// The audio thread only ever makes more room, so under lock_producers() the answers stay true.
+int SynthAudioStreamPlayback::get_free_ring_slots() const {
 	const uint32_t queued = event_write_index.load(std::memory_order_relaxed) - event_read_index.load(std::memory_order_acquire);
-	int room = MIN(EVENT_QUEUE_SIZE - (int)queued, PENDING_EVENT_CAPACITY - outstanding_events.load(std::memory_order_acquire));
+	return EVENT_QUEUE_SIZE - (int)queued;
+}
+
+int SynthAudioStreamPlayback::get_free_pending_slots() const {
+	return PENDING_EVENT_CAPACITY - outstanding_events.load(std::memory_order_acquire);
+}
+
+int SynthAudioStreamPlayback::get_free_event_slots(bool p_release) const {
+	int room = MIN(get_free_ring_slots(), get_free_pending_slots());
 	if (!p_release) {
 		room -= RELEASE_RESERVE;
 	}
@@ -212,10 +223,12 @@ int SynthAudioStreamPlayback::get_free_event_slots(bool p_release) const {
 // The caller holds lock_producers() and has checked that p_count events fit.
 void SynthAudioStreamPlayback::push_events_locked(const SynthNoteEvent *p_events, int p_count) {
 	const uint32_t write = event_write_index.load(std::memory_order_relaxed);
+	int waiting = 0;
 	for (int i = 0; i < p_count; i++) {
 		event_queue[(write + i) & (EVENT_QUEUE_SIZE - 1)] = p_events[i];
+		waiting += takes_pending_slot(p_events[i]) ? 1 : 0;
 	}
-	outstanding_events.fetch_add(p_count, std::memory_order_relaxed);
+	outstanding_events.fetch_add(waiting, std::memory_order_relaxed);
 	event_write_index.store(write + p_count, std::memory_order_release);
 }
 
@@ -301,7 +314,6 @@ void SynthAudioStreamPlayback::process_events(int64_t p_block_start) {
 			event.voice.unref();
 			event.context.unref();
 			event.parameter.unref();
-			outstanding_events.fetch_sub(1, std::memory_order_release);
 			read++;
 			event_read_index.store(read, std::memory_order_release);
 			continue;

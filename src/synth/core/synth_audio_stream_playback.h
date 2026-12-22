@@ -93,8 +93,8 @@ private:
 	int pending_count = 0;
 	std::atomic<int64_t> late_events{ 0 };
 	std::atomic<int> pending_count_published{ 0 }; // copy of pending_count for the main thread
-	// Events accepted and not yet applied: queued plus pending. Producers add, the audio thread
-	// subtracts. Keeping it within PENDING_EVENT_CAPACITY means pending_events never overflows.
+	// Events accepted and not yet applied: queued plus pending, without those applied straight
+	// from the queue (see takes_pending_slot()). Producers add, the audio thread subtracts. Keeping it within PENDING_EVENT_CAPACITY means pending_events never overflows.
 	std::atomic<int> outstanding_events{ 0 };
 
 	std::atomic<double> current_time{ 0.0 };
@@ -136,6 +136,11 @@ private:
 	static void clear_event(SynthNoteEvent &p_event);
 	void start_voice(const Ref<SynthVoice> &p_voice, const Ref<SynthNoteContext> &p_context);
 	void remove_active_voice_at(int p_index);
+
+	// A master chain is installed as it is read from the queue and never waits in pending_events.
+	static bool takes_pending_slot(const SynthNoteEvent &p_event) { return p_event.type != SynthNoteEvent::SET_MASTER_CHAIN; }
+	int get_free_ring_slots() const;
+	int get_free_pending_slots() const;
 
 protected:
 	static void _bind_methods();
