@@ -215,7 +215,8 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 		case SynthNoteEvent::RELEASE_ALL:
 			for (int i = 0; i < active_voice_count; i++) {
 				if (active_voices[i].is_valid()) {
-					Ref<SynthNoteContext> voice_context = active_voices[i]->get_context();
+					// Not get_context(): that resets the context for a new note.
+					Ref<SynthNoteContext> voice_context = active_voices[i]->get_current_context();
 					if (voice_context.is_valid()) {
 						voice_context->note_off(voice_context->get_absolute_time());
 					}
