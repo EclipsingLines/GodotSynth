@@ -34,3 +34,9 @@ The Godot Synth Engine features a powerful modulation system that allows you to 
 Expanding the modulated parameter allows for control of the modulation source and depth.
 
 The white bar in the visualizer indicates the base value, the blue area represents the modulated region.
+
+## Note Starts
+
+Every note starts its envelopes from the attack stage, including a note that takes over a voice still playing or releasing another one. LFOs and note duration modulation follow the note's own time, so they also begin again with each note. Effect buffers are not cleared, so delay tails keep ringing.
+
+Calling `note_on` again on a context that is already playing retriggers that note; it is not a new note, and a sustaining envelope stays in sustain.

@@ -1,12 +1,56 @@
 class_name CuePlayer
 extends Node
 ## Plays an adaptive cue (.cue file): loads it, creates the players, drives the conductor from the audio clock.
+##
+## A loaded cue also appears as properties, so AnimationPlayer, Tween and the remote inspector can
+## drive it: "state" (writing it is set_state()) and "params/<name>" (set_param()). A value written
+## while stopped is kept and applies at the next play().
 
 ## Emitted when the audio clock passes a state switch point (not when set_state was called).
 signal state_changed(from_state: String, to_state: String)
 
 @export_file("*.cue") var cue_path: String = ""
 @export var autoplay: bool = false
+## Use seed_override for the cue's random choices instead of the file's seed line.
+## Read when a cue is loaded: set it before load_cue(), or load again.
+@export var override_seed: bool = false
+## The seed used when override_seed is on.
+@export var seed_override: int = 0
+## How far ahead of the audio clock the cue is scheduled. A frame longer than this loses notes;
+## a longer lookahead makes set_state(), stingers and params respond later.
+@export_range(0.05, 1.0, 0.01, "suffix:s") var lookahead: float = 0.15:
+	set(value):
+		lookahead = value
+		if transport != null:
+			transport.lookahead_sec = value
+## Audio bus of every player of the cue. Empty: each instrument's configuration decides.
+@export var bus: StringName = &"":
+	set(value):
+		bus = value
+		for key: Variant in players:
+			_apply_bus(players[key])
+## Volume of every player of the cue, on top of the cue's own gains and fades.
+@export_range(-80.0, 24.0, 0.1, "suffix:dB") var volume_db: float = 0.0:
+	set(value):
+		volume_db = value
+		for key: Variant in players:
+			(players[key] as AudioSynthPlayer).volume_db = value
+## Keep the music running while the SceneTree is paused. Sets process_mode to ALWAYS, and puts the
+## previous mode back when turned off. Off: the cue freezes with the tree and resumes where it was.
+@export var keep_playing_when_paused: bool = false:
+	set(value):
+		if value == keep_playing_when_paused:
+			return
+		keep_playing_when_paused = value
+		if value:
+			_process_mode_before = process_mode
+			process_mode = Node.PROCESS_MODE_ALWAYS
+		else:
+			process_mode = (_process_mode_before if _process_mode_before >= 0 else Node.PROCESS_MODE_INHERIT) as ProcessMode
+## The process_mode to return to, -1 when none was recorded. Stored so that duplicate() and a
+## saved scene keep it: declared after keep_playing_when_paused, it is applied after that setter,
+## which on a copy only sees the ALWAYS that was copied first.
+@export_storage var _process_mode_before: int = -1
 
 var catalog: CueCatalog
 var transport: SynthTransport
@@ -15,10 +59,19 @@ var players: Dictionary = {}          # "group/instrument" -> AudioSynthPlayer
 var pairs: Dictionary = {}            # CueScan result: {group: PackedStringArray}
 var diagnostics: Array[Dictionary] = []   # of the last load (errors and warnings)
 
+## The most prebuffer() schedules ahead. A dense cue gets less: see prebuffer().
+const MAX_PREBUFFER_SEC := 10.0
+## The highest tempo set_tempo() accepts, in beats per minute.
+const MAX_TEMPO_BPM := 1000.0
+const _PREBUFFER_STEP_SEC := 0.25
+const _PREBUFFER_WAIT_MSEC := 100   # for the mixer to take events off a full queue
+
 var _sink: CueLiveSink
 var _loaded: bool = false
 var _playing: bool = false
 var _log_seen: int = 0
+var _state_preset: String = ""        # "state" written while stopped
+var _param_presets: Dictionary = {}   # "params/<name>" written while stopped
 var _announce: Array[Dictionary] = []    # {cycle, from, to}: switches the clock has not passed yet
 
 func load_cue(path: String) -> Array[Dictionary]:
@@ -49,7 +102,7 @@ func load_source(source: String) -> Array[Dictionary]:
 		if String(d["severity"]) == "error":
 			diagnostics = validated
 			return diagnostics
-	var compiled: Dictionary = CueLib.compile(parsed["ast"], 0)
+	var compiled: Dictionary = CueLib.compile(parsed["ast"], seed_override if override_seed else 0, override_seed)
 	if not (compiled["errors"] as Array).is_empty():
 		var errs: Array[Dictionary] = []
 		for e: Variant in compiled["errors"]:
@@ -78,12 +131,16 @@ func load_source(source: String) -> Array[Dictionary]:
 				diagnostics = [cfg_diag]
 				return diagnostics
 			p.configuration = cfg
+			p.volume_db = volume_db
+			if bus != &"":
+				p.bus = bus   # after the configuration, so that an explicit "Master" wins too
 			p.polyphony = catalog.polyphony(inst)
 			p.name = "%s_%s" % [g, inst]
 			add_child(p)
 			players[g + "/" + inst] = p
 			_sink.register_player(g, inst, p)
 	transport = SynthTransport.new()
+	transport.lookahead_sec = lookahead
 	add_child(transport)
 	for key: Variant in players:
 		transport.players.append(players[key])
@@ -92,7 +149,11 @@ func load_source(source: String) -> Array[Dictionary]:
 	conductor = CueConductor.new(compiled, catalog, _sink, transport.cycle_to_frame, pairs)
 	_loaded = true
 	diagnostics = validated
+	notify_property_list_changed()
 	return diagnostics
+
+func _apply_bus(player: AudioSynthPlayer) -> void:
+	player.bus = bus if bus != &"" else StringName(player.configuration.output_bus)
 
 func is_loaded() -> bool:
 	return _loaded
@@ -108,8 +169,18 @@ func play() -> bool:
 		push_warning("CuePlayer: play() requires the node in the scene tree")
 		return false
 	transport.start()
+	if not can_process():
+		_set_players_paused(true)   # started under a paused tree: restart_stream() made them run
 	_sink.origin_frame = transport.origin_frame
-	conductor.start()
+	_sink.clock = transport.now_frame
+	_sink.skipped_notes = 0
+	_sink.sent_notes = 0
+	_sink.clear_held()
+	conductor.start(_state_preset)
+	for name: String in _param_presets:
+		conductor.set_param(name, _param_presets[name])
+	_state_preset = ""
+	_param_presets.clear()
 	_log_seen = 0
 	_announce.clear()
 	_playing = true
@@ -120,6 +191,8 @@ func stop() -> void:
 	_playing = false
 	if transport != null:
 		transport.stop()
+	if _sink != null:
+		_sink.clear_held()
 	if was_running:
 		_wait_for_reaped_playbacks()
 
@@ -155,6 +228,25 @@ func get_param(name: String) -> float:
 	if _loaded and conductor != null:
 		return conductor.get_param(name)
 	return 0.0
+
+## Changes the tempo, in beats per minute of the cue's own time signature. It takes effect at the
+## next bar line after what has already been scheduled, and lasts until the next load.
+## Refuses values that are not above 0 and at most MAX_TEMPO_BPM.
+func set_tempo(bpm: float) -> bool:
+	if not _loaded or transport == null or conductor == null:
+		push_warning("CuePlayer: set_tempo before load")
+		return false
+	if not (bpm > 0.0 and bpm <= MAX_TEMPO_BPM):   # also false for NaN
+		push_warning("CuePlayer: tempo must be above 0 and at most %d, got %f" % [int(MAX_TEMPO_BPM), bpm])
+		return false
+	transport.set_cps(bpm / 60.0 / float(conductor.beats_per_bar))
+	return true
+
+## The tempo last set, by the cue or set_tempo(), in beats per minute. 0 with nothing loaded.
+func get_tempo() -> float:
+	if transport == null or conductor == null:
+		return 0.0
+	return transport.get_cps() * 60.0 * float(conductor.beats_per_bar)
 
 func get_current_cycle() -> float:
 	if transport != null:
@@ -194,22 +286,172 @@ func get_param_range(name: String) -> Vector2:
 	var p: Dictionary = params[name]
 	return Vector2(float(p["lo"]), float(p["hi"]))
 
+## Notes skipped since play() because a stall had already carried the clock past their start,
+## including notes that were held back for room until it was too late.
+func get_skipped_note_count() -> int:
+	return _sink.skipped_notes if _sink != null else 0
+
+## Events the players received too late, or refused because too many were waiting, since play(). Notes a stall skipped are
+## not events and are counted by get_skipped_note_count().
+func get_late_event_count() -> int:
+	var total := 0
+	for key: Variant in players:
+		total += (players[key] as AudioSynthPlayer).get_late_event_count()
+	return total
+
+## Schedules the cue up to `seconds` ahead (at most MAX_PREBUFFER_SEC), once. Call it right before
+## a load that blocks the main thread, and the music plays through it. What is already scheduled
+## cannot change: a later set_state(), stinger() or param takes effect after it.
+##
+## Returns how far ahead the players are now scheduled, in seconds (get_scheduled_ahead()), or 0.0
+## when refused. A dense cue can fill the players before `seconds` is reached; scheduling stops
+## there, no note is lost, and later frames schedule the rest. It may take up to 0.1 s.
+func prebuffer(seconds: float) -> float:
+	if not _playing:
+		push_warning("CuePlayer: prebuffer before play")
+		return 0.0
+	if not is_finite(seconds):
+		push_warning("CuePlayer: prebuffer needs a finite number of seconds, got %f" % seconds)
+		return 0.0
+	var target := clampf(seconds, 0.0, MAX_PREBUFFER_SEC)
+	_pump()
+	var deadline := Time.get_ticks_msec() + _PREBUFFER_WAIT_MSEC
+	var ahead := lookahead
+	# In small steps, so that little has to be held back when the players fill up.
+	while ahead < target and _send_held(deadline):
+		ahead = minf(ahead + _PREBUFFER_STEP_SEC, target)
+		_schedule_window(ahead)
+	_send_held(deadline)
+	return get_scheduled_ahead()
+
+## How far ahead of the audio clock every player has its events, in seconds. 0 while stopped.
+func get_scheduled_ahead() -> float:
+	if not _playing:
+		return 0.0
+	var frame := transport.cycle_to_absolute_frame(conductor.get_scheduled_to())
+	var held := _sink.get_first_held_frame()
+	if held >= 0:
+		frame = mini(frame, held)
+	return maxf(0.0, float(frame - transport.now_frame())) / float(transport.sample_rate)
+
+# Retries held events until they are all sent (true) or the deadline passes (false). The mixer
+# makes room by taking events off the queue; events still waiting for their frame do not move.
+func _send_held(deadline_msec: int) -> bool:
+	while true:
+		_sink.flush()
+		if _sink.get_held_count() == 0:
+			return true
+		if Time.get_ticks_msec() >= deadline_msec:
+			return false
+		OS.delay_usec(1000)
+	return false
+
+## Sends what was held back, then schedules everything up to the lookahead horizon.
+func _pump() -> void:
+	if transport.reanchor_if_unscheduled():
+		_sink.origin_frame = transport.origin_frame
+	_sink.flush()
+	_schedule_window()
+
+## Schedules up to the lookahead horizon, or `at_least_sec` ahead if that is further.
+func _schedule_window(at_least_sec: float = 0.0) -> void:
+	var w := transport.poll_window(at_least_sec)
+	if not w.is_empty():
+		conductor.process_window(w.from_cycle, w.to_cycle)
+		# _log_seen counts all entries ever recorded; the conductor drops old ones.
+		var log := conductor.get_log()
+		var dropped := conductor.get_log_dropped()
+		for i in range(maxi(0, _log_seen - dropped), log.size()):
+			var e: Dictionary = log[i]
+			if e["type"] == "switch":
+				_announce.append({"cycle": e["cycle"], "from": e["from"], "to": e["to"]})
+		_log_seen = dropped + log.size()
+
 func _process(_delta: float) -> void:
 	if not _playing:
 		return
-	var w := transport.poll_window()
-	if not w.is_empty():
-		conductor.process_window(w.from_cycle, w.to_cycle)
-		var log := conductor.get_log()
-		while _log_seen < log.size():
-			var e: Dictionary = log[_log_seen]
-			_log_seen += 1
-			if e["type"] == "switch":
-				_announce.append({"cycle": e["cycle"], "from": e["from"], "to": e["to"]})
+	_pump()
 	var now := transport.get_current_cycle()
 	while not _announce.is_empty() and now >= float(_announce[0]["cycle"]):
 		var a: Dictionary = _announce.pop_front()
 		state_changed.emit(a["from"], a["to"])
+
+func _get_property_list() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if not _loaded:
+		return out
+	out.append({"name": "state", "type": TYPE_STRING, "usage": PROPERTY_USAGE_EDITOR,
+			"hint": PROPERTY_HINT_ENUM, "hint_string": ",".join(get_state_names())})
+	for name: String in get_param_names():
+		var limits := get_param_range(name)
+		out.append({"name": "params/" + name, "type": TYPE_FLOAT, "usage": PROPERTY_USAGE_EDITOR,
+				"hint": PROPERTY_HINT_RANGE, "hint_string": "%f,%f,0.001" % [limits.x, limits.y]})
+	return out
+
+# The declared param behind "params/<name>", or "" when there is none.
+func _param_of(property: StringName) -> String:
+	var path := String(property)
+	if not _loaded or not path.begins_with("params/"):
+		return ""
+	var name := path.trim_prefix("params/")
+	return name if (conductor.compiled["params"] as Dictionary).has(name) else ""
+
+func _get(property: StringName) -> Variant:
+	if property == &"state":
+		return _state_preset if not _playing and _state_preset != "" else get_state()
+	var name := _param_of(property)
+	if name == "":
+		return null
+	if not _playing and _param_presets.has(name):
+		return _param_presets[name]
+	return get_param(name)
+
+func _set(property: StringName, value: Variant) -> bool:
+	if property == &"state":
+		if not (value is String or value is StringName):
+			return false
+		_write_state(String(value))
+		return true
+	var name := _param_of(property)
+	if name == "" or not (value is float or value is int):
+		return false
+	if _playing:
+		conductor.set_param(name, float(value))
+	else:
+		var limits := get_param_range(name)
+		_param_presets[name] = clampf(float(value), limits.x, limits.y)
+	return true
+
+# With nothing loaded there is nothing to drive, and "" is what "state" reads while stopped.
+func _write_state(name: String) -> void:
+	if not _loaded or name == "":
+		return
+	if not (conductor.compiled["states"] as Dictionary).has(name):
+		push_warning("CuePlayer: unknown state '%s'" % name)
+	elif not _playing:
+		_state_preset = name
+	elif name != conductor.get_pending_state():
+		# An animation may write the same value every frame: asking again for the pending state
+		# would move its switch point each time.
+		conductor.set_state(name)
+
+## Godot would pause the child players one at a time, and a mix step falling in between leaves
+## their clocks a block apart for good. A parent is notified before its children, so pausing all
+## of them here under one lock keeps them equal; the children's own pause is then a no-op.
+## The transport needs no shift: its clock is the mixed frame count, which stops with the players.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PAUSED:
+		_set_players_paused(true)
+	elif what == NOTIFICATION_UNPAUSED:
+		_set_players_paused(false)
+
+func _set_players_paused(paused: bool) -> void:
+	if players.is_empty():
+		return
+	AudioServer.lock()
+	for key: Variant in players:
+		(players[key] as AudioSynthPlayer).stream_paused = paused
+	AudioServer.unlock()
 
 func _ready() -> void:
 	if autoplay and cue_path != "":
@@ -240,6 +482,9 @@ func _unload() -> void:
 	_playing = false
 	_announce.clear()
 	_log_seen = 0
+	_state_preset = ""
+	_param_presets.clear()
+	notify_property_list_changed()
 
 ## The audio server deletes a stopped playback on its next mix step, and nothing
 ## after that: a playback still in its list when the process quits is a

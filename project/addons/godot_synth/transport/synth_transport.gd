@@ -37,6 +37,7 @@ var running: bool = false
 var _segments: Array[Dictionary] = []
 var _scheduled_to: float = 0.0
 var _drift_warned: bool = false
+var _reanchored: bool = false
 var _drift_timer: float = 0.0
 
 func _init() -> void:
@@ -74,7 +75,7 @@ func set_cps(p_cps: float) -> void:
 	var boundary := ceilf(_scheduled_to)
 	while _segments.size() > 1 and float(_segments[_segments.size() - 1]["start_cycle"]) >= boundary:
 		_segments.pop_back()
-	if float(_segments[0]["start_cycle"]) >= boundary:   # nothing scheduled yet (boundary == 0.0)
+	if float(_segments[0]["start_cycle"]) >= boundary:   # nothing scheduled beyond its start
 		_segments[0]["cps"] = p_cps
 		return
 	if is_equal_approx(float(_segments[_segments.size() - 1]["cps"]), p_cps):
@@ -84,18 +85,42 @@ func set_cps(p_cps: float) -> void:
 ## Next cycles [from_cycle, to_cycle) to schedule: [code]from_cycle[/code] is the previous
 ## call's [code]to_cycle[/code] (0.0 on the first call) and [code]to_cycle[/code] is the
 ## lookahead horizon, so consecutive windows neither overlap nor leave gaps.
-func poll_window() -> CycleWindow:
+## [param at_least_sec] pushes the horizon further for this call only.
+func poll_window(at_least_sec: float = 0.0) -> CycleWindow:
 	var w := CycleWindow.new()
 	w.from_cycle = _scheduled_to
 	w.to_cycle = _scheduled_to
 	if not running:
 		return w
-	var horizon := _now_frame() - origin_frame + roundi(lookahead_sec * float(sample_rate))
+	var now := _now_frame() - origin_frame
+	_prune_segments(now)
+	var horizon := now + roundi(maxf(lookahead_sec, at_least_sec) * float(sample_rate))
 	var to_cycle := frame_to_cycle(horizon)
 	if to_cycle > _scheduled_to:
 		w.to_cycle = to_cycle
 		_scheduled_to = to_cycle
 	return w
+
+## The audio clock in frames: [member frame_source], or the first player's mixed frames.
+func now_frame() -> int:
+	return _now_frame()
+
+## Moves cycle 0 to [member start_delay_sec] from now if it has already passed and no window has
+## been handed out yet (the main thread stalled between [method start] and the first poll), so
+## the first beat is not lost. Works once per start(): where every frame is longer than the
+## lookahead it would otherwise move the start away forever. Returns true if [member origin_frame] changed.
+func reanchor_if_unscheduled() -> bool:
+	if not running or _reanchored or _scheduled_to > 0.0 or _now_frame() <= origin_frame:
+		return false
+	_reanchored = true
+	origin_frame = _now_frame() + roundi(start_delay_sec * float(sample_rate))
+	return true
+
+## Drops the tempo segments that are over: both the clock and the window cursor have passed the
+## start of the next one, so no later conversion needs them.
+func _prune_segments(now: int) -> void:
+	while _segments.size() > 1 and int(_segments[1]["start_frame"]) <= now and float(_segments[1]["start_cycle"]) <= _scheduled_to:
+		_segments.pop_front()
 
 ## Restarts every player under [method AudioServer.lock] so their clocks start together,
 ## then places cycle 0 [member start_delay_sec] in the future.
@@ -113,6 +138,7 @@ func start() -> void:
 		AudioServer.unlock()
 	_drift_warned = false
 	_drift_timer = 0.0
+	_reanchored = false
 	running = true
 
 ## Stops every player under [method AudioServer.lock] and stops handing out windows.

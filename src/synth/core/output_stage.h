@@ -18,9 +18,10 @@ constexpr float MAX_HEADROOM_DB = 24.0f;
 // The loudest stable patches measured: built-in presets peak under 4, resonant
 // filters under 15, one +24 dB shelf at 251, three stacked at about 1e7.
 constexpr float RUNAWAY_LIMIT = 1.0e8f;
-// No stable effect raises the peak this much (+60 dB): the largest measured is
-// a +24 dB shelf at 251. A voice with an effect that does is probably climbing
-// towards RUNAWAY_LIMIT.
+// No stable effect raises the peak this much (+60 dB) over the largest input it
+// has had since its reset (not the current block's: echoes outlast their input).
+// The largest measured is a +24 dB shelf at 251. A voice with an effect that
+// does is probably climbing towards RUNAWAY_LIMIT.
 constexpr float STEEP_GAIN = 1000.0f;
 
 // True for NaN and +/-inf. Tests the exponent bits, so compiler float

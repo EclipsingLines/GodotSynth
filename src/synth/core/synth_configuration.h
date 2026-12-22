@@ -22,6 +22,9 @@ private:
 	// Output stage, applied to the player's whole output. Both off by default.
 	bool soft_clip = false;
 	float headroom_db = 0.0f;
+	// Restart the oscillators' phase on every note, so each hit of a drum sounds
+	// the same. Off: a reused voice's oscillators run on from where they stopped.
+	bool reset_phase_on_note = false;
 
 protected:
 	static void _bind_methods();
@@ -54,6 +57,8 @@ public:
 	// Attenuation in dB (0..24) applied before the clip stage.
 	void set_headroom_db(float p_db);
 	float get_headroom_db() const;
+	void set_reset_phase_on_note(bool p_enabled);
+	bool get_reset_phase_on_note() const;
 
 	virtual Ref<AudioStreamGeneratorEngine> create_engine() const;
 };

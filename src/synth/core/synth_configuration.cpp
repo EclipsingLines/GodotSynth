@@ -19,6 +19,9 @@ void SynthConfiguration::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_mod_update_rate", "rate"), &SynthConfiguration::set_mod_update_rate);
 	ClassDB::bind_method(D_METHOD("get_mod_update_rate"), &SynthConfiguration::get_mod_update_rate);
 
+	ClassDB::bind_method(D_METHOD("set_reset_phase_on_note", "enabled"), &SynthConfiguration::set_reset_phase_on_note);
+	ClassDB::bind_method(D_METHOD("get_reset_phase_on_note"), &SynthConfiguration::get_reset_phase_on_note);
+
 	ClassDB::bind_method(D_METHOD("create_engine"), &SynthConfiguration::create_engine);
 
 	ClassDB::bind_method(D_METHOD("set_master_effect_chain", "chain"), &SynthConfiguration::set_master_effect_chain);
@@ -27,6 +30,7 @@ void SynthConfiguration::_bind_methods() {
 
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "output_bus", PROPERTY_HINT_ENUM, ""), "set_output_bus", "get_output_bus");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "mod_update_rate", PROPERTY_HINT_ENUM, "1,2,4,8,16"), "set_mod_update_rate", "get_mod_update_rate");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "reset_phase_on_note"), "set_reset_phase_on_note", "get_reset_phase_on_note");
 
 	ClassDB::bind_method(D_METHOD("set_soft_clip", "enabled"), &SynthConfiguration::set_soft_clip);
 	ClassDB::bind_method(D_METHOD("get_soft_clip"), &SynthConfiguration::get_soft_clip);
@@ -119,6 +123,15 @@ void SynthConfiguration::set_headroom_db(float p_db) {
 
 float SynthConfiguration::get_headroom_db() const {
 	return headroom_db;
+}
+
+void SynthConfiguration::set_reset_phase_on_note(bool p_enabled) {
+	reset_phase_on_note = p_enabled;
+	emit_changed();
+}
+
+bool SynthConfiguration::get_reset_phase_on_note() const {
+	return reset_phase_on_note;
 }
 
 Ref<AudioStreamGeneratorEngine> SynthConfiguration::create_engine() const {

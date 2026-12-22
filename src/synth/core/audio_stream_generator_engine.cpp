@@ -93,6 +93,26 @@ EffectChain::Levels AudioStreamGeneratorEngine::take_effect_levels() {
 	return effect_chain.is_valid() ? effect_chain.ptr()->take_levels() : EffectChain::Levels();
 }
 
+void AudioStreamGeneratorEngine::note_start() {
+	for (const Ref<ModulatedParameter> &param : note_start_params) {
+		param->reset_mod_source();
+	}
+	if (effect_chain.is_valid()) {
+		effect_chain->note_start();
+	}
+}
+
+void AudioStreamGeneratorEngine::refresh_note_start_params(const Dictionary &p_parameters) {
+	note_start_params.clear();
+	const Array values = p_parameters.values();
+	for (int i = 0; i < values.size(); i++) {
+		Ref<ModulatedParameter> param = values[i];
+		if (param.is_valid()) {
+			note_start_params.push_back(param);
+		}
+	}
+}
+
 void AudioStreamGeneratorEngine::set_sample_rate(float p_sample_rate) {
 	if (p_sample_rate <= 0.0f) {
 		return;
@@ -109,6 +129,7 @@ float AudioStreamGeneratorEngine::get_sample_rate() const {
 
 void AudioStreamGeneratorEngine::set_parameter(const String &name, const Ref<ModulatedParameter> &param) {
 	parameters[name] = param;
+	refresh_note_start_params(parameters);
 }
 
 Ref<ModulatedParameter> AudioStreamGeneratorEngine::get_parameter(const String &name) const {

@@ -40,7 +40,7 @@ sound.headroom_db = 6.0
 sound.soft_clip = true
 ```
 
-A player follows later changes to both properties. They take effect at once, without a ramp, so a large change of `headroom_db` while notes are sounding can click. To fade a player, use `schedule_gain_ramp`. `SynthOfflineMixer` reads both only in `add_track()`, so later changes do not reach a track.
+A player follows later changes to both properties (and to `reset_phase_on_note`). They take effect at once, without a ramp, so a large change of `headroom_db` while notes are sounding can click. To fade a player, use `schedule_gain_ramp`. `SynthOfflineMixer` reads both only in `add_track()`, so later changes do not reach a track.
 
 `AudioSynthPlayer.get_clipped_sample_count()` counts the samples the clip stage had to limit. `get_non_finite_sample_count()` counts the bad samples the guards below silenced. A bad voice sample counts once, a bad master chain sample once per channel. Both counters start from 0 with each playback, so `restart_stream()` resets them.
 
@@ -50,14 +50,14 @@ A filter pushed past its stable range, for example the low-pass of the `bass` pr
 
 - NaN and infinite samples become silence, and the voice's oscillators and effects are reset.
 - A sample above 100,000,000 (+160 dBFS), at the end of the voice's effect chain or between two of its effects, means the voice has run away. The whole block becomes silence and the voice stays muted until its next note. NaN or infinity between two effects silences the block as well. If the climb had already reached the master chain, the master effects are cleared, which also cuts the tails of other notes.
-- A new note on a voice whose effect was amplifying more than 1,000 times (+60 dB) starts with that voice's effects cleared, so a stolen voice does not carry a climb into the next note.
+- A new note on a voice whose effect was putting out more than 1,000 times (+60 dB) the loudest input it had been given (a ringing echo does not count against it) starts with that voice's effects cleared, so a stolen voice does not carry a climb into the next note.
 - A voice that keeps producing NaN or infinite samples (about 35 ms of blocks, with less than a second of clean output between them) is muted the same way.
 
 A muted note still ends and frees its voice as usual. Stable patches stay far below the limit: a filter with a +24 dB shelf peaks around 250.
 
 **A runaway is only caught once it reaches the limit, and until then it can be at full scale for a long time.** How long depends on how unstable the filter is at that setting. For a `NotchFilter` at 440 Hz it is about 2 seconds. Close to the edge of stability the climb is much slower: at 600 Hz the note is muted after about 30 seconds, and at 300 Hz after about 44 seconds, having been above -1 dBFS for 14 and 31 of them. Other settings can be slower still.
 
-The master chain is checked in the same way. NaN or infinite samples reset it. A runaway, or bad samples that keep coming, also leave the chain out: the voices play without the master effects until nothing is playing, or until a new configuration is applied.
+The master chain is checked in the same way. NaN or infinite samples reset it. A runaway, or bad samples that keep coming, also leave the chain out: the voices play without the master effects until nothing is playing, a voice that ran away is muted (which also clears the chain), or a new configuration is applied. `AudioSynthPlayer.is_master_chain_bypassed()` returns `true` meanwhile.
 
 Calls that send a value to the audio thread (`set_parameter`, `schedule_parameter`, `schedule_note` and its controls, `schedule_gain_ramp`, `play_note_on_context`) refuse NaN and infinity with a warning, and the previous value stays.
 

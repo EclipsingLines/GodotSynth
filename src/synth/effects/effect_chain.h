@@ -34,6 +34,9 @@ private:
 	// then the signal after each effect (both channels in stereo). A saturating
 	// effect can hide a runaway from whoever only sees the end of the chain.
 	std::vector<uint32_t> stage_peaks;
+	// The largest finite value of each since the last reset. An echo rings on
+	// after its input has gone quiet, so this is what an output is compared with.
+	std::vector<uint32_t> stage_highs;
 
 	void rebuild_effect_ptrs();
 	void clear_stage_peaks();
@@ -67,7 +70,7 @@ public:
 		bool processed = false; // Something other than silence went through
 		bool runaway = false; // A finite peak above OutputStage::RUNAWAY_LIMIT
 		bool non_finite = false; // NaN or inf
-		bool steep = false; // One effect raised the peak over OutputStage::STEEP_GAIN times
+		bool steep = false; // An effect's output is over STEEP_GAIN times its largest input
 	};
 	// Audio thread: what the samples since the last call reached between the
 	// effects. Allocates nothing.
@@ -79,6 +82,9 @@ public:
 	// state of every effect in the signal path, including the right-channel
 	// copies. Allocates nothing.
 	void reset_realtime();
+	// Audio thread: SynthAudioEffect::note_start() on every effect in the chain.
+	// For per-voice chains; the master chain has no note starts.
+	void note_start();
 
 	// Main thread: gets the chain ready for process_stereo() (creates the
 	// right-channel copies, which allocates). Call after set_sample_rate().

@@ -1,22 +1,16 @@
 @tool
 extends EditorInspectorPlugin
 
-func _can_handle(object):
+const GraphProperty := preload("adsr_graph_property.gd")
+
+func _can_handle(object: Object) -> bool:
 	return object is ADSR
 
-func _parse_begin(object):
-	if object is ADSR:
-		# Create a custom property editor for the ADSR
-		var editor_script = load("res://addons/godot_synth/inspectors/adsr_editor.gd")
-		var editor = EditorProperty.new()
-		editor.set_script(editor_script)
-		
-		# Initialize the editor with the ADSR
-		if editor.has_method("_init_adsr"):
-			editor._init_adsr(object)
-		
-		add_custom_control(editor)
-
-func _parse_property(object, type, name, hint_type, hint_string, usage_flags, wide):
-	# Let the default inspector handle all properties
-	return true
+func _parse_property(object: Object, type: Variant.Type, name: String, hint_type: PropertyHint, hint_string: String, usage_flags: int, wide: bool) -> bool:
+	# The graph goes above the first envelope field. It is added as a property
+	# editor of "attack" so that it follows the inspector's read-only state.
+	if name == "attack":
+		# A blank label, or the inspector would write "Attack" across the graph.
+		add_property_editor(name, GraphProperty.new(object as ADSR), false, " ")
+	# The stock editors handle every property.
+	return false

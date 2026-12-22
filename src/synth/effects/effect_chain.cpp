@@ -38,6 +38,7 @@ void EffectChain::rebuild_effect_ptrs() {
 		}
 	}
 	stage_peaks.assign(effect_ptrs.size() + 1, 0u);
+	stage_highs.assign(effect_ptrs.size() + 1, 0u);
 	// The right-channel copies follow effect_ptrs; redo them if they existed.
 	if (stereo_prepared) {
 		prepare_stereo();
@@ -133,7 +134,7 @@ EffectChain::Levels EffectChain::take_levels() {
 	const uint32_t limit = OutputStage::magnitude_bits(OutputStage::RUNAWAY_LIMIT);
 	const uint32_t infinity = 0x7f800000u;
 	Levels levels;
-	// The peak going into the effect, at least full scale.
+	// The largest peak that has gone into the effect, at least full scale.
 	float before = 1.0f;
 	for (size_t i = 0; i < stage_peaks.size(); i++) {
 		const uint32_t bits = stage_peaks[i];
@@ -145,18 +146,22 @@ EffectChain::Levels EffectChain::take_levels() {
 		}
 		float peak;
 		std::memcpy(&peak, &bits, sizeof(peak));
+		stage_highs[i] = bits > stage_highs[i] ? bits : stage_highs[i];
+		float high;
+		std::memcpy(&high, &stage_highs[i], sizeof(high));
 		// The input (index 0) is not an effect's doing.
 		if (i > 0) {
 			levels.runaway = levels.runaway || bits > limit;
 			levels.steep = levels.steep || peak > OutputStage::STEEP_GAIN * before;
 		}
-		before = MAX(peak, 1.0f);
+		before = MAX(high, 1.0f);
 	}
 	return levels;
 }
 
 void EffectChain::clear_stage_peaks() {
 	std::fill(stage_peaks.begin(), stage_peaks.end(), 0u);
+	std::fill(stage_highs.begin(), stage_highs.end(), 0u);
 }
 
 void EffectChain::prepare_stereo() {
@@ -198,6 +203,12 @@ void EffectChain::process_stereo(float &left, float &right, const Ref<SynthNoteC
 		}
 		record_peak(peaks[i + 1], left);
 		record_peak(peaks[i + 1], right);
+	}
+}
+
+void EffectChain::note_start() {
+	for (SynthAudioEffect *effect : effect_ptrs) {
+		effect->note_start();
 	}
 }
 

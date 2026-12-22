@@ -54,6 +54,9 @@ void SynthMasterBus::flush() {
 	if (chain.is_valid()) {
 		chain->reset_realtime();
 	}
+	// The voice that ran away is gone, so give the chain another chance. One
+	// that is unstable by itself trips again.
+	idle();
 }
 
 void SynthMasterBus::idle() {

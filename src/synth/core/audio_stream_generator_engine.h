@@ -3,6 +3,8 @@
 #include <godot_cpp/classes/resource.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
+#include <atomic>
+#include <vector>
 
 namespace godot {
 
@@ -17,6 +19,13 @@ protected:
 	float sample_rate = 44100.0f;
 	Dictionary parameters;
 	Ref<EffectChain> effect_chain;
+	// The engine's parameters, kept flat so note_start() can walk them without
+	// allocating. Every set_parameter() override refreshes it.
+	std::vector<Ref<ModulatedParameter>> note_start_params;
+	// Atomic: a player sets it while the audio thread may be starting a note.
+	std::atomic<bool> reset_phase_on_note{ false };
+
+	void refresh_note_start_params(const Dictionary &p_parameters);
 
 public:
 	AudioStreamGeneratorEngine();
@@ -35,6 +44,15 @@ public:
 	virtual void reset_realtime();
 	// Audio thread: EffectChain::take_levels() of the voice's chain.
 	EffectChain::Levels take_effect_levels();
+
+	// Audio thread, when a voice starts a new note: resets the modulation
+	// sources of this engine's and its effects' parameters. Unlike reset(),
+	// effect buffers are kept, so delay tails ring on. Must not allocate.
+	// Engines with oscillator phase also restart it if reset_phase_on_note is set.
+	virtual void note_start();
+
+	void set_reset_phase_on_note(bool p_enabled) { reset_phase_on_note = p_enabled; }
+	bool get_reset_phase_on_note() const { return reset_phase_on_note; }
 
 	void set_sample_rate(float p_sample_rate);
 	float get_sample_rate() const;

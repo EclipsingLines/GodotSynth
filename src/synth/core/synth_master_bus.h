@@ -23,7 +23,7 @@ class SynthMasterBus {
 	int64_t tail_frames_left = 0;
 
 	// Audio thread: a chain that ran away is left out, the voices passing
-	// through dry, until no voice is playing or the chain is replaced. Bad
+	// through dry, until flush() or idle(), or the chain is replaced. Bad
 	// blocks add up as they do for a voice (SynthVoice::screen).
 	static constexpr int BAD_FRAMES_TO_BYPASS = 1536;
 	bool bypassed = false;
@@ -50,7 +50,11 @@ public:
 	// True while the chain still has a tail to play after the voices stopped.
 	bool is_ringing() const;
 
-	// Audio thread: clears the chain's delay lines and filter states.
+	// Audio thread: true while a chain that ran away is left out.
+	bool is_bypassed() const { return bypassed; }
+
+	// Audio thread: clears the chain's delay lines and filter states, and takes
+	// a left out chain back.
 	void flush();
 
 	// Audio thread: no voice is playing and no tail is left. A chain that had

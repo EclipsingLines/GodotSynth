@@ -1341,6 +1341,9 @@ public:
 	virtual Ref<ConfigurationPrototype> get_configuration() override {
 		Ref<VAConfigurationPrototype> va_config = memnew(VAConfigurationPrototype);
 
+		// Every hit starts at the same oscillator phase.
+		va_config->reset_phase_on_note = true;
+
 		// Kick drum waveforms
 		va_config->bottom_wave = WaveHelper::SINE;
 		va_config->middle_wave = WaveHelper::SQUARE;

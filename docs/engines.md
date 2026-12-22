@@ -33,6 +33,10 @@ Pitch controls the relative pitch, at 1 is the root note and at 0 is a 12 cent b
 
 Pulse width controls the length of the pulse or square wave.
 
+### Oscillator Phase
+
+A configuration's `reset_phase_on_note` property (off by default) restarts the oscillators at the same phase on every note, so repeated hits, such as a kick drum, begin the same way. When it is off, a reused voice's oscillators carry on from where they stopped. `KickDrumPreset` turns it on. Noise is random either way, and effects keep their state across notes. Set it before assigning the configuration to a player: voices that already exist don't pick up a change.
+
 ### Available Waveforms
 
 - Sine
