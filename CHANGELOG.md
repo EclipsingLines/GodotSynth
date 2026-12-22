@@ -53,7 +53,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Catalog instruments (`bass`, `lead`, `pad`, `kick`, `snare`, `arp`) are quieter and level matched through their new `trim_db`. The preset classes themselves are unchanged.
 - The clip stage now comes after the output gain, so a gain above 1 can no longer push the output past full scale. At a gain of 1 or less the output is as before.
 - Denormals are flushed to zero while mixing, so long tails end in exact silence. This changes samples only far below audibility.
-- After note-off, a patch whose amplitude does not fall by itself (for example `WindPreset`, whose amplitude is an LFO) fades out over 8 ms instead of sounding on for 5 seconds
+- After note-off, a patch whose amplitude does not fall by itself (no modulation source, or an LFO) fades out over 8 ms instead of sounding on for 5 seconds
+- `WindPreset`'s amplitude follows its envelope (it had been replaced by a gust LFO), so the wind dies away over its 3 second release
+- A release still running after 5 seconds is faded out on a voice without effects, not cut
+- When all voices are busy, `AudioSynthPlayer` and `SynthOfflineMixer` take a voice whose note is over before one that still sounds
 - A held note at sustain 0 ends once its decay is over: `is_note_on()` turns false, `is_note_finished()` true and the voice is free. `note_on()` on that context no longer sounds
 - Modulation sources no longer call `SynthNoteContext.update_amplitude()`. A custom engine that relied on an ADSR to end its notes has to report its own level
 - Envelopes and LFOs ran one sample late for every block mixed. They now keep exact time, and `SynthOfflineRenderer`, `SynthOfflineMixer` and the live player give the same samples whatever the block size, for patches without pitch modulation
@@ -69,6 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An envelope on pitch, filter cutoff or another parameter could end a note that was still sounding. Only the amplitude the engine plays decides now (`tests/test_note_endings.gd`)
 - A note without an envelope on its amplitude kept sounding for 5 seconds after note-off, a note with sustain 0 or velocity 0 and no note-off kept its voice busy for ever, and an amplitude envelope resting above silence was cut off while audible
 - Effect tails were estimated from the note-off time. A voice now stays until its effects have been heard out, so filter ring-outs and slow echoes are no longer cut, and leaves as soon as that is done
+- Echoes of delays in series, or of a delay whose time is modulated upwards, could be lost, in a voice and on the master chain
 - The musical presets (`BassPreset`, `LeadSynthPreset`, `PadSynthPreset`, `KickDrumPreset`, `SnareDrumPreset`, `HiHatPreset`, `ArpeggiatorPreset`) had a filter cutoff in the old 0..1 unit, which pinned the filter at its 20 Hz floor, and a `pitch` that was an absolute MIDI number, which the engine clamped to +24 semitones. Their cutoff is now in Hz (20..20000) and their `pitch` is a 0 semitone offset, so they play at the pitch of the note you give them and sound different (as intended).
 - Engines are created through the configuration's own `create_engine()`, so a custom `SynthConfiguration` gets its own engine instead of the built-in one picked by type (#3)
 - Notes played at the wrong pitch when the mix rate was not 44100 Hz (48 kHz played about 1.5 semitones sharp). Oscillators, LFOs and every delay, filter and distortion effect now use the real mix rate.

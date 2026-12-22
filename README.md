@@ -96,7 +96,7 @@ synth.schedule_parameter("pulse_width", 0.5, now + int(0.15 * rate))
 
 Both calls also take `fx<i>.<param>` names, which address parameter `<param>` of effect `<i>` (0-based, in chain order) in each voice's effect chain: `synth.schedule_parameter("fx0.cutoff", 800.0, frame)` moves the first effect's filter cutoff, and `{"fx0.cutoff": 800.0}` does the same for one note's controls. `AudioSynthPlayer.has_parameter(name)` reports whether a name resolves. Master-chain effects are not addressable, only the per-voice chain.
 
-Because a voice is reserved when you schedule the note (round robin, stealing the oldest voice when all are busy), a note scheduled far ahead holds its voice from that call until it ends. A control in `controls` is written to that voice's engine, so it stays on the voice for later notes until it is overwritten: send a control with every note that needs it.
+Because a voice is reserved when you schedule the note (round robin; when all are busy it takes a voice that only rings out its effects, or else steals the next in turn), a note scheduled far ahead holds its voice from that call until it ends. A control in `controls` is written to that voice's engine, so it stays on the voice for later notes until it is overwritten: send a control with every note that needs it.
 
 `restart_stream()` stops and restarts the player and re-acquires its new playback. Call it for several players inside one `AudioServer.lock()`/`AudioServer.unlock()` pair so their clocks start together:
 

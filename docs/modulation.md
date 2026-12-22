@@ -48,9 +48,11 @@ The engine decides this from the amplitude it really plays. Envelopes on any oth
 - **After note-off, with an ADSR on the amplitude:** the note ends when the release is over.
 - **After note-off, when the amplitude does not fall silent by itself** (no modulation source, an LFO or another source without a release, or an envelope that comes to rest above silence because of a base value): the note is faded out over 8 ms, for an envelope after its release.
 - **Held at sustain 0:** once attack and decay are over and the amplitude is silent, the note ends and its voice is free. A note with velocity 0 ends at once. A later `note_off()` does nothing, and `note_on()` on the same context does not bring the voice back: take a new context. A note whose amplitude is silent for another reason (a slow attack, a tremolo passing through zero, a base value that a script or cue turned down) is not ended.
-- **A release longer than 5 seconds** is cut off at 5 seconds when the voice has no effects.
+- **A release still running after 5 seconds** is faded out over 8 ms just before the 5 second mark when the voice has no effects. With effects the voice outlives that mark and the release is played to its end.
 
-A voice with effects then stays in the mix until their output has been silent (below -80 dB) for the longest tail length in the chain, so the next echo of a slow delay is never lost. An effect that keeps itself going, such as a filter or delay that oscillates, is faded out 5 seconds plus twice the tail length after the note ended. `SynthNoteContext.is_note_finished()` becomes `true` when the voice leaves the mix.
+A voice with effects then stays in the mix until their output has been silent (below -80 dB) for longer than a sound can take to come back out of them: the time between two echoes of a delay, added up for delays in series, and the whole tail length for other effects. A delay time that is modulated counts with the top of its range (`mod_max`). So the next echo of a slow delay is never lost, and a voice does not wait much longer than its last echo. An effect that keeps itself going, such as a filter or delay that oscillates, is faded out 5 seconds plus twice the tail length after the note ended (the tail lengths of a chain add up too). `SynthNoteContext.is_note_finished()` becomes `true` when the voice leaves the mix.
+
+When every voice is busy, a new note first takes one that only rings out its effects (the one that has done so longest; its echoes go on), and only then one that is still sounding.
 
 ### Engines
 
