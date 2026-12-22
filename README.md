@@ -28,7 +28,7 @@ and enable the plugin
 
 - **Virtual Analog Synthesis**: High-quality oscillators with multiple waveform types
 - **Extensive Modulation System**: ADSR envelopes, LFOs, velocity tracking, keyboard tracking, and note duration modulation
-- **Rich Effects Processing**: Filters, delays, distortion, reverb and more
+- **Rich Effects Processing**: Filters, delays, chorus, flanger, phaser, distortion, reverb and more
 - **Fully Scriptable**: Complete control from GDScript
 - **Polyphonic Playback**: Support for multiple simultaneous voices
 - **Preset System**: Create and save your own sound presets

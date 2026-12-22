@@ -42,6 +42,18 @@ It is recommended to use the Godot audio effects when possible and only use the 
 - Multi-Tap Delay: Multiple delay taps
 - Tape Delay: Tape-style delay with wow and flutter
 
+### Modulation Effects
+
+- Chorus: Two or three slowly swept copies of the signal (rate, depth, delay, mix, voices, stereo phase)
+- Flanger: A swept delay of 0.1 to 10 ms with feedback (rate, depth, delay, feedback, mix, stereo phase)
+- Phaser: 4 to 12 swept all-pass stages with feedback (rate, depth, center frequency, feedback, mix, stages, stereo phase)
+
+Put the chorus on the `master_effect_chain`. In a per-voice chain every voice runs its own copy, which is costly.
+
+All three are stereo on the master chain, where the stereo phase offsets the sweep of the right channel (in cycles of the LFO), and mono on a voice. Changes of their parameters are smoothed, so they don't click.
+
+Delay, depth and the chorus delay are in seconds; the flanger depth is the share of the range from its delay up to 10 ms that is swept, and a phaser depth of 1 sweeps two octaves either side of the center frequency. High flanger or phaser feedback makes the resonances much louder than the input.
+
 ### Distortion
 
 - Clip Distortion: Hard/soft clipping distortion
