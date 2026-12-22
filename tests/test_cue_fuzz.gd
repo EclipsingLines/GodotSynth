@@ -301,7 +301,7 @@ func _test_tempo() -> void:
 	var player := CuePlayer.new()
 	player.load_source(_state("s(\"hat\")"))
 	check("a light cue takes any tempo", player.set_tempo(CuePlayer.MAX_TEMPO_BPM))
-	player.load_source(_state("s(\"hat*200\").rev().rev()"))
+	player.load_source("tempo 120 1/4\n" + _state("s(\"hat*400\").rev().rev()"))
 	check("a heavy cue refuses a tempo past the work limit",
 		player.is_loaded() and player.set_tempo(240.0) and not player.set_tempo(1000.0)
 		and is_equal_approx(player.get_tempo(), 240.0), str(player.get_tempo()))
