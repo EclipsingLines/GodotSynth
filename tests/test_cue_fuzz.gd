@@ -163,7 +163,11 @@ func _test_limits() -> void:
 	_limit("events through a polyphonic mask", "E_LIMIT_DENSITY",
 		_state("s(\"hat*64\").mask(%s)" % voices), _state("s(\"hat*65\").mask(%s)" % voices))
 	_limit("events of a stinger", "E_LIMIT_DENSITY",
-		head + "stinger x: s(\"hat\").ply(512)\n", head + "stinger x: s(\"hat\").ply(513)\n")
+		head + "stinger x: s(\"hat*512\")\n", head + "stinger x: s(\"hat*513\")\n")
+	# ply() loops over every slice in every window, so a large one is too slow
+	# long before it is too dense.
+	_limit("ply loop per window", "E_LIMIT_COMPLEXITY",
+		_state("s(\"hat\").ply(64)"), _state("s(\"hat\").ply(400)"))
 	_limit("slow by a range that cannot reach 0", "E_LIMIT_DENSITY",
 		"param d 0..10 = 1\n" + _state("s(\"hat\").slow(game(\"d\").range(1, 4))"),
 		"param d 0..10 = 1\n" + _state("s(\"hat\").slow(game(\"d\").range(0, 4))"))

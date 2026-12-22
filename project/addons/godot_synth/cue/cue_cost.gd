@@ -34,8 +34,6 @@ const CONTINUOUS: float = 1000000.0
 const HUGE: float = 1e18
 ## Work of building one pattern object, in units of one hap passing one step.
 const BUILD_COST: float = 1.0
-## Work of one turn of ply()'s loop, which is cheaper than a step of a chain.
-const PLY_COST: float = 0.4
 ## Methods that change values only: the argument is sampled once per hap.
 const CONTROL_LIKE: Array[String] = [
 	"s", "n", "note", "scale", "transpose", "add", "gain", "velocity", "legato",
@@ -400,7 +398,10 @@ func _sequence(parts: Array, slots: float, weighted: bool = false) -> Dictionary
 		out["q"] = maxf(out["q"], part["q"])
 		widest = maxf(widest, part["pw"])
 		_join_grid(out, part)
-	out["pw"] = widest + 2.0 + (2.0 * parts.size() if weighted else 0.0)
+	out["pw"] = widest + 2.0 + (3.0 * parts.size() if weighted else 0.0)
+	if weighted:
+		# Each hap is compressed and shifted into its slot.
+		out["w"] += 2.0 * out["h"]
 	out["g"] *= maxf(slots, 1.0)
 	if not weighted and not parts.is_empty():
 		out["l"] /= parts.size()
@@ -489,8 +490,10 @@ func _struct(sum: Dictionary, bools: Dictionary) -> Dictionary:
 	out["e"] = bools["e"] * source_voices
 	out["h"] = haps * source_voices + sum["h"] * voices
 	out["q"] = source_voices * voices
-	out["w"] = bools["w"] + haps * (sum["pw"] + 1.0) + sum["w"] * voices * maxf(bools["l"], 1.0) + out["h"]
-	out["pw"] = bools["pw"] + voices * (sum["pw"] + sum["w"] * bools["l"] + 1.0)
+	# Each hap of the result is an intersection on top of the two queries.
+	out["w"] = bools["w"] + haps * (sum["pw"] + 1.0) + sum["w"] * voices * maxf(bools["l"], 1.0) + 2.0 * out["h"]
+	out["pw"] = bools["pw"] + voices * (sum["pw"] + sum["w"] * bools["l"]
+			+ sum["h"] * minf(bools["l"], 1.0) + 1.0)
 	out["s"] += bools["s"]
 	out["l"] = bools["l"]
 	_join_grid(out, bools)
@@ -794,8 +797,9 @@ func _apply(link: Dictionary, sum: Dictionary) -> Dictionary:
 			var haps: float = out["h"]
 			out["h"] = minf(haps * k, (out["e"] + maxf(out["q"], 1.0)) * k + haps)
 			out["e"] *= k
-			out["w"] += haps * k * PLY_COST + out["h"]
-			out["pw"] += maxf(out["q"], 1.0) * k * PLY_COST
+			out["w"] += haps * k + out["h"]
+			# The loop over the k slices runs in full in every window.
+			out["pw"] += maxf(out["q"], 1.0) * k
 			out["l"] /= maxf(k, 1.0)
 			out["g"] *= maxf(k, 1.0)
 			if not _is_constant(node, 0):
