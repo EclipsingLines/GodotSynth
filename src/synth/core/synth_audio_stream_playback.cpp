@@ -429,16 +429,26 @@ void SynthAudioStreamPlayback::start_voice(const Ref<SynthVoice> &p_voice, const
 		return;
 	}
 
+	// The voice may already be in the mix (stolen voice, or a voice still
+	// ringing out).
+	int mixed_at = -1;
+	for (int i = 0; i < active_voice_count && mixed_at < 0; i++) {
+		if (active_voices[i] == p_voice) {
+			mixed_at = i;
+		}
+	}
+	if (mixed_at < 0 && p_voice->get_engine().is_valid()) {
+		// Its last sound ended some time ago, maybe in a playback that stop() or
+		// restart_stream() ended: there is nothing left to fade out.
+		p_voice->get_engine()->forget_output();
+	}
+
 	p_voice->start(p_context);
 
-	// The voice may already be in the mix (stolen voice, or a voice still
-	// ringing out). Never add it twice, or it would be processed twice per block.
-	for (int i = 0; i < active_voice_count; i++) {
-		if (active_voices[i] == p_voice) {
-			// Move it to the end so it counts as the newest voice.
-			remove_active_voice_at(i);
-			break;
-		}
+	if (mixed_at >= 0) {
+		// Never add it twice, or it would be processed twice per block. Moved to
+		// the end, it counts as the newest voice.
+		remove_active_voice_at(mixed_at);
 	}
 
 	if (active_voice_count >= MAX_ACTIVE_VOICES) {

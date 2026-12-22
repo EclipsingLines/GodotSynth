@@ -129,7 +129,7 @@ func _initialize() -> void:
 	test_presets()
 	test_preset_attack_and_velocity()
 	await test_live_player()
-	await test_restart_stream()
+	await test_voice_reuse()
 	await test_impacts()
 	await test_impacts_at_rest()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
@@ -700,10 +700,12 @@ func test_small_fixes() -> void:
 		check("engine copy keeps mod_update_rate mode %d" % mode, engine.clone().get_mod_update_rate() == 3, str(engine.clone().get_mod_update_rate()))
 
 		# A runaway effect resets the voice: the note ends, the next one is clean.
-		var filter := LowPassFilter.new()
-		filter.get_parameter("cutoff").base_value = 20000.0
+		var delay := DelayEffect.new()
+		delay.delay_time_parameter.base_value = 0.01
+		delay.feedback_parameter.mod_max = 100.0
+		delay.feedback_parameter.base_value = 10.0
 		var chain := EffectChain.new()
-		chain.add_effect(filter)
+		chain.add_effect(delay)
 		var hot := make(mode, {"decay": 8.0})
 		hot.effect_chain = chain
 		var runaway := SynthAudioStreamPlayback.new()
@@ -777,41 +779,49 @@ func test_preset_attack_and_velocity() -> void:
 		check("%s starts without a step" % preset, worst_start < 0.08, "first sample at most %.0f %% of the peak" % (100.0 * worst_start))
 		check("%s is brighter when harder, notes 36..96" % preset, dull.is_empty(), "not at %s" % str(dull))
 
-# restart_stream() drops the voices: the next note has nothing to fade from.
-func test_restart_stream() -> void:
+# A stolen voice fades out its old sound; a voice whose sound ended with stop() or
+# restart_stream() has nothing to fade from. Neither may step.
+func test_voice_reuse() -> void:
 	AudioServer.add_bus()
 	var bus := AudioServer.bus_count - 1
-	AudioServer.set_bus_name(bus, "Restart")
+	AudioServer.set_bus_name(bus, "Reuse")
 	var capture := AudioEffectCapture.new()
 	capture.buffer_length = 2.0
 	AudioServer.add_bus_effect(bus, capture)
 	var sound := make(MODAL)
-	sound.output_bus = "Restart"
-	var player := AudioSynthPlayer.new()
-	player.polyphony = 1
-	player.configuration = sound
-	root.add_child(player)
-	var largest := 0.0
-	var heard := true
-	for trial in 3:
-		var limit := Time.get_ticks_msec() + 5000
-		while player.get_mixed_frames() == 0 and Time.get_ticks_msec() < limit:
-			await process_frame
-		var loud := player.get_context()
-		loud.note_on_deferred(33.0, 1.0)
-		await wait_seconds(0.15)
-		player.restart_stream()
-		await wait_seconds(0.3)
-		capture.clear_buffer()
-		player.get_context().note_on_deferred(60.0, 0.01)
-		await wait_seconds(0.3)
-		var recorded := 0.0
-		for v in capture.get_buffer(capture.get_frames_available()):
-			recorded = maxf(recorded, absf(v.x))
-		heard = heard and recorded > 0.0
-		largest = maxf(largest, recorded)
-	check("no fade from an old sample after restart_stream()", heard and largest < 0.02, "recorded peak %.3f" % largest)
-	player.free()
+	sound.output_bus = "Reuse"
+	for way: String in ["restart_stream()", "stop()", "stolen twice before the next mix"]:
+		var player := AudioSynthPlayer.new()
+		player.polyphony = 1
+		player.configuration = sound
+		root.add_child(player)
+		var largest := 0.0
+		var heard := true
+		for trial in 3:
+			var limit := Time.get_ticks_msec() + 5000
+			while player.get_mixed_frames() == 0 and Time.get_ticks_msec() < limit:
+				await process_frame
+			player.get_context().note_on_deferred(33.0, 1.0)
+			await wait_seconds(0.15)
+			if way == "restart_stream()":
+				player.restart_stream()
+				await wait_seconds(0.3)
+			elif way == "stop()":
+				player.stop()
+				await wait_seconds(0.3)
+			capture.clear_buffer()
+			if way.begins_with("stolen"):
+				player.get_context() # its note never starts
+			player.get_context().note_on_deferred(60.0, 0.01)
+			await wait_seconds(0.3)
+			var recorded := capture.get_buffer(capture.get_frames_available())
+			var peak := 0.0
+			for i in range(1, recorded.size()):
+				peak = maxf(peak, absf(recorded[i].x))
+				largest = maxf(largest, absf(recorded[i].x - recorded[i - 1].x))
+			heard = heard and peak > 0.0
+		check("no step on a voice used again: %s" % way, heard and largest < 0.03, "largest %.4f%s" % [largest, "" if heard else ", nothing heard"])
+		player.free()
 	AudioServer.remove_bus(bus)
 
 func wait_seconds(seconds: float) -> void:

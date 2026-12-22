@@ -272,10 +272,11 @@ void ResonatorEngine::fill_string(const Ref<SynthNoteContext> &p_context) {
 	}
 
 	// The read at time n lies `delay` behind the write and returns the pluck at
-	// n. The whole line is filled, so a downward bend reads more of the same
-	// string.
+	// n. The delay grows by at most half a sample per sample, so a downward bend
+	// never reads further back than this.
 	double position = wrap(start + (read_delay - 1.0) * stretch);
-	for (int k = 1; k <= LINE_SIZE; k++) {
+	const int filled = MIN((int)read_delay + 4, (int)LINE_SIZE);
+	for (int k = 1; k <= filled; k++) {
 		line[LINE_SIZE - k] = spline(position);
 		position -= stretch;
 		position = position < 0.0 ? position + (double)length : position;

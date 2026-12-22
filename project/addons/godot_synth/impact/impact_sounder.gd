@@ -131,8 +131,8 @@ func get_note() -> float:
 
 
 ## For bodies the node does not read itself: call once per physics step with the
-## sum of the contact impulses. Only a rise
-## of the impulse is a hit, so a body resting on the floor stays silent.
+## sum of the contact impulses. Only a rise of the impulse is a hit, so a body
+## resting on the floor stays silent.
 func report(impulse: float, step: float, default_min: float, default_full: float) -> void:
 	_clock += step
 	var rise := impulse - _previous_impulse
