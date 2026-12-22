@@ -98,7 +98,7 @@ protected:
 
 public:
 	virtual Ref<ConfigurationPrototype> get_configuration() override {
-		return build({ ResonatorEngine::MODE_MODAL, 0.85f, 8.0f, 0.1f, 1.5f, 0.75f, 0.1f, 0.2f, 0.0f, 3.0f, 0.3f });
+		return build({ ResonatorEngine::MODE_MODAL, 0.85f, 8.0f, 0.1f, 1.5f, 0.75f, 0.1f, 0.2f, 0.0f, 3.0f, 0.2f });
 	}
 };
 

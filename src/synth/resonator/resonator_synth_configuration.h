@@ -11,7 +11,7 @@ class ResonatorSynthPreset;
 
 // A sound for the resonator engine. Every parameter has a base value property
 // ("decay") and a ModulatedParameter property ("decay_modulation"). A parameter
-// that was never set keeps the default of resonator_params.h.
+// that was never set has the default of resonator_params.h.
 class ResonatorSynthConfiguration : public SynthConfiguration {
 	GDCLASS(ResonatorSynthConfiguration, SynthConfiguration);
 

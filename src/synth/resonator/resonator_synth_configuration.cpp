@@ -36,6 +36,11 @@ void ResonatorSynthConfiguration::_bind_methods() {
 }
 
 ResonatorSynthConfiguration::ResonatorSynthConfiguration() {
+	// All of them from the start: AudioSynthPlayer.set_parameter() only keeps a
+	// value in a parameter the configuration has.
+	for (int i = 0; i < RESONATOR_PARAM_COUNT; i++) {
+		set_parameter(RESONATOR_PARAMS[i].name, make_parameter(i, RESONATOR_PARAMS[i].def));
+	}
 }
 
 ResonatorSynthConfiguration::~ResonatorSynthConfiguration() {

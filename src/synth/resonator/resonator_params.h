@@ -39,7 +39,7 @@ inline constexpr ResonatorParamInfo RESONATOR_PARAMS[RESONATOR_PARAM_COUNT] = {
 	{ "pick_position", 0.2f, 0.0f, 0.5f, "0,0.5,0.01" }, // String mode; 0 turns the comb off.
 	{ "stiffness", 0.0f, 0.0f, 1.0f, "0,1,0.01" }, // String mode.
 	{ "material", 0.0f, 0.0f, 5.0f, "0,5,0.01" }, // Modal mode, see resonator_materials.h.
-	{ "strike_position", 0.3f, 0.0f, 1.0f, "0,1,0.01" }, // Modal mode: 0 edge, 1 centre.
+	{ "strike_position", 0.2f, 0.0f, 1.0f, "0,1,0.01" }, // Modal mode: 0 edge, 1 centre.
 };
 
 } // namespace godot

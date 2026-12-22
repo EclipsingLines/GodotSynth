@@ -21,6 +21,9 @@ namespace godot {
 //                (Fletcher & Rossing, ch. 21). The last one is extrapolated.
 //   4 membrane:  ideal circular membrane, ratios of Bessel function zeros
 //                (Rayleigh, "The Theory of Sound"; Fletcher & Rossing, ch. 3).
+//                A simplification: a real centre strike leaves only the ring
+//                modes (1, 2.296, 3.6), but `strike_position` weights every row
+//                like a bar, which keeps 2.136 and 2.653 as well.
 //   5 tube:      air column of a tube closed at one end, odd harmonics
 //                (Fletcher & Rossing, ch. 8).
 // The decay factors and gains are not measurements. They follow rules of thumb
