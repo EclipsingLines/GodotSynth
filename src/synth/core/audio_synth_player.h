@@ -31,6 +31,14 @@ private:
 	int next_voice_index = 0; // For round-robin allocation
 	int64_t next_voice_id = 1; // Unique, monotonically increasing note/voice id
 
+	// How long a stopped stream keeps its playback before _process() releases it.
+	static constexpr uint64_t STOP_GRACE_MSEC = 100;
+	uint64_t stopped_at_msec = 0;
+
+	// Gives up the current playback: the notes it holds are dropped (their
+	// contexts read as finished) and the pool's voices are free again.
+	void release_playback();
+
 	// Helper methods for voice pool
 	void initialize_voice_pool();
 	Ref<SynthVoice> allocate_voice();

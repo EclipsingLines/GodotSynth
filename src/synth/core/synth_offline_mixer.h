@@ -42,7 +42,10 @@ private:
 		// as (frame, value). Controls stay on the voice.
 		std::vector<Ref<ModulatedParameter>> amplitudes;
 		std::vector<std::vector<std::pair<int64_t, float>>> levels;
-		std::vector<int64_t> rest_frame; // Held sustain-0 note: its envelope is at rest from here; -1 otherwise
+		// A sustain-0 note: its envelope is at rest from this frame, before any
+		// note-off (off_frame, -1 = none). -1 for every other note.
+		std::vector<int64_t> rest_frame;
+		std::vector<int64_t> off_frame;
 		std::vector<int64_t> ends_at; // When the last scheduled note is over and the voice only rings out
 		// A copy of the amplitude parameter to evaluate base values with.
 		Ref<ModulatedParameter> probe;
@@ -62,6 +65,9 @@ private:
 	void push_due_events(Track &r_track, int64_t p_until_frame);
 	// Whether an envelope at rest at p_frame leaves the voice silent.
 	static bool is_silent_at_rest(Track &r_track, int p_voice, int64_t p_frame);
+	// Works out when a sustain-0 note's voice is free, from the amplitude
+	// scheduled up to where its envelope comes to rest.
+	static void apply_rest(Track &r_track, int p_voice);
 
 protected:
 	static void _bind_methods();

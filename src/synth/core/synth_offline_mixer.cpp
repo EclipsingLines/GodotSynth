@@ -65,6 +65,7 @@ int SynthOfflineMixer::add_track(const Ref<SynthConfiguration> &p_config, int p_
 		track.amplitudes.push_back(engine->get_parameter("amplitude"));
 		track.levels.emplace_back();
 		track.rest_frame.push_back(-1);
+		track.off_frame.push_back(-1);
 		track.ends_at.push_back(0);
 	}
 
@@ -97,6 +98,21 @@ bool SynthOfflineMixer::is_silent_at_rest(Track &r_track, int p_voice, int64_t p
 	}
 	r_track.probe->set_base_value(level);
 	return Math::abs(r_track.probe->get_value_for(0.0f)) < NoteEnding::SILENT_AMPLITUDE;
+}
+
+void SynthOfflineMixer::apply_rest(Track &r_track, int p_voice) {
+	const int64_t rest = r_track.rest_frame[p_voice];
+	if (rest < 0) {
+		return;
+	}
+	const bool ends = is_silent_at_rest(r_track, p_voice, rest);
+	const int64_t off = r_track.off_frame[p_voice];
+	if (off >= 0) {
+		r_track.busy_until[p_voice] = off;
+		r_track.ends_at[p_voice] = ends ? rest : off + r_track.release_frames;
+	} else {
+		r_track.busy_until[p_voice] = r_track.ends_at[p_voice] = ends ? rest : INT64_MAX;
+	}
 }
 
 bool SynthOfflineMixer::schedule_note(int p_track, float p_note, float p_velocity, int64_t p_on_frame, int64_t p_off_frame, const Dictionary &p_controls) {
@@ -202,29 +218,28 @@ bool SynthOfflineMixer::schedule_note(int p_track, float p_note, float p_velocit
 	}
 
 	// When the voice is free again, now that the note's controls are in.
-	int64_t rest = -1;
-	if (track.held_frames >= 0 && is_silent_at_rest(track, voice_index, p_on_frame + track.held_frames)) {
-		rest = p_on_frame + track.held_frames;
-	}
 	int64_t busy_until = INT64_MAX;
 	int64_t ends_at = INT64_MAX;
 	if (p_off_frame >= 0) {
 		busy_until = p_off_frame;
 		ends_at = p_off_frame + track.release_frames;
-		if (rest >= 0 && rest < p_off_frame) {
-			ends_at = rest;
-		}
 		if (!(p_velocity > 0.0f)) {
 			ends_at = p_off_frame; // Silent, so over at note-off
 		}
 	} else if (!(p_velocity > 0.0f)) {
 		busy_until = ends_at = p_on_frame;
-	} else if (rest >= 0) {
-		busy_until = ends_at = rest;
 	}
 	track.busy_until[voice_index] = busy_until;
 	track.ends_at[voice_index] = ends_at;
-	track.rest_frame[voice_index] = p_off_frame < 0 && p_velocity > 0.0f ? rest : -1;
+	// A sustain-0 note also ends once its envelope is at rest, if the amplitude
+	// is silent there; schedule_parameter() can still change that.
+	int64_t rest = -1;
+	if (track.held_frames >= 0 && p_velocity > 0.0f && (p_off_frame < 0 || p_on_frame + track.held_frames < p_off_frame)) {
+		rest = p_on_frame + track.held_frames;
+	}
+	track.rest_frame[voice_index] = rest;
+	track.off_frame[voice_index] = p_off_frame;
+	apply_rest(track, voice_index);
 
 	return true;
 }
@@ -259,11 +274,10 @@ bool SynthOfflineMixer::schedule_parameter(int p_track, const String &p_name, fl
 
 		if (parameter == track.amplitudes[i]) {
 			track.levels[i].emplace_back(p_frame, p_value);
-			// A held note that was to end by itself may now stay.
-			const int64_t rest = track.rest_frame[i];
-			if (rest >= 0 && p_frame <= rest && !is_silent_at_rest(track, i, rest)) {
-				track.busy_until[i] = track.ends_at[i] = INT64_MAX;
-				track.rest_frame[i] = -1;
+			// Whether a sustain-0 note ends by itself depends on the amplitude
+			// when its envelope comes to rest.
+			if (p_frame <= track.rest_frame[i]) {
+				apply_rest(track, i);
 			}
 		}
 	}

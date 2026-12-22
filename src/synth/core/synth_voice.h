@@ -49,6 +49,8 @@ private:
 	static constexpr double MAX_LIMIT_SECONDS = 600.0;
 	static constexpr double LIMIT_FADE_SECONDS = 0.01;
 	int64_t silent_frames = 0; // Since the last audible sample
+	// The longest ring-out limit asked for since the note ended, in seconds.
+	double ring_limit = 0.0;
 
 	void follow_tail(float *out, int frames);
 	void leave();
@@ -63,6 +65,7 @@ private:
 		steep_peak = 0.0f;
 		muted = false;
 		silent_frames = 0;
+		ring_limit = 0.0;
 		bad_frames = 0;
 		clean_frames = 0;
 		last_peak = 0.0f;
@@ -128,12 +131,15 @@ public:
 	// engine's note_start() runs here, so live and offline renders share it.
 	void start(const Ref<SynthNoteContext> &p_context);
 
+	// Only while the audio thread is not mixing this voice: frees it, and lets go
+	// of its note, which reads as finished.
 	void reset() {
 		active = false;
 		pending_starts = 0;
 		rung_frames = -1;
 		if (context.is_valid()) {
-			context->reset();
+			context->drop();
+			context.unref();
 		}
 	}
 

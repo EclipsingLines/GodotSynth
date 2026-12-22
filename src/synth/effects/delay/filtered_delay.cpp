@@ -259,6 +259,10 @@ float FilteredDelay::get_echo_gap() const {
 	return get_parameter_reach(PARAM_DELAY_TIME, 0.5f);
 }
 
+bool FilteredDelay::can_mute_output() const {
+	return is_modulated(PARAM_MIX);
+}
+
 Ref<SynthAudioEffect> FilteredDelay::duplicate() const {
 	Ref<FilteredDelay> new_delay = memnew(FilteredDelay);
 

@@ -137,6 +137,7 @@ void SynthVoice::follow_tail(float *out, int frames) {
 	if (!over) {
 		// Also reached when note_on() on the same context starts over.
 		rung_frames.store(-1, std::memory_order_relaxed);
+		ring_limit = 0.0;
 		return;
 	}
 	if (muted) {
@@ -158,11 +159,10 @@ void SynthVoice::follow_tail(float *out, int frames) {
 	}
 
 	const int64_t fade = (int64_t)(LIMIT_FADE_SECONDS * rate);
-	// The tail length is only asked for once it can matter.
-	if (since_end <= (int64_t)(LIMIT_SECONDS * rate) - fade) {
-		return;
-	}
-	const int64_t limit = (int64_t)(MIN(LIMIT_SECONDS + 2.0 * engine->get_tail_length(), MAX_LIMIT_SECONDS) * rate);
+	// The limit never shrinks during a ring-out: feedback or a delay time turned
+	// down must not cut what still sounds. So it is asked for from the start.
+	ring_limit = MAX(ring_limit, MIN(LIMIT_SECONDS + 2.0 * engine->get_tail_length(), MAX_LIMIT_SECONDS));
+	const int64_t limit = (int64_t)(ring_limit * rate);
 	if (since_end > limit - fade) {
 		for (int i = 0; i < frames; i++) {
 			const int64_t left = limit - (since_end - frames + i);

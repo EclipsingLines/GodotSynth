@@ -54,6 +54,15 @@ float SynthAudioEffect::get_parameter_reach(const char *p_name, float p_fallback
 	return CLAMP(param->get_base_value(), param->get_mod_min(), param->get_mod_max());
 }
 
+bool SynthAudioEffect::is_modulated(const char *p_name) const {
+	const Ref<ModulatedParameter> param = get_parameter(p_name);
+	return param.is_valid() && param->get_mod_source_ptr() != nullptr;
+}
+
+bool SynthAudioEffect::can_mute_output() const {
+	return is_modulated("output_gain");
+}
+
 SynthAudioEffect::SynthAudioEffect() {
 	// Initialize base audio effect
 }

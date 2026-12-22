@@ -222,6 +222,10 @@ float PingPongDelay::get_echo_gap() const {
 	return get_parameter_reach(PARAM_DELAY_TIME, 0.4f) * (1.0f + MAX(0.0f, get_parameter_reach(PARAM_OFFSET, 0.5f)) * 0.5f);
 }
 
+bool PingPongDelay::can_mute_output() const {
+	return is_modulated(PARAM_MIX);
+}
+
 Ref<SynthAudioEffect> PingPongDelay::duplicate() const {
     Ref<PingPongDelay> new_delay = memnew(PingPongDelay);
     

@@ -278,6 +278,13 @@ void SynthNoteContext::end_note() {
 	set_note_state(NOTE_STATE_RELEASED);
 }
 
+void SynthNoteContext::drop() {
+	is_note_active = false;
+	is_note_triggered = false;
+	has_active_tail = false;
+	set_note_state(NOTE_STATE_FINISHED);
+}
+
 // New release state methods
 void SynthNoteContext::start_release(double p_time) {
 	note_off_time = p_time;

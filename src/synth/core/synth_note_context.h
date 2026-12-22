@@ -202,6 +202,10 @@ public:
 	 */
 	void end_note();
 
+	// The note is gone without having been played to its end (its player's
+	// stream stopped): finished at once, so that nothing waits for it.
+	void drop();
+
 	bool was_started_silent() const { return started_silent; }
 	/** @brief Absolute time at which the note's amplitude ended (RELEASED or FINISHED). */
 	double get_end_time() const { return end_time; }

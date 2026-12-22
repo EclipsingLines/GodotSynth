@@ -285,6 +285,12 @@ float MultiTapDelay::get_echo_gap() const {
 	return get_parameter_reach(PARAM_BASE_DELAY, 0.3f) * MAX(1.0f, get_parameter_reach(PARAM_SPREAD, 0.5f));
 }
 
+bool MultiTapDelay::can_mute_output() const {
+	// The taps' levels and number too: a later tap that is turned down
+	// for a while leaves a longer silence between the ones that are heard.
+	return is_modulated(PARAM_MIX) || is_modulated(PARAM_DECAY) || is_modulated(PARAM_TAPS);
+}
+
 Ref<SynthAudioEffect> MultiTapDelay::duplicate() const {
 	Ref<MultiTapDelay> new_delay = memnew(MultiTapDelay);
 

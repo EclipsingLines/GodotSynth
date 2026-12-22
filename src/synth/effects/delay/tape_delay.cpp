@@ -258,6 +258,10 @@ float TapeDelay::get_echo_gap() const {
 	return get_parameter_reach(PARAM_DELAY_TIME, 0.5f) * (1.0f + MAX(0.0f, get_parameter_reach(PARAM_WOW_AMOUNT, 0.1f)) * 0.005f);
 }
 
+bool TapeDelay::can_mute_output() const {
+	return is_modulated(PARAM_MIX);
+}
+
 Ref<SynthAudioEffect> TapeDelay::duplicate() const {
 	Ref<TapeDelay> new_delay = memnew(TapeDelay);
 

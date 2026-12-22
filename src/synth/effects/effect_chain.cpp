@@ -35,6 +35,8 @@ void EffectChain::rebuild_effect_ptrs() {
 		Ref<SynthAudioEffect> effect = effects[i];
 		if (effect.is_valid()) {
 			effect_ptrs.push_back(effect.ptr());
+			// Looks the names up here, so that the audio thread need not.
+			effect->can_mute_output();
 		}
 	}
 	stage_peaks.assign(effect_ptrs.size() + 1, 0u);
@@ -98,10 +100,14 @@ float EffectChain::get_tail_length() const {
 
 float EffectChain::get_echo_gap() const {
 	float gap = 0.0f;
+	bool muting = false;
 	for (SynthAudioEffect *effect : effect_ptrs) {
 		gap += MAX(0.0f, effect->get_echo_gap());
+		muting = muting || effect->can_mute_output();
 	}
-	return gap;
+	// An echo that comes out while a level is closed is not heard, and the next
+	// one may be: silence says nothing until the tails are over.
+	return muting ? MAX(gap, get_tail_length()) : gap;
 }
 
 Ref<EffectChain> EffectChain::duplicate() const {

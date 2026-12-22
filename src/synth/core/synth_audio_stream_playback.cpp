@@ -358,6 +358,42 @@ void SynthAudioStreamPlayback::clear_event(SynthNoteEvent &p_event) {
 	p_event.chain.unref();
 }
 
+void SynthAudioStreamPlayback::abandon() {
+	std::unique_lock<std::mutex> lock = lock_producers();
+	// Every note that has not left the mix is in an active voice or has a
+	// START_VOICE event waiting.
+	const auto drop = [](SynthNoteEvent &p_event) {
+		if (p_event.type == SynthNoteEvent::START_VOICE && p_event.context.is_valid()) {
+			p_event.context->drop();
+		}
+		clear_event(p_event);
+	};
+
+	uint32_t read = event_read_index.load(std::memory_order_relaxed);
+	const uint32_t write = event_write_index.load(std::memory_order_acquire);
+	while (read != write) {
+		drop(event_queue[read & (EVENT_QUEUE_SIZE - 1)]);
+		read++;
+	}
+	event_read_index.store(read, std::memory_order_release);
+
+	for (int i = 0; i < pending_count; i++) {
+		drop(pending_events[i]);
+	}
+	pending_count = 0;
+	pending_count_published.store(0, std::memory_order_release);
+	outstanding_events.store(0, std::memory_order_release);
+
+	while (active_voice_count > 0) {
+		const Ref<SynthNoteContext> context = active_voices[active_voice_count - 1]->get_current_context();
+		if (context.is_valid()) {
+			context->drop();
+		}
+		remove_active_voice_at(active_voice_count - 1);
+	}
+	abandoned = true;
+}
+
 // Audio thread. Drains the ring buffer into the pending array, sorted by frame.
 // No allocation and no locking: Ref copies only touch reference counts.
 //

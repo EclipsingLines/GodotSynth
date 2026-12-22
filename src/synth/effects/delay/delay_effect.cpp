@@ -168,6 +168,10 @@ float DelayEffect::get_echo_gap() const {
 	return get_parameter_reach(PARAM_DELAY_TIME, 0.5f);
 }
 
+bool DelayEffect::can_mute_output() const {
+	return is_modulated(PARAM_MIX);
+}
+
 Ref<SynthAudioEffect> DelayEffect::duplicate() const {
 	Ref<DelayEffect> new_delay = memnew(DelayEffect);
 
