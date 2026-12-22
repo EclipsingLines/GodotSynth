@@ -84,9 +84,10 @@ private:
 
 public:
 	// The burst never lasts longer than one period of the note (half a period
-	// in modal mode), which keeps its energy at the fundamental. p_unit_area scales the burst so that its
-	// spectrum is about 1 at low frequencies (modal mode); otherwise it peaks at
-	// about 1 (string mode, which normalises the filled period afterwards).
+	// in modal mode), which keeps its energy at the fundamental. p_unit_area
+	// scales the burst so that its spectrum is about 1 at low frequencies (modal
+	// mode); otherwise it peaks at about 1 (string mode, which normalises the
+	// filled period afterwards).
 	void start(float p_note, float p_sample_rate, float p_frequency, float p_velocity, float p_brightness, float p_noise, bool p_unit_area) {
 		uint32_t bits = 0;
 		std::memcpy(&bits, &p_note, sizeof(bits));
