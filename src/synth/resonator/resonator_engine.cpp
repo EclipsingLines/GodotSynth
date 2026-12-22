@@ -327,17 +327,18 @@ void ResonatorEngine::excite(const Ref<SynthNoteContext> &p_context) {
 
 void ResonatorEngine::update_string(const Ref<SynthNoteContext> &p_context, bool p_snap) {
 	const float decay_time = read_parameter(RESONATOR_DECAY, p_context);
-	const double share = damping_share(read_parameter(RESONATOR_DAMPING, p_context));
+	const float damping = read_parameter(RESONATOR_DAMPING, p_context);
 	const float stiffness = read_parameter(RESONATOR_STIFFNESS, p_context);
 	const float release_time = releasing ? read_parameter(RESONATOR_RELEASE, p_context) : 0.0f;
 
 	// Nothing to recompute for a note that is not being modulated.
-	const float key[5] = { frequency, decay_time, read_parameter(RESONATOR_DAMPING, p_context), stiffness, release_time };
+	const float key[5] = { frequency, decay_time, damping, stiffness, release_time };
 	if (!p_snap && std::equal(key, key + 5, string_key)) {
 		aim_string();
 		return;
 	}
 	std::copy(key, key + 5, string_key);
+	const double share = damping_share(damping);
 
 	const double period = (double)sample_rate / (double)frequency;
 	const double w = PI_2 / period;
