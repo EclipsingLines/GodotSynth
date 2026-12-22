@@ -128,6 +128,8 @@ Delay, depth and the chorus delay are in seconds; the flanger depth is the share
 - Foldback Distortion: Signal folding distortion
 - Bitcrush Distortion: Bit depth and sample rate reduction
 
+Overdrive Distortion's `tone` opens a low-pass from 1 kHz (0, dark) to 16 kHz (1, bright).
+
 The bitcrusher's `bit_depth` goes from 1 bit (0) to 16 bits (1). Its `sample_rate` sets the rate the signal is resampled to, `750 * 64^sample_rate` Hz, whatever the mix rate: 750 Hz at 0, 6 kHz at 0.5 (the default), about 32 kHz at 0.9. At 1 nothing is held.
 
 ### Spatial

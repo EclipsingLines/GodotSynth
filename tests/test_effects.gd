@@ -138,8 +138,6 @@ const KNOWN_FAILURES := {
 	"NotchFilter: cutoff 1500 Hz acts in Hz @48000": "omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 375.0 Hz -0.0 dB, 1500.0 Hz -0.0 dB, 6000.0 Hz -0.0 dB",
 	"NotchFilter: stable over cutoff 20-20000 Hz at resonance 0 @48000": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 7 of 13 cutoffs grow, the lowest 333.3 Hz", 8.0],
 	"NotchFilter: stable over cutoff 20-20000 Hz at resonance 1 @48000": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 7 of 13 cutoffs grow, the lowest 333.3 Hz", 8.0],
-	"OverdriveDistortion: a 1 kHz tone survives tone 1 @44100": "the 'high-pass' is a second low-pass, at 20 Hz when tone is 1; 1 kHz at -1.2 dB with tone 0, -29.2 dB with tone 1",
-	"OverdriveDistortion: a 1 kHz tone survives tone 1 @48000": "the 'high-pass' is a second low-pass, at 20 Hz when tone is 1; 1 kHz at -1.2 dB with tone 0, -29.2 dB with tone 1",
 	"Reverb: runtime change of pre_delay is heard @44100": "pre_delay is only tested for > 0, its length is unused; 0.01999999955297 -> 0.10000000149012: output unchanged for 3.9 s",
 	"Reverb: runtime change of pre_delay is heard @48000": "pre_delay is only tested for > 0, its length is unused; 0.01999999955297 -> 0.10000000149012: output unchanged for 3.9 s",
 	"ShelfFilter: runtime change of resonance is heard @44100": "resonance is never read, the slope is fixed; 0.0 -> 1.0: output unchanged for 3.9 s",
@@ -1029,6 +1027,23 @@ func check_specific(cls: String, sr: int) -> void:
 			check("%s: a 1 kHz tone survives tone 1 @%d" % [cls, sr], finite and levels[1] > -12.0,
 					"1 kHz at %.1f dB with tone 0, %.1f dB with tone 1%s" % [levels[0], levels[1], "" if finite else ", non-finite output"],
 					0.0 if finite else INF)
+			# Dark to bright: the highs rise with tone, the level stays usable and the lows stay.
+			var seen: Array[String] = []
+			var usable := true
+			var highs: Array[float] = []
+			for tone: float in [0.0, 0.25, 0.5, 0.75, 1.0]:
+				var values := {"tone": tone, "drive": 0.0, "character": 0.0, "output_gain": 1.0}
+				var low := gain_db(make(cls, sr, values), 100.0, sr)
+				var mid := gain_db(make(cls, sr, values), 1000.0, sr)
+				highs.append(gain_db(make(cls, sr, values), 8000.0, sr) - mid)
+				# The curve at drive 0 takes about 2 dB off a 0.25 sine.
+				usable = usable and low > -6.0 and mid > -8.0
+				seen.append("tone %s: 100 Hz %.1f, 1 kHz %.1f, 8 kHz %.1f" % [tone, low, mid, highs[-1] + mid])
+			var rising := true
+			for i in range(1, highs.size()):
+				rising = rising and highs[i] > highs[i - 1]
+			check("%s: tone goes from dark to bright @%d" % [cls, sr], rising and highs[-1] - highs[0] > 9.0 and usable,
+					"; ".join(seen))
 		"FilteredDelay":
 			check_echo_highpass(cls, sr, "hp_freq", 0.0, 0.8, 100.0, {"resonance": 0.0, "lp_freq": 1.0})
 			check_long_tail(cls, sr, {"delay_time": 0.05, "feedback": 0.95, "resonance": 0.9, "lp_freq": 1.0, "hp_freq": 0.0, "mix": 1.0})

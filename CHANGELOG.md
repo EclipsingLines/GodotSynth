@@ -70,6 +70,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `BitcrushDistortion` held a value for up to half a second (one tone at -70 dB at the defaults), and one sample too long. `sample_rate` now sets a resampling rate of 750 Hz to 48 kHz on an exponential scale, with 1 leaving the signal alone. `HiHatPreset` and the `hat` instrument were silent and now sound
 - `FilteredDelay` and `TapeDelay` cut highs where their echo high-pass should cut lows, so echoes were much duller than asked. `FilteredDelay` echoes did not die away with resonance, which now stays out of the feedback path, and both report a tail that covers the last echo
 - `ReverseDelay` only recorded anew every 2 s, so input arriving in between was never echoed. It now plays each segment of `delay_time` backwards while recording the next, crossfades between them, and applies a new `delay_time` at the next segment
+- `OverdriveDistortion`'s `tone` had a second low-pass for a high-pass, at 20 Hz when bright (1 kHz at -29 dB at tone 1). `tone` now goes from dark to bright at a steady level. `BassPreset` sounds slightly brighter
 - `SUPER_SAW` did not detune: its saws now run at 0, ±8, ±16 and ±24 cents, which gives the usual moving, chorused sound. Presets using it sound different (as intended).
 - The `NOISE` waveform repeated a cached 4096-sample cycle instead of being random
 - The inspector can edit a `ModulatedParameter`'s base value again, within `mod_min`..`mod_max`
