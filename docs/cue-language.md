@@ -306,7 +306,7 @@ The figures are estimated from the source, not measured. The estimate of pieces 
 - **Parts of a cycle**: constant grids combine by their least common multiple and constant time factors multiply. One signal or `game()` time factor is allowed; two nested ones are rejected.
 - **`slow()`** of a signal or a `game()` value that can come arbitrarily close to 0 is rejected with `E_LIMIT_DENSITY`, because it is an unbounded speed-up: write `slow(sine.range(1, 4))`, or give the param a range that does not reach 0.
 
-**What the limits leave.** The heaviest accepted cue found by searching near the limits used about 60% of real time in a debug build on a 4-core Linux machine (at 1000 bpm with one beat per bar), and 74 musical test cues used at most about 11%. A cue with 128 players loaded in about half a second and used about 200 MB. The limits apply to each state, stinger and fill on its own: during a crossfade two states, a fill and any stingers play together, so their costs add up.
+**What the limits leave.** The heaviest accepted cue found by searching near the limits used about half of real time in a debug build on a 4-core Linux machine, and 74 musical test cues used at most about 15%. A cue with 128 players loaded in about half a second and used about 200 MB. The limits apply to each state, stinger and fill on its own: during a crossfade two states, a fill and any stingers play together, so their costs add up.
 
 Time fractions are exact while their numbers stay small. A signal or `game()` value with many decimals used as a time factor, such as a param set to 1.234567 passed to `fast()`, can lose onsets: this is a known limitation of the time arithmetic, not something these limits prevent.
 
