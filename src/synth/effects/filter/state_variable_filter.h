@@ -18,8 +18,6 @@ class StateVariableFilter : public FilterEffect {
 
 protected:
 	filter_math::Svf core;
-	float z1 = 0.0f;
-	float z2 = 0.0f;
 	// The values the coefficients were computed from; a sample rate of 0 means
 	// none yet.
 	float applied_cutoff = 0.0f;

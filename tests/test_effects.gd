@@ -11,8 +11,6 @@ extends SceneTree
 #   "reason; evidence"            the output must stay finite, or
 #   ["reason; evidence", max]     that number must not exceed max; only INF allows NaN or infinity
 #                                 (a count of bad cutoffs includes the ones that went non-finite).
-# NotchFilter's numbers change with the compiler's rounding (fused multiply-add), so its ceilings
-# have more room than the others.
 const KNOWN_FAILURES := {
 	"ArticulationModSource: bipolar maps the middle input to 0": "min_value, max_value and bipolar are ignored; inputs 0, 0.5, 1 give 0.000, 0.500, 1.000, expected 0.200, 0.000, 0.700",
 	"ArticulationModSource: within range when configured": "min_value, max_value and bipolar are ignored; finite values 0.000..1.000, range 0.000..0.700",
@@ -43,23 +41,6 @@ const KNOWN_FAILURES := {
 	"MultiTapDelay: echoes die away with feedback at mod_max @44100": ["loop gain above 1: the summed taps feed back, 2.53 x feedback at defaults, over 1 from feedback 0.395; feedback = 0.89999997615814, after the input stops: 20.635225, later 2499.934814; peak 2499.934814", 3200.0],
 	"MultiTapDelay: silent after tail @44100": ["the summed taps feed back (loop gain 0.76 at defaults), which the tail formula ignores; tail 4.303 s + 0.6 s margin, then peak: render 0.050521, process_sample 0.028785", 0.064],
 	"MultiTapDelay: silent after tail @48000": ["the summed taps feed back (loop gain 0.76 at defaults), which the tail formula ignores; tail 4.303 s + 0.6 s margin, then peak: render 0.050521, process_sample 0.04079", 0.064],
-	"NotchFilter: does not grow with cutoff at mod_max @44100": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; cutoff = 20000.0, after the input stops: 10.042434, later 6117.733887; peak 6117.733887", 12000.0],
-	"NotchFilter: silent after tail @44100": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; tail 0.000 s + 0.1 s margin, then peak: render 0.002454, process_sample 0.003706", 0.05],
-	"NotchFilter: runtime change of resonance is heard @44100": "resonance is read into an unused variable; 0.0 -> 1.0: output unchanged for 3.9 s",
-	"NotchFilter: attenuates the correct side @44100": "omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; notch filter: 100.0 Hz 0.0 dB, 1000.0 Hz 0.0 dB, 8000.0 Hz 0.0 dB",
-	"NotchFilter: cutoff 250 Hz acts in Hz @44100": "omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 62.5 Hz 0.0 dB, 250.0 Hz -0.0 dB, 1000.0 Hz -0.0 dB",
-	"NotchFilter: cutoff 1500 Hz acts in Hz @44100": "omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 375.0 Hz -0.0 dB, 1500.0 Hz -0.0 dB, 6000.0 Hz -0.0 dB",
-	"NotchFilter: stable over cutoff 20-20000 Hz at resonance 0 @44100": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 7 of 13 cutoffs grow, the lowest 333.3 Hz", 8.0],
-	"NotchFilter: stable over cutoff 20-20000 Hz at resonance 1 @44100": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 7 of 13 cutoffs grow, the lowest 333.3 Hz", 8.0],
-	"NotchFilter: bounded with cutoff at mod_max @48000": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; cutoff = 20000.0, peak 193.955048", 400.0],
-	"NotchFilter: does not grow with cutoff at mod_max @48000": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; cutoff = 20000.0, after the input stops: 10.072802, later 19204.449219; peak 19204.449219", 40000.0],
-	"NotchFilter: silent after tail @48000": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; tail 0.000 s + 0.1 s margin, then peak: render 0.001473, process_sample 0.006179", 0.05],
-	"NotchFilter: runtime change of resonance is heard @48000": "resonance is read into an unused variable; 0.0 -> 1.0: output unchanged for 3.9 s",
-	"NotchFilter: attenuates the correct side @48000": "omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; notch filter: 100.0 Hz 0.0 dB, 1000.0 Hz 0.0 dB, 8000.0 Hz 0.0 dB",
-	"NotchFilter: cutoff 250 Hz acts in Hz @48000": "omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 62.5 Hz 0.0 dB, 250.0 Hz 0.0 dB, 1000.0 Hz -0.0 dB",
-	"NotchFilter: cutoff 1500 Hz acts in Hz @48000": "omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 375.0 Hz -0.0 dB, 1500.0 Hz -0.0 dB, 6000.0 Hz -0.0 dB",
-	"NotchFilter: stable over cutoff 20-20000 Hz at resonance 0 @48000": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 7 of 13 cutoffs grow, the lowest 333.3 Hz", 8.0],
-	"NotchFilter: stable over cutoff 20-20000 Hz at resonance 1 @48000": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 7 of 13 cutoffs grow, the lowest 333.3 Hz", 8.0],
 	"OverdriveDistortion: a 1 kHz tone survives tone 1 @44100": "the 'high-pass' is a second low-pass, at 20 Hz when tone is 1; 1 kHz at -1.2 dB with tone 0, -29.2 dB with tone 1",
 	"OverdriveDistortion: a 1 kHz tone survives tone 1 @48000": "the 'high-pass' is a second low-pass, at 20 Hz when tone is 1; 1 kHz at -1.2 dB with tone 0, -29.2 dB with tone 1",
 	"Reverb: runtime change of pre_delay is heard @44100": "pre_delay is only tested for > 0, its length is unused; 0.01999999955297 -> 0.10000000149012: output unchanged for 3.9 s",

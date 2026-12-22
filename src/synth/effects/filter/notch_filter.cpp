@@ -39,9 +39,9 @@ float NotchFilter::process_sample(float sample, const Ref<SynthNoteContext> &con
 		return sample;
 
 	// Get parameter values
-	float cutoff = 0.5f; // Default: normalized cutoff frequency (0.0 to 1.0)
-	float resonance = 0.7f; // Default: moderate resonance
-	float bandwidth = 0.5f; // Default: moderate bandwidth
+	float cutoff = 1000.0f;
+	float resonance = 0.0f;
+	float bandwidth = 0.5f;
 
 	Ref<ModulatedParameter> cutoff_param = get_parameter(PARAM_CUTOFF);
 	if (cutoff_param.is_valid()) {
@@ -50,49 +50,33 @@ float NotchFilter::process_sample(float sample, const Ref<SynthNoteContext> &con
 
 	Ref<ModulatedParameter> resonance_param = get_parameter(PARAM_RESONANCE);
 	if (resonance_param.is_valid()) {
-		resonance = resonance_param->get_value(context);
+		resonance = Math::clamp(resonance_param->get_value(context), 0.0f, 1.0f);
 	}
 
 	Ref<ModulatedParameter> bandwidth_param = get_parameter(PARAM_BANDWIDTH);
 	if (bandwidth_param.is_valid()) {
-		bandwidth = bandwidth_param->get_value(context);
+		bandwidth = Math::clamp(bandwidth_param->get_value(context), 0.01f, 100.0f);
 	}
 
-	// Convert normalized cutoff to angular frequency (0 to pi)
-	float omega = Math::PI * cutoff;
+	if (cutoff != applied_cutoff || resonance != applied_resonance || bandwidth != applied_bandwidth || sample_rate != applied_rate) {
+		applied_cutoff = cutoff;
+		applied_resonance = resonance;
+		applied_bandwidth = bandwidth;
+		applied_rate = sample_rate;
+		glide.target[0] = filter_math::prewarp(cutoff, sample_rate);
+		glide.target[1] = 2.0f * bandwidth / (1.0f + 9.0f * resonance);
+		glide.start(sample_rate);
+	}
+	if (glide.advance()) {
+		core.set(glide.value[0], glide.value[1]);
+	}
+	const float damping = glide.value[1];
 
-	// Calculate filter coefficients
-	float alpha = Math::sin(omega) * bandwidth;
-	float cosw = Math::cos(omega);
-	float beta = 1.0f - alpha * resonance;
-
-	// Normalize coefficients
-	float a0 = 1.0f + alpha;
-	float a1 = -2.0f * cosw;
-	float a2 = 1.0f - alpha;
-	float b0 = 1.0f;
-	float b1 = -2.0f * cosw;
-	float b2 = 1.0f;
-
-	// Normalize by a0
-	b0 /= a0;
-	b1 /= a0;
-	b2 /= a0;
-	a1 /= a0;
-	a2 /= a0;
-
-	// Direct form II implementation
-	float y = b0 * sample + z1;
-	z1 = b1 * sample - a1 * y + z2;
-	z2 = b2 * sample - a2 * y;
-
-	return y;
-}
-
-void NotchFilter::reset() {
-	// Reset filter state
-	z1 = 0.0f;
-	z2 = 0.0f;
+	const float input = filter_math::limit_input(sample);
+	float bandpass = 0.0f;
+	float lowpass = 0.0f;
+	core.tick(input, bandpass, lowpass);
+	return input - damping * bandpass;
 }
 
 Ref<SynthAudioEffect> NotchFilter::duplicate() const {
