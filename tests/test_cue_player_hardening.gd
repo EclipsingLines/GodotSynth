@@ -115,6 +115,17 @@ func test_stall() -> void:
 	check("stall: a hitch right after play() keeps the downbeat", cp._sink.last_contexts.has("a/kick") and cp.transport.origin_frame > _fake, "origin %d, clock %d" % [cp.transport.origin_frame, _fake])
 	drop(cp)
 
+# Sits before the players: notified after the CuePlayer and before any of them, so it sees what
+# the CuePlayer itself did, independently of when the mix thread happens to run.
+class PauseProbe extends Node:
+	var seen: Array = []
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_PAUSED or what == NOTIFICATION_UNPAUSED:
+			var states: Array = []
+			for player: AudioSynthPlayer in get_parent().players.values():
+				states.append(player.stream_paused)
+			seen.append(states)
+
 func clocks(cp: Node) -> Array[int]:
 	var out: Array[int] = []
 	AudioServer.lock()
@@ -139,6 +150,15 @@ func test_pause() -> void:
 	root.add_child(metronome)
 	cp.play()
 	await mix_on(first, 2048)
+
+	var probe := PauseProbe.new()
+	cp.add_child(probe)
+	cp.move_child(probe, 0)
+	paused = true
+	paused = false
+	check("pause: all players change state together, before their own notifications", probe.seen == [[true, true, true, true], [false, false, false, false]], str(probe.seen))
+	cp.remove_child(probe)
+	probe.free()
 
 	var spread := 0
 	for i in 40:
