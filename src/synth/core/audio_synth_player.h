@@ -65,7 +65,8 @@ public:
 	int64_t get_mixed_frames() const;
 	// Counters of the current playback (0 until it exists; restart_stream()
 	// makes a new one): events applied late or dropped, output samples the
-	// clip stage had to limit, and NaN/inf samples silenced.
+	// clip stage had to limit, and NaN/inf or runaway samples silenced (a voice
+	// sample counts once, a master chain sample once per channel).
 	int64_t get_late_event_count() const;
 	int64_t get_clipped_sample_count() const;
 	int64_t get_non_finite_sample_count() const;

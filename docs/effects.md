@@ -40,7 +40,9 @@ sound.headroom_db = 6.0
 sound.soft_clip = true
 ```
 
-`AudioSynthPlayer.get_clipped_sample_count()` counts the samples the clip stage had to limit. `get_non_finite_sample_count()` counts NaN or infinite samples: these are replaced by silence, and the effect chain that produced them is reset. Both count from the start of the current playback, so `restart_stream()` sets them back to 0.
+Changing either property on a playing player applies at once, without a ramp, so a large `headroom_db` change can click: use `schedule_gain_ramp` for fades. `SynthOfflineMixer` reads both only in `add_track()`.
+
+`AudioSynthPlayer.get_clipped_sample_count()` counts the samples the clip stage had to limit. `get_non_finite_sample_count()` counts NaN or infinite samples: these are replaced by silence, and the effect chain that produced them is reset. Values beyond 1000 (+60 dBFS), which only an unstable filter produces, are treated the same way, and a voice that keeps doing that is muted until its next note. A bad voice sample counts once, a bad master chain sample once per channel. Both count from the start of the current playback, so `restart_stream()` sets them back to 0.
 
 `SynthOfflineRenderer.render_note_stereo()` applies `headroom_db` and `soft_clip` but never hard clamps, so peaks above 1.0 show you a sound that would clip.
 

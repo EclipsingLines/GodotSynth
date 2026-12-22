@@ -55,7 +55,7 @@ int SynthMasterBus::process(const float *p_mono, float *r_left, float *r_right, 
 			r_left[i] = p_mono[i];
 			r_right[i] = p_mono[i];
 		}
-		return OutputStage::silence_non_finite(r_left, p_frames) + OutputStage::silence_non_finite(r_right, p_frames);
+		return OutputStage::silence_bad_samples(r_left, p_frames) + OutputStage::silence_bad_samples(r_right, p_frames);
 	}
 
 	EffectChain *fx = chain.ptr();
@@ -79,7 +79,7 @@ int SynthMasterBus::process(const float *p_mono, float *r_left, float *r_right, 
 
 	// Once per block, not per sample: a source that stays NaN would otherwise
 	// clear the delay lines on every sample.
-	const int bad = OutputStage::silence_non_finite(r_left, p_frames) + OutputStage::silence_non_finite(r_right, p_frames);
+	const int bad = OutputStage::silence_bad_samples(r_left, p_frames) + OutputStage::silence_bad_samples(r_right, p_frames);
 	if (bad > 0) {
 		fx->reset_realtime();
 	}

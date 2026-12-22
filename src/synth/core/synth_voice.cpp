@@ -101,9 +101,22 @@ void SynthVoice::render(float *out, int frames, double p_time) {
 }
 
 int SynthVoice::silence_non_finite(float *out, int frames) {
-	const int count = OutputStage::silence_non_finite(out, frames);
+	bool runaway = false;
+	int count = OutputStage::silence_bad_samples(out, frames, &runaway);
 	if (count > 0 && engine.is_valid()) {
 		engine->reset_realtime();
+	}
+	if (runaway) {
+		// The climb up to the limit is as broken as what passed it.
+		count = frames;
+		if (runaway_blocks < MAX_RUNAWAY_BLOCKS) {
+			runaway_blocks++;
+		}
+	}
+	if (runaway || runaway_blocks >= MAX_RUNAWAY_BLOCKS) {
+		for (int i = 0; i < frames; i++) {
+			out[i] = 0.0f;
+		}
 	}
 	return count;
 }

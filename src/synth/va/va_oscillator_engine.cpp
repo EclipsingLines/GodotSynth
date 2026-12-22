@@ -1,9 +1,11 @@
 #include "va_oscillator_engine.h"
 #include "../core/modulated_parameter.h"
+#include "../core/output_stage.h"
 #include "../core/pitch_helper.h"
 #include "../core/synth_note_context.h"
 #include "va_synth_configuration.h"
 #include <cmath>
+#include <limits>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/templates/pair.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -163,6 +165,13 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 			: 440.0f * std::pow(2.0f, semitones / 12.0f);
 
 	float phase_increment = frequency * sample_rate_inv;
+	// A NaN pitch must not reach the phase accumulators: the pulse waves turn
+	// a NaN phase into a finite -1, so the voice would stay dead unnoticed.
+	// The block is marked NaN instead, for the voice's guard to see.
+	const bool bad_pitch = OutputStage::is_non_finite(phase_increment);
+	if (bad_pitch) {
+		phase_increment = 0.0f;
+	}
 	phase_dt = phase_increment;
 
 	// Calculate time increment per sample
@@ -201,7 +210,7 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 		if (chain) {
 			output_sample = chain->process_sample(output_sample, context);
 		}
-		out[i] = output_sample;
+		out[i] = bad_pitch ? std::numeric_limits<float>::quiet_NaN() : output_sample;
 
 		advance_phases(phase_increment);
 
@@ -219,7 +228,6 @@ void VAOscillatorEngine::reset() {
 }
 
 void VAOscillatorEngine::reset_realtime() {
-	// A NaN pitch leaves NaN in the phase accumulators.
 	reset_phases();
 	AudioStreamGeneratorEngine::reset_realtime();
 }

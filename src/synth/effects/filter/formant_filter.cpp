@@ -143,6 +143,8 @@ void FormantFilter::reset() {
 	for (int i = 0; i < 3; i++) {
 		bands[i].x1 = bands[i].x2 = bands[i].y1 = bands[i].y2 = 0.0f;
 	}
+	// A NaN vowel position is stored in the coefficients too.
+	update_coefficients();
 }
 
 void FormantFilter::set_sample_rate(float p_sample_rate) {

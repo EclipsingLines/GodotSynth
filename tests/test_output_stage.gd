@@ -171,6 +171,17 @@ func test_soft_clip_and_headroom() -> void:
 	check("soft clip is linear at low level", worst_low < 1.0e-4, "worst error " + String.num_scientific(worst_low))
 	check("soft clip bends everything above the knee", drive > 0 and bent == drive and louder == 0, "%d of %d, %d louder" % [bent, drive, louder])
 
+	# Slope 1 on both sides of the knee: a sine peaking just above it gives a
+	# gain of 0.75..0.80 samples that the curve must barely touch.
+	var near_knee := make_config(0.78)
+	var clean := SynthOfflineRenderer.render_note_stereo(near_knee, 69.0, 1.0, 0.1)
+	near_knee.soft_clip = true
+	var shaped := SynthOfflineRenderer.render_note_stereo(near_knee, 69.0, 1.0, 0.1)
+	var bend := 0.0
+	for i in clean.size():
+		bend = maxf(bend, absf(shaped[i].x - clean[i].x))
+	check("soft clip has no kink at the knee", bend > 0.0 and bend < 0.002, "worst %f" % bend)
+
 	var padded := make_config()
 	padded.headroom_db = 6.0
 	var attenuated: PackedVector2Array = mix(padded, 1, N)[0]
@@ -238,6 +249,46 @@ func test_master_non_finite() -> void:
 	check("offline render guards the same way", all_finite(offline) and SynthOfflineRenderer.get_non_finite_sample_count() > before,
 			"%d counted" % (SynthOfflineRenderer.get_non_finite_sample_count() - before))
 
+# A NaN in one note must leave the next ones on the same voice as they were.
+func test_recovery() -> void:
+	var formant := make_config(0.5, SQUARE)
+	var filter := FormantFilter.new()
+	filter.set_parameter("vowel_position", param(1.0))
+	formant.effect_chain = chain_of(filter)
+	for case: Array in [["square pitch", make_config(0.5, SQUARE), "pitch", 0.0], ["formant vowel", formant, "fx0.vowel_position", 1.0]]:
+		var m := SynthOfflineMixer.new()
+		m.init(SR)
+		var t := m.add_track(case[1], 1)
+		for k in 3:
+			var value: float = NAN if k == 1 else case[3]
+			m.schedule_note(t, 69.0, 1.0, k * SR, k * SR + SR / 2, {case[2]: value})
+		var out := m.render(3 * SR)
+		var first := peak(out, 1000, SR / 2)
+		var third := peak(out, 2 * SR + 1000, 2 * SR + SR / 2)
+		check(case[0] + " NaN is counted", m.get_non_finite_sample_count() > 0 and all_finite(out), str(m.get_non_finite_sample_count()))
+		check(case[0] + " recovers on the next note", first > 0.01 and absf(third - first) < 0.1 * first, "peak %f then %f" % [first, third])
+
+# The low pass runs away near the top of its range. That must not come out as
+# noise, neither from the voice nor from a master tail fed by it.
+func test_runaway() -> void:
+	for cutoff: float in [16000.0, 20000.0]:
+		var cfg := make_config(0.3)
+		cfg.effect_chain = chain_of(low_pass(cutoff))
+		cfg.master_effect_chain = chain_of(Reverb.new())
+		var m := SynthOfflineMixer.new()
+		m.init(SR)
+		var t := m.add_track(cfg, 1)
+		m.schedule_note(t, 69.0, 1.0, 0, SR)
+		var out := m.render(3 * SR)
+		var label := "runaway voice at %d Hz" % int(cutoff)
+		check(label + " is counted", m.get_non_finite_sample_count() > 0, str(m.get_non_finite_sample_count()))
+		var sum := 0.0
+		for i in range(SR / 4, SR):
+			sum += out[i].x * out[i].x
+		var level := sqrt(sum / float(SR - SR / 4))
+		check(label + " is muted", level < 0.05, "rms %f" % level)
+		check(label + " leaves no tail", peak(out, 2 * SR) < 0.05, "peak %f" % peak(out, 2 * SR))
+
 func test_denormals() -> void:
 	# A short note into a reverb, then a long tail: it has to end in exact zeros.
 	var cfg := make_config(0.5)
@@ -273,6 +324,8 @@ func _initialize() -> void:
 	test_soft_clip_and_headroom()
 	test_voice_non_finite()
 	test_master_non_finite()
+	test_recovery()
+	test_runaway()
 	test_denormals()
 
 	# AudioSynthPlayer: the settings and counters reach the live playback.

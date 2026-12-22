@@ -19,6 +19,8 @@ private:
 	bool fast = true;
 	Ref<AudioStreamGeneratorEngine> engine;
 	Ref<SynthNoteContext> context;
+	static constexpr int MAX_RUNAWAY_BLOCKS = 3;
+	int runaway_blocks = 0; // Audio thread; cleared by start().
 
 protected:
 	static void _bind_methods();
@@ -72,6 +74,7 @@ public:
 		}
 		context = p_context;
 		active = true;
+		runaway_blocks = 0;
 	}
 
 	void reset() {
@@ -83,8 +86,11 @@ public:
 
 	PackedFloat32Array process_block(int buffer_size, double p_time);
 
-	// Audio thread: silences NaN/inf in a block render() just produced and, if
-	// there were any, clears the engine's state. Returns how many there were.
+	// Audio thread: checks a block render() just produced. NaN/inf samples
+	// become silence; a block that ran away (see OutputStage::RUNAWAY_LIMIT) is
+	// silenced whole. Either clears the engine's state, and a note that runs
+	// away MAX_RUNAWAY_BLOCKS times is muted until the voice starts the next
+	// one. Returns how many samples were bad.
 	int silence_non_finite(float *out, int frames);
 
 	// Audio thread: renders `frames` samples into `out` without allocating

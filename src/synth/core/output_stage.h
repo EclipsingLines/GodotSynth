@@ -14,6 +14,9 @@ namespace OutputStage {
 // Level below which soft_clip() returns its input unchanged (about -2.5 dBFS).
 constexpr float SOFT_CLIP_KNEE = 0.75f;
 constexpr float MAX_HEADROOM_DB = 24.0f;
+// A sample beyond this (+60 dBFS) comes from an unstable filter, not from a
+// sound, and is treated like NaN.
+constexpr float RUNAWAY_LIMIT = 1000.0f;
 
 // True for NaN and +/-inf. Tests the exponent bits, so compiler float
 // optimisations cannot remove it.
@@ -23,19 +26,33 @@ inline bool is_non_finite(float p_x) {
 	return (bits & 0x7f800000u) == 0x7f800000u;
 }
 
-// Replaces every NaN/inf in the buffer with silence and returns how many there
-// were. The clean case is one branch-free pass.
-inline int silence_non_finite(float *p_buffer, int p_frames) {
+// True for NaN, inf and anything beyond RUNAWAY_LIMIT: one integer compare on
+// the magnitude bits.
+inline bool is_bad(float p_x) {
+	uint32_t bits;
+	uint32_t limit_bits;
+	std::memcpy(&bits, &p_x, sizeof(bits));
+	std::memcpy(&limit_bits, &RUNAWAY_LIMIT, sizeof(limit_bits));
+	return (bits & 0x7fffffffu) > limit_bits;
+}
+
+// Replaces every bad sample (see is_bad) in the buffer with silence and returns
+// how many there were. r_runaway, if given, is set when one of them was a
+// finite value. The clean case is one branch-free pass.
+inline int silence_bad_samples(float *p_buffer, int p_frames, bool *r_runaway = nullptr) {
 	uint32_t any = 0;
 	for (int i = 0; i < p_frames; i++) {
-		any |= (uint32_t)is_non_finite(p_buffer[i]);
+		any |= (uint32_t)is_bad(p_buffer[i]);
 	}
 	if (!any) {
 		return 0;
 	}
 	int count = 0;
 	for (int i = 0; i < p_frames; i++) {
-		if (is_non_finite(p_buffer[i])) {
+		if (is_bad(p_buffer[i])) {
+			if (r_runaway && !is_non_finite(p_buffer[i])) {
+				*r_runaway = true;
+			}
 			p_buffer[i] = 0.0f;
 			count++;
 		}
