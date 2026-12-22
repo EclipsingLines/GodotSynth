@@ -21,7 +21,7 @@ namespace godot {
  * output goes through the same mix path (voices, per-voice effects and master
  * effect chain) as AudioSynthPlayer. Notes are scheduled by absolute frame;
  * the whole schedule is known up front, so a voice is picked from the notes'
- * frames instead of round robin. Both paths steal a voice when the pool is full.
+ * frames instead of round robin. Both paths steal a voice when the pool is full, one whose note is over first.
  *
  * Two mixers given the same calls produce bit-identical output. Splitting one
  * long render() into several calls is not guaranteed bit-identical, because the
