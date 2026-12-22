@@ -258,7 +258,7 @@ A game may load any text as a cue, so a cue that would freeze or crash it is rej
 | A repeat count or speed-up: `fast ply segment iter run euclid every`, `* ! @ (k,n)`, and the size of an `early late off` shift | 1024 | `E_LIMIT_REPEAT` |
 | Any number | 1000000000 | `E_LIMIT_NUMBER` |
 | Events in one cycle of a state (all layers), a stinger or a fill | 512 | `E_LIMIT_DENSITY` |
-| Work to query one cycle of a state, a stinger or a fill (below) | 5000 | `E_LIMIT_COMPLEXITY` |
+| Work to query one cycle of a state, a stinger or a fill (below) | 2000 | `E_LIMIT_COMPLEXITY` |
 | Pattern objects the file builds | 20000 | `E_LIMIT_COMPLEXITY` |
 | Parts a cycle is cut into | 32000000 | `E_LIMIT_RESOLUTION` |
 | Tempo | 1000 bpm, 64 beats per bar | `E_LIMIT_TEMPO` |
@@ -270,6 +270,6 @@ The figures are computed from the source, not measured, and are upper bounds: a 
 - **Parts of a cycle** multiply through nested subdivisions and time factors. A signal or `game()` value used as a time factor counts as 1000000 parts, so one of them fits and two nested ones do not. Exact time arithmetic is safe for about 9000 cycles at this limit (five hours at 120 bpm in 4/4).
 - **`slow()`** of a signal or a `game()` value that can come arbitrarily close to 0 is rejected with `E_LIMIT_DENSITY`, because it is an unbounded speed-up: write `slow(sine.range(1, 4))`, or give the param a range that does not reach 0.
 
-The limits stop freezes, not all stutter: a cue close to the event or work limit can cost tens of milliseconds per scheduler window. For scale, the largest example cues use about 110 events, 400 work units and a depth of 9.
+The limits stop freezes, not all stutter: a cue close to the event or work limit can cost tens to a few hundred milliseconds per scheduler window in a debug build. For scale, the largest example cues use about 110 events, 400 work units and a depth of 9.
 
 `tools/cue_fuzz.gd` is the fuzzer for the language (`--seed`, `--count`, `--budget-ms`; `--case` repeats one case).

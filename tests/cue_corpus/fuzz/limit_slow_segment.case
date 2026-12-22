@@ -1,0 +1,5 @@
+// expect: E_LIMIT_COMPLEXITY 4:1
+// A rhythm of eight-cycle events made each scheduler window walk eight cycles
+// of its source, a quarter of a second at a time.
+state a:
+  s("<arp arp ! ~ lead> hat(6,8) <pad hat>(2,2)").fast(7).late(3).segment(0.125).off(0.125, degrade)
