@@ -287,6 +287,18 @@ func test_tails() -> void:
 			r = play(with_effects(hit(), chains[label][0]), off, at + 0.3)
 			check("%s, %s: the echo is heard" % [label, "held" if off < 0.0 else "released"], peak(r.out, at, at + 0.06) > 0.2, "%f, %s" % [peak(r.out, at, at + 0.06), state(r)])
 
+	# The master chain rings on after its voices, for as long as its delays add up to.
+	var master := hit()
+	var bus := EffectChain.new()
+	bus.add_effect(echo(1.0, 0.0))
+	bus.add_effect(echo(1.0, 0.0))
+	master.master_effect_chain = bus
+	var mixer := SynthOfflineMixer.new()
+	mixer.init(SR)
+	mixer.schedule_note(mixer.add_track(master, 1), 45.0, 1.0, 0, -1)
+	var mixed := mixer.render(frame(2.3))
+	check("master chain, two 1 s delays: the echo is heard", peak(mixed, 2.0, 2.06) > 0.2, "%f" % peak(mixed, 2.0, 2.06))
+
 	# The voice waits for the time between two echoes, not for the whole tail.
 	var cases := {"one echo": [echo(0.5, 0.0), 1.2], "feedback 0.5": [echo(0.5, 0.5), 8.0]}
 	for label: String in cases:
@@ -509,6 +521,15 @@ func test_mixer_stealing() -> void:
 			worst = maxf(worst, absf(outs[0][i].x - outs[1][i].x))
 		check("mixer, %s: a note held up above sustain 0 keeps its voice" % how, worst < 1.0e-5 and peak(outs[0], 2.0, 2.4) > 0.2, "differs by %f, %f" % [worst, peak(outs[0], 2.0, 2.4)])
 
+# The wind has an envelope again: it dies away over its release of 3 s.
+func test_wind() -> void:
+	var sound := VASynthConfiguration.new()
+	sound.set_preset(WindPreset.new())
+	sound.effect_chain = null
+	var r := play(sound, 3.0, 7.0, 1.0, 60.0)
+	check("wind dies away with its release", peak(r.out, 4.0, 4.5) > 0.2 * peak(r.out, 2.5, 3.0) and ended(r) and last_sound(r.out) > 5.5,
+			"%f a second after note-off, %f before, %s" % [peak(r.out, 4.0, 4.5), peak(r.out, 2.5, 3.0), state(r)])
+
 # A release longer than the limit is faded out, not cut.
 func test_release_limit() -> void:
 	var cases := {"release 5 s on a base value": patch(param(0.3, adsr(0.01, 0.01, 1.0, 5.0), 0.5)), "release 8 s": enveloped(0.01, 0.01, 1.0, 8.0)}
@@ -607,6 +628,7 @@ func _initialize() -> void:
 	test_tails()
 	test_no_echo_is_lost()
 	test_release_limit()
+	test_wind()
 	test_mixer_stealing()
 	test_same_sample_everywhere()
 	test_drum_pattern()
