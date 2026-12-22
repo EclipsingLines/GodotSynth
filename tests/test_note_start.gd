@@ -192,12 +192,19 @@ func test_kick_and_phase_option() -> void:
 	var fresh := fresh_onset(kick, 36.0)
 	var reused := reused_voice(kick, 36.0, SR / 4, 36.0)
 	check("kick is audible", peak(fresh, 0, ONSET) > 0.05, "peak %f" % peak(fresh, 0, ONSET))
+	# The kick's low-pass filter keeps its memory across notes, like every effect,
+	# so allow that residue (about 0.0013, gone within 64 samples).
 	var d := max_diff(reused, SECOND, fresh, 0, ONSET)
-	check("two kicks on one voice have the same onset", d < 0.001, "max difference %f" % d)
+	check("two kicks on one voice have the same onset", d < 0.002, "max difference %f" % d)
+	# Without effects, oscillator and envelopes alone give identical samples.
+	var dry := kick_config()
+	dry.effect_chain = EffectChain.new()
+	d = max_diff(reused_voice(dry, 36.0, SR / 4, 36.0), SECOND, fresh_onset(dry, 36.0), 0, ONSET)
+	check("two dry kicks on one voice are identical at the onset", d == 0.0, "max difference %f" % d)
 	# A kick still held (its envelope sustains at zero) must not silence the next one.
 	var held := reused_voice(kick_config(), 36.0, -1, 36.0)
 	d = max_diff(held, SECOND, fresh, 0, ONSET)
-	check("kick after a held kick has the same onset", d < 0.001, "max difference %f" % d)
+	check("kick after a held kick has the same onset", d < 0.002, "max difference %f" % d)
 
 	check("phase reset is off by default", make_config().get("reset_phase_on_note") == false, str(make_config().get("reset_phase_on_note")))
 	var other := kick_config()
