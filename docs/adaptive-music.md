@@ -75,7 +75,7 @@ In an animation, type the track path yourself (for example `Music:params/danger`
 ## 4. Tempo and seed
 
 ```gdscript
-music.set_tempo(120.0)   # from the next bar line, until the next load
+music.set_tempo(120.0)   # from the next bar line, until the next load; at most 1000
 ```
 
 Random choices in a cue (`?`, `choose` and the like) come from its `seed` line. To get another variation, set `override_seed` and `seed_override` before loading.
@@ -100,8 +100,10 @@ The cue is scheduled a little ahead of what you hear (`lookahead`, 0.15 s). If a
 Before a load you know will block the main thread, schedule further ahead:
 
 ```gdscript
-music.prebuffer(3.0)   # up to 10 seconds
+var ahead: float = music.prebuffer(3.0)   # up to 10 seconds
 load_level()
 ```
 
-Whatever is already scheduled can no longer change, so a `set_state` or `set_param` right after this takes effect about three seconds later. `get_skipped_note_count()` and `get_late_event_count()` tell you whether the music is missing its deadlines.
+`prebuffer` returns how many seconds are scheduled. Each instrument can only have so many events waiting, so a dense cue may get less than you ask for (it takes up to 0.1 s to try). Nothing is lost: the rest is scheduled on later frames.
+
+Whatever is already scheduled can no longer change, so a `set_state` or `set_param` right after this takes effect about three seconds later. `get_skipped_note_count()` counts notes that were passed over because their time had gone by, and `get_late_event_count()` counts events that arrived late or were refused because an instrument had too many waiting.

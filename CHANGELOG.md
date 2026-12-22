@@ -27,10 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A playable adaptive cue demo: the scene `addons/godot_synth/cue/demo/cue_demo.tscn` and `forest_demo.cue` (`tests/test_cue_demo.gd`)
 - `CuePlayer.keep_playing_when_paused` keeps the cue running while the tree is paused (off by default)
 - `CuePlayer.bus` and `CuePlayer.volume_db`, applied to every player of the cue and live when changed
-- `CuePlayer.set_tempo(bpm)` and `get_tempo()`; the change starts on a bar line. `SynthTransport` drops tempo segments the audio clock has passed, so changing tempo often does not grow its map
+- `CuePlayer.set_tempo(bpm)` (up to 1000 bpm) and `get_tempo()`; the change starts on a bar line. `SynthTransport` drops tempo segments the audio clock has passed, so changing tempo often does not grow its map
 - `CuePlayer.override_seed` and `seed_override` give a cue another seed than its file's `seed` line, from the next load
 - `CuePlayer` exposes a loaded cue as properties, `state` and `params/<name>`, so `AnimationPlayer`, `Tween` and the remote inspector can drive it; `CueConductor.start()` takes an optional starting state
-- `CuePlayer.prebuffer(seconds)` schedules further ahead once, before a blocking load; `CuePlayer.lookahead` is exported; `get_late_event_count()` on `AudioSynthPlayer` and, summed over its players, on `CuePlayer`
+- `CuePlayer.prebuffer(seconds)` schedules further ahead once, before a blocking load, and returns how far it got (also `get_scheduled_ahead()`); `CuePlayer.lookahead` is exported; `get_late_event_count()` (late or refused events) on `AudioSynthPlayer` and, summed over its players, on `CuePlayer`; `AudioSynthPlayer.get_free_event_slots()`
 - `docs/adaptive-music.md`, a quickstart for `CuePlayer`
 
 ### Changed
@@ -55,6 +55,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reverse and tape delays could read outside their buffers at very short or rounded delay times
 - `VAOscillatorEngine.duplicate()` dropped the modulation update rate, and a rate of 0 crashed
 - `Reverb` could build up instead of decaying (its feedback loop gain was above 1 at the default settings), and its `reset()` printed to the console
+- `CuePlayer`: after a frame stall longer than the lookahead, the missed notes no longer all fire at once. State switches, binds and gain ramps still apply; notes whose start has passed are skipped, including held notes (they return at their next onset). A hitch between `play()` and the first frame no longer costs the first beat. `get_skipped_note_count()` reports the skips
+- `CuePlayer` under a paused `SceneTree`: its players are now paused and resumed together under one audio lock (one at a time they could drift a mix block apart and stay there), and `play()` while paused no longer starts the music. The transport is not shifted: its clock stops with the players
+- Scheduling on a paused `AudioSynthPlayer` started a second, running playback and reset its `get_mixed_frames()` clock; `restart_stream()` now also replaces a paused playback. Notes played on a paused player (`get_context()`, `schedule_note()`) now wait until it resumes; give a player that should sound during a pause `PROCESS_MODE_ALWAYS`
+- The cue conductor's log grew without limit when a param was set every frame. It now keeps the newest entries, 1024 at most (`CueConductor.log_limit`; offline rendering keeps everything)
+- A note that did not fit in a full event queue could be queued without its note-off and sound for good. `AudioSynthPlayer.schedule_note()` (and `SynthAudioStreamPlayback.queue_note_at()`) now queue a whole note or none of it, and `schedule_parameter()` reaches every voice or none. 128 slots of a player's queue are kept for note-offs
+- A dense cue no longer loses notes when a player's queue is full: `CuePlayer` holds them back and sends them on later frames
+- A player whose configuration's bus had been removed stopped following later configurations
 
 Planned:
 
@@ -65,10 +72,6 @@ Planned:
 - Sound preloading
 - Step sequencer
 - Gold braided cable emulation
-- `CuePlayer`: after a frame stall longer than the lookahead, the missed notes no longer all fire at once. State switches, binds and gain ramps still apply; notes whose start has passed are skipped, including held notes (they return at their next onset). A hitch between `play()` and the first frame no longer costs the first beat. `get_skipped_note_count()` reports the skips
-- `CuePlayer` under a paused `SceneTree`: its players are now paused and resumed together under one audio lock (one at a time they could drift a mix block apart and stay there), and `play()` while paused no longer starts the music. The transport is not shifted: its clock stops with the players
-- Scheduling on a paused `AudioSynthPlayer` started a second, running playback and reset its `get_mixed_frames()` clock; `restart_stream()` now also replaces a paused playback. Notes played on a paused player (`get_context()`, `schedule_note()`) now wait until it resumes; give a player that should sound during a pause `PROCESS_MODE_ALWAYS`
-- The cue conductor's log grew without limit when a param was set every frame. It now keeps the newest entries, 1024 at most (`CueConductor.log_limit`; offline rendering keeps everything)
 
 ## [v0.96] - 2026-11-09
 
