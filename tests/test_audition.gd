@@ -131,6 +131,9 @@ func test_keys() -> void:
 	check("black keys lie over white ones", Keys.offset_at(Vector2(20, 5), size) == 1 and Keys.offset_at(Vector2(19, 55), size) == 0,
 			"%d %d" % [Keys.offset_at(Vector2(20, 5), size), Keys.offset_at(Vector2(19, 55), size)])
 	check("zero size has no keys", Keys.offset_at(Vector2.ZERO, Vector2.ZERO) == -1)
+	var labels: Array = Keys.COMPUTER_KEYS.keys().map(func(code: int) -> String: return Keys.key_label(code))
+	check("every key label is one character", labels.all(func(label: String) -> bool: return label.length() == 1)
+			and Keys.key_label(KEY_SEMICOLON) == ";", str(labels))
 	check("note names", Keys.note_name(60) == "C4" and Keys.note_name(48) == "C3" and Keys.note_name(61) == "C#4")
 	check("key mapping", Keys.note_for_key(KEY_A, 48) == 48 and Keys.note_for_key(KEY_W, 48) == 49
 			and Keys.note_for_key(KEY_K, 48) == 60 and Keys.note_for_key(KEY_Q, 48) == -1)
@@ -201,6 +204,11 @@ func test_changes() -> void:
 	config.master_effect_chain = master
 	var on_master := change_of(config, func() -> void: master.effects[0].cutoff_base_value = 700.0)
 	check("master effect base value restarts", on_master.structural and on_master.live.is_empty(), str(on_master))
+
+	config.effect_chain = master
+	var on_both := change_of(config, func() -> void: master.effects[0].cutoff_base_value = 900.0)
+	check("a chain used in both places restarts", on_both.structural and on_both.live.is_empty(), str(on_both))
+	config.master_effect_chain = null
 
 	# The float properties on an effect that mirror a parameter must not read as structural.
 	var wrong: Array[String] = []
@@ -335,6 +343,59 @@ func test_player() -> void:
 	audition.clear()
 	check("clear lets go of everything", not audition.get_player().playing and audition.get_player().configuration == null
 			and audition.get_configuration() == null and audition.lit_notes().is_empty())
+
+func test_limits() -> void:
+	var slow := make_config()
+	var envelope := slow.amplitude_modulation.source as ADSR
+	envelope.attack = 6.0
+	check("a long attack reaches its peak", Audition.gate_times(slow).x >= 6.0, str(Audition.gate_times(slow)))
+	envelope.attack = 100.0
+	check("a gate has an upper limit", Audition.gate_times(slow).x == Audition.MAX_GATE, str(Audition.gate_times(slow)))
+	envelope.attack = 0.01
+	envelope.decay = 30.0
+	check("a long decay does not stretch the gate", Audition.gate_times(slow).x == 4.0, str(Audition.gate_times(slow)))
+
+	var watched := make_config()
+	audition.activate(watched)
+	var connected := watched.changed.get_connections().size()
+	audition.clear()
+	check("clear stops watching the sound", connected == 1 and watched.changed.get_connections().is_empty()
+			and watched.amplitude_modulation.changed.get_connections().is_empty(), str(connected))
+
+	# With no envelope a released note rings on, so every repeat starts a new stream.
+	var endless := make_config()
+	endless.output_bus = BUS
+	endless.amplitude_modulation.source = null
+	audition.activate(endless)
+	audition.set_loop_enabled(true)
+	var clock: Array[int] = [0]
+	check("loop cuts a note that would not end", await wait_for(func() -> bool:
+		var previous := clock[0]
+		clock[0] = audition.get_player().get_mixed_frames()
+		return clock[0] < previous))
+	audition.stop_all()
+
+	# More base values than the event queue holds, for every voice.
+	var many := make_config()
+	many.output_bus = BUS
+	many.effect_chain = EffectChain.new()
+	for i in 32:
+		many.effect_chain.add_effect(LowPassFilter.new())
+	audition.activate(many)
+	audition.note_on("mouse", 60, 1.0)
+	for effect: LowPassFilter in many.effect_chain.effects:
+		effect.cutoff_base_value = 500.0
+		effect.resonance_base_value += 0.125
+	audition.apply_changes()
+	check("too many live edits restart instead", audition.is_restart_pending())
+	audition.clear()
+
+	var rebuilds := [0]
+	var shown := make_config()
+	shown.property_list_changed.connect(func() -> void: rebuilds[0] += 1)
+	Audition.rebuild_inspector(null)
+	Audition.rebuild_inspector(shown)
+	check("the inspector is asked to rebuild", await wait_for(func() -> bool: return rebuilds[0] == 1), str(rebuilds))
 
 # Every shipped preset plays, repeats and takes a base value edit, drums that
 # fall silent while held included. An error here fails the run through the log.
@@ -475,6 +536,7 @@ func _run() -> void:
 	test_bookkeeping()
 	test_changes()
 	await test_player()
+	await test_limits()
 	await test_presets()
 	await test_strip()
 	audition.free()

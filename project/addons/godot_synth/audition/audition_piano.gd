@@ -142,7 +142,7 @@ func _draw() -> void:
 	if has_focus():
 		for code: int in Keys.COMPUTER_KEYS:
 			var keycode := DisplayServer.keyboard_get_label_from_physical(code) if DisplayServer.get_name() != "headless" else code
-			letters[Keys.COMPUTER_KEYS[code]] = OS.get_keycode_string(keycode)
+			letters[Keys.COMPUTER_KEYS[code]] = Keys.key_label(keycode)
 
 	for black_pass in [false, true]:
 		for offset in Keys.KEY_COUNT:

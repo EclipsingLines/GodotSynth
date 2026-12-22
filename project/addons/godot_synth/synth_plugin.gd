@@ -76,6 +76,8 @@ func _add_audition() -> void:
 	EditorInterface.get_inspector().property_edited.connect(_on_property_edited)
 	scene_changed.connect(_on_scene_changed)
 	scene_closed.connect(_on_scene_closed)
+	# Enabled with a resource already open: show its strip now.
+	audition.rebuild_inspector(EditorInterface.get_inspector().get_edited_object())
 
 
 func _remove_audition() -> void:

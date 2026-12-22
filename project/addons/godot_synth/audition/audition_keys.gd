@@ -75,3 +75,8 @@ static func offset_at(pos: Vector2, size: Vector2) -> int:
 		if not is_black(offset) and key_rect(offset, size).has_point(pos):
 			return offset
 	return -1
+
+
+# What to draw on the key: the character it types, as names like "Semicolon" do not fit.
+static func key_label(keycode: int) -> String:
+	return String.chr(keycode) if keycode < KEY_SPECIAL else OS.get_keycode_string(keycode)

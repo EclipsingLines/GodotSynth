@@ -53,6 +53,14 @@ static func _live_names(config: Resource) -> Dictionary:
 			for key: Variant in effect_parameters:
 				_add_name(names, effect_parameters[key], "fx%d.%s" % [index, key])
 			index += 1
+	# A parameter the master chain uses too would change only in the voices.
+	var master := config.get("master_effect_chain") as EffectChain
+	if master != null:
+		for effect: Variant in master.get_effects():
+			if effect != null:
+				for parameter: Variant in effect.get_parameters().values():
+					if parameter is ModulatedParameter:
+						names.erase(parameter.get_instance_id())
 	return names
 
 

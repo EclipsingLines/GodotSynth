@@ -17,6 +17,8 @@ signal state_changed
 const RESTART_DELAY := 0.3
 const POLYPHONY := 16
 const MIDI_PREFIX := "midi:"
+# The longest a one-shot holds its note, for a very slow attack.
+const MAX_GATE := 20.0
 
 var base_note := Keys.DEFAULT_BASE_NOTE
 var velocity := 0.8
@@ -225,14 +227,21 @@ func mark_dirty() -> void:
 # How long a one-shot holds its note and how long a loop waits after it, in
 # seconds, going by the amplitude envelope.
 static func gate_times(config: SynthConfiguration) -> Vector2:
+	var envelope := _envelope(config)
+	if envelope != null:
+		# 4 s is enough to hear a sound, unless its attack alone takes longer.
+		var longest := clampf(envelope.attack + 0.25, 4.0, MAX_GATE)
+		return Vector2(clampf(envelope.attack + envelope.decay + 0.25, 0.25, longest),
+				clampf(envelope.release + 0.1, 0.2, 1.5))
+	return Vector2(0.6, 0.4)
+
+
+# The amplitude envelope, or null.
+static func _envelope(config: SynthConfiguration) -> ADSR:
 	var amplitude: ModulatedParameter = null
 	if config != null:
 		amplitude = config.get_parameter("amplitude")
-	if amplitude != null and amplitude.source is ADSR:
-		var envelope := amplitude.source as ADSR
-		return Vector2(clampf(envelope.attack + envelope.decay + 0.25, 0.25, 4.0),
-				clampf(envelope.release + 0.1, 0.2, 1.5))
-	return Vector2(0.6, 0.4)
+	return amplitude.source as ADSR if amplitude != null else null
 
 
 func _loop_period() -> float:
@@ -272,6 +281,10 @@ func _process(delta: float) -> void:
 	if loop_enabled and _held.is_empty() and _config != null:
 		_loop_wait -= delta
 		if _loop_wait <= 0.0:
+			# Without an envelope a released note rings on: cut it, or they pile up.
+			if _envelope(_config) == null:
+				_once.clear()
+				_cut()
 			play_once(last_note, _last_velocity)
 	if changed:
 		state_changed.emit()
@@ -284,9 +297,12 @@ func apply_changes() -> void:
 	var previous := _snapshot
 	_take_snapshot()
 	var change := Changes.diff(previous, _snapshot)
-	if _loaded:
+	var live: Dictionary = change.live
+	# Each takes one queued event per voice. What does not fit would be dropped.
+	if _loaded and live.size() * POLYPHONY > _player.get_free_event_slots():
+		change.structural = true
+	elif _loaded:
 		var frame := _player.get_mixed_frames()
-		var live: Dictionary = change.live
 		for parameter: String in live:
 			# Never set_parameter(): it writes into the configuration.
 			_player.schedule_parameter(parameter, live[parameter], frame)
@@ -320,6 +336,12 @@ func _unwatch() -> void:
 		if resource.changed.is_connected(mark_dirty):
 			resource.changed.disconnect(mark_dirty)
 	_watched = []
+
+
+# An inspector keeps what it showed when a plugin is added. This makes it build again.
+static func rebuild_inspector(edited: Object) -> void:
+	if edited != null:
+		edited.notify_property_list_changed.call_deferred()
 
 
 # Godot 4.7 on Linux crashes in open_midi_inputs() with the Dummy audio driver
