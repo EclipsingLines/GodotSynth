@@ -190,6 +190,10 @@ config.master_effect_chain = master
 - DelayEffect, PingPongDelay, FilteredDelay, MultiTapDelay
 - TapeDelay, ReverseDelay, CombFilterDelay
 
+### Modulation Effects
+
+- Chorus, Flanger, Phaser
+
 ### Distortion
 
 - ClipDistortion, WaveShaperDistortion, FoldbackDistortion

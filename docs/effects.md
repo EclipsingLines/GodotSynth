@@ -42,6 +42,10 @@ It is recommended to use the Godot audio effects when possible and only use the 
 - Multi-Tap Delay: Multiple delay taps
 - Tape Delay: Tape-style delay with wow and flutter
 
+The delays read whole samples while the delay time holds still and interpolate between samples while it is swept, so a sweep doesn't step.
+
+Multi-Tap Delay keeps at most 5 seconds of signal: a tap set later than that (long base delay, wide spread and many taps together) sounds at 5 seconds.
+
 ### Modulation Effects
 
 - Chorus: Two or three slowly swept copies of the signal (rate, depth, delay, mix, voices, stereo phase)
