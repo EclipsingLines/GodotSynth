@@ -1,5 +1,6 @@
 #pragma once
 #include "../../core/modulation_source.h"
+#include "../../core/note_ending.h"
 #include <algorithm>
 #include <godot_cpp/classes/curve.hpp>
 #include <godot_cpp/core/class_db.hpp>
@@ -11,6 +12,10 @@ class ADSR : public ModulationSource {
 	GDCLASS(ADSR, ModulationSource);
 
 public:
+	virtual bool is_release_finished() const override { return current_stage == OFF; }
+	virtual bool is_resting_at_zero() const override { return current_stage == SUSTAIN && sustain_level < NoteEnding::SILENT_AMPLITUDE; }
+	virtual float get_time_to_rest_at_zero() const override { return sustain_level < NoteEnding::SILENT_AMPLITUDE ? attack + decay : -1.0f; }
+
 	virtual Ref<ModulationSource> duplicate() const override {
 		Ref<ADSR> dup;
 		dup.instantiate();
