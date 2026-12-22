@@ -38,7 +38,6 @@ const KNOWN_FAILURES := {
 	"HighPassFilter: does not grow with cutoff at mod_max @48000": ["Chamberlin SVF is unstable at high cutoff; cutoff = 20000.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
 	"HighPassFilter: stable over cutoff 20-20000 Hz at resonance 0 @48000": ["Chamberlin SVF is unstable at high cutoff; 4 of 13 cutoffs grow, the lowest 10000.0 Hz", 4.0],
 	"HighPassFilter: stable over cutoff 20-20000 Hz at resonance 1 @48000": ["Chamberlin SVF is unstable at high cutoff; 1 of 13 cutoffs grow, the lowest 20000.0 Hz", 1.0],
-	"LFO: within range with wave 8": "super saw sums detuned saws past the amplitude; finite values -1.920..1.920, range -1.000..1.000",
 	"LowPassFilter: bounded with cutoff at mod_max @44100": ["Chamberlin SVF is unstable at high cutoff; cutoff = 20000.0, peak non-finite", INF],
 	"LowPassFilter: does not grow with cutoff at mod_max @44100": ["Chamberlin SVF is unstable at high cutoff; cutoff = 20000.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
 	"LowPassFilter: stable over cutoff 20-20000 Hz at resonance 0 @44100": ["Chamberlin SVF is unstable at high cutoff; 6 of 13 cutoffs grow, the lowest 7777.7 Hz", 6.0],
