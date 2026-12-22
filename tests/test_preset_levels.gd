@@ -19,6 +19,7 @@ const PERCUSSIVE: Array[String] = ["arp", "hat", "kick", "snare"]
 const SUSTAINED_LUFS := -19.0
 const PERCUSSIVE_PEAK_DBFS := -10.0
 const TOLERANCE_DB := 0.5
+const PEAK_DRAWS := 9
 
 # Known failures, "<name>/<check>". Each prints XFAIL while it fails and FAIL once
 # it passes, so that the entry gets removed.
@@ -79,6 +80,18 @@ func measure(label: String, cfg: SynthConfiguration, note: int, hits: bool) -> D
 	check(label + "/not silent", total.peak_dbfs > SILENT_DBFS, "peak %.2f dBFS" % total.peak_dbfs)
 	return total
 
+# Median sample peak of the percussive hit pattern over PEAK_DRAWS renders. Noise is
+# drawn from one process-wide sequence, so the peak of a single render of a noise
+# drum moves by over 2 dB with whatever happened to be rendered before it.
+func median_peak_dbfs(cfg: SynthConfiguration, note: int) -> float:
+	var peaks: Array[float] = []
+	for k in PEAK_DRAWS:
+		var out := repeat(SynthOfflineRenderer.render_note_stereo(cfg, note, 1.0, 2.0, 0.125), SR / 2, 8)
+		var total: Dictionary = Analysis.analyze(out, SR, []).total
+		peaks.append(total.peak_dbfs)
+	peaks.sort()
+	return peaks[PEAK_DRAWS / 2]
+
 func _initialize() -> void:
 	var classes := Array(ClassDB.get_inheriters_from_class("VASynthPreset"))
 	classes.sort()
@@ -100,8 +113,9 @@ func _initialize() -> void:
 			check("hat has no trim", catalog.trim_db(inst) == 0.0, str(catalog.trim_db(inst)))
 			continue
 		if percussive:
-			check(inst + "/on peak target", absf(total.peak_dbfs - PERCUSSIVE_PEAK_DBFS) <= TOLERANCE_DB,
-					"%.2f dBFS, target %.1f, trim %.1f" % [total.peak_dbfs, PERCUSSIVE_PEAK_DBFS, catalog.trim_db(inst)])
+			var peak := median_peak_dbfs(catalog.create_configuration(inst), note)
+			check(inst + "/on peak target", absf(peak - PERCUSSIVE_PEAK_DBFS) <= TOLERANCE_DB,
+					"median %.2f dBFS, target %.1f, trim %.1f" % [peak, PERCUSSIVE_PEAK_DBFS, catalog.trim_db(inst)])
 		else:
 			check(inst + "/on loudness target", absf(total.lufs - SUSTAINED_LUFS) <= TOLERANCE_DB,
 					"%.2f LUFS, target %.1f, trim %.1f" % [total.lufs, SUSTAINED_LUFS, catalog.trim_db(inst)])
