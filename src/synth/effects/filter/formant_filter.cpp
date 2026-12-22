@@ -45,56 +45,46 @@ FormantFilter::FormantFilter() {
 	vowel_mp->set_mod_max(4.0f);
 	set_parameter(PARAM_VOWEL_POSITION, vowel_mp);
 
-	// Initialize filter bands
-	for (int i = 0; i < 3; i++) {
-		bands[i].x1 = bands[i].x2 = bands[i].y1 = bands[i].y2 = 0.0f;
-	}
-
 	// Initialize with the current (default) sample rate
-	update_coefficients();
+	update_from_base_value();
 }
 
 FormantFilter::~FormantFilter() {
 	// Clean up resources
 }
 
-void FormantFilter::update_coefficients() {
-	// Get current vowel position
-	float vowel_pos = 0.0f;
-	Ref<ModulatedParameter> vowel_param = get_parameter(PARAM_VOWEL_POSITION);
-	if (vowel_param.is_valid()) {
-		vowel_pos = vowel_param->get_base_value();
-	}
+void FormantFilter::update_coefficients(float vowel_pos) {
+	applied_vowel = vowel_pos;
 
-	// Determine which vowels to interpolate between
-	int vowel_idx = static_cast<int>(vowel_pos);
-	float t = vowel_pos - vowel_idx; // Interpolation factor
-
-	// Clamp to valid range
-	vowel_idx = Math::clamp(vowel_idx, 0, VOWEL_COUNT - 2);
+	// Determine which vowels to interpolate between. The index is limited before
+	// the blend is taken from it, so that position 4 is all U.
+	const int vowel_idx = Math::clamp(static_cast<int>(vowel_pos), 0, VOWEL_COUNT - 2);
+	const float t = vowel_pos - vowel_idx; // Interpolation factor
 
 	// For each formant band
 	for (int i = 0; i < 3; i++) {
 		// Interpolate frequency and bandwidth
 		float freq = formant_freqs[vowel_idx][i] * (1.0f - t) + formant_freqs[vowel_idx + 1][i] * t;
-		float bandwidth = formant_bandwidths[vowel_idx][i] * (1.0f - t) + formant_bandwidths[vowel_idx + 1][i] * t;
+		const float bandwidth = formant_bandwidths[vowel_idx][i] * (1.0f - t) + formant_bandwidths[vowel_idx + 1][i] * t;
+		freq = MIN(freq, 0.45f * sample_rate);
 
 		// Convert to angular frequency
-		float omega = 2.0f * Math::PI * freq / sample_rate;
-		float sin_omega = Math::sin(omega);
-		float cos_omega = Math::cos(omega);
+		const float omega = 2.0f * static_cast<float>(Math::PI) * freq / sample_rate;
 
-		// Calculate alpha (for bandwidth)
-		float alpha = sin_omega * Math::sinh(Math::log(2.0f) / 2.0f * bandwidth / freq * omega / sin_omega);
-
-		// Calculate coefficients for bandpass filter
-		float a0 = 1.0f + alpha;
-		bands[i].b0 = alpha / a0;
-		bands[i].b1 = 0.0f;
-		bands[i].b2 = -alpha / a0;
-		bands[i].a1 = -2.0f * cos_omega / a0;
-		bands[i].a2 = (1.0f - alpha) / a0;
+		// 1 / Q for this bandwidth; the same response as the usual band-pass biquad
+		glide.target[2 * i] = std::tan(0.5f * omega);
+		glide.target[2 * i + 1] = 2.0f * Math::sinh(Math::log(2.0f) / 2.0f * bandwidth / freq * omega / Math::sin(omega));
 	}
+	glide.start(sample_rate);
+}
+
+void FormantFilter::update_from_base_value() {
+	float vowel_pos = 0.0f;
+	Ref<ModulatedParameter> vowel_param = get_parameter(PARAM_VOWEL_POSITION);
+	if (vowel_param.is_valid()) {
+		vowel_pos = Math::clamp(vowel_param->get_base_value(), 0.0f, 4.0f);
+	}
+	update_coefficients(vowel_pos);
 }
 
 float FormantFilter::process_sample(float sample, const Ref<SynthNoteContext> &context) {
@@ -104,32 +94,29 @@ float FormantFilter::process_sample(float sample, const Ref<SynthNoteContext> &c
 	// Get vowel position from parameter if available
 	Ref<ModulatedParameter> vowel_param = get_parameter(PARAM_VOWEL_POSITION);
 	if (vowel_param.is_valid()) {
-		float vowel_pos = vowel_param->get_value(context);
-		vowel_pos = Math::clamp(vowel_pos, 0.0f, 4.0f);
-
-		// Update coefficients if vowel position changed
-		if (vowel_pos != vowel_param->get_base_value()) {
-			update_coefficients();
+		const float vowel_pos = Math::clamp(vowel_param->get_value(context), 0.0f, 4.0f);
+		if (vowel_pos != applied_vowel) {
+			update_coefficients(vowel_pos);
 		}
 	}
 
+	const float input = filter_math::limit_input(sample);
+	if (glide.advance()) {
+		for (int j = 0; j < 3; j++) {
+			bands[j].set(glide.value[2 * j], glide.value[2 * j + 1]);
+		}
+	}
 	float output = 0.0f;
 
 	// Process through each formant band
 	for (int j = 0; j < 3; j++) {
-		// Apply bandpass filter for this formant
-		float y = bands[j].b0 * sample + bands[j].b1 * bands[j].x1 + bands[j].b2 * bands[j].x2 -
-				bands[j].a1 * bands[j].y1 - bands[j].a2 * bands[j].y2;
-
-		// Update state variables
-		bands[j].x2 = bands[j].x1;
-		bands[j].x1 = sample;
-		bands[j].y2 = bands[j].y1;
-		bands[j].y1 = y;
+		float bandpass = 0.0f;
+		float lowpass = 0.0f;
+		bands[j].tick(input, bandpass, lowpass);
 
 		// Sum the output (with different gains for each formant)
-		float gain = (j == 0) ? 1.0f : ((j == 1) ? 0.8f : 0.6f);
-		output += y * gain;
+		const float gain = (j == 0) ? 1.0f : ((j == 1) ? 0.8f : 0.6f);
+		output += glide.value[2 * j + 1] * bandpass * gain;
 	}
 
 	// Apply overall gain adjustment
@@ -138,15 +125,21 @@ float FormantFilter::process_sample(float sample, const Ref<SynthNoteContext> &c
 	return output;
 }
 
+void FormantFilter::note_start() {
+	SynthAudioEffect::note_start();
+	glide.reset();
+	applied_vowel = -1.0f;
+}
+
 void FormantFilter::reset() {
 	// Reset all filter states
 	for (int i = 0; i < 3; i++) {
-		bands[i].x1 = bands[i].x2 = bands[i].y1 = bands[i].y2 = 0.0f;
+		bands[i].reset();
 	}
-	// The coefficients are state too: a NaN vowel position stays in them, and
-	// process_sample() only recomputes them while the value differs from its
-	// base. No allocation, so this is safe on the audio thread.
-	update_coefficients();
+	glide.reset();
+	// The coefficients are state too: a NaN vowel position stays in them. No
+	// allocation, so this is safe on the audio thread.
+	update_from_base_value();
 }
 
 void FormantFilter::set_sample_rate(float p_sample_rate) {

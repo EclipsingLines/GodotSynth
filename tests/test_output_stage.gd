@@ -46,6 +46,19 @@ func chain_of(effect: SynthAudioEffect) -> EffectChain:
 	chain.add_effect(effect)
 	return chain
 
+# Stands in for a broken effect: a delay whose feedback gain is above 1 grows without
+# limit. 1.1 per 10 ms pass is about 80 dB/s, 1.0e10 per 0.1 ms overflows in one block.
+func runaway(feedback: float, time := 0.01) -> DelayEffect:
+	var d := DelayEffect.new()
+	var fb := d.get_parameter("feedback")
+	fb.mod_max = 1.0e12
+	fb.base_value = feedback
+	var t := d.get_parameter("delay_time")
+	t.mod_min = 0.0001
+	t.base_value = time
+	d.get_parameter("mix").base_value = 0.5
+	return d
+
 func low_pass(cutoff: float) -> LowPassFilter:
 	var f := LowPassFilter.new()
 	f.set_parameter("cutoff", ModulatedParameter.new())
@@ -257,10 +270,10 @@ func test_voice_non_finite() -> void:
 	check("non-finite counter is exact", bare.get_non_finite_sample_count() == 1024 and all_finite(out), str(bare.get_non_finite_sample_count()))
 
 func test_master_non_finite() -> void:
-	# This filter is unstable near the top of its range: it runs away to inf and
-	# then NaN, which would otherwise stay in its state for good.
+	# This chain runs away to inf within a block, and inf would otherwise stay in
+	# its state for good.
 	var cfg := make_config(0.5)
-	cfg.master_effect_chain = chain_of(low_pass(20000.0))
+	cfg.master_effect_chain = chain_of(runaway(1.0e10, 0.0001))
 	var result := mix(cfg, 1, SR)
 	var out: PackedVector2Array = result[0]
 	var mixer: SynthOfflineMixer = result[1]
@@ -417,10 +430,16 @@ func test_formant_recovery() -> void:
 				mixer.get_non_finite_sample_count() > 0 and all_finite(result[0]) and peak(result[0]) == 0.0,
 				"%d counted, peak %f" % [mixer.get_non_finite_sample_count(), peak(result[0])])
 
-# Catalog bass with its low-pass set to `cutoff`; above 15 kHz the filter runs away.
-func bass(cutoff: float, master: SynthAudioEffect = null) -> SynthConfiguration:
+# Catalog bass with a delay in front of its chain. A `feedback` of 0 leaves the sound
+# untouched; a huge one makes the voice run away, within its first block, in front of
+# its filter and overdrive.
+func bass(feedback: float, master: SynthAudioEffect = null) -> SynthConfiguration:
 	var cfg: SynthConfiguration = CatalogScript.load_default().create_configuration("bass")
-	cfg.effect_chain.effects[0].get_parameter("cutoff").base_value = cutoff
+	var front := runaway(feedback, 0.0001)
+	front.get_parameter("mix").base_value = 0.5 if feedback > 0.0 else 0.0
+	var effects: Array = cfg.effect_chain.effects.duplicate()
+	effects.push_front(front)
+	cfg.effect_chain.effects = effects
 	if master:
 		cfg.master_effect_chain = chain_of(master)
 	return cfg
@@ -433,13 +452,13 @@ func rms(s: PackedVector2Array, from: int, to: int) -> float:
 
 func test_runaway() -> void:
 	const OFF := 43 * 512
-	var normal := mix_bass([[1000.0, 0, OFF]], null)
+	var normal := mix_bass([[0.0, 0, OFF]], null)
 	var level := rms(normal[0], 0, OFF)
 	check("normal bass is audible", level > 0.05, "RMS %f" % level)
-	for cutoff: float in [16000.0, 20000.0]:
+	for feedback: float in [1.0e10, 1.0e11]:
 		for master: SynthAudioEffect in [null, Reverb.new(), PingPongDelay.new()]:
-			var label := "lpf %d, %s" % [cutoff, master.get_class() if master else "no master"]
-			var result := mix_bass([[cutoff, 0, OFF]], master)
+			var label := "feedback %s, %s" % [String.num_scientific(feedback), master.get_class() if master else "no master"]
+			var result := mix_bass([[feedback, 0, OFF]], master)
 			var out: PackedVector2Array = result[0]
 			check("runaway voice is not loud: " + label, rms(out, 0, OFF) < level and peak(out) <= 1.0,
 					"RMS %f, peak %f" % [rms(out, 0, OFF), peak(out)])
@@ -449,37 +468,37 @@ func test_runaway() -> void:
 			check("runaway samples are counted: " + label, mixer.get_non_finite_sample_count() > 0, str(mixer.get_non_finite_sample_count()))
 
 	# A plain sine voice into a master reverb, released after a second.
-	for cutoff: float in [16000.0, 20000.0]:
+	for row: Array in [[100.0, 0.01], [1.0e10, 0.0001]]:
 		var cfg := make_config(0.3)
-		cfg.effect_chain = chain_of(low_pass(cutoff))
+		cfg.effect_chain = chain_of(runaway(row[0], row[1]))
 		cfg.master_effect_chain = chain_of(Reverb.new())
 		var m := SynthOfflineMixer.new()
 		m.init(SR)
 		var t := m.add_track(cfg, 1)
 		m.schedule_note(t, 69.0, 1.0, 0, SR)
 		var out := m.render(3 * SR)
-		var label := "runaway sine at %d Hz" % int(cutoff)
+		var label := "runaway sine, feedback " + String.num_scientific(row[0])
 		check(label + " is counted", m.get_non_finite_sample_count() > 0, str(m.get_non_finite_sample_count()))
 		var muted := rms(out, SR / 4, SR)
 		check(label + " is muted", muted < 0.05, "rms %f" % muted)
 		check(label + " leaves no tail", peak(out, 2 * SR) < 0.05, "peak %f" % peak(out, 2 * SR))
 
 	# Next to a healthy note on the same player it changes nothing.
-	var both: PackedVector2Array = mix_bass([[1000.0, 0, OFF], [20000.0, 0, OFF]], null)[0]
+	var both: PackedVector2Array = mix_bass([[0.0, 0, OFF], [1.0e10, 0, OFF]], null)[0]
 	var error := 0.0
 	for i in OFF:
 		error = maxf(error, absf(both[i].x - normal[0][i].x))
 	check("a runaway voice leaves the others alone", error < 1.0e-6, "worst difference " + String.num_scientific(error))
 
 	# The same voice plays the next note.
-	var again: PackedVector2Array = mix_bass([[20000.0, 0, OFF], [1000.0, SR, SR + OFF]], null, 1)[0]
+	var again: PackedVector2Array = mix_bass([[1.0e10, 0, OFF], [0.0, SR, SR + OFF]], null, 1)[0]
 	var second := rms(again, SR, SR + OFF)
 	check("a new note on a muted voice sounds", absf(second - level) < 0.1 * level, "RMS %f, normally %f" % [second, level])
 
 	# Live and offline give the same samples.
 	for master: SynthAudioEffect in [null, PingPongDelay.new()]:
-		var live: PackedVector2Array = mix_bass([[20000.0, 0, OFF]], master)[0]
-		var offline := SynthOfflineRenderer.render_note_stereo(bass(20000.0, master), 36.0, 0.8, float(live.size()) / SR, float(OFF) / SR)
+		var live: PackedVector2Array = mix_bass([[1.0e10, 0, OFF]], master)[0]
+		var offline := SynthOfflineRenderer.render_note_stereo(bass(1.0e10, master), 36.0, 0.8, float(live.size()) / SR, float(OFF) / SR)
 		error = 0.0
 		for i in mini(live.size(), offline.size()):
 			error = maxf(error, maxf(absf(live[i].x - offline[i].x), absf(live[i].y - offline[i].y)))
@@ -488,7 +507,7 @@ func test_runaway() -> void:
 	# A muted voice still ends and is freed.
 	var playback := SynthAudioStreamPlayback.new()
 	playback.set_sample_rate(SR)
-	var context := playback.queue_note_at(bass(20000.0), 36.0, 0.8, 0, OFF)
+	var context := playback.queue_note_at(bass(1.0e10), 36.0, 0.8, 0, OFF)
 	playback.render_offline(4096)
 	var held := playback.get_active_voice_count()
 	for i in 16:
@@ -498,10 +517,8 @@ func test_runaway() -> void:
 
 # A slow runaway: the climb is in the master delay lines before it is detected.
 func test_slow_runaway() -> void:
-	var notch := NotchFilter.new()
-	notch.get_parameter("cutoff").base_value = 200.0
 	var cfg := make_config(1.0, SQUARE)
-	cfg.effect_chain = chain_of(notch)
+	cfg.effect_chain = chain_of(runaway(1.1))
 	cfg.master_effect_chain = chain_of(PingPongDelay.new())
 	var out: PackedVector2Array = mix(cfg, 1, 5 * SR)[0]
 	check("slow runaway is audible first", peak(out, 0, SR) > 0.1, "peak %f" % peak(out, 0, SR))
@@ -546,10 +563,11 @@ func test_hot_signals_untouched() -> void:
 		for i in count:
 			var shelf := ShelfFilter.new()
 			shelf.get_parameter("cutoff").base_value = 2000.0
-			shelf.get_parameter("gain").base_value = 24.0
+			shelf.get_parameter("gain").mod_max = 48.0
+			shelf.get_parameter("gain").base_value = 48.0
 			chain.add_effect(shelf)
 		cfg.effect_chain = chain
-		patches["%d shelves at +24 dB" % count] = cfg
+		patches["%d shelves at +48 dB" % count] = cfg
 	var resonant := make_config(1.0, SQUARE)
 	var filter := low_pass(440.0)
 	filter.get_parameter("resonance").base_value = 1.0
@@ -568,13 +586,13 @@ func test_hot_signals_untouched() -> void:
 		check("hot signal untouched: " + label, loudest > 1.0 and wrong == 0 and mixer.get_non_finite_sample_count() == 0,
 				"voice peak %.1f, %d samples differ" % [loudest, wrong])
 
-# Track with one note per entry [cutoff, on, off]. Returns [samples, mixer].
+# Track with one note per entry [feedback, on, off], see bass(). Returns [samples, mixer].
 func mix_bass(notes: Array, master: SynthAudioEffect, polyphony := 4) -> Array:
 	var m := SynthOfflineMixer.new()
 	m.init(SR)
-	var t := m.add_track(bass(1000.0, master), polyphony)
+	var t := m.add_track(bass(0.0, master), polyphony)
 	for n: Array in notes:
-		m.schedule_note(t, 36.0, 0.8, n[1], n[2], {"fx0.cutoff": n[0]})
+		m.schedule_note(t, 36.0, 0.8, n[1], n[2], {"fx0.feedback": n[0], "fx0.mix": 0.5 if n[0] > 0.0 else 0.0})
 	return [m.render(4 * SR), m]
 
 func test_rejected_values() -> void:
@@ -603,12 +621,10 @@ func test_rejected_values() -> void:
 	check("rejected values and controls change nothing", out == clean and peak(out) > 0.05 and m.get_non_finite_sample_count() == 0,
 			"peak %f, %d non-finite" % [peak(out), m.get_non_finite_sample_count()])
 
-# A square at A4 into a notch that is unstable at this cutoff, then `after`.
-func notch_config(cutoff: float, after: SynthAudioEffect = null, master: SynthAudioEffect = null) -> VASynthConfiguration:
-	var notch := NotchFilter.new()
-	notch.get_parameter("cutoff").base_value = cutoff
+# A square at A4 into a runaway with this feedback per 10 ms, then `after`.
+func runaway_config(feedback: float, after: SynthAudioEffect = null, master: SynthAudioEffect = null) -> VASynthConfiguration:
 	var cfg := make_config(0.5, SQUARE)
-	cfg.effect_chain = chain_of(notch)
+	cfg.effect_chain = chain_of(runaway(feedback))
 	if after:
 		cfg.effect_chain.add_effect(after)
 	if master:
@@ -618,10 +634,10 @@ func notch_config(cutoff: float, after: SynthAudioEffect = null, master: SynthAu
 # A saturating effect keeps the voice near full scale while the filter before it
 # climbs, so only the signal between the two shows the runaway.
 func test_saturated_runaway() -> void:
-	for row: Array in [[440.0, "OverdriveDistortion"], [440.0, "FuzzDistortion"], [20000.0, "OverdriveDistortion"],
-			[200.0, "WaveShaperDistortion"], [440.0, "Chorus"], [440.0, "Flanger"], [440.0, "Phaser"]]:
-		var label := "notch %d then %s" % [int(row[0]), row[1]]
-		var cfg := notch_config(row[0], ClassDB.instantiate(row[1]))
+	for row: Array in [[1.1, "OverdriveDistortion"], [1.1, "FuzzDistortion"], [3.0, "OverdriveDistortion"],
+			[1.2, "WaveShaperDistortion"], [1.1, "Chorus"], [1.1, "Flanger"], [1.1, "Phaser"]]:
+		var label := "runaway %.1f then %s" % [row[0], row[1]]
+		var cfg := runaway_config(row[0], ClassDB.instantiate(row[1]))
 		var result := mix(cfg, 1, 12 * SR)
 		var out: PackedVector2Array = result[0]
 		var mixer: SynthOfflineMixer = result[1]
@@ -630,15 +646,15 @@ func test_saturated_runaway() -> void:
 		check(label + " is counted", mixer.get_non_finite_sample_count() > 0, str(mixer.get_non_finite_sample_count()))
 
 	# The same with a master delay: nothing of the climb stays in it.
-	var echoed: PackedVector2Array = mix(notch_config(440.0, OverdriveDistortion.new(), PingPongDelay.new()), 1, 8 * SR)[0]
+	var echoed: PackedVector2Array = mix(runaway_config(1.1, OverdriveDistortion.new(), PingPongDelay.new()), 1, 8 * SR)[0]
 	check("saturated runaway leaves nothing in the master delay", peak(echoed, 4 * SR) == 0.0, "peak " + String.num_scientific(peak(echoed, 4 * SR)))
 
 # The same chains on the master: it is left out until the voices have stopped.
 func test_master_runaway() -> void:
 	var dry: PackedVector2Array = mix(make_config(0.5, SQUARE), 1, 8 * SR)[0]
 	for after: String in ["", "OverdriveDistortion", "FuzzDistortion", "PingPongDelay"]:
-		var label := "master notch then " + (after if after else "nothing")
-		var cfg := notch_config(440.0)
+		var label := "master runaway then " + (after if after else "nothing")
+		var cfg := runaway_config(1.1)
 		var chain := cfg.effect_chain
 		if after:
 			chain.add_effect(ClassDB.instantiate(after))
@@ -652,7 +668,7 @@ func test_master_runaway() -> void:
 
 	# Once nothing is playing, the next note gets the chain again. The voice
 	# needs an envelope to end after its note off.
-	var cfg := notch_config(440.0)
+	var cfg := runaway_config(1.1)
 	cfg.master_effect_chain = cfg.effect_chain
 	cfg.effect_chain = null
 	var amp := param(0.0)
@@ -673,7 +689,7 @@ func test_master_runaway() -> void:
 	var out := m.render(8 * SR)
 	var first := out.slice(0, SR / 2)
 	var again := out.slice(7 * SR, 7 * SR + SR / 2)
-	# The dry voice peaks at 0.5: anything over that has been through the notch.
+	# The dry voice peaks at 0.5: anything over that has been through the chain.
 	check("a left out master chain is back for the next note",
 			peak(out, 4 * SR, 5 * SR) <= 0.5 and peak(out, 6 * SR, 7 * SR) == 0.0 and peak(first) > 0.55 and peak(again) > 0.55,
 			"peaks %f, dry %f, %f" % [peak(first), peak(out, 4 * SR, 5 * SR), peak(again)])
@@ -682,13 +698,13 @@ func test_master_runaway() -> void:
 # from the filter nor from the master delay.
 func test_stolen_runaway() -> void:
 	const AT := 3 * SR / 2
-	var cfg := notch_config(440.0, null, PingPongDelay.new())
+	var cfg := runaway_config(1.1, null, PingPongDelay.new())
 	var m := SynthOfflineMixer.new()
 	m.init(SR)
 	var t := m.add_track(cfg, 1)
 	m.schedule_note(t, 69.0, 1.0, 0, -1)
-	# The notch is stable at 1000.
-	m.schedule_note(t, 69.0, 1.0, AT, -1, {"fx0.cutoff": 1000.0})
+	# The delay is stable at 0.3.
+	m.schedule_note(t, 69.0, 1.0, AT, -1, {"fx0.feedback": 0.3})
 	var out := m.render(6 * SR)
 	check("the stolen voice was climbing", peak(out, SR, AT) == 1.0 and m.get_non_finite_sample_count() == 0,
 			"peak %f, %d counted" % [peak(out, SR, AT), m.get_non_finite_sample_count()])
@@ -696,7 +712,7 @@ func test_stolen_runaway() -> void:
 	var fresh := SynthOfflineMixer.new()
 	fresh.init(SR)
 	t = fresh.add_track(cfg, 1)
-	fresh.schedule_note(t, 69.0, 1.0, AT, -1, {"fx0.cutoff": 1000.0})
+	fresh.schedule_note(t, 69.0, 1.0, AT, -1, {"fx0.feedback": 0.3})
 	var clean := fresh.render(6 * SR)
 	var error := 0.0
 	for i in range(AT, out.size()):
@@ -723,7 +739,7 @@ func test_block_size() -> void:
 	var large := SynthOfflineRenderer.render_note_stereo(cfg, 69.0, 1.0, 0.5, -1.0, SR, 8192)
 	check("a short bad stretch does not mute, whatever the block size", counted > 0 and counted < 1536 and large == small and peak(large, SR / 4) > 0.4,
 			"%d counted, peak %f" % [counted, peak(large, SR / 4)])
-	var slow := notch_config(440.0, OverdriveDistortion.new(), PingPongDelay.new())
+	var slow := runaway_config(1.1, OverdriveDistortion.new(), PingPongDelay.new())
 	check("a runaway renders the same in long blocks",
 			SynthOfflineRenderer.render_note_stereo(slow, 69.0, 1.0, 5.0, -1.0, SR, 512) == SynthOfflineRenderer.render_note_stereo(slow, 69.0, 1.0, 5.0, -1.0, SR, 3000), "")
 
@@ -737,8 +753,7 @@ func test_every_effect_recovers() -> void:
 	var tested: Array[String] = []
 	var broken: Array[String] = []
 	for cls: String in names:
-		# MS20Filter gives NaN with its default parameters.
-		if not ClassDB.can_instantiate(cls) or cls == "MS20Filter":
+		if not ClassDB.can_instantiate(cls):
 			continue
 		var used := chain_of(ClassDB.instantiate(cls))
 		var fresh := chain_of(ClassDB.instantiate(cls))

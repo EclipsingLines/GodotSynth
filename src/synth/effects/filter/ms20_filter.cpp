@@ -45,56 +45,62 @@ float MS20Filter::process_sample(float sample, const Ref<SynthNoteContext> &cont
 	}
 
 	// Get modulated parameter values
-	float cutoff_freq = 1000.0f; // Default to 1000 Hz
-	float q = 0.707f; // Default Q value
-	float saturation = 0.5f; // Default saturation
+	float cutoff = 1000.0f;
+	float resonance = 0.0f;
+	float saturation = 0.5f;
 
 	Ref<ModulatedParameter> cutoff_param = get_parameter(PARAM_CUTOFF);
 	if (cutoff_param.is_valid()) {
-		cutoff_freq = cutoff_param->get_value(context);
-		cutoff_freq = Math::clamp(cutoff_freq, 20.0f, 20000.0f);
+		cutoff = cutoff_param->get_value(context);
 	}
 
 	Ref<ModulatedParameter> res_param = get_parameter(PARAM_RESONANCE);
 	if (res_param.is_valid()) {
-		q = res_param->get_value(context); // Map 0-1 directly to resonance
+		resonance = Math::clamp(res_param->get_value(context), 0.0f, 1.0f);
 	}
 
 	Ref<ModulatedParameter> saturation_param = get_parameter(PARAM_SATURATION);
 	if (saturation_param.is_valid()) {
-		saturation = saturation_param->get_value(context);
-		saturation = Math::clamp(saturation, 0.0f, 1.0f);
+		saturation = Math::clamp(saturation_param->get_value(context), 0.0f, 1.0f);
 	}
 
-	// Calculate filter coefficients
-	float w0 = 2.0f * Math::PI * cutoff_freq / sample_rate;
-	float alpha = Math::sin(w0) / (2.0f * q);
+	if (cutoff != applied_cutoff || resonance != applied_resonance || sample_rate != applied_rate) {
+		applied_cutoff = cutoff;
+		applied_resonance = resonance;
+		applied_rate = sample_rate;
+		glide.target[0] = filter_math::prewarp(cutoff, sample_rate);
+		// The passive filter is damped by 2 (Q = 0.5); the feedback takes that
+		// down to 1.414 * (1 - resonance / 0.95).
+		glide.target[1] = 2.0f - static_cast<float>(Math::SQRT2) * (1.0f - resonance / 0.95f);
+		glide.start(sample_rate);
+	}
+	glide.advance();
+	const float g = glide.value[0];
+	const float feedback = glide.value[1];
 
-	// Update coefficients
-	b0 = (1.0f - Math::cos(w0)) / 2.0f;
-	b1 = 1.0f - Math::cos(w0);
-	b2 = (1.0f - Math::cos(w0)) / 2.0f;
-	a1 = -2.0f * Math::cos(w0);
-	a2 = 1.0f - alpha;
+	const float input = filter_math::limit_input(saturate(sample, saturation));
 
-	// Apply saturation to input
-	float input = saturate(sample, saturation);
+	// Trapezoidal state variable filter with the damping 2 - feedback * clip,
+	// solved without delay; the clipper's gain comes from the last sample.
+	const float clip = filter_math::tanh_gain(band);
+	band = (s1 + g * (input - s2)) / (1.0f + g * (g + 2.0f - feedback * clip));
+	const float low = g * band + s2;
+	s1 = 2.0f * band - s1;
+	s2 = 2.0f * low - s2;
 
-	// Process filter
-	float output = b0 * input + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+	return low;
+}
 
-	// Update state variables
-	x2 = x1;
-	x1 = input;
-	y2 = y1;
-	y1 = output;
-
-	return output;
+void MS20Filter::note_start() {
+	SynthAudioEffect::note_start();
+	glide.reset();
+	applied_rate = 0.0f;
 }
 
 void MS20Filter::reset() {
-	// Reset filter state
-	x1 = x2 = y1 = y2 = 0.0f;
+	s1 = s2 = band = 0.0f;
+	glide.reset();
+	applied_rate = 0.0f;
 }
 
 void MS20Filter::set_saturation_parameter(const Ref<ModulatedParameter> &param) {

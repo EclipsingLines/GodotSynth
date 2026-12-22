@@ -99,6 +99,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Reverb`'s `pre_delay` only switched between two feeds of the late reverb. It is now a delay of that length, so sounds with the 20 ms default (`PadSynthPreset`, `SnareDrumPreset` and others) have their late reverb 20 ms later
 - `ArticulationModSource` ignored `min_value`, `max_value` and `bipolar`. They now mean what they do on `VelocityModSource`
 - `SUPER_SAW` did not detune: its saws now run at 0, ±8, ±16 and ±24 cents, which gives the usual moving, chorused sound. Presets using it sound different (as intended).
+- `LowPassFilter`, `HighPassFilter` and `BandPassFilter` blew up from a cutoff of about 7.6 kHz (44.1 kHz). They are now trapezoidal state variable filters, stable up to 20 kHz. Resonance maps to Q as before (0.707 + 10 × resonance). High cutoffs sound different: the peak at the cutoff is now Q there too, where it used to grow with the cutoff, the low and band pass fall off faster towards the top of the spectrum, and the high pass no longer boosts it (under 1 dB of difference at a 2 kHz cutoff, 4 dB and more at 5 kHz). Jumps of cutoff or resonance no longer click. The catalog `snare` trim went from −6.4 to −6.2 dB to keep its level
+- `MoogFilter` was 16 dB quieter than its input, latched or grew without limit from a resonance of 0.25, and its cutoff did not act in Hz. It is now a zero-delay ladder with a passband of 1, a cutoff in Hz and self-oscillation from resonance 0.95. It sounds much brighter and louder than before
+- `MS20Filter` produced NaN or grew without limit at almost any setting. Resonance now runs from a flat response to self-oscillation at 0.95
+- `SteinerParkerFilter` grew without limit at high cutoffs and used resonance as damping, so none meant endless ringing. Resonance now maps to Q as in `LowPassFilter`, and `drive` no longer thins out low cutoffs
+- `NotchFilter` was unstable for many cutoffs, passed everything through at most whole numbers, and ignored resonance. It now notches at the cutoff in Hz; resonance narrows the notch
+- `ShelfFilter` applied twice the gain asked for (−24 dB for −12) and ignored resonance, which now sets the steepness. To keep an old level, double `gain` and raise its `mod_max` to match
+- `FormantFilter` ignored changes and modulation of `vowel_position` while playing, and position 4 sounded as O instead of U
 - The `NOISE` waveform repeated a cached 4096-sample cycle instead of being random
 - The inspector can edit a `ModulatedParameter`'s base value again, within `mod_min`..`mod_max`
 - The Amount control in the inspector is signed and sized by the modulation type, so amounts such as -1000 are shown instead of being cut to 0..1

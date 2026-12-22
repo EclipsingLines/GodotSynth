@@ -35,31 +35,24 @@ MoogFilter::~MoogFilter() {
 	// Clean up resources
 }
 
-// Fast approximation of tanh that's suitable for audio
-inline float fast_tanh(float x) {
-	float x2 = x * x;
-	return x * (27.0f + x2) / (27.0f + 9.0f * x2);
-}
-
 float MoogFilter::process_sample(float sample, const Ref<SynthNoteContext> &context) {
 	if (!context.is_valid()) {
 		return sample;
 	}
 
 	// Get modulated parameter values
-	float cutoff_freq = 1000.0f; // Default to 1000 Hz
-	float q = 0.707f; // Default Q value
-	int oversampling = 2; // Default oversampling
+	float cutoff = 1000.0f;
+	float resonance = 0.0f;
+	int oversampling = 2;
 
 	Ref<ModulatedParameter> cutoff_param = get_parameter(PARAM_CUTOFF);
 	if (cutoff_param.is_valid()) {
-		cutoff_freq = cutoff_param->get_value(context);
-		cutoff_freq = Math::clamp(cutoff_freq, 20.0f, 20000.0f);
+		cutoff = cutoff_param->get_value(context);
 	}
 
 	Ref<ModulatedParameter> res_param = get_parameter(PARAM_RESONANCE);
 	if (res_param.is_valid()) {
-		q = res_param->get_value(context); // Map 0-1 directly to resonance
+		resonance = Math::clamp(res_param->get_value(context), 0.0f, 1.0f);
 	}
 
 	Ref<ModulatedParameter> oversampling_param = get_parameter(PARAM_OVERSAMPLING);
@@ -68,76 +61,60 @@ float MoogFilter::process_sample(float sample, const Ref<SynthNoteContext> &cont
 		oversampling = Math::clamp(oversampling, 1, 4);
 	}
 
-	// Apply oversampling to sample rate for internal processing
-	float internal_sample_rate = sample_rate * oversampling;
-
-	// Frequency tuning
-	float fc = cutoff_freq / internal_sample_rate;
-	fc = Math::clamp(fc, 0.0f, 0.49f); // Prevent instability
-
-	// Resonance [0, 4]
-	float res = q * 4.0f;
-
-	// Compute filter coefficients if cutoff or resonance changed
-	if (fc != old_freq || res != old_res) {
-		old_freq = fc;
-		old_res = res;
-
-		// Frequency & resonance tuning
-		float f = fc * 1.16f;
-		float k = 3.6f * res * (1.0f - 0.15f * f * f);
-
-		// Compute derived coefficients
-		old_tune = 2.0f * f * (1.0f - f);
-		old_acr = 1.0f - k * 0.5f;
+	if (cutoff != applied_cutoff || resonance != applied_resonance || oversampling != applied_oversampling || sample_rate != applied_rate) {
+		applied_cutoff = cutoff;
+		applied_resonance = resonance;
+		applied_oversampling = oversampling;
+		applied_rate = sample_rate;
+		// The cutoff limits follow the voice's rate, the tuning the internal one.
+		const float limited = Math::clamp(cutoff, 20.0f, MIN(20000.0f, 0.49f * sample_rate));
+		const float g = filter_math::prewarp(limited, sample_rate * oversampling);
+		glide.target[0] = g / (1.0f + g);
+		glide.target[1] = 4.2f * resonance;
+		glide.start(sample_rate);
 	}
+	glide.advance();
+	const float G = glide.value[0];
+	const float k = glide.value[1];
 
-	// Apply oversampling
+	const float input = filter_math::limit_input(sample);
+	const float input_step = (input - previous_input) / oversampling;
+	const float G2 = G * G;
+	const float loop = 1.0f / (1.0f + k * G2 * G2);
 	float output = 0.0f;
 	for (int j = 0; j < oversampling; j++) {
-		// Input with resonance applied
-		float input = sample - 4.0f * stage[3] * old_acr;
+		// What the fourth stage puts out for a zero input, from the states alone.
+		const float held = (1.0f - G) * (G2 * G * stage[0] + G2 * stage[1] + G * stage[2] + stage[3]);
+		// The ladder input with the feedback solved, soft clipped at 2.
+		const float in = (previous_input + input_step * (j + 1)) * (1.0f + k);
+		float u = (in - k * held) * loop;
+		u *= filter_math::tanh_gain(0.5f * u);
 
-		// Four cascaded one-pole filters (bilinear transform)
-		input *= 0.35013f; // Scale input to prevent clipping
-
-		// First stage
-		stage[0] = stage[0] + old_tune * (fast_tanh(input) - tanhstage[0]);
-		tanhstage[0] = fast_tanh(stage[0]);
-
-		// Second stage
-		stage[1] = stage[1] + old_tune * (tanhstage[0] - tanhstage[1]);
-		tanhstage[1] = fast_tanh(stage[1]);
-
-		// Third stage
-		stage[2] = stage[2] + old_tune * (tanhstage[1] - tanhstage[2]);
-		tanhstage[2] = fast_tanh(stage[2]);
-
-		// Fourth stage
-		stage[3] = stage[3] + old_tune * (tanhstage[2] - fast_tanh(stage[3]));
-
-		output += stage[3];
+		for (int i = 0; i < 4; i++) {
+			const float v = (u - stage[i]) * G;
+			u = v + stage[i];
+			stage[i] = u + v;
+		}
+		output = u;
 	}
+	previous_input = input;
 
-	// Average the oversampled output
-	return output / oversampling;
+	return output;
+}
+
+void MoogFilter::note_start() {
+	SynthAudioEffect::note_start();
+	glide.reset();
+	applied_rate = 0.0f;
 }
 
 void MoogFilter::reset() {
-	// Reset filter state
 	for (int i = 0; i < 4; i++) {
 		stage[i] = 0.0f;
-		delay[i] = 0.0f;
 	}
-
-	for (int i = 0; i < 3; i++) {
-		tanhstage[i] = 0.0f;
-	}
-
-	old_freq = 0.0f;
-	old_res = 0.0f;
-	old_acr = 0.0f;
-	old_tune = 0.0f;
+	previous_input = 0.0f;
+	glide.reset();
+	applied_rate = 0.0f;
 }
 
 void MoogFilter::set_oversampling_parameter(const Ref<ModulatedParameter> &param) {

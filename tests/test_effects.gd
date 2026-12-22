@@ -11,144 +11,7 @@ extends SceneTree
 #   "reason; evidence"            the output must stay finite, or
 #   ["reason; evidence", max]     that number must not exceed max; only INF allows NaN or infinity
 #                                 (a count of bad cutoffs includes the ones that went non-finite).
-# NotchFilter's numbers change with the compiler's rounding (fused multiply-add), so its ceilings
-# have more room than the others.
 const KNOWN_FAILURES := {
-	"BandPassFilter: bounded with cutoff at mod_max @44100": ["Chamberlin SVF is unstable at high cutoff; cutoff = 20000.0, peak non-finite", INF],
-	"BandPassFilter: does not grow with cutoff at mod_max @44100": ["Chamberlin SVF is unstable at high cutoff; cutoff = 20000.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
-	"BandPassFilter: stable over cutoff 20-20000 Hz at resonance 0 @44100": ["Chamberlin SVF is unstable at high cutoff; 6 of 13 cutoffs grow, the lowest 7777.7 Hz", 6.0],
-	"BandPassFilter: stable over cutoff 20-20000 Hz at resonance 1 @44100": ["Chamberlin SVF is unstable at high cutoff; 1 of 13 cutoffs grow, the lowest 20000.0 Hz", 1.0],
-	"BandPassFilter: bounded with cutoff at mod_max @48000": ["Chamberlin SVF is unstable at high cutoff; cutoff = 20000.0, peak non-finite", INF],
-	"BandPassFilter: does not grow with cutoff at mod_max @48000": ["Chamberlin SVF is unstable at high cutoff; cutoff = 20000.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
-	"BandPassFilter: stable over cutoff 20-20000 Hz at resonance 0 @48000": ["Chamberlin SVF is unstable at high cutoff; 4 of 13 cutoffs grow, the lowest 10000.0 Hz", 4.0],
-	"BandPassFilter: stable over cutoff 20-20000 Hz at resonance 1 @48000": ["Chamberlin SVF is unstable at high cutoff; 1 of 13 cutoffs grow, the lowest 20000.0 Hz", 1.0],
-	"FormantFilter: runtime change of vowel_position is heard @44100": "coefficients are only rebuilt from, and compared with, base_value; 0.0 -> 4.0: output unchanged for 3.9 s",
-	"FormantFilter: moves to the new vowel after a change @44100": "coefficients are only rebuilt from, and compared with, base_value; 270 Hz: -34.2 dB as vowel A, -34.2 dB after changing to I",
-	"FormantFilter: vowel_position 4 is vowel U @44100": "the blend factor is computed before the vowel index is clamped, so 4.0 gives O; 325 Hz -20.5 dB, 450 Hz -6.0 dB",
-	"FormantFilter: runtime change of vowel_position is heard @48000": "coefficients are only rebuilt from, and compared with, base_value; 0.0 -> 4.0: output unchanged for 3.9 s",
-	"FormantFilter: moves to the new vowel after a change @48000": "coefficients are only rebuilt from, and compared with, base_value; 270 Hz: -34.2 dB as vowel A, -34.2 dB after changing to I",
-	"FormantFilter: vowel_position 4 is vowel U @48000": "the blend factor is computed before the vowel index is clamped, so 4.0 gives O; 325 Hz -20.5 dB, 450 Hz -6.0 dB",
-	"HighPassFilter: bounded with cutoff at mod_max @44100": ["Chamberlin SVF is unstable at high cutoff; cutoff = 20000.0, peak non-finite", INF],
-	"HighPassFilter: does not grow with cutoff at mod_max @44100": ["Chamberlin SVF is unstable at high cutoff; cutoff = 20000.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
-	"HighPassFilter: stable over cutoff 20-20000 Hz at resonance 0 @44100": ["Chamberlin SVF is unstable at high cutoff; 6 of 13 cutoffs grow, the lowest 7777.7 Hz", 6.0],
-	"HighPassFilter: stable over cutoff 20-20000 Hz at resonance 1 @44100": ["Chamberlin SVF is unstable at high cutoff; 1 of 13 cutoffs grow, the lowest 20000.0 Hz", 1.0],
-	"HighPassFilter: bounded with cutoff at mod_max @48000": ["Chamberlin SVF is unstable at high cutoff; cutoff = 20000.0, peak non-finite", INF],
-	"HighPassFilter: does not grow with cutoff at mod_max @48000": ["Chamberlin SVF is unstable at high cutoff; cutoff = 20000.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
-	"HighPassFilter: stable over cutoff 20-20000 Hz at resonance 0 @48000": ["Chamberlin SVF is unstable at high cutoff; 4 of 13 cutoffs grow, the lowest 10000.0 Hz", 4.0],
-	"HighPassFilter: stable over cutoff 20-20000 Hz at resonance 1 @48000": ["Chamberlin SVF is unstable at high cutoff; 1 of 13 cutoffs grow, the lowest 20000.0 Hz", 1.0],
-	"LowPassFilter: bounded with cutoff at mod_max @44100": ["Chamberlin SVF is unstable at high cutoff; cutoff = 20000.0, peak non-finite", INF],
-	"LowPassFilter: does not grow with cutoff at mod_max @44100": ["Chamberlin SVF is unstable at high cutoff; cutoff = 20000.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
-	"LowPassFilter: stable over cutoff 20-20000 Hz at resonance 0 @44100": ["Chamberlin SVF is unstable at high cutoff; 6 of 13 cutoffs grow, the lowest 7777.7 Hz", 6.0],
-	"LowPassFilter: stable over cutoff 20-20000 Hz at resonance 1 @44100": ["Chamberlin SVF is unstable at high cutoff; 1 of 13 cutoffs grow, the lowest 20000.0 Hz", 1.0],
-	"LowPassFilter: bounded with cutoff at mod_max @48000": ["Chamberlin SVF is unstable at high cutoff; cutoff = 20000.0, peak non-finite", INF],
-	"LowPassFilter: does not grow with cutoff at mod_max @48000": ["Chamberlin SVF is unstable at high cutoff; cutoff = 20000.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
-	"LowPassFilter: stable over cutoff 20-20000 Hz at resonance 0 @48000": ["Chamberlin SVF is unstable at high cutoff; 4 of 13 cutoffs grow, the lowest 10000.0 Hz", 4.0],
-	"LowPassFilter: stable over cutoff 20-20000 Hz at resonance 1 @48000": ["Chamberlin SVF is unstable at high cutoff; 1 of 13 cutoffs grow, the lowest 20000.0 Hz", 1.0],
-	"MS20Filter: bounded at defaults @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); peak process_sample / render: impulse non-finite / non-finite, sine non-finite / non-finite, noise non-finite / non-finite", INF],
-	"MS20Filter: bounded with cutoff at mod_min @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); cutoff = 20.0, peak non-finite", INF],
-	"MS20Filter: bounded with cutoff at mod_max @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); cutoff = 20000.0, peak non-finite", INF],
-	"MS20Filter: bounded with gain at mod_min @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); gain = -24.0, peak non-finite", INF],
-	"MS20Filter: bounded with gain at mod_max @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); gain = 24.0, peak non-finite", INF],
-	"MS20Filter: bounded with resonance at mod_min @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); resonance = 0.0, peak non-finite", INF],
-	"MS20Filter: bounded with resonance at mod_max @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); resonance = 1.0, peak non-finite", INF],
-	"MS20Filter: bounded with saturation at mod_min @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); saturation = 0.0, peak non-finite", INF],
-	"MS20Filter: bounded with saturation at mod_max @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); saturation = 1.0, peak non-finite", INF],
-	"MS20Filter: does not grow with cutoff at mod_min @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); cutoff = 20.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
-	"MS20Filter: does not grow with cutoff at mod_max @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); cutoff = 20000.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
-	"MS20Filter: does not grow with gain at mod_min @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); gain = -24.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
-	"MS20Filter: does not grow with gain at mod_max @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); gain = 24.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
-	"MS20Filter: does not grow with resonance at mod_min @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); resonance = 0.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
-	"MS20Filter: does not grow with resonance at mod_max @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); resonance = 1.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
-	"MS20Filter: does not grow with saturation at mod_min @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); saturation = 0.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
-	"MS20Filter: does not grow with saturation at mod_max @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); saturation = 1.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
-	"MS20Filter: silent after tail @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); tail 0.000 s + 0.1 s margin, then peak: render non-finite, process_sample non-finite", INF],
-	"MS20Filter: runtime change of cutoff is heard @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); 1000.0 -> 20000.0: non-finite output", INF],
-	"MS20Filter: runtime change of resonance is heard @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); 0.69999998807907 -> 0.0: non-finite output", INF],
-	"MS20Filter: runtime change of saturation is heard @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); 0.5 -> 1.0: non-finite output", INF],
-	"MS20Filter: attenuates the correct side @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); low filter: 100.0 Hz nan dB, 1000.0 Hz nan dB, 8000.0 Hz nan dB", INF],
-	"MS20Filter: passband within 3 dB @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); 100.0 Hz at nan dB", INF],
-	"MS20Filter: cutoff 250 Hz acts in Hz @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); 62.5 Hz nan dB, 250.0 Hz nan dB, 1000.0 Hz nan dB", INF],
-	"MS20Filter: cutoff 1500 Hz acts in Hz @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); 375.0 Hz nan dB, 1500.0 Hz nan dB, 6000.0 Hz nan dB", INF],
-	"MS20Filter: stable over cutoff 20-20000 Hz at resonance 0 @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); 13 of 13 cutoffs grow, the lowest 20.0 Hz", 13.0],
-	"MS20Filter: stable over cutoff 20-20000 Hz at resonance 1 @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); 6 of 13 cutoffs grow, the lowest 20.0 Hz", 6.0],
-	"MS20Filter: rings out at resonance 0.25 @44100": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); 0.6 s after the input stops: non-finite", INF],
-	"MS20Filter: bounded at defaults @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); peak process_sample / render: impulse non-finite / non-finite, sine non-finite / non-finite, noise non-finite / non-finite", INF],
-	"MS20Filter: bounded with cutoff at mod_min @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); cutoff = 20.0, peak non-finite", INF],
-	"MS20Filter: bounded with cutoff at mod_max @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); cutoff = 20000.0, peak non-finite", INF],
-	"MS20Filter: bounded with gain at mod_min @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); gain = -24.0, peak non-finite", INF],
-	"MS20Filter: bounded with gain at mod_max @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); gain = 24.0, peak non-finite", INF],
-	"MS20Filter: bounded with resonance at mod_min @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); resonance = 0.0, peak non-finite", INF],
-	"MS20Filter: bounded with resonance at mod_max @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); resonance = 1.0, peak non-finite", INF],
-	"MS20Filter: bounded with saturation at mod_min @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); saturation = 0.0, peak non-finite", INF],
-	"MS20Filter: bounded with saturation at mod_max @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); saturation = 1.0, peak non-finite", INF],
-	"MS20Filter: does not grow with cutoff at mod_min @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); cutoff = 20.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
-	"MS20Filter: does not grow with cutoff at mod_max @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); cutoff = 20000.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
-	"MS20Filter: does not grow with gain at mod_min @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); gain = -24.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
-	"MS20Filter: does not grow with gain at mod_max @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); gain = 24.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
-	"MS20Filter: does not grow with resonance at mod_min @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); resonance = 0.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
-	"MS20Filter: does not grow with resonance at mod_max @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); resonance = 1.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
-	"MS20Filter: does not grow with saturation at mod_min @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); saturation = 0.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
-	"MS20Filter: does not grow with saturation at mod_max @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); saturation = 1.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
-	"MS20Filter: silent after tail @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); tail 0.000 s + 0.1 s margin, then peak: render non-finite, process_sample non-finite", INF],
-	"MS20Filter: runtime change of cutoff is heard @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); 1000.0 -> 20000.0: non-finite output", INF],
-	"MS20Filter: runtime change of resonance is heard @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); 0.69999998807907 -> 0.0: non-finite output", INF],
-	"MS20Filter: runtime change of saturation is heard @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); 0.5 -> 1.0: non-finite output", INF],
-	"MS20Filter: attenuates the correct side @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); low filter: 100.0 Hz nan dB, 1000.0 Hz nan dB, 8000.0 Hz nan dB", INF],
-	"MS20Filter: passband within 3 dB @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); 100.0 Hz at nan dB", INF],
-	"MS20Filter: cutoff 250 Hz acts in Hz @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); 62.5 Hz nan dB, 250.0 Hz nan dB, 1000.0 Hz nan dB", INF],
-	"MS20Filter: cutoff 1500 Hz acts in Hz @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); 375.0 Hz nan dB, 1500.0 Hz nan dB, 6000.0 Hz nan dB", INF],
-	"MS20Filter: stable over cutoff 20-20000 Hz at resonance 0 @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); 13 of 13 cutoffs grow, the lowest 20.0 Hz", 13.0],
-	"MS20Filter: stable over cutoff 20-20000 Hz at resonance 1 @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); 5 of 13 cutoffs grow, the lowest 20.0 Hz", 5.0],
-	"MS20Filter: rings out at resonance 0.25 @48000": ["biquad not divided by a0 = 1 + alpha, so unstable (and alpha is infinite at resonance 0); 0.6 s after the input stops: non-finite", INF],
-	"MoogFilter: bounded with resonance at mod_max @44100": ["feedback changes sign at resonance 0.139: latches from 0.25, grows without limit from 0.3; resonance = 1.0, peak non-finite", INF],
-	"MoogFilter: does not grow with resonance at mod_max @44100": ["feedback changes sign at resonance 0.139: latches from 0.25, grows without limit from 0.3; resonance = 1.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
-	"MoogFilter: passband within 3 dB @44100": ["feedback is at its most negative at resonance 0, and the input is scaled by 0.35; 100.0 Hz at -16.0 dB", 18.0],
-	"MoogFilter: cutoff 250 Hz acts in Hz @44100": "stage coefficient is not 1 - exp(-2 PI fc / fs); correcting only that passes thanks to the wrong feedback; 29 dB below the passband at the cutoff; 62.5 Hz -12.5 dB, 250.0 Hz -46.0 dB, 1000.0 Hz -92.1 dB",
-	"MoogFilter: cutoff 1500 Hz acts in Hz @44100": "stage coefficient is not 1 - exp(-2 PI fc / fs); correcting only that passes thanks to the wrong feedback; 29 dB below the passband at the cutoff; 375.0 Hz -12.7 dB, 1500.0 Hz -46.0 dB, 6000.0 Hz -92.2 dB",
-	"MoogFilter: stable over cutoff 20-20000 Hz at resonance 1 @44100": ["feedback changes sign at resonance 0.139: latches from 0.25, grows without limit from 0.3; 13 of 13 cutoffs grow, the lowest 20.0 Hz", 13.0],
-	"MoogFilter: rings out at resonance 0.25 @44100": ["feedback changes sign at resonance 0.139: latches from 0.25, grows without limit from 0.3; 0.6 s after the input stops: 2.702267", 3.4],
-	"MoogFilter: bounded with resonance at mod_max @48000": ["feedback changes sign at resonance 0.139: latches from 0.25, grows without limit from 0.3; resonance = 1.0, peak non-finite", INF],
-	"MoogFilter: does not grow with resonance at mod_max @48000": ["feedback changes sign at resonance 0.139: latches from 0.25, grows without limit from 0.3; resonance = 1.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
-	"MoogFilter: passband within 3 dB @48000": ["feedback is at its most negative at resonance 0, and the input is scaled by 0.35; 100.0 Hz at -16.0 dB", 18.0],
-	"MoogFilter: cutoff 250 Hz acts in Hz @48000": "stage coefficient is not 1 - exp(-2 PI fc / fs); correcting only that passes thanks to the wrong feedback; 29 dB below the passband at the cutoff; 62.5 Hz -12.5 dB, 250.0 Hz -46.0 dB, 1000.0 Hz -92.1 dB",
-	"MoogFilter: cutoff 1500 Hz acts in Hz @48000": "stage coefficient is not 1 - exp(-2 PI fc / fs); correcting only that passes thanks to the wrong feedback; 29 dB below the passband at the cutoff; 375.0 Hz -12.7 dB, 1500.0 Hz -46.0 dB, 6000.0 Hz -92.2 dB",
-	"MoogFilter: stable over cutoff 20-20000 Hz at resonance 1 @48000": ["feedback changes sign at resonance 0.139: latches from 0.25, grows without limit from 0.3; 13 of 13 cutoffs grow, the lowest 20.0 Hz", 13.0],
-	"MoogFilter: rings out at resonance 0.25 @48000": ["feedback changes sign at resonance 0.139: latches from 0.25, grows without limit from 0.3; 0.6 s after the input stops: 2.702305", 3.4],
-	"NotchFilter: does not grow with cutoff at mod_max @44100": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; cutoff = 20000.0, after the input stops: 10.042434, later 6117.733887; peak 6117.733887", 12000.0],
-	"NotchFilter: silent after tail @44100": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; tail 0.000 s + 0.1 s margin, then peak: render 0.002454, process_sample 0.003706", 0.05],
-	"NotchFilter: runtime change of resonance is heard @44100": "resonance is read into an unused variable; 0.0 -> 1.0: output unchanged for 3.9 s",
-	"NotchFilter: attenuates the correct side @44100": "omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; notch filter: 100.0 Hz 0.0 dB, 1000.0 Hz 0.0 dB, 8000.0 Hz 0.0 dB",
-	"NotchFilter: cutoff 250 Hz acts in Hz @44100": "omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 62.5 Hz 0.0 dB, 250.0 Hz -0.0 dB, 1000.0 Hz -0.0 dB",
-	"NotchFilter: cutoff 1500 Hz acts in Hz @44100": "omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 375.0 Hz -0.0 dB, 1500.0 Hz -0.0 dB, 6000.0 Hz -0.0 dB",
-	"NotchFilter: stable over cutoff 20-20000 Hz at resonance 0 @44100": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 7 of 13 cutoffs grow, the lowest 333.3 Hz", 8.0],
-	"NotchFilter: stable over cutoff 20-20000 Hz at resonance 1 @44100": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 7 of 13 cutoffs grow, the lowest 333.3 Hz", 8.0],
-	"NotchFilter: bounded with cutoff at mod_max @48000": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; cutoff = 20000.0, peak 193.955048", 400.0],
-	"NotchFilter: does not grow with cutoff at mod_max @48000": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; cutoff = 20000.0, after the input stops: 10.072802, later 19204.449219; peak 19204.449219", 40000.0],
-	"NotchFilter: silent after tail @48000": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; tail 0.000 s + 0.1 s margin, then peak: render 0.001473, process_sample 0.006179", 0.05],
-	"NotchFilter: runtime change of resonance is heard @48000": "resonance is read into an unused variable; 0.0 -> 1.0: output unchanged for 3.9 s",
-	"NotchFilter: attenuates the correct side @48000": "omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; notch filter: 100.0 Hz 0.0 dB, 1000.0 Hz 0.0 dB, 8000.0 Hz 0.0 dB",
-	"NotchFilter: cutoff 250 Hz acts in Hz @48000": "omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 62.5 Hz 0.0 dB, 250.0 Hz 0.0 dB, 1000.0 Hz -0.0 dB",
-	"NotchFilter: cutoff 1500 Hz acts in Hz @48000": "omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 375.0 Hz -0.0 dB, 1500.0 Hz -0.0 dB, 6000.0 Hz -0.0 dB",
-	"NotchFilter: stable over cutoff 20-20000 Hz at resonance 0 @48000": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 7 of 13 cutoffs grow, the lowest 333.3 Hz", 8.0],
-	"NotchFilter: stable over cutoff 20-20000 Hz at resonance 1 @48000": ["omega = PI * cutoff with cutoff in Hz: unstable for many cutoffs, close to pass-through at most whole numbers; 7 of 13 cutoffs grow, the lowest 333.3 Hz", 8.0],
-	"ShelfFilter: runtime change of resonance is heard @44100": "resonance is never read, the slope is fixed; 0.0 -> 1.0: output unchanged for 3.9 s",
-	"ShelfFilter: gain acts in dB @44100": "A should be 10^(gain/40), so the dB gain is doubled; asked for -12 dB, 100 Hz is at -23.7 dB",
-	"ShelfFilter: runtime change of resonance is heard @48000": "resonance is never read, the slope is fixed; 0.0 -> 1.0: output unchanged for 3.9 s",
-	"ShelfFilter: gain acts in dB @48000": "A should be 10^(gain/40), so the dB gain is doubled; asked for -12 dB, 100 Hz is at -23.7 dB",
-	"SteinerParkerFilter: bounded at defaults @44100": ["resonance is used as damping: none at 0, unstable when large; peak process_sample / render: impulse 0.142717 / 1.330317, sine 314.692261 / 720.698608, noise 5.274144 / 8.746044", 910.0],
-	"SteinerParkerFilter: bounded with cutoff at mod_max @44100": ["resonance is used as damping: none at 0, unstable when large; cutoff = 20000.0, peak non-finite", INF],
-	"SteinerParkerFilter: bounded with resonance at mod_min @44100": ["resonance is used as damping: none at 0, unstable when large; resonance = 0.0, peak 718.072998", 900.0],
-	"SteinerParkerFilter: does not grow with cutoff at mod_max @44100": ["resonance is used as damping: none at 0, unstable when large; cutoff = 20000.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
-	"SteinerParkerFilter: silent after tail @44100": ["resonance is used as damping: none at 0, unstable when large; tail 0.000 s + 0.1 s margin, then peak: render 720.697937, process_sample 205.889069", 910.0],
-	"SteinerParkerFilter: stable over cutoff 20-20000 Hz at resonance 0 @44100": ["resonance is used as damping: none at 0, unstable when large; 3 of 13 cutoffs grow, the lowest 10000.0 Hz", 3.0],
-	"SteinerParkerFilter: stable over cutoff 20-20000 Hz at resonance 1 @44100": ["resonance is used as damping: none at 0, unstable when large; 8 of 13 cutoffs grow, the lowest 4000.0 Hz", 8.0],
-	"SteinerParkerFilter: bounded at defaults @48000": ["resonance is used as damping: none at 0, unstable when large; peak process_sample / render: impulse 0.131087 / 1.282243, sine 314.608673 / 700.654602, noise 4.505624 / 11.632848", 880.0],
-	"SteinerParkerFilter: bounded with cutoff at mod_max @48000": ["resonance is used as damping: none at 0, unstable when large; cutoff = 20000.0, peak non-finite", INF],
-	"SteinerParkerFilter: bounded with resonance at mod_min @48000": ["resonance is used as damping: none at 0, unstable when large; resonance = 0.0, peak 700.403687", 880.0],
-	"SteinerParkerFilter: does not grow with cutoff at mod_max @48000": ["resonance is used as damping: none at 0, unstable when large; cutoff = 20000.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
-	"SteinerParkerFilter: silent after tail @48000": ["resonance is used as damping: none at 0, unstable when large; tail 0.000 s + 0.1 s margin, then peak: render 700.654602, process_sample 210.877701", 880.0],
-	"SteinerParkerFilter: stable over cutoff 20-20000 Hz at resonance 0 @48000": ["resonance is used as damping: none at 0, unstable when large; 4 of 13 cutoffs grow, the lowest 10000.0 Hz", 4.0],
-	"SteinerParkerFilter: stable over cutoff 20-20000 Hz at resonance 1 @48000": ["resonance is used as damping: none at 0, unstable when large; 8 of 13 cutoffs grow, the lowest 4000.0 Hz", 8.0],
 }
 
 const RATES: Array[int] = [44100, 48000]
@@ -188,7 +51,7 @@ const NOISE := 7
 # Settings a check needs so that it measures what it is named after. The "defaults" checks
 # ignore this table; every other check starts from it.
 const BASE_SETUP := {
-	# Q near 0.7 to 1. The default resonance of 0 is covered by the defaults checks.
+	# A resonant setting (Q about 2.7). The default resonance of 0 is covered by the defaults checks.
 	"MS20Filter": {"resonance": 0.7},
 	"SteinerParkerFilter": {"resonance": 0.1},
 	# A shelf at 0 dB does nothing.
@@ -469,9 +332,9 @@ func noise_burst(fx: SynthAudioEffect, ctx: SynthNoteContext, sr: int, seconds :
 	return p
 
 # No tail: after a 0.1 s burst, 0.2 s after the input stops the output is silent or at least no louder than it
-# was at first. Failing that, it may still be building up to a steady self-oscillation: it then has
-# to level off within LEVEL_WINDOWS seconds. A held output passes, one that keeps growing does not,
-# however small it still is. Returns [ok, early peak, late peak, overall peak].
+# was at first (5% is allowed, about 27% per second, so slower growth passes here unless it takes
+# the output over BOUND). Failing that, it may still be building up to a steady self-oscillation: it
+# then has to level off within LEVEL_WINDOWS seconds. Returns [ok, early peak, late peak, overall peak].
 func growth(fx: SynthAudioEffect, sr: int) -> Array:
 	var ctx := context()
 	var burst := noise_burst(fx, ctx, sr, 0.1)
@@ -792,6 +655,190 @@ func check_filter_stability(cls: String, sr: int) -> void:
 	var left := silent_peak(fx, ctx, sr / 10)
 	check("%s: rings out at resonance 0.25 @%d" % [cls, sr], left < SILENCE,
 			"0.6 s after the input stops: %s" % level_text(left), left)
+
+# --- filter tuning and stability ------------------------------------------
+
+const TUNING_RATES: Array[int] = [44100, 96000]
+const TUNING_CUTOFFS: Array[float] = [200.0, 1000.0, 5000.0]
+const MODULATION_RATES: Array[int] = [8000, 44100, 192000]
+const JUMP_LIMIT := 0.017
+
+# Gain in dB of a small sine at `freq` once the filter has settled, small enough that no
+# clipper acts.
+func small_gain_db(cls: String, sr: int, values: Dictionary, freq: float) -> float:
+	var n := int(0.5 * sr)
+	var from := int(0.3 * sr)
+	var out := process(make(cls, sr, values), signal_of("sine", sr, n, n, freq, 0.001))
+	if peak(out) == INF:
+		return NAN
+	return linear_to_db(maxf(tone_level(out, from, n, freq, sr), 1.0e-12) / 0.001)
+
+# The cutoff within a few percent: a resonant low, high or band-pass is louder at the cutoff than
+# 5% either side of it (so its peak is within 2.5%), a notch is quieter there, and a shelf is
+# at half its gain there (3% of frequency is about 0.3 dB). The ladder's peak sits below its cutoff
+# until the feedback nears 4 (0.96 of it at resonance 0.8), so it is probed at 0.93.
+func check_cutoff_accuracy(cls: String, sr: int) -> void:
+	var kind: String = FILTER_KIND[cls]
+	if kind == "formant":
+		return # no cutoff
+	for fc in TUNING_CUTOFFS:
+		var values := {"cutoff": fc}
+		if kind == "shelf":
+			var half := small_gain_db(cls, sr, values, fc)
+			check("%s: half its gain at %d Hz @%d" % [cls, int(fc), sr], absf(half + 6.0) < 0.3,
+					"%.2f dB, expected -6" % half)
+			continue
+		if kind != "notch":
+			values["resonance"] = 0.93 if cls == "MoogFilter" else 0.8
+		var g: Array[float] = []
+		for f: float in [0.95 * fc, fc, 1.05 * fc]:
+			g.append(small_gain_db(cls, sr, values, f))
+		var ok := g[1] > g[0] and g[1] > g[2]
+		if kind == "notch":
+			ok = g[1] < -30.0 and g[1] < g[0] - 6.0 and g[1] < g[2] - 6.0
+		check("%s: tuned to %d Hz @%d" % [cls, int(fc), sr], ok,
+				"%.1f, %.1f, %.1f dB at 0.95, 1 and 1.05 times the cutoff" % g)
+
+# Gain at the cutoff, in dB, that each header and docs/effects.md give for a resonance.
+func documented_peak_db(cls: String, resonance: float) -> float:
+	match cls:
+		"MS20Filter":
+			return linear_to_db(1.0 / (sqrt(2.0) * (1.0 - resonance / 0.95)))
+		"MoogFilter":
+			var k := 4.2 * resonance
+			return linear_to_db((1.0 + k) / (4.0 - k))
+	return linear_to_db(0.707 + 10.0 * resonance)
+
+func check_resonance_mapping(cls: String, sr: int) -> void:
+	var kind: String = FILTER_KIND[cls]
+	if kind == "formant":
+		return # no resonance
+	for resonance: float in [0.0, 0.5, 0.9]:
+		var fc := 1000.0
+		var freq := fc
+		var want := 0.0
+		if kind == "notch":
+			# Q = 1 + 9 * resonance at the default bandwidth; -3 dB at the upper edge.
+			var q := 1.0 + 9.0 * resonance
+			var edge := sqrt(1.0 + 1.0 / (4.0 * q * q)) + 1.0 / (2.0 * q)
+			freq = sr / PI * atan(edge * tan(PI * fc / sr))
+			want = -3.01
+		elif kind == "shelf":
+			# The analog low shelf, away from the cutoff, where Q shows.
+			var q := 0.707 + 3.293 * resonance
+			var a := pow(10.0, -12.0 / 40.0)
+			freq = 0.7 * fc
+			var w := tan(PI * freq / sr) / tan(PI * fc / sr)
+			var top := Vector2(a - w * w, sqrt(a) / q * w)
+			var bottom := Vector2(1.0 - a * w * w, sqrt(a) / q * w)
+			want = linear_to_db(a * top.length() / bottom.length())
+		else:
+			want = documented_peak_db(cls, resonance)
+		var got := small_gain_db(cls, sr, {"cutoff": fc, "resonance": resonance}, freq)
+		check("%s: resonance %.1f follows the documented mapping @%d" % [cls, resonance, sr], absf(got - want) < 0.5,
+				"%.2f dB at %.1f Hz, expected %.2f" % [got, freq, want])
+
+# An LFO that moves a parameter across its whole range.
+func swept(low: float, high: float, wave: int, rate: float) -> ModulatedParameter:
+	var lfo := LFO.new()
+	lfo.wave_type = wave
+	lfo.rate = rate
+	var p := ModulatedParameter.new()
+	p.mod_min = low
+	p.mod_max = high
+	p.base_value = 0.5 * (low + high)
+	p.mod_amount = 0.5 * (high - low)
+	p.source = lfo
+	return p
+
+# Noise through a filter whose cutoff and resonance are moved quickly, then silence.
+func modulated_peak(cls: String, sr: int, cutoff: ModulatedParameter, resonance: ModulatedParameter, retrigger := 0) -> float:
+	var fx := make(cls, sr)
+	fx.set_parameter("cutoff", cutoff)
+	fx.set_parameter("resonance", resonance)
+	if cls == "FormantFilter":
+		fx.set_parameter("vowel_position", swept(0.0, 4.0, 1, 173.0))
+	var ctx := context()
+	var n := int(0.4 * sr)
+	var input := signal_of("noise", sr, n / 2, n)
+	var top := 0.0
+	var start := 0
+	for i in n:
+		if retrigger > 0 and i % retrigger == 0:
+			ctx.note_on(60.0, 1.0)
+			start = i
+		ctx.update_time(float(i - start) / float(sr))
+		var y := absf(fx.process_sample(input[i], ctx))
+		if not is_finite(y):
+			return INF
+		top = maxf(top, y)
+	return top
+
+func check_fast_modulation(cls: String, sr: int) -> void:
+	# [label, cutoff, resonance]; LFO waves 0 sine, 1 square, 3 saw.
+	var rows: Array = [
+		["square LFO at 997 Hz, resonance 1", swept(20.0, 20000.0, 1, 997.0), swept(1.0, 1.0, 0, 1.0)],
+		["sine LFO at 211 Hz, resonance square LFO", swept(20.0, 20000.0, 0, 211.0), swept(0.0, 1.0, 1, 331.0)],
+		["saw LFO at 61 Hz, resonance saw LFO", swept(20.0, 20000.0, 3, 61.0), swept(0.0, 1.0, 3, 89.0)],
+	]
+	var envelope := swept(20.0, 20000.0, 0, 1.0)
+	var adsr := ADSR.new()
+	adsr.attack = 0.001
+	adsr.decay = 0.003
+	adsr.sustain_level = 0.0
+	envelope.source = adsr
+	envelope.base_value = 20.0
+	envelope.mod_amount = 19980.0
+	rows.append(["1 ms envelope every 5 ms, resonance 1", envelope, swept(1.0, 1.0, 0, 1.0)])
+	for row: Array in rows:
+		var top := modulated_peak(cls, sr, row[1], row[2], sr / 200 if row[0].begins_with("1 ms") else 0)
+		check("%s: bounded under a %s @%d" % [cls, row[0], sr], top <= BOUND,
+				"peak %s, limit %.0f" % [level_text(top), BOUND], top)
+
+# A cutoff that jumps must not click: the second difference of a 200 Hz sine stays small.
+# Without the glide in filter_math.h a jump gives 0.025 or more.
+func check_cutoff_jump(cls: String, sr: int) -> void:
+	if FILTER_KIND[cls] == "formant":
+		return # no cutoff
+	var fx := make(cls, sr, {"cutoff": 200.0, "resonance": 0.0})
+	var input := signal_of("sine", sr, sr / 2, sr / 2, 200.0)
+	var ctx := context()
+	var last := [0.0, 0.0]
+	var worst := 0.0
+	for i in input.size():
+		if i % (sr / 50) == 0:
+			set_param(fx, "cutoff", 3000.0 if (i / (sr / 50)) % 2 == 1 else 200.0)
+		var y := fx.process_sample(input[i], ctx)
+		if i > sr / 100:
+			worst = maxf(worst, absf(y - 2.0 * last[1] + last[0]))
+		last = [last[1], y]
+	check("%s: a cutoff jump does not click @%d" % [cls, sr], worst < JUMP_LIMIT,
+			"largest second difference %.4f, limit %.3f" % [worst, JUMP_LIMIT], worst)
+
+# A loud 5 kHz sine drives the clipper; its seventh harmonic folds back to 9.1 kHz.
+func check_moog_oversampling() -> void:
+	var levels: Array[float] = []
+	for factor: float in [1.0, 4.0]:
+		var fx := make("MoogFilter", 44100, {"cutoff": 12000.0, "resonance": 0.7, "oversampling": factor})
+		var out := process(fx, signal_of("sine", 44100, 22050, 22050, 5000.0, 2.0))
+		levels.append(linear_to_db(tone_level(out, 11025, 22050, 9100.0, 44100)))
+	check("MoogFilter: oversampling lowers aliasing", levels[1] < levels[0] - 6.0,
+			"9.1 kHz at %.1f dB with 1x, %.1f dB with 4x" % levels)
+
+# Finite, very large input must leave the output finite, during it and after it.
+func check_extreme_input(cls: String, sr: int) -> void:
+	for res: float in [0.0, 1.0]:
+		var fx := make(cls, sr, {"resonance": res})
+		var parameters := fx.get_parameters()
+		if parameters.has("drive"):
+			set_param(fx, "drive", res)
+		var ctx := context()
+		var finite := true
+		for amplitude: float in [1.0e12, 1.0e30, 3.0e38]:
+			for i in 600:
+				finite = finite and is_finite(fx.process_sample(amplitude if (i / 7) % 2 == 0 else -amplitude, ctx))
+		finite = finite and is_finite(noise_burst(fx, ctx, sr))
+		check("%s: finite after extreme input at resonance %d @%d" % [cls, int(res), sr], finite, "all finite" if finite else "non-finite output")
 
 # --- delays ---------------------------------------------------------------
 
@@ -1300,10 +1347,19 @@ func _initialize() -> void:
 				check_filter_sides(cls, sr)
 				check_filter_hz(cls, sr)
 				check_filter_stability(cls, sr)
+				check_cutoff_jump(cls, sr)
 			check_delay_late_input(cls, sr)
 			check_delay_time(cls, sr)
 			check_specific(cls, sr)
+		if is_filter and FILTER_KIND.has(cls):
+			for sr in TUNING_RATES:
+				check_cutoff_accuracy(cls, sr)
+				check_resonance_mapping(cls, sr)
+			for sr in MODULATION_RATES:
+				check_fast_modulation(cls, sr)
+				check_extreme_input(cls, sr)
 
+	check_moog_oversampling()
 	check_modulation_sources()
 
 	for name: String in KNOWN_FAILURES:
