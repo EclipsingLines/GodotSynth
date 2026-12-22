@@ -3,9 +3,9 @@ extends RefCounted
 ## Grammar-driven fuzzer for the cue language; tools/cue_fuzz.gd is the CLI.
 ##
 ## Case `index` of seed `seed` is always the same text. There are four kinds:
-## "grammar" (pure derivation from cue.gbnf), "weighted" (the same derivation,
-## steered towards known names), "program" (typed generator, mostly valid) and
-## "mutation" (byte changes to the valid corpus).
+## "grammar" (derivation from cue.gbnf, half of them with known names),
+## "weighted" (a program skeleton filled with derivations, mostly valid),
+## "program" (typed generator) and "mutation" (byte changes to the valid corpus).
 ##
 ## run_case() checks one source in this process. GDScript cannot catch its own
 ## errors, so they are read from an engine Logger; a hang or a crash can only be
@@ -16,8 +16,9 @@ const CUE_DIR: String = "res://addons/godot_synth/cue/"
 const QUERY_CYCLES: int = 8
 const WINDOW_CYCLES: int = 2
 const WINDOWS_PER_CYCLE: int = 32
-## Onsets one playing expression may produce in one cycle.
-const MAX_ONSETS_PER_CYCLE: int = 4096
+## The windows check queries everything 64 times over, so it skips cues whose
+## densest part has more events than this.
+const MAX_WINDOWED_EVENTS: int = 128
 const KINDS: Array[String] = ["program", "program", "program", "program", "grammar", "weighted", "mutation", "mutation"]
 
 const SIGNALS: Array[String] = ["sine", "saw", "tri", "square", "rand", "perlin"]
@@ -110,9 +111,11 @@ func case_source(seed: int, index: int) -> String:
 	_rng.seed = hash("%d/%d" % [seed, index])
 	match kind_of(index):
 		"grammar":
-			return _grammar.generate(_rng, _rng.randi_range(4, 24))
+			# Every other one with known names in place of random identifiers.
+			var hook := _hook if _chance(0.5) else Callable()
+			return _grammar.generate(_rng, _rng.randi_range(4, 24), "root", hook)
 		"weighted":
-			return _grammar.generate(_rng, _rng.randi_range(6, 24), "root", _hook)
+			return _weighted()
 		"mutation":
 			return _mutate()
 	return _program()
@@ -176,7 +179,8 @@ func _checks(source: String, must_parse: bool) -> Dictionary:
 		var pattern: CuePattern = playing[label]
 		for cycle: int in range(QUERY_CYCLES):
 			var onsets := pattern.onsets_in(CueFrac.make(cycle), CueFrac.make(cycle + 1), {"params": params})
-			if onsets.size() > MAX_ONSETS_PER_CYCLE:
+			# The limit the validator promised: an estimate below the real count fails here.
+			if onsets.size() > CueValidator.MAX_EVENTS_PER_CYCLE:
 				return _failed(out, "query: over the event budget", "%s: %d onsets in cycle %d" % [label, onsets.size(), cycle])
 			if not log.messages.is_empty():
 				return out
@@ -185,7 +189,7 @@ func _checks(source: String, must_parse: bool) -> Dictionary:
 	if not log.messages.is_empty():
 		return out
 	out["stage"] = "windows"
-	if not _depends_on_span(ast):
+	if not _depends_on_span(ast) and CueCost.measure(ast)["events"] <= MAX_WINDOWED_EVENTS:
 		for label: String in playing:
 			var difference := _window_difference(playing[label], {"params": params})
 			if difference != "":
@@ -368,6 +372,70 @@ func _chance(p: float) -> bool:
 	return _rng.randf() < p
 
 
+## The grammar derivation steered towards what the validator accepts: the program
+## skeleton uses declared names, and every mini string, number and space in it is
+## drawn from cue.gbnf with known instruments and functions in place of ident.
+func _weighted() -> String:
+	var out := ""
+	if _chance(0.3):
+		out += _derive("blank")
+	if _chance(0.3):
+		out += "tempo %d\n" % _rng.randi_range(40, 200)
+	if _chance(0.2):
+		out += "seed %s\n" % _derive("int")
+	var params := _chance(0.3)
+	if params:
+		out += "param p0%s=%s0\n" % [_derive("sp"), _derive("sp")]
+	var states: Array[String] = []
+	for i: int in range(_rng.randi_range(1, 3)):
+		states.append("st%d" % i)
+	for state: String in states:
+		out += "state %s%s:%s\n" % [state, _derive("sp"), _derive("sp")]
+		for layer: int in range(_rng.randi_range(1, 3)):
+			out += "  " + _weighted_expr(1) + _derive("sp") + "\n"
+	if _chance(0.3):
+		out += "transition %s%s->%s%s on %s fade %d\n" % [_pick(states + ["*"]), _derive("sp"), _derive("sp"),
+			_pick(states), _derive("quant"), _rng.randi_range(0, 2)]
+	if _chance(0.3):
+		out += "stinger hit on %s: %s\n" % [_derive("quant"), _weighted_expr(1)]
+	if params and _chance(0.5):
+		out += "bind pad.lpf <- p0\n"
+	return out
+
+
+func _derive(rule: String) -> String:
+	return _grammar.generate(_rng, _rng.randi_range(3, 7), rule, _hook)
+
+
+## Mini notation from the grammar, its atoms replaced by ones of the right type.
+func _derive_mini(kind: String) -> String:
+	var atoms := func(rule: String) -> Variant:
+		if rule == "matom":
+			return _atom(kind)
+		return null
+	return _grammar.generate(_rng, _rng.randi_range(3, 7), "mini", atoms)
+
+
+func _weighted_expr(depth: int) -> String:
+	var out := "s(\"%s\")" % _derive_mini("s")
+	if _chance(0.3):
+		out = "n(\"%s\").scale(\"%s\").s(\"%s\")" % [_derive_mini("num"), _atom("scale"), _instrument()]
+	while _chance(0.5):
+		var link := _pick(["rev()", "degrade()", "palindrome()", "fast(%s)", "slow(%s)", "gain(%s)", "every(%s, rev())",
+			"off(%s, fast(2))", "sometimes(%s)", "struct(\"%s\")", "ply(%s)", "segment(%s)", "early(%s)"])
+		if link.begins_with("struct"):
+			link = link % _derive_mini("bool")
+		elif link.begins_with("sometimes"):
+			link = link % "degrade"
+		elif link.contains("%s"):
+			link = link % ("\"%s\"" % _derive_mini("num") if _chance(0.3) else str(_rng.randi_range(1, 4)))
+		# A continuation line now and then, as the grammar allows.
+		out += ("\n" + _derive("sp1") if _chance(0.15) else "") + "." + link
+	if depth > 0 and _chance(0.15):
+		return "%s(%s,%s%s)" % [_pick(["stack", "cat", "seq"]), out, _derive("ws"), _weighted_expr(depth - 1)]
+	return out
+
+
 ## Overrides for the grammar derivation: known names where the grammar says ident.
 func _hook(rule: String) -> Variant:
 	match rule:
@@ -378,12 +446,6 @@ func _hook(rule: String) -> Variant:
 		"mname":
 			if _chance(0.8):
 				return _pick(Array(catalog.instrument_names()) + ["c4", "eb3", "minor", "major", "danger"])
-		"expr":
-			if _chance(0.5):
-				_lets = []
-				_transform_lets = []
-				_params = []
-				return _pattern(_rng.randi_range(0, 2))
 	return null
 
 
