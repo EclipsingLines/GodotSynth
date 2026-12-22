@@ -32,6 +32,10 @@ public:
 		NOTE_STATE_FINISHED
 	};
 
+	// A release still running this long after note-off is over. NoteEnding fades
+	// the voice out just before.
+	static constexpr double RELEASE_LIMIT_SECONDS = 5.0;
+
 private:
 	int64_t voice_id = 0; ///< Unique identifier for the voice playing this note
 	uint64_t player_id = 0; ///< ObjectID of the AudioSynthPlayer that created this context (0 if none)
@@ -51,6 +55,8 @@ private:
 	float current_amplitude = 1.0f; ///< Current amplitude of the note
 	NoteState note_state = NOTE_STATE_READY; ///< Current state in the note lifecycle
 	bool has_active_tail = false; ///< Whether the note has active effect tails (e.g., reverb, delay)
+	bool started_silent = false; ///< note_on() was called with velocity 0 or a negative note
+	double end_time = 0.0; ///< Absolute time at which the note entered RELEASED or FINISHED
 
 protected:
 	static void _bind_methods();
@@ -187,6 +193,22 @@ public:
 	 * @return True if the note is off, false otherwise.
 	 */
 	bool is_note_off() const { return !is_note_active; }
+
+	/**
+	 * @brief Ends the note now, released or not: its amplitude is over.
+	 *
+	 * The state becomes RELEASED (FINISHED once any effect tail has rung out).
+	 * A later note_off() does nothing.
+	 */
+	void end_note();
+
+	// The note is gone without having been played to its end (its player's
+	// stream stopped): finished at once, so that nothing waits for it.
+	void drop();
+
+	bool was_started_silent() const { return started_silent; }
+	/** @brief Absolute time at which the note's amplitude ended (RELEASED or FINISHED). */
+	double get_end_time() const { return end_time; }
 
 	/**
 	 * @brief Sets the note-on time.

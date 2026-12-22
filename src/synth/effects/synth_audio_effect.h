@@ -46,6 +46,16 @@ protected:
 	// p_fallback if there is no such parameter. Main thread.
 	float get_parameter_limit(const char *p_name, float p_fallback) const;
 
+	// For tail lengths and echo gaps, which have to hold for as long as a sound
+	// rings: the current value of the named parameter, or its mod_max if a
+	// modulation source can take it there. Audio thread: allocates nothing once
+	// the name has been looked up.
+	float get_parameter_reach(const char *p_name, float p_fallback) const;
+
+	// Whether a modulation source moves the named parameter. Audio thread, like
+	// get_parameter_reach().
+	bool is_modulated(const char *p_name) const;
+
 public:
 	// Add this declaration:
 	void add_parameter(const String &p_name, const Ref<ModulatedParameter> &p_param);
@@ -71,6 +81,17 @@ public:
 
 	// Returns the tail length in seconds (how long the effect continues after input stops)
 	virtual float get_tail_length() const;
+
+	// The longest a sound can stay inside the effect before it next comes out:
+	// the wait between two echoes. A voice whose output has been silent for
+	// this long has nothing left to give. The default is the whole tail.
+	virtual float get_echo_gap() const;
+
+	// Whether modulation can mute, for longer than an echo gap, what the effect
+	// or one before it still holds: a level that is closed for a while. The
+	// voice then has to wait for the chain's whole tail (see
+	// EffectChain::get_echo_gap). The default is a modulated "output_gain".
+	virtual bool can_mute_output() const;
 
 	// Create a duplicate of this effect with the same parameters
 	virtual Ref<SynthAudioEffect> duplicate() const;

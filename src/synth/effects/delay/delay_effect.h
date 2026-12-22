@@ -44,6 +44,8 @@ public:
 
 	// Returns the tail length based on delay time and feedback
 	float get_tail_length() const override;
+	float get_echo_gap() const override;
+	bool can_mute_output() const override;
 
 	// Create a duplicate of this effect
 	Ref<SynthAudioEffect> duplicate() const override;

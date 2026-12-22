@@ -65,6 +65,8 @@ Calls that send a value to the audio thread (`set_parameter`, `schedule_paramete
 
 The synth also switches denormal numbers off while it mixes, so that long delay and reverb tails decay to exact silence.
 
+How long a voice stays in the mix to ring out its effects is described under [When a Note Ends](modulation.md#when-a-note-ends).
+
 ### A limiter for the sum of your players
 
 The clip stage works on one player at a time. Several players together can still exceed full scale, and Godot's limiter is the tool for that. Route the players to their own bus (`output_bus` on the configuration) and put an `AudioEffectHardLimiter` on it, either in the editor's Audio panel or from a script:
@@ -128,7 +130,11 @@ The Q values in the notch column are for the default `bandwidth` of 0.5.
 
 The delays read whole samples while the delay time holds still and interpolate between samples while it is swept, so a sweep doesn't step.
 
-Multi-Tap Delay keeps at most 5 seconds of signal: a tap set later than that (long base delay, wide spread and many taps together) sounds at 5 seconds.
+Filtered Delay and Tape Delay send each echo through a low-pass and a high-pass, and their echoes die away at every feedback setting. Filtered Delay's `resonance` boosts and soft clips the echoes you hear but not what is fed back.
+
+Reverse Delay records segments of `delay_time` and plays each one backwards while it records the next, so an echo comes up to two segments after its input. `crossfade` is the share of a segment over which it overlaps the one before (at least 2 ms). A new `delay_time` applies from the next segment.
+
+Multi-Tap Delay keeps at most 5 seconds of signal: a tap set later than that (long base delay, wide spread and many taps together) sounds at 5 seconds. The taps are fed back together. Where `feedback` times the sum of the tap levels passes 0.8, the loop gain is compressed to stay below 0.95, so the echoes always die away.
 
 ### Modulation Effects
 
@@ -149,11 +155,17 @@ Delay, depth and the chorus delay are in seconds; the flanger depth is the share
 - Foldback Distortion: Signal folding distortion
 - Bitcrush Distortion: Bit depth and sample rate reduction
 
+Overdrive Distortion's `tone` opens a low-pass from 1 kHz (0, dark) to 16 kHz (1, bright).
+
+The bitcrusher's `bit_depth` goes from 1 bit (0) to 16 bits (1). Its `sample_rate` sets the rate the signal is resampled to, `750 * 64^sample_rate` Hz, whatever the mix rate: 750 Hz at 0, 6 kHz at 0.5 (the default), about 32 kHz at 0.9. At 1 nothing is held.
+
 ### Spatial
 
 > The reverb effect is currently disabled due to CPU performance.
 
 - ~~Reverb: Room simulation with adjustable parameters~~
+
+Where `Reverb` is used, `pre_delay` (0 to 0.1 s) holds back the late reverb by that long, after the early reflections that feed it. At 0 the dry signal feeds the late reverb directly.
 
 ## Using Effects
 

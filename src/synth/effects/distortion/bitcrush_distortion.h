@@ -11,7 +11,9 @@ class BitcrushDistortion : public SynthAudioEffect {
 private:
 	// Internal state
 	float sample_hold = 0.0f;
-	int sample_counter = 0;
+	// Time the held value has lasted, in periods of the reduced sample rate.
+	// 1 takes a new value, so the first sample is taken at once.
+	double hold_phase = 1.0;
 
 public:
 	// Parameter names

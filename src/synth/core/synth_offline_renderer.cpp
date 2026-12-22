@@ -10,6 +10,7 @@
 #include "synth_voice.h"
 #include <atomic>
 #include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/core/math.hpp>
 #include <vector>
 
 namespace godot {
@@ -70,7 +71,11 @@ PackedVector2Array SynthOfflineRenderer::render_note_stereo(const Ref<SynthConfi
 	size_t next_flush = 0;
 	int64_t done = 0;
 	while (done < total) {
-		const int frames = (int)MIN((int64_t)p_block_size, total - done);
+		int frames = (int)MIN((int64_t)p_block_size - done % p_block_size, total - done);
+		// A flush can be at a note-off inside a block.
+		if (next_flush < master_flushes.size() && master_flushes[next_flush] > done) {
+			frames = (int)MIN((int64_t)frames, master_flushes[next_flush] - done);
+		}
 		if (next_flush < master_flushes.size() && master_flushes[next_flush] == done) {
 			bus.flush();
 			next_flush++;
@@ -127,15 +132,22 @@ PackedFloat32Array render_voice(const Ref<SynthConfiguration> &p_config, float p
 	float *dst = output.ptrw();
 
 	const double seconds_per_sample = 1.0 / (double)p_sample_rate;
-	bool released = false;
+	// The first sample at or after release_at, as the mixer's note-off frame.
+	int64_t release_frame = -1;
+	if (p_release_at >= 0.0 && p_release_at < p_duration) {
+		release_frame = (int64_t)Math::ceil(p_release_at * (double)p_sample_rate - 1.0e-6);
+	}
 	int64_t written = 0;
 	while (written < total) {
-		const int frames = (int)MIN((int64_t)p_block_size, total - written);
+		// Blocks of p_block_size, split at the note-off like the mixer's.
+		int frames = (int)MIN((int64_t)p_block_size - written % p_block_size, total - written);
+		if (release_frame > written) {
+			frames = (int)MIN((int64_t)frames, release_frame - written);
+		}
 		const double block_start = (double)written * seconds_per_sample;
 
-		if (!released && p_release_at >= 0.0 && block_start >= p_release_at) {
+		if (written == release_frame) {
 			context->note_off(context->get_absolute_time());
-			released = true;
 		}
 
 		PackedFloat32Array block = voice->process_block(frames, block_start);

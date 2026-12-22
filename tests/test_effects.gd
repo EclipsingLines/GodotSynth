@@ -12,37 +12,6 @@ extends SceneTree
 #   ["reason; evidence", max]     that number must not exceed max; only INF allows NaN or infinity
 #                                 (a count of bad cutoffs includes the ones that went non-finite).
 const KNOWN_FAILURES := {
-	"ArticulationModSource: bipolar maps the middle input to 0": "min_value, max_value and bipolar are ignored; inputs 0, 0.5, 1 give 0.000, 0.500, 1.000, expected 0.200, 0.000, 0.700",
-	"ArticulationModSource: within range when configured": "min_value, max_value and bipolar are ignored; finite values 0.000..1.000, range 0.000..0.700",
-	"BitcrushDistortion: a 1 kHz tone survives the defaults @44100": "hold runs from 1 to sr/2 samples (up to 0.5 s) by sample_rate, and is one sample too long; 1 kHz at -69.6 dB",
-	"BitcrushDistortion: sample_rate 1 means no downsampling @44100": ["hold runs from 1 to sr/2 samples (up to 0.5 s) by sample_rate, and is one sample too long; largest difference from input * output_gain: 0.349998", 0.44],
-	"BitcrushDistortion: a 1 kHz tone survives the defaults @48000": "hold runs from 1 to sr/2 samples (up to 0.5 s) by sample_rate, and is one sample too long; 1 kHz at -77.6 dB",
-	"BitcrushDistortion: sample_rate 1 means no downsampling @48000": ["hold runs from 1 to sr/2 samples (up to 0.5 s) by sample_rate, and is one sample too long; largest difference from input * output_gain: 0.35", 0.44],
-	"FilteredDelay: echoes die away with delay_time at mod_min @44100": ["resonance gain inside the feedback loop (0.6 x 1.9 = 1.14 at defaults); fix together with the high-pass; delay_time = 0.00999999977648, after the input stops: 0.313611, later 0.288257; peak 0.566086", 0.71],
-	"FilteredDelay: echoes die away with feedback at mod_max @44100": ["resonance gain inside the feedback loop (0.6 x 1.9 = 1.14 at defaults); fix together with the high-pass; feedback = 0.94999998807907, after the input stops: 0.407237, later 0.466752; peak 0.466752", 0.59],
-	"FilteredDelay: echoes die away with hp_freq at mod_min @44100": ["resonance gain inside the feedback loop (0.6 x 1.9 = 1.14 at defaults); fix together with the high-pass; hp_freq = 0.0, after the input stops: 0.02849, later 0.038873; peak 0.249997", 0.32],
-	"FilteredDelay: echoes die away with hp_freq at mod_max @44100": ["resonance gain inside the feedback loop (0.6 x 1.9 = 1.14 at defaults); fix together with the high-pass; hp_freq = 0.80000001192093, after the input stops: 0.270273, later 0.279327; peak 0.279327", 0.35],
-	"FilteredDelay: echoes die away with lp_freq at mod_min @44100": ["resonance gain inside the feedback loop (0.6 x 1.9 = 1.14 at defaults); fix together with the high-pass; lp_freq = 0.10000000149012, after the input stops: 0.12972, later 0.24817; peak 0.249997", 0.32],
-	"FilteredDelay: echoes die away with lp_freq at mod_max @44100": ["resonance gain inside the feedback loop (0.6 x 1.9 = 1.14 at defaults); fix together with the high-pass; lp_freq = 1.0, after the input stops: 0.156799, later 0.249473; peak 0.249997", 0.32],
-	"FilteredDelay: echoes die away with mix at mod_max @44100": ["resonance gain inside the feedback loop (0.6 x 1.9 = 1.14 at defaults); fix together with the high-pass; mix = 1.0, after the input stops: 0.308917, later 0.498907; peak 0.498907", 0.63],
-	"FilteredDelay: echoes die away with resonance at mod_max @44100": ["resonance gain inside the feedback loop (0.6 x 1.9 = 1.14 at defaults); fix together with the high-pass; resonance = 0.89999997615814, after the input stops: 0.48507, later 0.486925; peak 0.486925", 0.61],
-	"FilteredDelay: silent after tail @44100": ["resonance gain inside the feedback loop (0.6 x 1.9 = 1.14 at defaults); fix together with the high-pass; tail 6.761 s + 0.6 s margin, then peak: render 0.002533, process_sample 0.256156", 0.33],
-	"FilteredDelay: echo high-pass cuts lows @44100": "the 'high-pass' is a second low-pass; fix together with the loop gain, or this makes it audible; 100.0 Hz echo: -14.1 dB at hp_freq 0.0, -0.0 dB at 0.8",
-	"FilteredDelay: silent after tail @48000": ["resonance gain inside the feedback loop (0.6 x 1.9 = 1.14 at defaults); fix together with the high-pass; tail 6.761 s + 0.6 s margin, then peak: render 0.002349, process_sample 0.253118", 0.32],
-	"FilteredDelay: echo high-pass cuts lows @48000": "the 'high-pass' is a second low-pass; fix together with the loop gain, or this makes it audible; 100.0 Hz echo: -14.1 dB at hp_freq 0.0, -0.0 dB at 0.8",
-	"LFO: within range with wave 8": "super saw sums detuned saws past the amplitude; finite values -1.920..1.920, range -1.000..1.000",
-	"MultiTapDelay: echoes die away with decay at mod_max @44100": ["loop gain above 1: the summed taps feed back, 2.53 x feedback at defaults, over 1 from feedback 0.395; decay = 0.94999998807907, after the input stops: 0.800995, later 3.834465; peak 3.834465", 4.8],
-	"MultiTapDelay: echoes die away with feedback at mod_max @44100": ["loop gain above 1: the summed taps feed back, 2.53 x feedback at defaults, over 1 from feedback 0.395; feedback = 0.89999997615814, after the input stops: 20.635225, later 2499.934814; peak 2499.934814", 3200.0],
-	"MultiTapDelay: silent after tail @44100": ["the summed taps feed back (loop gain 0.76 at defaults), which the tail formula ignores; tail 4.303 s + 0.6 s margin, then peak: render 0.050521, process_sample 0.028785", 0.064],
-	"MultiTapDelay: silent after tail @48000": ["the summed taps feed back (loop gain 0.76 at defaults), which the tail formula ignores; tail 4.303 s + 0.6 s margin, then peak: render 0.050521, process_sample 0.04079", 0.064],
-	"OverdriveDistortion: a 1 kHz tone survives tone 1 @44100": "the 'high-pass' is a second low-pass, at 20 Hz when tone is 1; 1 kHz at -1.2 dB with tone 0, -29.2 dB with tone 1",
-	"OverdriveDistortion: a 1 kHz tone survives tone 1 @48000": "the 'high-pass' is a second low-pass, at 20 Hz when tone is 1; 1 kHz at -1.2 dB with tone 0, -29.2 dB with tone 1",
-	"Reverb: runtime change of pre_delay is heard @44100": "pre_delay is only tested for > 0, its length is unused; 0.01999999955297 -> 0.10000000149012: output unchanged for 3.9 s",
-	"Reverb: runtime change of pre_delay is heard @48000": "pre_delay is only tested for > 0, its length is unused; 0.01999999955297 -> 0.10000000149012: output unchanged for 3.9 s",
-	"ReverseDelay: echoes input arriving after 1.3 s @44100": "only records into the part it plays once per 2 s buffer; impulse at 1.3 s, delay 0.5 s: echo peak 0.0 in the next 2.5 s",
-	"ReverseDelay: echoes input arriving after 1.3 s @48000": "only records into the part it plays once per 2 s buffer; impulse at 1.3 s, delay 0.5 s: echo peak 0.0 in the next 2.5 s",
-	"TapeDelay: echo high-pass cuts lows @44100": "the 'high-pass' is a second low-pass; at defaults a 1 kHz echo is 19 dB down; 40.0 Hz echo: -7.0 dB at filtering 0.0, -0.1 dB at 1.0",
-	"TapeDelay: echo high-pass cuts lows @48000": "the 'high-pass' is a second low-pass; at defaults a 1 kHz echo is 19 dB down; 40.0 Hz echo: -7.0 dB at filtering 0.0, -0.1 dB at 1.0",
 }
 
 const RATES: Array[int] = [44100, 48000]
@@ -943,12 +912,186 @@ func check_echo_highpass(cls: String, sr: int, name: String, low: float, high: f
 	check("%s: echo high-pass cuts lows @%d" % [cls, sr], finite and levels[1] <= levels[0] - 12.0,
 			"%s Hz echo: %.1f dB at %s %s, %.1f dB at %s%s" % [freq, levels[0], name, low, levels[1], high, "" if finite else ", non-finite output"], 0.0 if finite else INF)
 
+# The first echo of a centred signal is on the left, the second on the right.
+func check_ping_pong_sides(cls: String, sr: int) -> void:
+	var out := render(make(cls, sr, {"delay_time": 0.4, "offset": 0.5, "mix": 1.0}), "impulse", sr, 1.2)
+	var left: Array[float] = []
+	var right: Array[float] = []
+	# The click's echoes: after the first line (0.4 s), then after the second, which is longer by
+	# half the offset (0.4 + 0.5 s).
+	for at: float in [0.4, 0.9]:
+		var from := int((at - 0.05) * sr)
+		var to := mini(int((at + 0.05) * sr), out.size())
+		var l := 0.0
+		var r := 0.0
+		for i in range(from, to):
+			l = maxf(l, absf(out[i].x))
+			r = maxf(r, absf(out[i].y))
+		left.append(l)
+		right.append(r)
+	check("%s: first echo left, second right @%d" % [cls, sr],
+			left[0] > SILENCE and left[0] > 10.0 * right[0] and right[1] > SILENCE and right[1] > 10.0 * left[1],
+			"first echo left %s right %s, second left %s right %s" % [level_text(left[0]), level_text(right[0]), level_text(left[1]), level_text(right[1])])
+
+# Every setting that feeds the loop or the output at once: the reported tail still covers the
+# last echo above -60 dBFS.
+func check_long_tail(cls: String, sr: int, values: Dictionary) -> void:
+	var fx := make(cls, sr, values)
+	var tail := fx.get_tail_length()
+	var active := int(EXCITE_SECONDS * sr)
+	var from := active + int((tail + TAIL_MARGIN) * sr)
+	var left := peak(process(fx, signal_of("noise", sr, active, from + sr / 2, 1000.0, 1.0)), from)
+	check("%s: silent after tail at high feedback @%d" % [cls, sr], left < SILENCE,
+			"tail %.3f s, then peak %s; limit %s" % [tail, level_text(left), str(SILENCE)], left)
+
+# Every sample that goes in comes out backwards, whenever it arrives: clicks at and around the
+# segment edges are all heard, with their full weight shared between at most two echoes.
+func check_reverse_any_time(cls: String, sr: int) -> void:
+	var segment := int(0.1 * sr)
+	var lost: Array[String] = []
+	for at: int in [0, 1, segment / 3, segment - 3, segment - 2, segment - 1, segment, segment + 1,
+			segment + segment / 20, 2 * segment - 2, 2 * segment - 1, 7 * segment / 2]:
+		var fx := make(cls, sr, {"delay_time": 0.1, "feedback": 0.0, "crossfade": 0.25, "mix": 1.0})
+		var input := PackedFloat32Array()
+		input.resize(at + 4 * segment)
+		input[at] = 1.0
+		var out := process(fx, input)
+		var total := 0.0
+		for v in out:
+			total += v
+		if not is_equal_approx(total, 1.0):
+			lost.append("%d: %.3f" % [at, total])
+	check("%s: echoes input arriving at any time @%d" % [cls, sr], lost.is_empty(),
+			"an impulse at every probed position comes back at weight 1" if lost.is_empty() else "weights: %s" % ", ".join(lost))
+	# Backwards: a rising ramp comes back falling.
+	var fx := make(cls, sr, {"delay_time": 0.1, "feedback": 0.0, "crossfade": 0.0, "mix": 1.0})
+	var ramp := PackedFloat32Array()
+	ramp.resize(3 * segment)
+	for i in segment:
+		ramp[i] = float(i) / segment
+	var back := process(fx, ramp)
+	var rising := 0
+	var heard := 0
+	for i in range(segment + segment / 10, 2 * segment - segment / 10):
+		heard += 1 if back[i] > 0.05 else 0
+		rising += 1 if back[i] > back[i - 1] else 0
+	check("%s: plays segments backwards @%d" % [cls, sr], heard > segment / 2 and rising == 0,
+			"%d samples above 0.05, %d rising steps" % [heard, rising])
+
+# A steady sine through changing segment lengths: no step larger than the sine itself makes, at
+# any crossfade, 0 included.
+func check_reverse_no_clicks(cls: String, sr: int) -> void:
+	var n := 2 * sr
+	var input := signal_of("sine", sr, n, n, 440.0, 0.5)
+	for crossfade: float in [0.0, 0.5]:
+		var fx := make(cls, sr, {"delay_time": 0.1337, "feedback": 0.0, "crossfade": crossfade, "mix": 1.0})
+		var time: ModulatedParameter = fx.get_parameter("delay_time")
+		var ctx := context()
+		var last := 0.0
+		var worst := 0.0
+		for i in n:
+			# Jumps longer, shorter, to both ends of the range and back, every 90 ms.
+			if i % int(0.09 * sr) == 0:
+				time.base_value = [0.1337, 0.4, 0.1, 2.0, 0.2113][(i / int(0.09 * sr)) % 5]
+			var y: float = fx.process_sample(input[i], ctx)
+			worst = maxf(worst, absf(y - last))
+			last = y
+		# The sine's own largest step, and what a 2 ms fade adds to it.
+		var limit := 0.5 * TAU * 440.0 / sr + 0.5 / (0.002 * sr) + 0.001
+		check("%s: segments join without a click at crossfade %s @%d" % [cls, crossfade, sr], worst <= limit,
+				"largest step %.4f, limit %.4f" % [worst, limit])
+
+# Every tap, feedback and decay at its largest at once: the loop must still die away. And the
+# tail reported for long taps counts them at the line's end, where they are read.
+func check_multi_tap_loop(cls: String, sr: int) -> void:
+	var worst := {"base_delay": 0.05, "spread": 0.1, "taps": 8.0, "decay": 0.95, "feedback": 0.9, "mix": 1.0}
+	var r := die_away(make(cls, sr, worst), sr)
+	check("%s: dies away with taps, decay and feedback at mod_max @%d" % [cls, sr], r[0],
+			"after the input stops: %s, later %s; peak %s" % [level_text(r[1]), level_text(r[2]), level_text(r[3])], r[3])
+	check_long_tail(cls, sr, {"base_delay": 0.1, "spread": 0.5, "taps": 8.0, "decay": 0.95, "feedback": 0.9, "mix": 1.0})
+	# Taps set to as late as 15 s are read at the 5 s the line holds.
+	var long := {"base_delay": 1.0, "spread": 2.0, "taps": 8.0, "feedback": 0.0}
+	var tail := make(cls, sr, long).get_tail_length()
+	check("%s: tail stops at the line's length @%d" % [cls, sr], tail <= 5.01 and tail >= 4.99, "%.3f s" % tail)
+
+# The wet impulse response of `fx`, `length` samples.
+func impulse_response(fx: SynthAudioEffect, length: int) -> PackedFloat32Array:
+	var input := PackedFloat32Array()
+	input.resize(length)
+	input[0] = 1.0
+	return process(fx, input)
+
+# pre_delay holds back the late reverb by that long, and nothing else: the difference from the
+# response at another pre_delay has to start where the shorter of the two late reverbs does, and
+# the late part alone (room_size at its largest) has to move by exactly the difference.
+func check_pre_delay(cls: String, sr: int) -> void:
+	var length := int(0.4 * sr)
+	var base := {"mix": 1.0, "room_size": 1.0, "diffusion": 0.0, "damping": 0.0}
+	var starts: Array[int] = []
+	for seconds: float in [0.001, 0.02, 0.1]:
+		var values := base.duplicate()
+		values["pre_delay"] = seconds
+		# room_size 1 mutes the early reflections, so the first output is the late reverb.
+		var fx: SynthAudioEffect = make(cls, sr)
+		(fx.get_parameter("room_size") as ModulatedParameter).mod_max = 1.0
+		for k: String in values:
+			set_param(fx, k, values[k])
+		var out := impulse_response(fx, length)
+		var first := -1
+		for i in out.size():
+			if absf(out[i]) > 1.0e-6:
+				first = i
+				break
+		starts.append(first)
+	var expected: Array[int] = [roundi(0.019 * sr), roundi(0.099 * sr)]
+	var got: Array[int] = [starts[1] - starts[0], starts[2] - starts[0]]
+	check("%s: pre_delay is a delay of that length @%d" % [cls, sr],
+			starts[0] > 0 and absi(got[0] - expected[0]) <= 1 and absi(got[1] - expected[1]) <= 1,
+			"late reverb starts at %s samples for 1, 20, 100 ms: %s after the first, expected %s" % [starts, got, expected])
+	# A sine through changes of pre_delay, to and from 0: no step may be larger than the largest
+	# one with pre_delay holding still at any of those values.
+	var values: Array[float] = [0.02, 0.0713, 0.0, 0.1, 0.0, 0.001]
+	var still := 0.0
+	for seconds in values:
+		still = maxf(still, largest_step(cls, sr, [seconds]))
+	var changing := largest_step(cls, sr, values)
+	check("%s: changing pre_delay does not click @%d" % [cls, sr], changing <= 1.5 * still,
+			"largest step %.5f while changing, %.5f holding still" % [changing, still])
+
+# Largest step in the wet output of a 440 Hz sine while pre_delay takes `values` in turn, 130 ms
+# each.
+func largest_step(cls: String, sr: int, values: Array[float]) -> float:
+	var n := int(1.5 * sr)
+	var input := signal_of("sine", sr, n, n, 440.0, 0.5)
+	var fx := make(cls, sr, {"mix": 1.0, "pre_delay": values[0]})
+	var time: ModulatedParameter = fx.get_parameter("pre_delay")
+	var ctx := context()
+	var last := 0.0
+	var worst := 0.0
+	for i in n:
+		time.base_value = values[(i / int(0.13 * sr)) % values.size()]
+		var y: float = fx.process_sample(input[i], ctx)
+		if i > sr / 10:
+			worst = maxf(worst, absf(y - last))
+		last = y
+	return worst
+
 # --- class-specific checks -------------------------------------------------
 
 func check_specific(cls: String, sr: int) -> void:
 	var n := int(0.5 * sr)
 	var sine := signal_of("sine", sr, n, n)
 	match cls:
+		"PingPongDelay":
+			check_ping_pong_sides(cls, sr)
+		"Reverb":
+			check_pre_delay(cls, sr)
+		"MultiTapDelay":
+			check_multi_tap_loop(cls, sr)
+		"ReverseDelay":
+			check_reverse_any_time(cls, sr)
+			check_reverse_no_clicks(cls, sr)
+			check_long_tail(cls, sr, {"delay_time": 0.1, "feedback": 0.9, "crossfade": 0.5, "mix": 1.0})
 		"BitcrushDistortion":
 			var out := process(make(cls, sr, {}, true), sine)
 			var level := linear_to_db(maxf(tone_level(out, 0, n, 1000.0, sr), 1.0e-9) / 0.5)
@@ -965,6 +1108,31 @@ func check_specific(cls: String, sr: int) -> void:
 				error = maxf(error, absf(out[i] - sine[i] * gain))
 			check("%s: sample_rate 1 means no downsampling @%d" % [cls, sr], error < 1.0e-4,
 					"largest difference from input * output_gain: %s" % level_text(error), error)
+			# The crush rate is 750 * 64^sample_rate Hz, so a value is held for the same time at
+			# every mix rate: count the values taken from a rising ramp in one second.
+			for setting: float in [0.0, 0.5, 0.9]:
+				var held := make(cls, sr, {"sample_rate": setting, "bit_depth": 1.0, "drive": 0.0, "mix": 1.0})
+				var ramp := PackedFloat32Array()
+				ramp.resize(sr)
+				for i in sr:
+					ramp[i] = 0.9 * float(i) / float(sr)
+				out = process(held, ramp)
+				var values := 1
+				var shortest := sr
+				var longest := 0
+				var last := 0
+				for i in range(1, out.size()):
+					if out[i] != out[i - 1]:
+						if values > 1:
+							shortest = mini(shortest, i - last)
+							longest = maxi(longest, i - last)
+						last = i
+						values += 1
+				var rate := 750.0 * pow(64.0, setting)
+				var length := float(sr) / rate
+				check("%s: sample_rate %s holds for 1/%d s @%d" % [cls, setting, roundi(rate), sr],
+						absf(values - rate) <= 2.0 and shortest >= floori(length) and longest <= ceili(length),
+						"%d values in 1 s (expected %.0f), held %d to %d samples (expected %.2f)" % [values, rate, shortest, longest, length])
 		"OverdriveDistortion":
 			# tone is documented as 0 = dark, 1 = bright.
 			var levels: Array[float] = []
@@ -976,10 +1144,29 @@ func check_specific(cls: String, sr: int) -> void:
 			check("%s: a 1 kHz tone survives tone 1 @%d" % [cls, sr], finite and levels[1] > -12.0,
 					"1 kHz at %.1f dB with tone 0, %.1f dB with tone 1%s" % [levels[0], levels[1], "" if finite else ", non-finite output"],
 					0.0 if finite else INF)
+			# Dark to bright: the highs rise with tone, the level stays usable and the lows stay.
+			var seen: Array[String] = []
+			var usable := true
+			var highs: Array[float] = []
+			for tone: float in [0.0, 0.25, 0.5, 0.75, 1.0]:
+				var values := {"tone": tone, "drive": 0.0, "character": 0.0, "output_gain": 1.0}
+				var low := gain_db(make(cls, sr, values), 100.0, sr)
+				var mid := gain_db(make(cls, sr, values), 1000.0, sr)
+				highs.append(gain_db(make(cls, sr, values), 8000.0, sr) - mid)
+				# The curve at drive 0 takes about 2 dB off a 0.25 sine.
+				usable = usable and low > -6.0 and mid > -8.0
+				seen.append("tone %s: 100 Hz %.1f, 1 kHz %.1f, 8 kHz %.1f" % [tone, low, mid, highs[-1] + mid])
+			var rising := true
+			for i in range(1, highs.size()):
+				rising = rising and highs[i] > highs[i - 1]
+			check("%s: tone goes from dark to bright @%d" % [cls, sr], rising and highs[-1] - highs[0] > 9.0 and usable,
+					"; ".join(seen))
 		"FilteredDelay":
 			check_echo_highpass(cls, sr, "hp_freq", 0.0, 0.8, 100.0, {"resonance": 0.0, "lp_freq": 1.0})
+			check_long_tail(cls, sr, {"delay_time": 0.05, "feedback": 0.95, "resonance": 0.9, "lp_freq": 1.0, "hp_freq": 0.0, "mix": 1.0})
 		"TapeDelay":
 			check_echo_highpass(cls, sr, "filtering", 0.0, 1.0, 40.0, {"saturation": 0.0, "wow_amount": 0.0})
+			check_long_tail(cls, sr, {"delay_time": 0.05, "feedback": 0.95, "saturation": 0.0, "wow_amount": 0.5, "filtering": 0.0, "mix": 1.0})
 		"FormantFilter":
 			# Vowel I has its first formant at 270 Hz, vowel A at 800 Hz.
 			var a := gains(cls, sr, {"vowel_position": 0.0}, [270.0, 800.0])

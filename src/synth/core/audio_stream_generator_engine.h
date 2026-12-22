@@ -77,11 +77,13 @@ public:
 	// Create a duplicate of this engine
 	virtual Ref<AudioStreamGeneratorEngine> duplicate() const;
 
+	// Audio thread: whether the voice has effects that can ring on after a note.
+	bool has_effects() const { return effect_chain.is_valid() && !effect_chain->is_empty(); }
+
 	// Get the maximum tail length from all effects
 	float get_tail_length() const;
-
-	// Check if this engine has an active tail
-	bool has_active_tail(const Ref<SynthNoteContext> &context) const;
+	// EffectChain::get_echo_gap() of the voice effects, 0 without any.
+	float get_echo_gap() const;
 
 	// Effect chain management
 	void set_effect_chain(const Ref<EffectChain> &p_chain);

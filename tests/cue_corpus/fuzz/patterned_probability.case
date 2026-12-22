@@ -1,0 +1,5 @@
+// expect: ok
+// sometimesBy and someCyclesBy accept a patterned probability, like degradeBy.
+state st0:
+  s("lead").sometimesBy("<0.2 0.8>", rev())
+  s("lead").someCyclesBy(rand.range(0.2, 0.8), fast(2))

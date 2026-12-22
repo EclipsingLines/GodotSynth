@@ -1,6 +1,7 @@
 #pragma once
 #include "../core/audio_stream_generator_engine.h"
 #include "../core/modulated_parameter.h"
+#include "../core/note_ending.h"
 #include "../core/wave_helper.h"
 
 namespace godot {
@@ -27,6 +28,16 @@ private:
 	ModulatedParameter *param_amplitude = nullptr;
 	ModulatedParameter *param_pitch = nullptr;
 	ModulatedParameter *param_pulse_width = nullptr;
+
+	NoteEnding ending;
+	// Samples since the last modulation update. Counted per note, so that the
+	// updates fall on the same samples however the note is cut into blocks.
+	int mod_counter = 0;
+	// What the last update saw: a change updates at once.
+	bool mod_note_on = false;
+	float mod_bases[4] = {};
+
+	void restart_note();
 
 	// Phase increment of the current block, for PolyBLEP.
 	float phase_dt = 0.0f;

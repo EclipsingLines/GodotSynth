@@ -174,6 +174,7 @@ void SynthNoteContext::note_on(float p_note, float p_velocity) {
 	is_note_triggered = true;
 	note_on_time = absolute_time; // Set note_on_time to current absolute_time
 	note_off_time = 0.0; // Clear any previous note_off_time
+	started_silent = !(p_velocity > 0.0f) || p_note < 0.0f;
 
 	// Reset release state
 	reset_release_state();
@@ -255,12 +256,33 @@ void SynthNoteContext::update_time(double p_absolute_time) {
 	if (note_state == NOTE_STATE_RELEASING) {
 		double time_since_note_off = absolute_time - note_off_time;
 
-		// Force transition to RELEASED if it's been too long (5 seconds)
-		if (time_since_note_off > 5.0) {
+		// Force transition to RELEASED if it's been too long
+		if (time_since_note_off > RELEASE_LIMIT_SECONDS) {
 			_is_fully_released = true;
 			set_note_state(NOTE_STATE_RELEASED);
 		}
 	}
+}
+
+void SynthNoteContext::end_note() {
+	if (note_state >= NOTE_STATE_RELEASED) {
+		return;
+	}
+	if (is_note_active) {
+		note_off_time = absolute_time;
+		is_note_active = false;
+	}
+	_is_releasing = true;
+	_is_fully_released = true;
+	current_amplitude = 0.0f;
+	set_note_state(NOTE_STATE_RELEASED);
+}
+
+void SynthNoteContext::drop() {
+	is_note_active = false;
+	is_note_triggered = false;
+	has_active_tail = false;
+	set_note_state(NOTE_STATE_FINISHED);
 }
 
 // New release state methods
@@ -306,6 +328,9 @@ void SynthNoteContext::reset_release_state() {
 // State management methods
 void SynthNoteContext::set_note_state(NoteState p_state) {
 	if (note_state != p_state) {
+		if (p_state >= NOTE_STATE_RELEASED && note_state < NOTE_STATE_RELEASED) {
+			end_time = absolute_time;
+		}
 		note_state = p_state;
 	}
 }

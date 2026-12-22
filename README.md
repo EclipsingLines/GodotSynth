@@ -24,6 +24,19 @@ and enable the plugin
 > ![image](https://github.com/user-attachments/assets/be7a46a8-eaeb-481f-9568-6e2f215265ae)
 
 
+## Hearing a sound in the inspector
+
+With the plugin enabled, every `SynthConfiguration` has a play strip at the top of its inspector, also when it is unfolded inside an `AudioSynthPlayer`.
+
+- **Play** sounds the last note while held, **Once** plays it once, **Loop** repeats it and **Stop** silences everything, long releases and effect tails included.
+- Click or drag on the two octaves of keys. While the keys have focus (click them), the A and W rows of the computer keyboard play them too, by key position, and Z and X change the octave.
+- **MIDI** is off until you tick it, and then plays the sound you are inspecting.
+- Base values, including effect base values, change the playing notes at once. Any other edit, and anything in `master_effect_chain`, restarts the held or last note.
+
+The sound plays on the configuration's own bus (Master if that bus doesn't exist). Playing it changes nothing in the resource or the scene.
+
+On Linux, MIDI needs an ALSA sound device (`/dev/snd`).
+
 ## Features
 
 - **Virtual Analog Synthesis**: High-quality oscillators with multiple waveform types
@@ -66,6 +79,8 @@ context = null                   # Release the context object from memory
 
 Always use a new context for each note, this allows you to do "articulation" on the played notes, you can use tweens, lerps and curves to drive the values in the context.
 
+A released note ends with the release of its amplitude envelope, and a note with sustain 0 ends by itself. See [When a Note Ends](docs/modulation.md#when-a-note-ends).
+
 To start several notes together (for example a chord), queue them so they all start on the same audio block:
 
 ```gdscript
@@ -94,7 +109,7 @@ synth.schedule_parameter("pulse_width", 0.5, now + int(0.15 * rate))
 
 Both calls also take `fx<i>.<param>` names, which address parameter `<param>` of effect `<i>` (0-based, in chain order) in each voice's effect chain: `synth.schedule_parameter("fx0.cutoff", 800.0, frame)` moves the first effect's filter cutoff, and `{"fx0.cutoff": 800.0}` does the same for one note's controls. `AudioSynthPlayer.has_parameter(name)` reports whether a name resolves. Master-chain effects are not addressable, only the per-voice chain.
 
-Because a voice is reserved when you schedule the note (round robin, stealing the oldest voice when all are busy), a note scheduled far ahead holds its voice from that call until it ends. A control in `controls` is written to that voice's engine, so it stays on the voice for later notes until it is overwritten: send a control with every note that needs it.
+Because a voice is reserved when you schedule the note (round robin; when all are busy it takes a voice that only rings out its effects, or else steals the next in turn), a note scheduled far ahead holds its voice from that call until it ends. A control in `controls` is written to that voice's engine, so it stays on the voice for later notes until it is overwritten: send a control with every note that needs it.
 
 `restart_stream()` stops and restarts the player and re-acquires its new playback. Call it for several players inside one `AudioServer.lock()`/`AudioServer.unlock()` pair so their clocks start together:
 

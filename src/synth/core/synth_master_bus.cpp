@@ -27,7 +27,7 @@ Ref<EffectChain> SynthMasterBus::prepare_chain(const Ref<EffectChain> &p_source,
 	float left = 0.0f;
 	float right = 0.0f;
 	copy->process_stereo(left, right, warmup);
-	r_tail_seconds = copy->get_max_tail_length();
+	r_tail_seconds = copy->get_tail_length();
 	copy->reset();
 
 	return copy;
