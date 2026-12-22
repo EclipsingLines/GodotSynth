@@ -58,10 +58,13 @@ func make_config(amplitude: ModulatedParameter, wave := SINE, effects: Array = [
 		sound.effect_chain = chain
 	return sound
 
-func notch(cutoff: float) -> NotchFilter:
-	var f := NotchFilter.new()
-	f.get_parameter("cutoff").base_value = cutoff
-	return f
+# Stands in for a broken effect: a delay whose feedback gain is above 1 grows without
+# limit. 1.1 per 10 ms pass is about 80 dB/s.
+func runaway_effect(feedback: float) -> DelayEffect:
+	var d := delay(0.01, 0.0, 0.5)
+	d.feedback_parameter.mod_max = 100.0
+	d.feedback_parameter.base_value = feedback
+	return d
 
 func delay(time: float, feedback: float, wet: float) -> DelayEffect:
 	var d := DelayEffect.new()
@@ -95,18 +98,18 @@ func max_diff(a: PackedVector2Array, b: PackedVector2Array, from: int, to: int) 
 # first one held, so it is stolen; otherwise it has ended before the next one.
 func test_next_note_after_runaway() -> void:
 	const AT := 4 * SR
-	var cfg := make_config(envelope(0.05, 0.05, 0.8, 0.01), SQUARE, [notch(440.0), delay(0.2, 0.5, 0.5)])
+	var cfg := make_config(envelope(0.05, 0.05, 0.8, 0.01), SQUARE, [runaway_effect(1.1), delay(0.2, 0.5, 0.5)])
 	var fresh := SynthOfflineMixer.new()
 	fresh.init(SR)
 	var t := fresh.add_track(cfg, 1)
-	fresh.schedule_note(t, 69.0, 1.0, AT, -1, {"fx0.cutoff": 1000.0})
+	fresh.schedule_note(t, 69.0, 1.0, AT, -1, {"fx0.feedback": 0.3})
 	var clean := fresh.render(6 * SR)
 	for row: Array in [["stolen", -1], ["ended", 3 * SR]]:
 		var m := SynthOfflineMixer.new()
 		m.init(SR)
 		t = m.add_track(cfg, 1)
 		m.schedule_note(t, 69.0, 1.0, 0, row[1])
-		m.schedule_note(t, 69.0, 1.0, AT, -1, {"fx0.cutoff": 1000.0})
+		m.schedule_note(t, 69.0, 1.0, AT, -1, {"fx0.feedback": 0.3})
 		var out := m.render(6 * SR)
 		check("the %s note ran away" % row[0], m.get_non_finite_sample_count() > 0 and peak(out, AT - SR / 2, AT) == 0.0,
 				"%d counted" % m.get_non_finite_sample_count())
@@ -137,7 +140,7 @@ func test_master_chain_back_after_voice_runaway() -> void:
 	for effect: String in ["Flanger", "Phaser", "CombFilterDelay"]:
 		var outs: Array[PackedVector2Array] = []
 		for with_master in [false, true]:
-			var cfg := make_config(param(0.5), SQUARE, [notch(1000.0)])
+			var cfg := make_config(param(0.5), SQUARE, [runaway_effect(0.3)])
 			if with_master:
 				var chain := EffectChain.new()
 				chain.add_effect(ClassDB.instantiate(effect))
@@ -145,8 +148,8 @@ func test_master_chain_back_after_voice_runaway() -> void:
 			var m := SynthOfflineMixer.new()
 			m.init(SR)
 			var t := m.add_track(cfg, 2)
-			m.schedule_note(t, 69.0, 1.0, 0, -1, {"fx0.cutoff": 1000.0})
-			m.schedule_note(t, 69.0, 1.0, 3 * SR, 4 * SR, {"fx0.cutoff": 440.0})
+			m.schedule_note(t, 69.0, 1.0, 0, -1, {"fx0.feedback": 0.3})
+			m.schedule_note(t, 69.0, 1.0, 3 * SR, 4 * SR, {"fx0.feedback": 1.2})
 			outs.append(m.render(8 * SR))
 		var d := max_diff(outs[0], outs[1], 6 * SR, 8 * SR)
 		check("%s on the master is back after a voice ran away" % effect, d > 0.01, "differs from dry by %f" % d)
@@ -234,7 +237,7 @@ func _initialize() -> void:
 	runaway = AudioSynthPlayer.new()
 	var master := make_config(param(0.5), SQUARE)
 	var chain := EffectChain.new()
-	chain.add_effect(notch(20000.0))
+	chain.add_effect(runaway_effect(2.0))
 	master.master_effect_chain = chain
 	runaway.configuration = master
 	root.add_child(runaway)
