@@ -90,6 +90,7 @@ func _initialize() -> void:
 		var got := _hash(CUES[name])
 		check("snapshot " + name, got == HASHES[name], "the results changed, hash is now \"%s\"" % got)
 	_test_cache()
+	_test_fills()
 	quit(1 if failures > 0 else 0)
 
 
@@ -129,6 +130,9 @@ func _test_cache() -> void:
 	# coarse parts would answer differently, so there must be none.
 	sources.append("state a:\n  s(\"arp:1@0.000001 snare?0.3 kick\")\n")
 	sources.append("state a:\n  note(\"eb3@1 [60*0.333333 eb3] c4\").s(\"bass\")\n")
+	# Not cached: a signal as structure, and a game param under a structure or a time change.
+	sources.append("state a:\n  s(\"kick\").mask(square.fast(3))\n")
+	sources.append("param danger 0..1 = 0.2\nstate a:\n  s(\"kick snare\").gain(game(\"danger\")).struct(\"1*4\")\n  s(\"hat*4\").gain(game(\"danger\")).fast(\"<1 2>\")\n")
 	var rng := RandomNumberGenerator.new()
 	rng.seed = SEED
 	var difference := ""
@@ -154,3 +158,37 @@ func _test_cache() -> void:
 					difference = "%s in %s: %s" % [label, source.left(60), got]
 				at = end if rng.randf() < 0.85 else CueFrac.make(rng.randi_range(-8, 40), 8)
 	check("cached patterns answer like uncached ones", difference == "", difference)
+
+
+## The player queries a small window per frame. Counts the haps computed for each,
+## so a cache that computes a long stretch of a dense pattern in one frame, or the
+## same stretch again and again, is noticed without measuring time.
+func _test_fills() -> void:
+	var dense := CuePattern.pure(1).fast(CueFrac.make(384))
+	var computed: Array[int] = [0]
+	var counting := CuePattern.new(func(state: Dictionary) -> Array[CueHap]:
+		var haps: Array[CueHap] = dense.query.call(state)
+		computed[0] += haps.size()
+		return haps)
+	counting.time_only = true
+	counting.sliceable = true
+	var p := CuePattern.cached(counting)
+	var most := 0
+	for i: int in 240:
+		computed[0] = 0
+		p.query_arc(CueFrac.make(i, 120), CueFrac.make(i + 1, 120))
+		most = maxi(most, computed[0])
+	# A window holds 4 or 5 of them.
+	check("no window computes a long stretch of a dense pattern", most <= 16, str(most))
+
+	computed[0] = 0
+	for i: int in 120:
+		for at: int in [i, i + 60]:
+			p.query_arc(CueFrac.make(at, 120), CueFrac.make(at + 1, 120))
+	# Two cycles hold 768. Parts are cut a little differently, hence the margin.
+	check("a pattern played at two offsets is computed once for each", computed[0] <= 1536, str(computed[0]))
+
+	var values := CuePattern.cached(CuePattern.pure({"gain": 1.0}))
+	values.query_arc(CueFrac.make(0), CueFrac.make(1, 64))[0].value["gain"] = 0.0
+	var again: Dictionary = values.query_arc(CueFrac.make(0), CueFrac.make(1, 64))[0].value
+	check("editing a value does not change later answers", again["gain"] == 1.0, str(again))

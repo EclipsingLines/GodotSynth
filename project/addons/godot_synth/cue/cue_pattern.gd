@@ -3,6 +3,7 @@
 ## Following Strudel's query model, a pattern can be queried for any window and
 ## returns fragments that are consistent across window boundaries. The classic
 ## constructors and time transforms live here; ops and signals build on them.
+## A compiled pattern keeps some results (see cached()): query it from one thread only.
 class_name CuePattern extends RefCounted
 
 var query: Callable
@@ -26,10 +27,15 @@ var sliceable := false
 ## therefore leaves such patterns and windows alone.
 var grid := 1
 
-## cached() computes this many equal parts of a cycle, one at a time. A part
-## costs little more to query than one of the scheduler's small windows, so
-## filling it does not make a slow frame.
-const CACHE_PARTS := 4
+## cached() computes a cycle in this many equal parts, one at a time. The player
+## asks once per frame, so a part must not cost much more than one frame's window:
+## a dense pattern gets short parts, a sparse one long parts.
+const CACHE_PARTS_MIN := 4
+const CACHE_PARTS_MAX := 64
+## A part with more haps than this makes the next parts half as long, one with
+## fewer than a quarter of it twice as long, so that no frame fills much.
+const CACHE_PART_HAPS := 8
+const CACHE_SLOTS := 4
 ## Finest grid and finest window that cached() answers for.
 const CACHE_MAX_GRID := 1024
 const CACHE_MAX_DEN := 1_000_000
@@ -69,19 +75,12 @@ static func make_state(span: CueSpan, controls: Dictionary) -> Dictionary:
 # Constructors.
 
 static func pure(v: Variant) -> CuePattern:
-	# The last whole cycle built. Spans are immutable, and one cycle is asked
-	# for many times in a row, so this saves three objects a time.
-	var last: Array[CueSpan] = [null]
 	var q := func(state: Dictionary) -> Array[CueHap]:
 		var out: Array[CueHap] = []
 		var span: CueSpan = state["span"]
 		if span.is_one_cycle():
 			var c := span.begin.cycle()
-			var whole := last[0]
-			if whole == null or whole.begin.num != c:
-				whole = CueSpan.new(CueFrac.new(c), CueFrac.new(c + 1))
-				last[0] = whole
-			out.append(CueHap.new(whole, span, v))
+			out.append(CueHap.new(CueSpan.new(CueFrac.new(c), CueFrac.new(c + 1)), span, v))
 			return out
 		for sub in span.span_cycles():
 			out.append(CueHap.new(CueSpan.new(sub.begin.sam(), sub.begin.next_sam()), sub, v))
@@ -130,26 +129,45 @@ static func _can_cache(p: CuePattern) -> bool:
 ## player asks for many windows in each, and most of the cost of a query does not
 ## depend on how wide it is. Returns `p` itself unless it is sliceable and its
 ## grid is coarse enough.
-## It keeps two parts, so its memory is bounded by the events in half a cycle.
+## It keeps CACHE_SLOTS parts, so its memory is bounded, and a pattern played at
+## two offsets, as off() does, finds the parts of both.
 static func cached(p: CuePattern) -> CuePattern:
 	if not _can_cache(p):
 		return p
 	var inner := p.query
-	var part_of: Array[int] = [0, 0]
-	var haps_of: Array = [null, null]
+	var part_of: Array[int] = []
+	var haps_of: Array = []
+	var next: Array[int] = [0]
+	var parts_of: Array[int] = [CACHE_PARTS_MAX]
 	var q := func(state: Dictionary) -> Array[CueHap]:
 		var span: CueSpan = state["span"]
 		var b := span.begin
 		var e := span.end
-		var k := _floor_div(b.num * CACHE_PARTS, b.den)
+		var parts := parts_of[0]
+		var k := _floor_div(b.num * parts, b.den)
 		# Instants, spans that leave the part and very fine spans are queried directly.
-		if b.den > CACHE_MAX_DEN or e.den > CACHE_MAX_DEN or not b.lt(e) or e.num * CACHE_PARTS > (k + 1) * e.den:
+		if b.den > CACHE_MAX_DEN or e.den > CACHE_MAX_DEN or not b.lt(e) or e.num * parts > (k + 1) * e.den:
 			return inner.call(state)
-		var slot := posmod(k, 2)
-		if haps_of[slot] == null or part_of[slot] != k:
-			var whole_part := CueSpan.new(CueFrac.new(k, CACHE_PARTS), CueFrac.new(k + 1, CACHE_PARTS))
+		var resized := false
+		var slot := part_of.find(k)
+		if slot < 0:
+			slot = next[0]
+			next[0] = (slot + 1) % CACHE_SLOTS
+			if slot == part_of.size():
+				part_of.append(k)
+				haps_of.append(null)
+			var whole_part := CueSpan.new(CueFrac.new(k, parts), CueFrac.new(k + 1, parts))
 			haps_of[slot] = inner.call(make_state(whole_part, state["controls"]))
 			part_of[slot] = k
+			var count: int = haps_of[slot].size()
+			var wanted := parts
+			if count > CACHE_PART_HAPS:
+				wanted = mini(parts * 2, CACHE_PARTS_MAX)
+			elif count * 4 < CACHE_PART_HAPS:
+				wanted = maxi(parts / 2, CACHE_PARTS_MIN)
+			if wanted != parts:
+				parts_of[0] = wanted
+				resized = true
 		var out: Array[CueHap] = []
 		for h: CueHap in haps_of[slot]:
 			var part := h.part
@@ -163,6 +181,11 @@ static func cached(p: CuePattern) -> CuePattern:
 			if typeof(v) == TYPE_DICTIONARY:
 				v = (v as Dictionary).duplicate()
 			out.append(CueHap.new(h.whole, CueSpan.new(from, to), v))
+		# The kept parts have the old length.
+		if resized:
+			part_of.clear()
+			haps_of.clear()
+			next[0] = 0
 		return out
 	return _keeping(CuePattern.new(q), [p])
 
