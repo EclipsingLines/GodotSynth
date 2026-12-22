@@ -364,6 +364,17 @@ static func _join_grid(out: Dictionary, other: Dictionary) -> void:
 		out["g"] = _lcm(out["g"], other["g"])
 
 
+## Grids of parts side by side (layers, cat and sequence parts). Their times
+## never meet, so a signal factor in one part is not held against the constant
+## grid of another: each part has passed _checked on its own.
+static func _beside_grid(out: Dictionary, part: Dictionary) -> void:
+	if (out["c"] > 1.0) == (part["c"] > 1.0):
+		_join_grid(out, part)
+	elif part["c"] > 1.0:
+		out["g"] = part["g"]
+		out["c"] = part["c"]
+
+
 ## The haps of a small query beyond the first. A rule's constant covers one.
 static func _extra(sum: Dictionary) -> float:
 	return maxf(sum["q"] - 1.0, 0.0)
@@ -381,7 +392,7 @@ func _stack(parts: Array) -> Dictionary:
 	for part: Dictionary in parts:
 		for key: String in ["e", "h", "q", "w", "pw", "s", "b"]:
 			out[key] += part[key]
-		_join_grid(out, part)
+		_beside_grid(out, part)
 	return _checked(out)
 
 
@@ -396,7 +407,7 @@ func _alternate(parts: Array) -> Dictionary:
 		out["pw"] = maxf(out["pw"], part["pw"] + 2.0)
 		out["s"] += part["s"]
 		out["b"] += part["b"]
-		_join_grid(out, part)
+		_beside_grid(out, part)
 	# cat() moves every hap it returns to the cycle that was asked for.
 	_per_hap(out)
 	return _checked(out)
@@ -414,7 +425,7 @@ func _sequence(parts: Array, slots: float, weighted: bool = false) -> Dictionary
 		out["w"] += 1.0
 		out["q"] = maxf(out["q"], part["q"])
 		widest = maxf(widest, part["pw"])
-		_join_grid(out, part)
+		_beside_grid(out, part)
 	out["pw"] = widest + 2.0 + (3.0 * parts.size() if weighted else 0.0)
 	# Each hap is moved and sped up into its slot: cat() then fast(), or
 	# compress() in a weighted sequence.
