@@ -1,6 +1,8 @@
 name: 🛠️ Build All
 on: 
     push:
+        branches:
+          - main
         tags:
           - '*'
     pull_request:
@@ -141,9 +143,11 @@ jobs:
           EOF
           exit $status
 
-      # Headless regression test: render notes offline with the freshly built
-      # library and check pitch, levels and waveforms (tests/offline_render.gd).
-      - name: Offline Render Test (Linux debug)
+      # Headless test suite against the freshly built library: tests/verify.sh,
+      # the same entry point as local runs (perf tests are left out).
+      # Only the Linux template_debug library is tested. The template_release
+      # libraries are built but never loaded by a test.
+      - name: Headless Test Suite (Linux debug)
         if: ${{ matrix.identifier == 'linux' && matrix.target == 'debug' }}
         shell: bash
         env:
@@ -162,10 +166,7 @@ jobs:
           GODOT="$GODOT_DIR/Godot_v${GODOT_VERSION}_linux.x86_64"
           chmod +x "$GODOT"
           cd "$GITHUB_WORKSPACE"
-          # A fresh checkout has no .godot/ yet, and Godot only loads
-          # GDExtensions listed in .godot/extension_list.cfg, so import first.
-          timeout 300 "$GODOT" --headless --path project --import || true
-          timeout 300 "$GODOT" --headless --path project -s ../tests/offline_render.gd
+          GODOT_BIN="$GODOT" PYTHON_BIN="$(command -v python)" bash tests/verify.sh --no-build
           # Don't ship the import cache in the artifact.
           rm -rf project/.godot
 

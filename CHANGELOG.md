@@ -9,11 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Chorus`, `Flanger` and `Phaser` effects with modulated parameters, true stereo on `master_effect_chain` and mono processing on a voice. Chorus is meant for the master chain, as a copy per voice is costly (`tests/test_modulation_effects.gd`)
 - `SynthOfflineRenderer.render_note(config, note, velocity, duration, release_at, sample_rate, block_size)` renders one note to a `PackedFloat32Array` without an audio device, and `tests/offline_render.gd` uses it as a headless regression test
 - `SynthAudioEffect.set_sample_rate()` / `EffectChain.set_sample_rate()`
 - `SynthConfiguration.master_effect_chain`: an optional effect chain processed once on the stereo mix of all voices, after the per-voice `effect_chain`. It's off (empty) by default, so existing presets sound the same. `PingPongDelay` and `Reverb` run in true stereo there; other effects run on left and right separately.
 - `Reverb` is registered again, meant for `master_effect_chain` (one instance for the whole mix instead of one per voice)
 - `SynthOfflineRenderer.render_note_stereo(...)` renders a note through the master chain to a `PackedVector2Array` (x = left, y = right)
+- The ADSR graph in the inspector has drag handles for attack, decay, sustain and release. One drag is one undo step, a right click or Escape cancels it, and the handles don't edit read-only resources
 - `SynthAudioStreamPlayback.get_mixed_frames()` counts every frame a playback has mixed, silent or not, so a transport can use it as a sample-exact clock. `render_offline(frames)` mixes a playback on the calling thread without the audio server, and `queue_note()` / `queue_note_off()` feed it notes headlessly (see `tests/test_transport_clock.gd`)
 - Events in `SynthAudioStreamPlayback` now honour their `frame`: a `SynthNoteEvent` stamped mid-block takes effect on exactly that frame, `queue_note_at()` schedules note-on and note-off frames, and `get_late_event_count()` reports events that arrived after their frame (see `tests/test_transport_schedule.gd`)
 - `AudioSynthPlayer.get_mixed_frames()` reads its playback's audio clock, `schedule_note()` queues a note-on, note-off and per-voice controls at exact frames, `schedule_parameter()` queues a parameter change at a frame, and `restart_stream()` restarts the player and re-acquires its playback so several players can start together inside one `AudioServer.lock()` (see `tests/test_player_schedule.gd`)
@@ -30,8 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The delay effects share one interpolating delay line. A constant delay time sounds as before, also on a pooled voice that last played another delay time and after the time has been changed, and a swept delay time now glides instead of stepping through whole samples. A reverse delay picks up a new delay time at the start of its next segment.
+- Delay buffers are sized from each parameter's `mod_max`, so delays that used to be cut short now play at their full length: a second ping-pong line longer than 2 s, multi-tap taps between 3 and 5 s (the multi-tap line stops at 5 s, and later taps sound there), and a delay of exactly 2 s (was one sample short). A tape delay at or just under 2 s now gets its full wow, which used to be cut off at 2 s, so it sounds different there (up to about 0.1 per sample on a test signal). This changes memory use per instance; at 48 kHz with default ranges a multi-tap delay grows from about 0.6 MB to 1 MB and a comb filter delay shrinks from 0.6 MB to 16 KB. If you raise `mod_max` on a parameter that is already assigned, assign the parameter again (or set the sample rate) to resize the buffer.
 - Saw, square, pulse, sub square and super saw are band-limited (PolyBLEP), so high notes no longer alias. Aliasing at A7 dropped from about −26 dB to below −80 dB. High notes sound slightly cleaner than before.
 - Faster audio path. The mixer no longer allocates per block, voices render straight into a fixed buffer, engines and effects cache their parameter pointers instead of looking them up by name every sample, and effect chains dispatch through raw pointers. In a debug build, a C4 saw renders at about 309× realtime instead of 84×, and with a low-pass filter and ping-pong delay at about 26× instead of 6×.
+- The ADSR and LFO inspectors use the stock property editors below their graphs, so every LFO waveform is offered and the `ModulationSource` resource fields are editable
 
 ### Fixed
 
@@ -49,6 +54,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SUB_SQUARE` output a constant DC level instead of a square an octave below the note
 - `SUPER_SAW` did not detune: its saws now run at 0, ±8, ±16 and ±24 cents, which gives the usual moving, chorused sound. Presets using it sound different (as intended).
 - The `NOISE` waveform repeated a cached 4096-sample cycle instead of being random
+- The inspector can edit a `ModulatedParameter`'s base value again, within `mod_min`..`mod_max`
+- The Amount control in the inspector is signed and sized by the modulation type, so amounts such as -1000 are shown instead of being cut to 0..1
+- The inspector graphs follow edits, undo and redo
+- The modulation graph's shaded range follows the output range of velocity, keyboard tracking, note duration and LFO sources
+- The inspector graphs follow the editor scale
+- `VASynthConfiguration.pitch` is edited in semitones (-24..24, further values allowed) instead of 0..1
 - The per-voice copies of the filtered, multi-tap, ping-pong and tape delays and of the bitcrush, clip, foldback, overdrive and wave-shaper distortions lost each parameter's modulation amount, type and invert setting, so modulation set on those effects was not heard. They now copy parameters in full.
 - The formant filter's per-voice copy kept the default vowel's coefficients instead of the configured vowel
 - Reverse and tape delays could read outside their buffers at very short or rounded delay times

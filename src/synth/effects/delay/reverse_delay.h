@@ -9,13 +9,19 @@ class ReverseDelay : public DelayEffect {
 	GDCLASS(ReverseDelay, DelayEffect)
 
 private:
-	// Delay buffer for reverse playback, sized to MAX_DELAY_SECONDS at the current sample rate
-	static constexpr float MAX_DELAY_SECONDS = 2.0f;
-	std::vector<float> reverse_buffer;
-	int write_position;
-	int read_position;
-	int buffer_size;
-	bool is_recording;
+	// The effect records into a loop of period_samples (in the inherited delay
+	// line) and plays its first segment_samples backwards. The loop is at least
+	// MIN_PERIOD_SECONDS long: how often a segment is recorded anew is part of
+	// the effect's sound.
+	static constexpr float MIN_PERIOD_SECONDS = 2.0f;
+	int period_samples = 0;
+	int segment_samples = 1; // Latched at each segment start
+	int write_position = 0;
+	int read_position = 0;
+	bool is_recording = true;
+
+	// The sample at p_position of the loop, relative to the delay line
+	float &loop_at(int p_position);
 
 public:
 	// Parameter names
@@ -26,6 +32,8 @@ public:
 
 protected:
 	static void _bind_methods();
+	int get_line_samples() const override;
+	void parameters_changed() override;
 
 public:
 	ReverseDelay();
