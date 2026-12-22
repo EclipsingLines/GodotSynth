@@ -29,7 +29,7 @@ func _initialize() -> void:
 
 	# 1. The default catalog is the real one.
 	check("default catalog instruments", Array(cat.keys()) == ["bass", "lead", "pad", "kick", "snare", "hat", "arp"], str(cat.keys()))
-	check("default catalog bass controls", cat["bass"]["controls"] == ["gain", "velocity", "legato", "lpf", "lpq"], str(cat["bass"]["controls"]))
+	check("default catalog bass controls", cat["bass"]["controls"] == ["gain", "velocity", "legato", "lpf", "lpq", "detune"], str(cat["bass"]["controls"]))
 	check("default_catalog_path is still the fixture", CheckerScript.default_catalog_path().ends_with("cue_corpus/catalog.json") and FileAccess.file_exists(CheckerScript.default_catalog_path()), CheckerScript.default_catalog_path())
 
 	# 2. check_source with the real catalog.

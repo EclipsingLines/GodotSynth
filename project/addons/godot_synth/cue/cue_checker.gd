@@ -64,9 +64,9 @@ static func _add_file(path: String, files: Array[String], seen: Dictionary) -> v
 	files.append(path)
 
 
-## The real catalog (CueCatalog.load_default().validator_catalog()). The default of run().
+## The instruments a game gets (CueCatalog.load_project().validator_catalog()). The default of run().
 static func default_catalog() -> Dictionary:
-	return CatalogScript.load_default().validator_catalog()
+	return CatalogScript.load_project().validator_catalog()
 
 
 ## Path of the M2 corpus fixture catalog. No longer the default of run(); tests pass it with --catalog.
