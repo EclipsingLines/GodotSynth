@@ -92,8 +92,9 @@ private:
 	Smoothed damping_pole;
 	Smoothed allpass_k;
 	Smoothed allpass_c;
-	// The DC shelf's pole is 1 - dc_coefficient.
+	// The DC shelf: its pole is 1 - dc_coefficient, its gain at 0 Hz 1 - dc_depth.
 	Smoothed dc_coefficient;
+	Smoothed dc_depth;
 	float dc_input = 0.0f;
 	float dc_output = 0.0f;
 	float damping_state = 0.0f;
@@ -124,7 +125,7 @@ private:
 	void compute_modes(const float *p_key);
 	bool flush_modes();
 	void fill_string(const Ref<SynthNoteContext> &p_context);
-	float filter_loop(float p_value, float p_pole, float p_k, float p_c, float p_dc);
+	float filter_loop(float p_value, float p_pole, float p_k, float p_c, float p_dc, float p_depth);
 	float next_string_sample();
 	float next_modal_sample();
 	void finish_note(SynthNoteContext *p_context);

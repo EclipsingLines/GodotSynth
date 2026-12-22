@@ -16,12 +16,16 @@ constexpr double PI_2 = 6.283185307179586;
 constexpr float SILENCE = 2.0e-5f; // About -94 dB: the note has rung out.
 constexpr double MIN_FREQUENCY = 8.0;
 constexpr float SMOOTHING_SECONDS = 0.002f;
-// The string loop's DC shelf: DC_GAIN at 0 Hz, 1 well above the corner, which
-// is this share of the note's frequency. DC loses a fifth per period. A full DC
-// blocker (gain 0) would lead so much near 0 Hz that the loop would gain a slow
-// swing of a few Hz, which outlasts a short release.
-constexpr float DC_GAIN = 0.8f;
-constexpr double DC_CORNER_SHARE = 0.05;
+// The string loop's DC shelf: 1 - DC_DEPTH * share at 0 Hz, 1 well above the
+// corner, which is `share` of the note's frequency. At the widest share DC
+// loses a fifth per period. A full DC blocker (gain 0) would lead so much near
+// 0 Hz that the loop would gain a slow swing of a few Hz, which outlasts a
+// short release; the depth grows with the share to stay clear of that. The
+// shelf costs the fundamental about DC_DEPTH * share^3 per period, so long high
+// notes use a smaller share, or they could not ring as long as asked.
+constexpr double DC_DEPTH = 4.0;
+constexpr double DC_WIDEST_SHARE = 0.05;
+constexpr double DC_LONG_NOTE = 0.35; // share^3 * decay * frequency at most.
 // Highest note number; higher, negative and NaN notes are held to 0..127.
 constexpr float MAX_NOTE = 127.0f;
 
@@ -154,7 +158,7 @@ int ResonatorEngine::get_ringing_modes() const {
 }
 
 // The filters of the string loop, in loop order: damping, stiffness, DC.
-float ResonatorEngine::filter_loop(float p_value, float p_pole, float p_k, float p_c, float p_dc) {
+float ResonatorEngine::filter_loop(float p_value, float p_pole, float p_k, float p_c, float p_dc, float p_depth) {
 	damping_state = p_value + p_pole * (damping_state - p_value);
 	float value = damping_state;
 	for (int i = 0; i < ALLPASS_SECTIONS; i++) {
@@ -165,7 +169,7 @@ float ResonatorEngine::filter_loop(float p_value, float p_pole, float p_k, float
 	const float blocked = value - dc_input + dc_output - p_dc * dc_output;
 	dc_input = value;
 	dc_output = blocked;
-	return DC_GAIN * value + (1.0f - DC_GAIN) * (1.0f - 0.5f * p_dc) * blocked;
+	return (1.0f - p_depth) * value + p_depth * (1.0f - 0.5f * p_dc) * blocked;
 }
 
 // Fills the delay line and the loop's filters as if the string had been
@@ -255,7 +259,7 @@ void ResonatorEngine::fill_string(const Ref<SynthNoteContext> &p_context) {
 	double weight = std::pow(r, (double)whole); // r^(-1 - n)
 	double sum = 0.0;
 	for (int n = -run_in; n < 0; n++) {
-		filter_loop(pluck((double)n), damping_pole.value, allpass_k.value, allpass_c.value, dc_coefficient.value);
+		filter_loop(pluck((double)n), damping_pole.value, allpass_k.value, allpass_c.value, dc_coefficient.value, dc_depth.value);
 		if (n >= -whole - 1) {
 			sum += weight * dc_input * (n == -whole - 1 ? period - (double)whole : 1.0);
 			weight /= r;
@@ -313,10 +317,12 @@ void ResonatorEngine::update_string(const Ref<SynthNoteContext> &p_context, bool
 	double gain = 0.0;
 	// The DC shelf: a one-pole high-pass (pole 1 - a) next to a share that passes.
 	// It leads a little at the fundamental, so the line is made that much longer.
-	const double a = 1.0 - std::exp(-PI_2 * DC_CORNER_SHARE * (double)frequency / (double)sample_rate);
+	const double corner_share = std::min(DC_WIDEST_SHARE, std::cbrt(DC_LONG_NOTE / ((double)decay_time * (double)frequency)));
+	const double depth = DC_DEPTH * corner_share;
+	const double a = 1.0 - std::exp(-PI_2 * corner_share * (double)frequency / (double)sample_rate);
 	const auto shelf = [&](double p_w) {
 		const std::complex<double> z = std::polar(1.0, -p_w);
-		return (double)DC_GAIN + (1.0 - (double)DC_GAIN) * (1.0 - 0.5 * a) * (1.0 - z) / (1.0 - (1.0 - a) * z);
+		return (1.0 - depth) + depth * (1.0 - 0.5 * a) * (1.0 - z) / (1.0 - (1.0 - a) * z);
 	};
 	const std::complex<double> at_fundamental = shelf(w);
 	const double dc_delay = -std::arg(at_fundamental) / w;
@@ -384,6 +390,7 @@ void ResonatorEngine::update_string(const Ref<SynthNoteContext> &p_context, bool
 		allpass_k.snap((float)k);
 		allpass_c.snap(c);
 		dc_coefficient.snap((float)a);
+		dc_depth.snap((float)depth);
 	} else {
 		const float inv = 1.0f / (float)mod_update_rate;
 		delay.aim((float)length, smoothing, inv);
@@ -395,6 +402,7 @@ void ResonatorEngine::update_string(const Ref<SynthNoteContext> &p_context, bool
 		allpass_k.aim((float)k, smoothing, inv);
 		allpass_c.aim(c, smoothing, inv);
 		dc_coefficient.aim((float)a, smoothing, inv);
+		dc_depth.aim((float)depth, smoothing, inv);
 	}
 }
 
@@ -490,7 +498,7 @@ float ResonatorEngine::next_string_sample() {
 	const float pole = damping_pole.next();
 	const float k = allpass_k.next();
 	const float c = allpass_c.next();
-	float value = filter_loop(out, pole, k, c, dc_coefficient.next());
+	float value = filter_loop(out, pole, k, c, dc_coefficient.next(), dc_depth.next());
 
 	value *= loop_gain.next();
 	// A guard for extreme modulation; a normal note stays within 1. Tiny values
