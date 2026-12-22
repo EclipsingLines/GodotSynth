@@ -4,7 +4,10 @@
 		Short noise thud meant as a footstep, with a low-pass filter and reverb.
 	</brief_description>
 	<description>
-		Assign it to [member VASynthConfiguration.preset]. Today its pitch is held at +12 semitones for the whole note, so the intended pitch movement is not heard. Its filter cutoff is below the 20 Hz minimum, so the filter runs at 20 Hz and the sound is far quieter and duller than intended.
+		Assign it to [member VASynthConfiguration.preset].
+		The pitch is meant to drop by 5 semitones.
+		[b]Known issue:[/b] the pitch is currently stuck about an octave up, so this movement is not heard; set [code]pitch_modulation.base_value[/code] to 0 after assigning the preset.
+		[b]Known issue:[/b] the filter cutoff is currently far too low, so the sound is very quiet and dull; on the first effect of [member VASynthConfiguration.effect_chain], raise [code]cutoff_parameter.mod_max[/code] to 20000, then set [code]cutoff_base_value[/code] in Hz.
 	</description>
 	<tutorials>
 	</tutorials>

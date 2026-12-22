@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="NotchFilter" inherits="StateVariableFilter" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
 	<brief_description>
-		Notch filter. It has no audible effect today.
+		Notch filter, meant to remove a band around the cutoff.
 	</brief_description>
 	<description>
-		The filter reads cutoff as a fraction of the Nyquist frequency, but the cutoff parameter is in Hz and clamped to 20..20000, so whole-number cutoffs leave the signal almost unchanged and other values give unpredictable results. Resonance has no effect.
+		Cutoff is in Hz, bandwidth sets the width of the notch.
+		[b]Known issue:[/b] the filter does not read the cutoff in Hz and has no useful audible effect; do not rely on it.
+		Resonance is not used.
 		Parameter names: [code]cutoff[/code], [code]resonance[/code], [code]bandwidth[/code].
 		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
 	</description>

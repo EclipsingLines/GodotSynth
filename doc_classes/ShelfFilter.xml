@@ -4,8 +4,9 @@
 		Low or high shelf filter.
 	</brief_description>
 	<description>
-		Boosts or cuts below (low shelf, the default) or above (high shelf) the cutoff by the gain in dB. Resonance is not used.
-		The shelf type is not a property, so it is not saved with the resource: a saved high shelf loads as a low shelf.
+		Boosts or cuts below (low shelf, the default) or above (high shelf) the cutoff. The gain parameter sets the amount in dB, -24 to 24. Resonance is not used.
+		[b]Known issue:[/b] the level currently changes by twice the value in dB, so enter half of the change you want.
+		[b]Known issue:[/b] the shelf type is not saved with the resource, so call [method set_high_shelf] again after loading a high shelf.
 		Parameter names: [code]cutoff[/code], [code]gain[/code].
 		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
 	</description>

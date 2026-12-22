@@ -21,7 +21,8 @@
 			The [ModulatedParameter] behind the mix setting (name [code]mix[/code]), with its modulation source and clamp range 0..1 (dry to wet, default 0.3).
 		</member>
 		<member name="pre_delay_parameter" type="ModulatedParameter" setter="set_pre_delay_parameter" getter="get_pre_delay_parameter">
-			The [ModulatedParameter] behind the pre delay setting (name [code]pre_delay[/code]), with its modulation source and clamp range 0..0.1 (default 0.02). Today it is only a switch and sets no delay time: above 0 the late reverb is fed from the early reflections, at 0 directly from the input.
+			The [ModulatedParameter] behind the pre delay setting (name [code]pre_delay[/code]), the gap in seconds before the late reverb, with its modulation source and clamp range 0..0.1 (default 0.02).
+			[b]Known issue:[/b] it currently only switches between two feeds and sets no delay time.
 		</member>
 		<member name="room_size_parameter" type="ModulatedParameter" setter="set_room_size_parameter" getter="get_room_size_parameter">
 			The [ModulatedParameter] behind the room size setting (name [code]room_size[/code]), with its modulation source and clamp range 0.1..0.95 (tail length and share of late reverb, default 0.5).

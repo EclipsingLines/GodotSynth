@@ -5,9 +5,10 @@
 	</brief_description>
 	<description>
 		Cutoff, resonance and gain are not used.
-		Today the vowel is read only when the sample rate is set, that is when a voice takes its copy of the effect. Modulation and live changes of the vowel position have no effect, and exactly 4 gives O rather than U.
+		[b]Known issue:[/b] the vowel is read only when a voice takes its copy of the effect, so modulation and live changes have no effect; set it before the voices are built.
+		[b]Known issue:[/b] a position of exactly 4 gives O instead of U; use a value just below 4, such as 3.999.
 		Parameter names: [code]vowel_position[/code].
-		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+		Property changes affect copies of the effect made afterwards.
 	</description>
 	<tutorials>
 	</tutorials>

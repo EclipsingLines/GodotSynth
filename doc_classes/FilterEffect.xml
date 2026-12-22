@@ -17,6 +17,7 @@
 		</member>
 		<member name="gain_base_value" type="float" setter="set_gain_base_value" getter="get_gain_base_value" default="0.0">
 			Gain in dB, default 0. Used only by [ShelfFilter]. The value used is clamped to -24..24.
+			[b]Known issue:[/b] [ShelfFilter] currently changes its level by twice this value in dB.
 		</member>
 		<member name="gain_parameter" type="ModulatedParameter" setter="set_gain_parameter" getter="get_gain_parameter">
 			The [ModulatedParameter] behind [member gain_base_value] (name [code]gain[/code]), with its modulation source and clamp range -24..24.

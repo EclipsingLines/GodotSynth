@@ -29,13 +29,15 @@
 			The [ModulatedParameter] behind [member mix] (name [code]mix[/code]), with its modulation source and clamp range 0..1.
 		</member>
 		<member name="mode" type="float" setter="set_mode_base_value" getter="get_mode_base_value" default="0.0">
-			A [enum RectifierMode] value. Default 0. The inspector slider stops at 1, so set [constant ASYMMETRIC] from a script. The value used is clamped to 0..2.
+			A [enum RectifierMode] value. Default 0. The value used is clamped to 0..2.
+			[b]Known issue:[/b] the inspector slider stops at 1, so set [constant ASYMMETRIC] from a script.
 		</member>
 		<member name="mode_parameter" type="ModulatedParameter" setter="set_mode_parameter" getter="get_mode_parameter">
 			The [ModulatedParameter] behind [member mode] (name [code]mode[/code]), with its modulation source and clamp range 0..2.
 		</member>
 		<member name="output_gain" type="float" setter="set_output_gain_base_value" getter="get_output_gain_base_value" default="1.0">
-			Level of the rectified signal; the dry signal is not scaled. Default 1. The inspector slider stops at 1. The value used is clamped to 0..2.
+			Level of the rectified signal; the dry signal is not scaled. Default 1. The value used is clamped to 0..2.
+			[b]Known issue:[/b] the inspector slider stops at 1; set higher levels from a script.
 		</member>
 		<member name="output_gain_parameter" type="ModulatedParameter" setter="set_output_gain_parameter" getter="get_output_gain_parameter">
 			The [ModulatedParameter] behind [member output_gain] (name [code]output_gain[/code]), with its modulation source and clamp range 0..2.

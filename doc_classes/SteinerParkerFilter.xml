@@ -4,7 +4,9 @@
 		Low-pass filter in the style of Steiner-Parker.
 	</brief_description>
 	<description>
-		Cutoff is in Hz. Gain is not used. Resonance works backwards today: it adds damping. At 0 the filter keeps ringing indefinitely; higher values ring less, but become unstable (NaN) at high cutoffs: at 44100 Hz, from about 2.75 kHz at resonance 0.5 and 1.5 kHz at 1.
+		Cutoff is in Hz. Resonance, 0 to 1, is meant to emphasise the cutoff. Gain is not used.
+		[b]Known issue:[/b] resonance currently works as damping and 0 rings on and on; use a value above 0.
+		[b]Known issue:[/b] high cutoffs with resonance above 0 can give invalid samples (NaN); keep the cutoff at about 1 kHz or below.
 		Parameter names: [code]cutoff[/code], [code]resonance[/code], [code]drive[/code].
 		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
 	</description>

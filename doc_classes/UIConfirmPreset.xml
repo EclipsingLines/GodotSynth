@@ -4,7 +4,9 @@
 		Interface sound for confirming, with a little reverb.
 	</brief_description>
 	<description>
-		Assign it to [member VASynthConfiguration.preset]. Today its pitch is held at +24 semitones for the whole note, so the intended pitch movement is not heard.
+		Assign it to [member VASynthConfiguration.preset].
+		The pitch is meant to rise by a fifth (7 semitones).
+		[b]Known issue:[/b] the pitch is currently stuck about two octaves up, so this movement is not heard; set [code]pitch_modulation.base_value[/code] to 0 after assigning the preset.
 	</description>
 	<tutorials>
 	</tutorials>

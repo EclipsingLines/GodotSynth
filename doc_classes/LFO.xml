@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="LFO" inherits="ModulationSource" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
 	<brief_description>
-		Low-frequency oscillator. Output from -amplitude to +amplitude.
+		Low-frequency oscillator. Output from -amplitude to +amplitude for most waveforms.
 	</brief_description>
 	<description>
 		The phase is derived from the note's clock, so it restarts with every note. Parameters in a master effect chain run on the mix's own clock instead.
+		[b]Known issue:[/b] the Super Saw waveform goes past the amplitude, up to about 2.4 times it; lower [member amplitude] when using it.
 		Each voice has its own copy. Settings changed here reach voices built afterwards.
 	</description>
 	<tutorials>
@@ -26,7 +27,7 @@
 	</methods>
 	<members>
 		<member name="amplitude" type="float" setter="set_amplitude" getter="get_amplitude" default="1.0">
-			Peak output, 0 to 1. Default 1.
+			Peak output, 0 to 1. Default 1. Super Saw goes higher, see above.
 		</member>
 		<member name="phase_offset" type="float" setter="set_phase_offset" getter="get_phase_offset" default="0.0">
 			Start phase as a fraction of a cycle. Default 0. Whole cycles are discarded.

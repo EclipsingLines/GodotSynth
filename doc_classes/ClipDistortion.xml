@@ -4,7 +4,8 @@
 		Soft to hard clipping.
 	</brief_description>
 	<description>
-		The soft curve is an approximation of tanh that keeps growing for large inputs instead of levelling off at 1: full drive on a full-scale input gives about 2.4.
+		The soft curve is meant to level off at 1, like tanh.
+		[b]Known issue:[/b] it keeps rising for loud input and high drive, so lower [member DistortionEffect.output_gain] or [member drive] if it gets too loud.
 		Parameter names: [code]drive[/code], [code]mix[/code], [code]output_gain[/code], [code]threshold[/code], [code]hardness[/code].
 		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
 	</description>
@@ -30,7 +31,8 @@
 			The [ModulatedParameter] behind [member mix] (name [code]mix[/code]), with its modulation source and clamp range 0..1.
 		</member>
 		<member name="output_gain" type="float" setter="set_output_gain_base_value" getter="get_output_gain_base_value" default="0.7">
-			Linear output level. Default 0.7. The inspector slider stops at 1. The value used is clamped to 0..1.5.
+			Linear output level. Default 0.7. The value used is clamped to 0..1.5.
+			[b]Known issue:[/b] the inspector slider stops at 1; set higher levels from a script.
 		</member>
 		<member name="output_gain_parameter" type="ModulatedParameter" setter="set_output_gain_parameter" getter="get_output_gain_parameter">
 			The [ModulatedParameter] behind [member output_gain] (name [code]output_gain[/code]), with its modulation source and clamp range 0..1.5.

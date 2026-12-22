@@ -4,8 +4,9 @@
 		Four-stage ladder low-pass filter.
 	</brief_description>
 	<description>
-		Always low-pass. Cutoff is in Hz; the audible corner does not match it exactly. The output is quiet: at cutoff 1000 and resonance 0, a 100 Hz sine comes out about 16 dB lower. Gain is not used.
-		Today the filter is unstable with resonance from about 0.4 up: it outputs invalid samples (NaN) until it is reset. Keep resonance at 0.3 or below.
+		Always low-pass. Cutoff is in Hz; the audible corner does not match it exactly. Gain is not used.
+		[b]Known issue:[/b] the output is much quieter than the input, so raise the level after the filter.
+		[b]Known issue:[/b] resonance above about 0.2 can make the filter ring by itself or output invalid samples (NaN) until it is reset; keep resonance at 0.2 or below.
 		Parameter names: [code]cutoff[/code], [code]resonance[/code], [code]oversampling[/code].
 		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
 	</description>

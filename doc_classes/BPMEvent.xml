@@ -4,6 +4,7 @@
 		One beat or subdivision reported by [BPMManager].
 	</brief_description>
 	<description>
+		Passed by [signal BPMManager.bpm_event_trigger]. It says which [enum Subdivision] elapsed, how many of that kind there have been and when.
 	</description>
 	<tutorials>
 	</tutorials>

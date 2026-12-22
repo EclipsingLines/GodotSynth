@@ -4,7 +4,8 @@
 		Outputs the note's articulation value.
 	</brief_description>
 	<description>
-		Returns [member SynthNoteContext.articulation] unchanged. [member min_value], [member max_value] and [member bipolar] are stored but have no effect.
+		Returns [member SynthNoteContext.articulation] unchanged.
+		[b]Known issue:[/b] [member min_value], [member max_value] and [member bipolar] are stored but not applied; scale the result with [member ModulatedParameter.mod_amount].
 	</description>
 	<tutorials>
 	</tutorials>
@@ -19,13 +20,16 @@
 	</methods>
 	<members>
 		<member name="bipolar" type="bool" setter="set_bipolar" getter="get_bipolar" default="false">
-			No effect. Default [code]false[/code].
+			Meant to make the output swing both ways. Default [code]false[/code].
+			[b]Known issue:[/b] it currently has no effect.
 		</member>
 		<member name="max_value" type="float" setter="set_max_value" getter="get_max_value" default="1.0">
-			No effect. Default 1.
+			Meant as the upper end of the output. Default 1.
+			[b]Known issue:[/b] it currently has no effect.
 		</member>
 		<member name="min_value" type="float" setter="set_min_value" getter="get_min_value" default="0.0">
-			No effect. Default 0.
+			Meant as the lower end of the output. Default 0.
+			[b]Known issue:[/b] it currently has no effect.
 		</member>
 	</members>
 </class>

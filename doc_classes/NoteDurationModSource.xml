@@ -4,7 +4,8 @@
 		Output that depends on how long the note has been playing.
 	</brief_description>
 	<description>
-		Today the output is not a single ramp. It rises from [member min_value] to [member max_value] over [member attack_time], then drops to the fraction [code]attack_time / max_time[/code] of the range and rises again, reaching [member max_value] at [member max_time]. With the defaults the drop at 0.1 s is from 1 to 0.02.
+		Meant to ramp from [member min_value] to [member max_value]: over [member attack_time] and then up to [member max_time].
+		[b]Known issue:[/b] the output jumps back towards [member min_value] after [member attack_time]; set [member attack_time] equal to [member max_time] for one smooth ramp.
 		The time is measured from note-on and keeps counting after note-off.
 	</description>
 	<tutorials>

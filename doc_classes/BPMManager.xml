@@ -25,7 +25,8 @@
 	</methods>
 	<members>
 		<member name="bpm" type="float" setter="set_bpm" getter="get_bpm" default="0.0">
-			Tempo in beats (quarter notes) per minute. 0 until started. Zero or less is ignored. Today, changing it while running emits again all the events since [method start], in one frame.
+			Tempo in beats (quarter notes) per minute. 0 until started. Zero or less is ignored.
+			[b]Known issue:[/b] changing it while running emits all events since [method start] again at once; call [method stop] and [method start] to change tempo.
 		</member>
 	</members>
 	<signals>

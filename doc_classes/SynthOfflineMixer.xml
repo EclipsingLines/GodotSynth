@@ -47,7 +47,7 @@
 			<return type="PackedVector2Array" />
 			<param index="0" name="frames" type="int" />
 			<description>
-				Renders the next [param frames] frames and returns the sum of the tracks (x left, y right). Each track is limited to -1..1 but the sum is not.
+				Renders the next [param frames] frames and returns the sum of the tracks (x left, y right). Each track is limited to -1..1 before its gain ramp is applied; the sum is not limited.
 			</description>
 		</method>
 		<method name="schedule_gain_ramp">

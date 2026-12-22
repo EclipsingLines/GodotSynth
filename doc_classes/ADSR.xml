@@ -5,7 +5,7 @@
 	</brief_description>
 	<description>
 		Times follow the note's clock. The level rises to 1 over [member attack], falls to [member sustain_level] over [member decay], holds while the note is held and falls to 0 over [member release] from wherever it was at note-off. A note is also cut off 5 seconds after note-off.
-		If a new note takes over a voice whose note is still held, the envelope does not start again: it carries on from its current stage.
+		[b]Known issue:[/b] a new note that takes over a voice whose note is still held does not restart the envelope; release notes before reusing their voice, or raise the polyphony.
 		Each voice has its own copy. Settings changed here reach voices built afterwards.
 	</description>
 	<tutorials>

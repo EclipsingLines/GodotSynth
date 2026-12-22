@@ -17,7 +17,8 @@
 			The [ModulatedParameter] behind [member drive] (name [code]drive[/code]), with its modulation source and clamp range 0.1..1.
 		</member>
 		<member name="fuzz_type" type="float" setter="set_fuzz_type_base_value" getter="get_fuzz_type_base_value" default="0.0">
-			A [enum FuzzType] value, 0 to 3. Default 0. The inspector slider stops at 1, so set it from a script. The value used is clamped to 0..3.
+			A [enum FuzzType] value, 0 to 3. Default 0. The value used is clamped to 0..3.
+			[b]Known issue:[/b] the inspector slider stops at 1, so set higher types from a script.
 		</member>
 		<member name="fuzz_type_parameter" type="ModulatedParameter" setter="set_fuzz_type_parameter" getter="get_fuzz_type_parameter">
 			The [ModulatedParameter] behind [member fuzz_type] (name [code]fuzz_type[/code]), with its modulation source and clamp range 0..3.

@@ -5,6 +5,7 @@
 	</brief_description>
 	<description>
 		Assign it to [member VASynthConfiguration.preset].
+		[b]Known issue:[/b] the bit crusher holds each value longer than the note lasts, so a single note is silent; set [code]fx1.sample_rate[/code] to about 0.05 with [method AudioSynthPlayer.set_parameter].
 	</description>
 	<tutorials>
 	</tutorials>

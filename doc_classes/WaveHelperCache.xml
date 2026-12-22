@@ -5,7 +5,7 @@
 	</brief_description>
 	<description>
 		The synth engines and LFOs do not use this class. Tables are built on first use. Use one instance from one thread.
-		Tables built before a change of resolution keep their old size, so call [method clear_cache] before calling [method initialize] with a different resolution; otherwise [method get_sample] can read out of bounds.
+		[b]Known issue:[/b] tables built before a change of resolution keep their old size and [method get_sample] can then read out of bounds; call [method clear_cache] before [method initialize] with a new resolution.
 	</description>
 	<tutorials>
 	</tutorials>

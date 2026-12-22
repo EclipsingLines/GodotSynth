@@ -5,7 +5,7 @@
 	</brief_description>
 	<description>
 		Uses the delay time (default 1 s, clamped to 0.1..2), feedback (0..0.9) and mix from [DelayEffect]. Feedback scales the recorded segment after each backward pass.
-		Today the segment that is replayed is the start of a 2 second recording buffer, so new input reaches it only once every 2 seconds.
+		[b]Known issue:[/b] new input reaches the reversed echo only every couple of seconds, so it can lag or seem to repeat old material.
 		Parameter names: [code]delay_time[/code], [code]feedback[/code], [code]mix[/code], [code]crossfade[/code].
 		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
 	</description>

@@ -21,6 +21,7 @@
 			<return type="int" enum="SynthNoteContext.NoteState" />
 			<description>
 				Returns the current state as a number: 0 ready, 1 active, 2 releasing, 3 released, 4 finished.
+				[b]Known issue:[/b] there are no named constants for these values in scripts; compare with the numbers, or use [method get_note_state_name].
 			</description>
 		</method>
 		<method name="get_note_state_name" qualifiers="const">
