@@ -170,14 +170,21 @@ func _checks(source: String, must_parse: bool) -> Dictionary:
 		return _failed(out, "compile: valid program does not compile: " + _normalise(String(e["message"])), str(e))
 	out["stage"] = "query"
 	var playing := _playing_patterns(compiled)
+	var estimates: Dictionary = CueCost.measure(ast)["patterns"]
 	var params: Dictionary = {}
 	for name: String in compiled["params"]:
 		params[name] = float(compiled["params"][name]["default"])
 	for label: String in playing:
 		var pattern: CuePattern = playing[label]
 		var started := Time.get_ticks_msec()
+		var bound: float = estimates[label]["pieces"]
 		for cycle: int in range(QUERY_CYCLES):
-			var onsets := pattern.onsets_in(CueFrac.make(cycle), CueFrac.make(cycle + 1), {"params": params})
+			var haps := pattern.query_arc(CueFrac.make(cycle), CueFrac.make(cycle + 1), {"params": params})
+			# Onsets and fragments alike: whatever follows runs once for each.
+			if haps.size() > bound:
+				return _failed(out, "query: more pieces than estimated",
+					"%s: %d pieces in cycle %d, estimate %d" % [label, haps.size(), cycle, int(bound)])
+			var onsets: Array = haps.filter(func(h: CueHap) -> bool: return h.has_onset())
 			# The limit the validator promised: an estimate below the real count fails here.
 			if onsets.size() > CueValidator.MAX_EVENTS_PER_CYCLE:
 				return _failed(out, "query: over the event budget", "%s: %d onsets in cycle %d" % [label, onsets.size(), cycle])
@@ -687,7 +694,44 @@ func _transform(depth: int) -> String:
 	return out
 
 
+## A dense source cut into fragments by long events, then links that run once
+## for each fragment.
+func _fragmented(depth: int) -> String:
+	var out := "s(\"%s*%d\")" % [_instrument(), _rng.randi_range(8, 400)]
+	for i: int in range(_rng.randi_range(1, 2)):
+		out += "." + _pick(["segment(1)", "struct(\"1\")", "segment(2)", "struct(\"1 1\")", "euclid(1, 1)",
+			"mask(\"1*%d\")" % _rng.randi_range(2, 400)])
+	for i: int in range(_rng.randi_range(1, 3)):
+		out += "." + _pick(["ply(%d)" % _rng.randi_range(2, 500), "gain(%s)" % _numeric(depth),
+			"rev()", "iter(%d)" % _rng.randi_range(2, 32), "late(0.1)", "degrade()", "mask(\"<1 0>*4\")",
+			"every(%s, %s)" % [_patterned_count(), _transform(depth - 1)]])
+	return out
+
+
+## A large count that is itself a pattern, so it is built at every query.
+func _patterned_count() -> String:
+	var high := _rng.randi_range(2, 1024)
+	return _pick(["\"<%d %d>\"" % [high, high - 1], "\"<%d %d>*%d\"" % [high, high - 1, _rng.randi_range(2, 300)],
+		"\"%d %d\".fast(%d).segment(1)" % [high, high - 1, _rng.randi_range(2, 400)]])
+
+
+func _built_at_query_time(depth: int) -> String:
+	var out := "s(\"%s\")" % _mini("s", 1)
+	var count := _patterned_count()
+	match _rng.randi_range(0, 3):
+		0:
+			return out + ".iter(%s)" % count
+		1:
+			return out + ".sometimesBy(\"0.5 0.4\".fast(%d).segment(1), iter(%d))" % [
+				_rng.randi_range(2, 400), _rng.randi_range(2, 1000)]
+		2:
+			return out + ".every(%s, %s)" % [count, _transform(depth - 1)]
+	return out + ".ply(%s)" % count
+
+
 func _pattern(depth: int) -> String:
+	if depth >= 2 and _chance(0.02):
+		return _fragmented(depth) if _chance(0.6) else _built_at_query_time(depth)
 	var out := _source(depth)
 	if depth <= 0:
 		return out
