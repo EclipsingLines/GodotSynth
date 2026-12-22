@@ -77,6 +77,9 @@ public:
 	// Create a duplicate of this engine
 	virtual Ref<AudioStreamGeneratorEngine> duplicate() const;
 
+	// Audio thread: whether the voice has effects that can ring on after a note.
+	bool has_effects() const { return effect_chain.is_valid() && !effect_chain->is_empty(); }
+
 	// Get the maximum tail length from all effects
 	float get_tail_length() const;
 

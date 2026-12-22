@@ -33,6 +33,20 @@ private:
 	float steep_peak = 0.0f; // What the voice was sending to the mix then
 	bool flush_pending = false; // For the next screen()
 
+	// The voice leaves the mix once what it puts out after its effects has been
+	// below SILENT_OUTPUT for the effects' tail length (the wait for the next
+	// echo), and at the latest when an effect has rung on for far longer than
+	// its tail length (self-oscillation).
+	static constexpr float SILENT_OUTPUT = 1.0e-4f;
+	static constexpr double SILENCE_MARGIN = 0.05; // Seconds on top of the tail length
+	static constexpr double LIMIT_SECONDS = 10.0; // Plus twice the tail length
+	static constexpr double MAX_LIMIT_SECONDS = 600.0;
+	static constexpr double LIMIT_FADE_SECONDS = 0.01;
+	int64_t silent_frames = 0; // Since the last audible sample
+
+	void follow_tail(float *out, int frames);
+	void leave();
+
 	void clear_bad_state() {
 		if ((muted || bad_frames > 0 || steep) && engine.is_valid()) {
 			engine->reset_realtime();
@@ -42,6 +56,7 @@ private:
 		steep = false;
 		steep_peak = 0.0f;
 		muted = false;
+		silent_frames = 0;
 		bad_frames = 0;
 		clean_frames = 0;
 		last_peak = 0.0f;
@@ -59,7 +74,7 @@ public:
 	bool is_active() const;
 	bool is_finished() const;
 
-	// Check if the voice has an active delay tail
+	// True while the voice is only ringing out its effects.
 	bool has_active_tail() const;
 
 	Ref<SynthNoteContext> get_context() {

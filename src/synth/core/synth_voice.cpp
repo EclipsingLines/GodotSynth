@@ -77,15 +77,10 @@ bool SynthVoice::is_finished() const {
 }
 
 bool SynthVoice::has_active_tail() const {
-	if (active || !context.is_valid()) {
+	if (!active || !context.is_valid() || !engine.is_valid() || !engine->has_effects()) {
 		return false;
 	}
-
-	if (engine.is_valid()) {
-		return engine->has_active_tail(context);
-	}
-
-	return false;
+	return context->get_note_state() >= SynthNoteContext::NOTE_STATE_RELEASED;
 }
 
 PackedFloat32Array SynthVoice::process_block(int buffer_size, double p_time) {
@@ -111,15 +106,69 @@ void SynthVoice::render(float *out, int frames, double p_time) {
 		clear_bad_state();
 	}
 
-	// Check for active tails and update context
-	context->set_has_active_tail(engine->has_active_tail(context));
+	// With effects the note stays RELEASED until follow_tail() has heard them out.
+	context->set_has_active_tail(engine->has_effects());
 
 	engine->render(out, frames, context, fast);
 
-	// Check if we should deactivate the voice
-	if (context->is_note_finished()) {
-		active = false;
+	follow_tail(out, frames);
+}
+
+void SynthVoice::follow_tail(float *out, int frames) {
+	const bool over = context->get_note_state() >= SynthNoteContext::NOTE_STATE_RELEASED;
+	if (!engine->has_effects()) {
+		if (over) {
+			leave();
+		}
+		return;
 	}
+
+	// NaN is not audible: screen() silences it.
+	int last = frames - 1;
+	while (last >= 0 && !(Math::abs(out[last]) >= SILENT_OUTPUT)) {
+		last--;
+	}
+	silent_frames = last < 0 ? silent_frames + frames : frames - 1 - last;
+	if (!over) {
+		return;
+	}
+	if (muted) {
+		leave();
+		return;
+	}
+
+	const double rate = engine->get_sample_rate();
+	const double tail = engine->get_tail_length();
+	// Counted in samples from the note's end, so that block sizes do not matter.
+	const int64_t since_end = (int64_t)Math::round((context->get_absolute_time() - context->get_end_time()) * rate);
+	const int64_t quiet = MIN(silent_frames, since_end);
+	const int64_t hold = (int64_t)((tail + SILENCE_MARGIN) * rate);
+	if (quiet >= hold) {
+		const int64_t after = MIN(quiet - hold, (int64_t)frames);
+		std::memset(out + frames - after, 0, sizeof(float) * after);
+		leave();
+		return;
+	}
+
+	const int64_t limit = (int64_t)(MIN(LIMIT_SECONDS + 2.0 * tail, MAX_LIMIT_SECONDS) * rate);
+	const int64_t fade = (int64_t)(LIMIT_FADE_SECONDS * rate);
+	if (since_end > limit - fade) {
+		for (int i = 0; i < frames; i++) {
+			const int64_t left = limit - (since_end - frames + i);
+			out[i] *= (float)CLAMP((double)left / (double)fade, 0.0, 1.0);
+		}
+		if (since_end >= limit) {
+			// Or the next note would start in the middle of the oscillation.
+			engine->reset_realtime();
+			leave();
+		}
+	}
+}
+
+void SynthVoice::leave() {
+	context->set_has_active_tail(false);
+	context->set_note_state(SynthNoteContext::NOTE_STATE_FINISHED);
+	active = false;
 }
 
 int SynthVoice::screen(float *out, int frames, bool &r_flush_master) {

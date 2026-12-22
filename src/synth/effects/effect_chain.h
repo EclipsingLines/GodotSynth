@@ -49,6 +49,8 @@ public:
 	~EffectChain();
 
 	int get_effect_count() const;
+	// Audio thread.
+	bool is_empty() const { return effect_ptrs.empty(); }
 	void set_effects(const TypedArray<SynthAudioEffect> &p_effects);
 
 	TypedArray<SynthAudioEffect> get_effects() const;

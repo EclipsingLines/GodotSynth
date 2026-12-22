@@ -135,9 +135,6 @@ private:
 	// advancing a running ramp.
 	void apply_output_stage(AudioFrame *p_buffer, int p_frames, bool p_silent);
 
-	// Helper function to check if a voice has active delay tails
-	bool has_active_tail(const Ref<SynthVoice> &voice) const;
-
 	// Audio thread helpers
 	void process_events(int64_t p_block_start);
 	void apply_event(SynthNoteEvent &p_event);

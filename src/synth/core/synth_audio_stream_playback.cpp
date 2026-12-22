@@ -526,8 +526,8 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames) {
 				mono_mix[j] += voice_buffer[j];
 			}
 
-			// Keep the voice while it is playing or has an effect tail
-			if (voice->is_active() || has_active_tail(voice)) {
+			// Keep the voice while it is playing or ringing out
+			if (voice->is_active()) {
 				i++;
 				continue;
 			}
@@ -650,14 +650,6 @@ bool SynthAudioStreamPlayback::set_master_effect_chain(const Ref<EffectChain> &p
 
 int SynthAudioStreamPlayback::get_active_voice_count() const {
 	return active_voice_count;
-}
-
-bool SynthAudioStreamPlayback::has_active_tail(const Ref<SynthVoice> &voice) const {
-	if (!voice.is_valid()) {
-		return false;
-	}
-
-	return voice->has_active_tail();
 }
 
 } // namespace godot
