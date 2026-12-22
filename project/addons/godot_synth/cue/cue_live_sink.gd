@@ -4,7 +4,11 @@ extends CueSink
 ## origin_frame is the players' clock value of cycle 0 (SynthTransport.origin_frame).
 ##
 ## A player takes only so many events at once. What does not fit is held here, in order, and sent
-## by flush() as the player catches up, so a dense window loses nothing.
+## by flush() as the player catches up, so a dense window loses no notes. Params and gain ramps are
+## state, so only the newest of them is held: one value per player and param, and the last
+## MAX_HELD_RAMPS ramps per player (enough for a fade out and the fade back in).
+
+const MAX_HELD_RAMPS := 4
 
 var tracks: Dictionary = {} # "group/instrument" -> AudioSynthPlayer
 var groups: Dictionary = {} # group -> Array[AudioSynthPlayer]
@@ -20,7 +24,7 @@ var sent_notes: int = 0
 var last_contexts: Dictionary = {}
 
 var _warned: Dictionary = {}
-var _held: Array[Dictionary] = []   # {player, cost, frame, is_note, send}
+var _held: Array[Dictionary] = []   # {player, cost, frame, is_note, send, key, keep}
 var _blocked: Dictionary = {}       # players with something in _held: later events queue behind it
 
 func register_player(group: String, instrument: String, player: AudioSynthPlayer) -> void:
@@ -55,7 +59,7 @@ func param(track: String, name: String, value: float, frame: int) -> void:
 	var player: AudioSynthPlayer = tracks[track]
 	# One event per voice.
 	_submit(player, player.polyphony, origin_frame + frame, false,
-			player.schedule_parameter.bind(name, value, origin_frame + frame))
+			player.schedule_parameter.bind(name, value, origin_frame + frame), "param:" + name, 1)
 
 func gain_ramp(group: String, gain: float, frame: int, ramp_frames: int) -> void:
 	if not groups.has(group):
@@ -63,7 +67,7 @@ func gain_ramp(group: String, gain: float, frame: int, ramp_frames: int) -> void
 		return
 	for player: AudioSynthPlayer in groups[group]:
 		_submit(player, 1, origin_frame + frame, false,
-				player.schedule_gain_ramp.bind(gain, origin_frame + frame, ramp_frames))
+				player.schedule_gain_ramp.bind(gain, origin_frame + frame, ramp_frames), "gain", MAX_HELD_RAMPS)
 
 ## Sends what has been held back, as far as the players have room. Held notes whose start has
 ## passed in the meantime are skipped like any other late note.
@@ -78,7 +82,7 @@ func flush() -> void:
 		if item["is_note"] and int(item["frame"]) < _now(player):
 			skipped_notes += 1
 			continue
-		_submit(player, item["cost"], item["frame"], item["is_note"], item["send"])
+		_submit(player, item["cost"], item["frame"], item["is_note"], item["send"], item["key"], item["keep"])
 
 func get_held_count() -> int:
 	return _held.size()
@@ -99,12 +103,24 @@ func clear_held() -> void:
 func _now(player: AudioSynthPlayer) -> int:
 	return int(clock.call()) if clock.is_valid() else player.get_mixed_frames()
 
-func _submit(player: AudioSynthPlayer, cost: int, frame: int, is_note: bool, send: Callable) -> void:
+## keep > 0: at most that many are held per player and key, the oldest making way.
+func _submit(player: AudioSynthPlayer, cost: int, frame: int, is_note: bool, send: Callable, key: String = "", keep: int = 0) -> void:
 	if not _blocked.has(player) and player.get_free_event_slots() >= cost:
 		send.call()
 		return
 	_blocked[player] = true
-	_held.append({"player": player, "cost": cost, "frame": frame, "is_note": is_note, "send": send})
+	if keep > 0:
+		_drop_oldest(player, key, keep - 1)
+	_held.append({"player": player, "cost": cost, "frame": frame, "is_note": is_note, "send": send, "key": key, "keep": keep})
+
+# Removes the oldest held items of this player and key until at most `left` remain.
+func _drop_oldest(player: AudioSynthPlayer, key: String, left: int) -> void:
+	var seen := 0
+	for i in range(_held.size() - 1, -1, -1):
+		if _held[i]["player"] == player and _held[i]["key"] == key:
+			seen += 1
+			if seen > left:
+				_held.remove_at(i)
 
 func _send_note(player: AudioSynthPlayer, track: String, note_number: int, velocity: float, on_frame: int, off_frame: int, controls: Dictionary) -> void:
 	var ctx: SynthNoteContext = player.schedule_note(note_number, velocity, on_frame, off_frame, controls)
