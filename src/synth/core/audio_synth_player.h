@@ -32,6 +32,9 @@ private:
 	// Sends the configuration's master effect chain (or none) to the playback.
 	// Called whenever the playback or the configuration changes.
 	void sync_master_chain();
+	// Sends the configuration's soft_clip and headroom_db to the playback.
+	// Also connected to the configuration's "changed" signal.
+	void sync_output_stage();
 	// Takes a new playback from the stream after (re)starting it.
 	void acquire_playback();
 	// Allocates a voice and builds a context for a note (everything get_context()
@@ -60,6 +63,12 @@ public:
 
 	// Frames the player's playback has mixed (the audio clock). 0 until the playback exists.
 	int64_t get_mixed_frames() const;
+	// Counters of the current playback (0 until it exists; restart_stream()
+	// makes a new one): events applied late or dropped, output samples the
+	// clip stage had to limit, and NaN/inf samples silenced.
+	int64_t get_late_event_count() const;
+	int64_t get_clipped_sample_count() const;
+	int64_t get_non_finite_sample_count() const;
 	// Allocates a voice now (round robin / stealing at schedule time) and queues, in this order:
 	// START_VOICE at p_on_frame, one SET_PARAMETER at p_on_frame per entry of p_controls,
 	// NOTE_ON at p_on_frame, and NOTE_OFF at p_off_frame when p_off_frame >= 0.

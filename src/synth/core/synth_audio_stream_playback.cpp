@@ -1,6 +1,8 @@
 #include "synth_audio_stream_playback.h"
 #include "audio_stream_generator_engine.h"
+#include "denormal_guard.h"
 #include "engine_factory.h"
+#include "output_stage.h"
 #include "synth_configuration.h"
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
@@ -15,6 +17,9 @@ void SynthAudioStreamPlayback::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_mixed_frames"), &SynthAudioStreamPlayback::get_mixed_frames);
 	ClassDB::bind_method(D_METHOD("get_late_event_count"), &SynthAudioStreamPlayback::get_late_event_count);
 	ClassDB::bind_method(D_METHOD("get_pending_event_count"), &SynthAudioStreamPlayback::get_pending_event_count);
+	ClassDB::bind_method(D_METHOD("get_clipped_sample_count"), &SynthAudioStreamPlayback::get_clipped_sample_count);
+	ClassDB::bind_method(D_METHOD("get_non_finite_sample_count"), &SynthAudioStreamPlayback::get_non_finite_sample_count);
+	ClassDB::bind_method(D_METHOD("set_output_stage", "soft_clip", "headroom_db"), &SynthAudioStreamPlayback::set_output_stage);
 	ClassDB::bind_method(D_METHOD("get_active_voice_count"), &SynthAudioStreamPlayback::get_active_voice_count);
 	ClassDB::bind_method(D_METHOD("render_offline", "frames"), &SynthAudioStreamPlayback::render_offline);
 	ClassDB::bind_method(D_METHOD("queue_note", "config", "note", "velocity"), &SynthAudioStreamPlayback::queue_note);
@@ -57,6 +62,21 @@ int SynthAudioStreamPlayback::get_pending_event_count() const {
 
 float SynthAudioStreamPlayback::get_sample_rate() const {
 	return sample_rate;
+}
+
+int64_t SynthAudioStreamPlayback::get_clipped_sample_count() const {
+	return clipped_samples.load(std::memory_order_relaxed);
+}
+
+int64_t SynthAudioStreamPlayback::get_non_finite_sample_count() const {
+	return non_finite_samples.load(std::memory_order_relaxed);
+}
+
+void SynthAudioStreamPlayback::set_output_stage(bool p_soft_clip, float p_headroom_db) {
+	ERR_FAIL_COND_MSG(!Math::is_finite(p_headroom_db), "SynthAudioStreamPlayback: headroom_db must be finite.");
+	const float db = CLAMP(p_headroom_db, 0.0f, OutputStage::MAX_HEADROOM_DB);
+	headroom_gain.store(OutputStage::headroom_to_gain(db), std::memory_order_relaxed);
+	soft_clip.store(p_soft_clip, std::memory_order_relaxed);
 }
 
 // Main thread only. Never call this on a playback the AudioServer is mixing:
@@ -231,6 +251,9 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 			// Applied in process_events and never queued as pending.
 			break;
 		case SynthNoteEvent::GAIN_RAMP: {
+			if (OutputStage::is_non_finite(p_event.value)) {
+				break; // CLAMP lets NaN through, and the gain would stay NaN.
+			}
 			const float target = CLAMP(p_event.value, 0.0f, 4.0f);
 			gain_start = gain_current;
 			gain_target = target;
@@ -368,6 +391,9 @@ void SynthAudioStreamPlayback::remove_active_voice_at(int p_index) {
 }
 
 int SynthAudioStreamPlayback::_mix(AudioFrame *p_buffer, float p_rate_scale, int p_frames) {
+	// The thread belongs to Godot: restored on every exit.
+	const ScopedDenormalGuard denormal_guard;
+
 	const int64_t block_start = mixed_frames.load(std::memory_order_relaxed);
 	process_events(block_start);
 
@@ -399,7 +425,7 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames) {
 			p_buffer[i] = AudioFrame(); // Default constructor creates a silent frame
 		}
 		// A ramp keeps advancing through silence, or a fade-out covering a gap would stall.
-		apply_gain(p_buffer, p_frames, true);
+		apply_output_stage(p_buffer, p_frames, true);
 		return;
 	}
 
@@ -415,12 +441,15 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames) {
 
 	// Process each voice, removing the ones that are completely finished
 	const bool voices_playing = active_voice_count > 0;
+	int non_finite = 0;
 	int i = 0;
 	while (i < active_voice_count) {
 		const Ref<SynthVoice> &voice = active_voices[i];
 
 		if (voice.is_valid()) {
 			voice->render(voice_buffer, p_frames, now);
+			// Before the sum: one bad voice must not reach the master chain.
+			non_finite += voice->silence_non_finite(voice_buffer, p_frames);
 			for (int j = 0; j < p_frames; j++) {
 				mono_mix[j] += voice_buffer[j];
 			}
@@ -435,44 +464,46 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames) {
 		remove_active_voice_at(i);
 	}
 
-	// Master effect chain (or a plain copy to both sides), then limiting.
-	master_bus.process(mono_mix, out_left, out_right, p_frames, start, time_per_frame, voices_playing);
+	// Master effect chain (or a plain copy to both sides), then the output stage.
+	non_finite += master_bus.process(mono_mix, out_left, out_right, p_frames, start, time_per_frame, voices_playing);
+	if (non_finite > 0) {
+		non_finite_samples.fetch_add(non_finite, std::memory_order_relaxed);
+	}
 	for (int j = 0; j < p_frames; j++) {
-		p_buffer[j].left = CLAMP(out_left[j], -1.0f, 1.0f);
-		p_buffer[j].right = CLAMP(out_right[j], -1.0f, 1.0f);
+		p_buffer[j].left = out_left[j];
+		p_buffer[j].right = out_right[j];
 	}
 
-	apply_gain(p_buffer, p_frames, false);
+	apply_output_stage(p_buffer, p_frames, false);
 }
 
-// Audio thread. Applies the output gain after the master bus, so effect tails
-// fade with it. Advances a running ramp by the chunk's frame count.
-void SynthAudioStreamPlayback::apply_gain(AudioFrame *p_buffer, int p_frames, bool p_silent) {
-	if (ramp_total == 0) {
-		if (p_silent || gain_current == 1.0f) {
-			return;
-		}
+// Audio thread. Runs after the master bus, so effect tails fade with the output
+// gain, and limits after the gain so the result never passes full scale.
+// Advances a running ramp by the chunk's frame count.
+void SynthAudioStreamPlayback::apply_output_stage(AudioFrame *p_buffer, int p_frames, bool p_silent) {
+	const float headroom = headroom_gain.load(std::memory_order_relaxed);
+	const bool soft = soft_clip.load(std::memory_order_relaxed);
+	const bool ramping = ramp_total != 0;
+	const double delta = (double)gain_target - (double)gain_start;
+
+	if (!p_silent) {
+		int limited = 0;
 		for (int j = 0; j < p_frames; j++) {
-			p_buffer[j].left *= gain_current;
-			p_buffer[j].right *= gain_current;
+			float g = gain_current;
+			if (ramping) {
+				const int pos = ramp_pos + j;
+				g = pos >= ramp_total ? gain_target : (float)((double)gain_start + delta * (double)pos / (double)ramp_total);
+			}
+			p_buffer[j].left = OutputStage::limit(p_buffer[j].left, headroom, g, soft, limited);
+			p_buffer[j].right = OutputStage::limit(p_buffer[j].right, headroom, g, soft, limited);
 		}
-		return;
+		if (limited > 0) {
+			clipped_samples.fetch_add(limited, std::memory_order_relaxed);
+		}
 	}
 
-	// A ramp is running.
-	const double delta = (double)gain_target - (double)gain_start;
-	for (int j = 0; j < p_frames; j++) {
-		const int pos = ramp_pos + j;
-		float g;
-		if (pos >= ramp_total) {
-			g = gain_target;
-		} else {
-			g = (float)((double)gain_start + delta * (double)pos / (double)ramp_total);
-		}
-		if (!p_silent) {
-			p_buffer[j].left *= g;
-			p_buffer[j].right *= g;
-		}
+	if (!ramping) {
+		return;
 	}
 	ramp_pos += p_frames;
 	if (ramp_pos >= ramp_total) {

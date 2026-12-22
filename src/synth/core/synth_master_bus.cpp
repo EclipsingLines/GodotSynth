@@ -1,4 +1,5 @@
 #include "synth_master_bus.h"
+#include "output_stage.h"
 
 namespace godot {
 
@@ -48,13 +49,13 @@ bool SynthMasterBus::is_ringing() const {
 	return chain.is_valid() && tail_frames_left > 0;
 }
 
-void SynthMasterBus::process(const float *p_mono, float *r_left, float *r_right, int p_frames, double p_start_time, double p_seconds_per_frame, bool p_voices_playing) {
+int SynthMasterBus::process(const float *p_mono, float *r_left, float *r_right, int p_frames, double p_start_time, double p_seconds_per_frame, bool p_voices_playing) {
 	if (chain.is_null()) {
 		for (int i = 0; i < p_frames; i++) {
 			r_left[i] = p_mono[i];
 			r_right[i] = p_mono[i];
 		}
-		return;
+		return OutputStage::silence_non_finite(r_left, p_frames) + OutputStage::silence_non_finite(r_right, p_frames);
 	}
 
 	EffectChain *fx = chain.ptr();
@@ -75,6 +76,14 @@ void SynthMasterBus::process(const float *p_mono, float *r_left, float *r_right,
 	} else {
 		tail_frames_left = MAX((int64_t)0, tail_frames_left - p_frames);
 	}
+
+	// Once per block, not per sample: a source that stays NaN would otherwise
+	// clear the delay lines on every sample.
+	const int bad = OutputStage::silence_non_finite(r_left, p_frames) + OutputStage::silence_non_finite(r_right, p_frames);
+	if (bad > 0) {
+		fx->reset_realtime();
+	}
+	return bad;
 }
 
 } // namespace godot

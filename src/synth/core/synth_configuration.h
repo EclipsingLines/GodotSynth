@@ -19,6 +19,9 @@ private:
 	Ref<EffectChain> master_effect_chain;
 	String output_bus = "Master";
 	int mod_update_rate = 8; // Default to 8 - controls how often modulation values are updated
+	// Output stage, applied to the player's whole output. Both off by default.
+	bool soft_clip = false;
+	float headroom_db = 0.0f;
 
 protected:
 	static void _bind_methods();
@@ -43,6 +46,14 @@ public:
 
 	void set_mod_update_rate(int p_rate);
 	int get_mod_update_rate() const;
+
+	// Soft clip instead of the hard clamp at full scale (see core/output_stage.h).
+	void set_soft_clip(bool p_enabled);
+	bool get_soft_clip() const;
+
+	// Attenuation in dB (0..24) applied before the clip stage.
+	void set_headroom_db(float p_db);
+	float get_headroom_db() const;
 
 	virtual Ref<AudioStreamGeneratorEngine> create_engine() const;
 };

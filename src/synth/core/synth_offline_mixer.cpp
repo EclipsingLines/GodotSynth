@@ -20,6 +20,8 @@ void SynthOfflineMixer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_mixed_frames"), &SynthOfflineMixer::get_mixed_frames);
 	ClassDB::bind_method(D_METHOD("get_track_count"), &SynthOfflineMixer::get_track_count);
 	ClassDB::bind_method(D_METHOD("get_late_event_count"), &SynthOfflineMixer::get_late_event_count);
+	ClassDB::bind_method(D_METHOD("get_clipped_sample_count"), &SynthOfflineMixer::get_clipped_sample_count);
+	ClassDB::bind_method(D_METHOD("get_non_finite_sample_count"), &SynthOfflineMixer::get_non_finite_sample_count);
 }
 
 bool SynthOfflineMixer::init(int p_sample_rate) {
@@ -43,6 +45,7 @@ int SynthOfflineMixer::add_track(const Ref<SynthConfiguration> &p_config, int p_
 	track.config = p_config;
 	track.playback.instantiate();
 	track.playback->set_sample_rate((float)sample_rate);
+	track.playback->set_output_stage(p_config->get_soft_clip(), p_config->get_headroom_db());
 
 	for (int i = 0; i < polyphony; i++) {
 		Ref<AudioStreamGeneratorEngine> engine = EngineFactory::create_engine_from_config(p_config);
@@ -268,6 +271,26 @@ int64_t SynthOfflineMixer::get_late_event_count() const {
 		}
 	}
 	return late;
+}
+
+int64_t SynthOfflineMixer::get_clipped_sample_count() const {
+	int64_t count = 0;
+	for (const Track &track : tracks) {
+		if (track.playback.is_valid()) {
+			count += track.playback->get_clipped_sample_count();
+		}
+	}
+	return count;
+}
+
+int64_t SynthOfflineMixer::get_non_finite_sample_count() const {
+	int64_t count = 0;
+	for (const Track &track : tracks) {
+		if (track.playback.is_valid()) {
+			count += track.playback->get_non_finite_sample_count();
+		}
+	}
+	return count;
 }
 
 } // namespace godot

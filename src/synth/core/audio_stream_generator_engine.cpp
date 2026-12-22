@@ -83,6 +83,12 @@ void AudioStreamGeneratorEngine::reset() {
 	}
 }
 
+void AudioStreamGeneratorEngine::reset_realtime() {
+	if (effect_chain.is_valid()) {
+		effect_chain->reset_realtime();
+	}
+}
+
 void AudioStreamGeneratorEngine::set_sample_rate(float p_sample_rate) {
 	if (p_sample_rate <= 0.0f) {
 		return;

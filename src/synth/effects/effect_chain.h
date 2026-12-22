@@ -58,6 +58,10 @@ public:
 
 	float process_sample(const float &sample, const Ref<SynthNoteContext> &context);
 	void reset();
+	// Audio thread: reset() without touching Godot's containers. Clears the
+	// state of every effect in the signal path, including the right-channel
+	// copies. Allocates nothing.
+	void reset_realtime();
 
 	// Main thread: gets the chain ready for process_stereo() (creates the
 	// right-channel copies, which allocates). Call after set_sample_rate().

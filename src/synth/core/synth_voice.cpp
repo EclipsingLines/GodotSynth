@@ -4,6 +4,7 @@
 #include "audio_stream_generator_engine.h"
 #include "modulated_parameter.h"
 #include "modulation_source.h"
+#include "output_stage.h"
 #include "synth_note_context.h"
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -97,6 +98,14 @@ void SynthVoice::render(float *out, int frames, double p_time) {
 	if (context->is_note_finished()) {
 		active = false;
 	}
+}
+
+int SynthVoice::silence_non_finite(float *out, int frames) {
+	const int count = OutputStage::silence_non_finite(out, frames);
+	if (count > 0 && engine.is_valid()) {
+		engine->reset_realtime();
+	}
+	return count;
 }
 
 } // namespace godot

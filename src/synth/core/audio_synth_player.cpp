@@ -10,6 +10,7 @@
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/variant/callable_method_pointer.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
 namespace godot {
@@ -20,6 +21,9 @@ void AudioSynthPlayer::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("get_context"), &AudioSynthPlayer::get_context);
 	ClassDB::bind_method(D_METHOD("get_mixed_frames"), &AudioSynthPlayer::get_mixed_frames);
+	ClassDB::bind_method(D_METHOD("get_late_event_count"), &AudioSynthPlayer::get_late_event_count);
+	ClassDB::bind_method(D_METHOD("get_clipped_sample_count"), &AudioSynthPlayer::get_clipped_sample_count);
+	ClassDB::bind_method(D_METHOD("get_non_finite_sample_count"), &AudioSynthPlayer::get_non_finite_sample_count);
 	ClassDB::bind_method(D_METHOD("schedule_note", "note", "velocity", "on_frame", "off_frame", "controls"), &AudioSynthPlayer::schedule_note, DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("schedule_parameter", "name", "value", "frame"), &AudioSynthPlayer::schedule_parameter);
 	ClassDB::bind_method(D_METHOD("schedule_gain_ramp", "gain", "frame", "ramp_frames"), &AudioSynthPlayer::schedule_gain_ramp);
@@ -88,8 +92,9 @@ void AudioSynthPlayer::acquire_playback() {
 	if (stream_playback.is_valid()) {
 		playback = Ref<SynthAudioStreamPlayback>(Object::cast_to<SynthAudioStreamPlayback>(stream_playback.ptr()));
 		if (playback.is_valid()) {
-			// A new playback starts without a master chain.
+			// A new playback starts without a master chain or output settings.
 			sync_master_chain();
+			sync_output_stage();
 		}
 	}
 }
@@ -107,8 +112,26 @@ void AudioSynthPlayer::sync_master_chain() {
 	}
 }
 
+void AudioSynthPlayer::sync_output_stage() {
+	if (!playback.is_valid()) {
+		return;
+	}
+	if (configuration.is_valid()) {
+		playback->set_output_stage(configuration->get_soft_clip(), configuration->get_headroom_db());
+	} else {
+		playback->set_output_stage(false, 0.0f);
+	}
+}
+
 void AudioSynthPlayer::set_configuration(const Ref<SynthConfiguration> &p_config) {
+	const Callable on_changed = callable_mp(this, &AudioSynthPlayer::sync_output_stage);
+	if (configuration.is_valid() && configuration->is_connected("changed", on_changed)) {
+		configuration->disconnect("changed", on_changed);
+	}
 	configuration = p_config;
+	if (configuration.is_valid()) {
+		configuration->connect("changed", on_changed);
+	}
 
 	// Stop all current voices when configuration changes
 	stop_all_notes();
@@ -129,6 +152,7 @@ void AudioSynthPlayer::set_configuration(const Ref<SynthConfiguration> &p_config
 	}
 
 	sync_master_chain();
+	sync_output_stage();
 
 	// Reinitialize the voice pool with the new configuration
 	initialize_voice_pool();
@@ -284,6 +308,18 @@ Ref<SynthNoteContext> AudioSynthPlayer::get_context() {
 
 int64_t AudioSynthPlayer::get_mixed_frames() const {
 	return playback.is_valid() ? playback->get_mixed_frames() : 0;
+}
+
+int64_t AudioSynthPlayer::get_late_event_count() const {
+	return playback.is_valid() ? playback->get_late_event_count() : 0;
+}
+
+int64_t AudioSynthPlayer::get_clipped_sample_count() const {
+	return playback.is_valid() ? playback->get_clipped_sample_count() : 0;
+}
+
+int64_t AudioSynthPlayer::get_non_finite_sample_count() const {
+	return playback.is_valid() ? playback->get_non_finite_sample_count() : 0;
 }
 
 Ref<SynthNoteContext> AudioSynthPlayer::schedule_note(int p_note, float p_velocity, int64_t p_on_frame, int64_t p_off_frame, const Dictionary &p_controls) {

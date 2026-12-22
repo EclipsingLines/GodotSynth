@@ -157,4 +157,15 @@ void EffectChain::reset() {
 	}
 }
 
+void EffectChain::reset_realtime() {
+	for (SynthAudioEffect *effect : effect_ptrs) {
+		effect->reset();
+	}
+	for (Ref<SynthAudioEffect> &copy : right_copies) {
+		if (copy.is_valid()) {
+			copy->reset();
+		}
+	}
+}
+
 } // namespace godot

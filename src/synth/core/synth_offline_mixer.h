@@ -59,6 +59,8 @@ public:
 	int64_t get_mixed_frames() const;
 	int get_track_count() const;
 	int64_t get_late_event_count() const; // sum over the tracks' playbacks
+	int64_t get_clipped_sample_count() const; // per track, before the tracks are summed
+	int64_t get_non_finite_sample_count() const; // sum over the tracks' playbacks
 };
 
 } // namespace godot

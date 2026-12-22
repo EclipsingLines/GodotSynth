@@ -40,8 +40,15 @@ public:
 	 * @brief Renders one note as stereo frames (x = left, y = right), through
 	 * the configuration's master_effect_chain like AudioSynthPlayer does.
 	 * Same parameters as render_note(). render_note() leaves the master chain out.
+	 *
+	 * Silences NaN/inf like the live mix (see get_non_finite_sample_count) and
+	 * applies headroom_db and soft_clip. Unlike the live mix it does not hard
+	 * clamp, so a configuration that would clip shows peaks above 1.
 	 */
 	static PackedVector2Array render_note_stereo(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity, double p_duration, double p_release_at = -1.0, float p_sample_rate = 44100.0f, int p_block_size = 512);
+
+	/// NaN/inf samples silenced by all render_note_stereo() calls so far.
+	static int64_t get_non_finite_sample_count();
 };
 
 } // namespace godot

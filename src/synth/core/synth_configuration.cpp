@@ -1,6 +1,7 @@
 #include "synth_configuration.h"
 #include "audio_stream_generator_engine.h"
 #include "modulated_parameter.h"
+#include "output_stage.h"
 #include <godot_cpp/classes/audio_server.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -26,6 +27,14 @@ void SynthConfiguration::_bind_methods() {
 
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "output_bus", PROPERTY_HINT_ENUM, ""), "set_output_bus", "get_output_bus");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "mod_update_rate", PROPERTY_HINT_ENUM, "1,2,4,8,16"), "set_mod_update_rate", "get_mod_update_rate");
+
+	ClassDB::bind_method(D_METHOD("set_soft_clip", "enabled"), &SynthConfiguration::set_soft_clip);
+	ClassDB::bind_method(D_METHOD("get_soft_clip"), &SynthConfiguration::get_soft_clip);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "soft_clip"), "set_soft_clip", "get_soft_clip");
+
+	ClassDB::bind_method(D_METHOD("set_headroom_db", "db"), &SynthConfiguration::set_headroom_db);
+	ClassDB::bind_method(D_METHOD("get_headroom_db"), &SynthConfiguration::get_headroom_db);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "headroom_db", PROPERTY_HINT_RANGE, "0,24,0.1,suffix:dB"), "set_headroom_db", "get_headroom_db");
 
 	ADD_PROPERTY(PropertyInfo(Variant::DICTIONARY, "parameters", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_STORAGE), "", "get_parameters");
 }
@@ -91,6 +100,25 @@ void SynthConfiguration::set_mod_update_rate(int p_rate) {
 
 int SynthConfiguration::get_mod_update_rate() const {
 	return mod_update_rate;
+}
+
+void SynthConfiguration::set_soft_clip(bool p_enabled) {
+	soft_clip = p_enabled;
+	emit_changed();
+}
+
+bool SynthConfiguration::get_soft_clip() const {
+	return soft_clip;
+}
+
+void SynthConfiguration::set_headroom_db(float p_db) {
+	ERR_FAIL_COND_MSG(!Math::is_finite(p_db), "SynthConfiguration: headroom_db must be finite.");
+	headroom_db = CLAMP(p_db, 0.0f, OutputStage::MAX_HEADROOM_DB);
+	emit_changed();
+}
+
+float SynthConfiguration::get_headroom_db() const {
+	return headroom_db;
 }
 
 Ref<AudioStreamGeneratorEngine> SynthConfiguration::create_engine() const {

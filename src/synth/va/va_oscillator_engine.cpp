@@ -218,6 +218,12 @@ void VAOscillatorEngine::reset() {
 	AudioStreamGeneratorEngine::reset();
 }
 
+void VAOscillatorEngine::reset_realtime() {
+	// A NaN pitch leaves NaN in the phase accumulators.
+	reset_phases();
+	AudioStreamGeneratorEngine::reset_realtime();
+}
+
 Ref<AudioStreamGeneratorEngine> VAOscillatorEngine::duplicate() const {
 	Ref<VAOscillatorEngine> new_engine = memnew(VAOscillatorEngine);
 

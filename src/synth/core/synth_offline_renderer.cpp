@@ -1,14 +1,31 @@
 #include "synth_offline_renderer.h"
 #include "audio_stream_generator_engine.h"
+#include "denormal_guard.h"
 #include "engine_factory.h"
+#include "output_stage.h"
 #include "synth_configuration.h"
 #include "synth_master_bus.h"
 #include "synth_note_context.h"
 #include "synth_voice.h"
 #include <godot_cpp/core/class_db.hpp>
+#include <atomic>
 #include <vector>
 
 namespace godot {
+
+namespace {
+
+std::atomic<int64_t> offline_non_finite_samples{ 0 };
+
+// Renders one voice into a new buffer. With p_guard, NaN/inf is silenced and
+// the voice's state cleared block by block, as the live mix does.
+PackedFloat32Array render_voice(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity, double p_duration, double p_release_at, float p_sample_rate, int p_block_size, bool p_guard);
+
+} // namespace
+
+int64_t SynthOfflineRenderer::get_non_finite_sample_count() {
+	return offline_non_finite_samples.load(std::memory_order_relaxed);
+}
 
 void SynthOfflineRenderer::_bind_methods() {
 	ClassDB::bind_static_method("SynthOfflineRenderer",
@@ -17,11 +34,13 @@ void SynthOfflineRenderer::_bind_methods() {
 	ClassDB::bind_static_method("SynthOfflineRenderer",
 			D_METHOD("render_note_stereo", "config", "note", "velocity", "duration", "release_at", "sample_rate", "block_size"),
 			&SynthOfflineRenderer::render_note_stereo, DEFVAL(-1.0), DEFVAL(44100.0f), DEFVAL(512));
+	ClassDB::bind_static_method("SynthOfflineRenderer", D_METHOD("get_non_finite_sample_count"), &SynthOfflineRenderer::get_non_finite_sample_count);
 }
 
 PackedVector2Array SynthOfflineRenderer::render_note_stereo(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity, double p_duration, double p_release_at, float p_sample_rate, int p_block_size) {
+	const ScopedDenormalGuard denormal_guard;
 	PackedVector2Array output;
-	PackedFloat32Array mono = render_note(p_config, p_note, p_velocity, p_duration, p_release_at, p_sample_rate, p_block_size);
+	PackedFloat32Array mono = render_voice(p_config, p_note, p_velocity, p_duration, p_release_at, p_sample_rate, p_block_size, true);
 	if (mono.is_empty()) {
 		return output;
 	}
@@ -31,6 +50,9 @@ PackedVector2Array SynthOfflineRenderer::render_note_stereo(const Ref<SynthConfi
 	float tail_seconds = 0.0f;
 	Ref<EffectChain> chain = SynthMasterBus::prepare_chain(p_config->get_master_effect_chain(), p_sample_rate, tail_seconds);
 	bus.swap_chain(chain, tail_seconds, p_sample_rate);
+
+	const float headroom = OutputStage::headroom_to_gain(p_config->get_headroom_db());
+	const bool soft = p_config->get_soft_clip();
 
 	const int64_t total = mono.size();
 	output.resize(total);
@@ -43,9 +65,18 @@ PackedVector2Array SynthOfflineRenderer::render_note_stereo(const Ref<SynthConfi
 	int64_t done = 0;
 	while (done < total) {
 		const int frames = (int)MIN((int64_t)p_block_size, total - done);
-		bus.process(src + done, left.data(), right.data(), frames, (double)done * seconds_per_sample, seconds_per_sample, true);
+		const int bad = bus.process(src + done, left.data(), right.data(), frames, (double)done * seconds_per_sample, seconds_per_sample, true);
+		if (bad > 0) {
+			offline_non_finite_samples.fetch_add(bad, std::memory_order_relaxed);
+		}
 		for (int i = 0; i < frames; i++) {
-			dst[done + i] = Vector2(left[i], right[i]);
+			float l = left[i] * headroom;
+			float r = right[i] * headroom;
+			if (soft) {
+				l = OutputStage::soft_clip(l);
+				r = OutputStage::soft_clip(r);
+			}
+			dst[done + i] = Vector2(l, r);
 		}
 		done += frames;
 	}
@@ -54,6 +85,14 @@ PackedVector2Array SynthOfflineRenderer::render_note_stereo(const Ref<SynthConfi
 }
 
 PackedFloat32Array SynthOfflineRenderer::render_note(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity, double p_duration, double p_release_at, float p_sample_rate, int p_block_size) {
+	const ScopedDenormalGuard denormal_guard;
+	// Unguarded: these are the samples exactly as the voice produces them.
+	return render_voice(p_config, p_note, p_velocity, p_duration, p_release_at, p_sample_rate, p_block_size, false);
+}
+
+namespace {
+
+PackedFloat32Array render_voice(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity, double p_duration, double p_release_at, float p_sample_rate, int p_block_size, bool p_guard) {
 	PackedFloat32Array output;
 	ERR_FAIL_COND_V_MSG(p_config.is_null(), output, "SynthOfflineRenderer: config is null.");
 	ERR_FAIL_COND_V_MSG(p_sample_rate <= 0.0f, output, "SynthOfflineRenderer: sample_rate must be positive.");
@@ -98,10 +137,18 @@ PackedFloat32Array SynthOfflineRenderer::render_note(const Ref<SynthConfiguratio
 		for (int i = count; i < frames; i++) {
 			dst[written + i] = 0.0f;
 		}
+		if (p_guard) {
+			const int bad = voice->silence_non_finite(dst + written, frames);
+			if (bad > 0) {
+				offline_non_finite_samples.fetch_add(bad, std::memory_order_relaxed);
+			}
+		}
 		written += frames;
 	}
 
 	return output;
 }
+
+} // namespace
 
 } // namespace godot

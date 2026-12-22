@@ -83,6 +83,10 @@ public:
 
 	PackedFloat32Array process_block(int buffer_size, double p_time);
 
+	// Audio thread: silences NaN/inf in a block render() just produced and, if
+	// there were any, clears the engine's state. Returns how many there were.
+	int silence_non_finite(float *out, int frames);
+
 	// Audio thread: renders `frames` samples into `out` without allocating
 	// (process_block() is the scripting wrapper around it).
 	void render(float *out, int frames, double p_time);

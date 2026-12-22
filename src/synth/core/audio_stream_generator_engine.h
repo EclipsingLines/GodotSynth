@@ -30,6 +30,9 @@ public:
 	// implement process_block().
 	virtual void render(float *out, int frames, const Ref<SynthNoteContext> &context, bool use_fast_pitch);
 	virtual void reset();
+	// Audio thread: clears the DSP state after the voice produced NaN/inf, so
+	// it can play again. Allocates nothing.
+	virtual void reset_realtime();
 
 	void set_sample_rate(float p_sample_rate);
 	float get_sample_rate() const;
