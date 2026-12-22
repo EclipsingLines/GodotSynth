@@ -115,7 +115,7 @@ static func pick_handle(pos: Vector2, positions: Dictionary, radius: float) -> S
 
 
 # The property value that puts the handle at pos, clamped to the property's range.
-static func value_from_position(handle: String, pos: Vector2, values: Dictionary, span: float, plot: Rect2) -> float:
+static func value_from_position(handle: String, pos: Vector2, values: Dictionary, span: float, plot: Rect2, max_time := MAX_TIME) -> float:
 	if handle == "sustain_level":
 		return clampf(snappedf((plot.end.y - pos.y) / plot.size.y, LEVEL_STEP), 0.0, 1.0)
 	var time := (pos.x - plot.position.x) / plot.size.x * span
@@ -125,4 +125,4 @@ static func value_from_position(handle: String, pos: Vector2, values: Dictionary
 			time -= bounds[1]
 		"release":
 			time -= bounds[3]
-	return clampf(snappedf(time, TIME_STEP), MIN_TIME, MAX_TIME)
+	return clampf(snappedf(time, TIME_STEP), MIN_TIME, max_time)
