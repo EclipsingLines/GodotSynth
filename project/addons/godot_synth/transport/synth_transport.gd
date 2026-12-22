@@ -90,7 +90,9 @@ func poll_window() -> CycleWindow:
 	w.to_cycle = _scheduled_to
 	if not running:
 		return w
-	var horizon := _now_frame() - origin_frame + roundi(lookahead_sec * float(sample_rate))
+	var now := _now_frame() - origin_frame
+	_prune_segments(now)
+	var horizon := now + roundi(lookahead_sec * float(sample_rate))
 	var to_cycle := frame_to_cycle(horizon)
 	if to_cycle > _scheduled_to:
 		w.to_cycle = to_cycle
@@ -109,6 +111,12 @@ func reanchor_if_unscheduled() -> bool:
 		return false
 	origin_frame = _now_frame() + roundi(start_delay_sec * float(sample_rate))
 	return true
+
+## Drops the tempo segments that are over: both the clock and the window cursor have passed the
+## start of the next one, so no later conversion needs them.
+func _prune_segments(now: int) -> void:
+	while _segments.size() > 1 and int(_segments[1]["start_frame"]) <= now and float(_segments[1]["start_cycle"]) <= _scheduled_to:
+		_segments.pop_front()
 
 ## Restarts every player under [method AudioServer.lock] so their clocks start together,
 ## then places cycle 0 [member start_delay_sec] in the future.

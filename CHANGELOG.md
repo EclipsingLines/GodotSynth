@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A playable adaptive cue demo: the scene `addons/godot_synth/cue/demo/cue_demo.tscn` and `forest_demo.cue` (`tests/test_cue_demo.gd`)
 - `CuePlayer.keep_playing_when_paused` keeps the cue running while the tree is paused (off by default)
 - `CuePlayer.bus` and `CuePlayer.volume_db`, applied to every player of the cue and live when changed
+- `CuePlayer.set_tempo(bpm)` and `get_tempo()`; the change starts on a bar line. `SynthTransport` drops tempo segments the audio clock has passed, so changing tempo often does not grow its map
 
 ### Changed
 

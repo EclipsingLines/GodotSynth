@@ -191,6 +191,24 @@ func get_param(name: String) -> float:
 		return conductor.get_param(name)
 	return 0.0
 
+## Changes the tempo, in beats per minute of the cue's own time signature. It takes effect at the
+## next bar line after what has already been scheduled, and lasts until the next load.
+func set_tempo(bpm: float) -> bool:
+	if not _loaded or transport == null or conductor == null:
+		push_warning("CuePlayer: set_tempo before load")
+		return false
+	if not (bpm > 0.0 and is_finite(bpm)):
+		push_warning("CuePlayer: tempo must be a positive number, got %f" % bpm)
+		return false
+	transport.set_cps(bpm / 60.0 / float(conductor.beats_per_bar))
+	return true
+
+## The tempo last set, by the cue or set_tempo(), in beats per minute. 0 with nothing loaded.
+func get_tempo() -> float:
+	if transport == null or conductor == null:
+		return 0.0
+	return transport.get_cps() * 60.0 * float(conductor.beats_per_bar)
+
 func get_current_cycle() -> float:
 	if transport != null:
 		return transport.get_current_cycle()

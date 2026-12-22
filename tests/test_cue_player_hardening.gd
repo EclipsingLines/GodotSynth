@@ -67,6 +67,7 @@ func _run() -> void:
 	test_stall()
 	await test_pause()
 	test_bus_and_volume()
+	test_tempo()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
 	quit(0 if failures.is_empty() else 1)
 
@@ -259,3 +260,31 @@ func test_bus_and_volume() -> void:
 	drop(cp)
 	AudioServer.remove_bus(AudioServer.get_bus_index("Sfx"))
 	AudioServer.remove_bus(AudioServer.get_bus_index("Music"))
+
+func test_tempo() -> void:
+	var cp = make_player("tempo 480\nstate a:\n  s(\"kick*4\")\n")
+	cp.transport.frame_source = _fake_clock
+	check("tempo: the cue's own", is_equal_approx(cp.get_tempo(), 480.0), str(cp.get_tempo()))
+	cp.play()
+	cp._process(0.0)
+	check("tempo: set_tempo accepted", cp.set_tempo(240.0), "")
+	var t = cp.transport
+	check("tempo: it forwards to the transport", is_equal_approx(t.get_cps(), 1.0) and is_equal_approx(cp.get_tempo(), 240.0), str(t.get_cps()))
+	check("tempo: it starts at the next bar", t.cycle_to_frame(1.0) == CYCLE and t.cycle_to_frame(2.0) == 3 * CYCLE, "%d %d" % [t.cycle_to_frame(1.0), t.cycle_to_frame(2.0)])
+	check("tempo: nonsense is refused", not cp.set_tempo(0.0) and not cp.set_tempo(-10.0) and not cp.set_tempo(NAN) and is_equal_approx(cp.get_tempo(), 240.0), str(cp.get_tempo()))
+
+	# A tempo change every bar must not grow the tempo map.
+	var largest := 0
+	for bar in range(1, 60):
+		cp.set_tempo(200.0 + float(bar % 7) * 20.0)
+		_fake = t.cycle_to_absolute_frame(float(bar) + 0.1)
+		cp._process(0.0)
+		largest = maxi(largest, t._segments.size())
+	check("tempo: passed tempo segments are pruned", largest <= 2, "largest tempo map %d" % largest)
+	var cycle: float = cp.get_current_cycle()
+	check("tempo: the position stays continuous", absf(cycle - 59.1) < 0.001, str(cycle))
+	drop(cp)
+
+	var empty = PlayerScript.new()
+	check("tempo: refused with nothing loaded", not empty.set_tempo(120.0) and empty.get_tempo() == 0.0, "")
+	empty.free()
