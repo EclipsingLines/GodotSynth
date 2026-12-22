@@ -37,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CuePlayer.prebuffer(seconds)` schedules further ahead once, before a blocking load, and returns how far it got (also `get_scheduled_ahead()`); `CuePlayer.lookahead` is exported; `get_late_event_count()` (late or refused events) on `AudioSynthPlayer` and, summed over its players, on `CuePlayer`; `AudioSynthPlayer.get_free_event_slots()`
 - `docs/adaptive-music.md`, a quickstart for `CuePlayer`
 - `tools/cue_render.gd`, a headless cue-plus-scenario to WAV renderer; `--analysis <json>` also writes a JSON report that combines the audio and event analysis per section with plain-English summary lines
+- `tools/cue_fuzz.gd`, a grammar-driven fuzzer for the cue language that runs cases in child processes and minimises failures, and `CueGbnf.generate()`, which draws random sentences from a GBNF grammar (`tests/test_cue_fuzz.gd`)
+- Safety limits for cues: source length, nesting depth, repeat counts, events per cycle, query work per cycle and per second, time resolution and the number of players. A cue past one is rejected with an `E_LIMIT_*` error when it is loaded (section 10 of `docs/cue-language.md`). `CuePlayer.set_tempo()` refuses a tempo at which the loaded cue would pass the work limit
 - `docs/cue-language.md`, the cue language reference, with its function table generated from `CueLib.FUNCTIONS` and its instrument table generated from the catalog. `tools/cue_reference.gd` regenerates both tables, and `--check` fails when the page is out of date
 - `.cue` files are resources (`CueFile`): they show in the FileSystem dock, load with `load()`, and are part of an export without an include filter. `CuePlayer` has a new `cue` property, which wins over `cue_path`, and `load_assigned()`. With the plugin enabled, the editor warns about errors in a new or saved cue with file, line and column (`tests/test_cue_resource.gd`)
 - A provider-neutral cue prompt pack under `prompts/cue/`: a system prompt, six request/cue examples and `pack.json`, assembled by `CuePrompt` and printed as one text block by `tools/cue_prompt.gd`
@@ -81,6 +83,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The per-voice copies of the filtered, multi-tap, ping-pong and tape delays and of the bitcrush, clip, foldback, overdrive and wave-shaper distortions lost each parameter's modulation amount, type and invert setting, so modulation set on those effects was not heard. They now copy parameters in full.
 - The formant filter's per-voice copy kept the default vowel's coefficients instead of the configured vowel
 - Reverse and tape delays could read outside their buffers at very short or rounded delay times
+- Cue language: `sometimesBy` and `someCyclesBy` accept a patterned probability, as documented; they validated and then failed to compile
+- Cue language: `s`, `n` and `note` can follow a transform, as in `rev().note(48)`; this validated and then failed to compile
+- Cue language: a sound pattern where a number is expected no longer raises a script error: it reads as 0, and `range` passes the sound through unchanged
+- Cue language: integers past 64 bits raised a script error while being read
+- Cue validator: a chain of lets that each use the one before twice no longer takes exponential time
 - `VAOscillatorEngine.duplicate()` dropped the modulation update rate, and a rate of 0 crashed
 - `Reverb` could build up instead of decaying (its feedback loop gain was above 1 at the default settings), and its `reset()` printed to the console
 - `CuePlayer`: after a frame stall longer than the lookahead, the missed notes no longer all fire at once. State switches, binds and gain ramps still apply; notes whose start has passed are skipped, including held notes (they return at their next onset). A hitch between `play()` and the first frame no longer costs the first beat. `get_skipped_note_count()` reports the skips

@@ -73,6 +73,7 @@ var _sink: CueLiveSink
 var _loaded: bool = false
 var _playing: bool = false
 var _log_seen: int = 0
+var _max_cps: float = INF              # past it the loaded cue costs more than the work limit
 var _state_preset: String = ""        # "state" written while stopped
 var _param_presets: Dictionary = {}   # "params/<name>" written while stopped
 var _announce: Array[Dictionary] = []    # {cycle, from, to}: switches the clock has not passed yet
@@ -158,6 +159,7 @@ func load_source(source: String) -> Array[Dictionary]:
 	var tempo: Dictionary = compiled["tempo"]
 	transport.reset_tempo(float(tempo["bpm"]) / 60.0 / float(tempo["beats"]))
 	conductor = CueConductor.new(compiled, catalog, _sink, transport.cycle_to_frame, pairs)
+	_max_cps = CueCost.measure(parsed["ast"])["max_cps"]
 	_loaded = true
 	diagnostics = validated
 	notify_property_list_changed()
@@ -242,7 +244,8 @@ func get_param(name: String) -> float:
 
 ## Changes the tempo, in beats per minute of the cue's own time signature. It takes effect at the
 ## next bar line after what has already been scheduled, and lasts until the next load.
-## Refuses values that are not above 0 and at most MAX_TEMPO_BPM.
+## Refuses values that are not above 0 and at most MAX_TEMPO_BPM, and tempos at which the loaded
+## cue would pass CueValidator.MAX_WORK_PER_SECOND.
 func set_tempo(bpm: float) -> bool:
 	if not _loaded or transport == null or conductor == null:
 		push_warning("CuePlayer: set_tempo before load")
@@ -250,7 +253,12 @@ func set_tempo(bpm: float) -> bool:
 	if not (bpm > 0.0 and bpm <= MAX_TEMPO_BPM):   # also false for NaN
 		push_warning("CuePlayer: tempo must be above 0 and at most %d, got %f" % [int(MAX_TEMPO_BPM), bpm])
 		return false
-	transport.set_cps(bpm / 60.0 / float(conductor.beats_per_bar))
+	var cps := bpm / 60.0 / float(conductor.beats_per_bar)
+	if cps > _max_cps:
+		push_warning("CuePlayer: this cue is too heavy to play above %d bpm, got %f" % [
+				int(_max_cps * 60.0 * conductor.beats_per_bar), bpm])
+		return false
+	transport.set_cps(cps)
 	return true
 
 ## The tempo last set, by the cue or set_tempo(), in beats per minute. 0 with nothing loaded.
@@ -316,7 +324,9 @@ func get_late_event_count() -> int:
 ##
 ## Returns how far ahead the players are now scheduled, in seconds (get_scheduled_ahead()), or 0.0
 ## when refused. A dense cue can fill the players before `seconds` is reached; scheduling stops
-## there, no note is lost, and later frames schedule the rest. It may take up to 0.1 s.
+## there, no note is lost, and later frames schedule the rest. The call takes as long as scheduling
+## that far costs: a small part of the time scheduled for most cues, up to about a third of it
+## for the heaviest cues the limits accept. The 0.1 s limit inside is only on waiting for room in the players.
 func prebuffer(seconds: float) -> float:
 	if not _playing:
 		push_warning("CuePlayer: prebuffer before play")

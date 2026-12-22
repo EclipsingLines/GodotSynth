@@ -7,8 +7,19 @@ class_name CuePattern extends RefCounted
 
 var query: Callable
 
+## For tests and the fuzzer: while `count_work` is on, every pattern built adds
+## one to `work_done` per query, and one per hap the query returns. Those are the
+## steps CueCost's work figures bound. It costs a playing cue nothing.
+static var count_work := false
+static var work_done := 0
+
 func _init(q: Callable = Callable()) -> void:
 	query = q
+	if count_work:
+		query = func(state: Dictionary) -> Array[CueHap]:
+			var out: Array[CueHap] = q.call(state)
+			work_done += 1 + out.size()
+			return out
 
 # Entry points.
 
@@ -104,6 +115,15 @@ static func to_frac(v: Variant) -> CueFrac:
 	if v is float:
 		return CueFrac.from_float(v)
 	return CueFrac.zero()
+
+# A hap value read as a number. Pattern values can be sounds (dictionaries),
+# which have no numeric reading and count as 0.
+static func to_number(v: Variant) -> float:
+	match typeof(v):
+		TYPE_BOOL, TYPE_INT, TYPE_FLOAT, TYPE_STRING:
+			return float(v)
+		_:
+			return 0.0
 
 static func truthy(v: Variant) -> bool:
 	match typeof(v):
@@ -405,12 +425,18 @@ func segment(k: CueFrac) -> CuePattern:
 	return struct(pure(true).fast(k))
 
 func range(lo: float, hi: float) -> CuePattern:
-	return fmap(func(v: Variant) -> Variant: return float(v) * (hi - lo) + lo)
+	return fmap(func(v: Variant) -> Variant:
+		if v is Dictionary:
+			return v
+		return to_number(v) * (hi - lo) + lo)
 
 func range_pat(lo: CuePattern, hi: CuePattern) -> CuePattern:
 	return app_left(lo, func(v: Variant, l: Variant) -> Variant:
 		return {"v": v, "lo": l}).app_left(hi, func(d: Variant, h: Variant) -> Variant:
-			return float(d["v"]) * (float(h) - float(d["lo"])) + float(d["lo"]))
+			if d["v"] is Dictionary:
+				return d["v"]
+			var low := to_number(d["lo"])
+			return to_number(d["v"]) * (to_number(h) - low) + low)
 
 # The control join: structure and parts come from the receiver, and the argument
 # is sampled at each receiver hap's whole begin (part begin for a signal), never

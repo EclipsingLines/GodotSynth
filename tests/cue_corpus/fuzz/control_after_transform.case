@@ -1,0 +1,5 @@
+// expect: ok
+// s, n and note are methods too, so they can follow a transform.
+state st0:
+  s("arp").someCyclesBy(0.125, rev().note(48))
+  s("pad").every(2, fast(2).s("lead").n(3))

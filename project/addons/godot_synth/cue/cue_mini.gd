@@ -8,6 +8,7 @@ extends RefCounted
 ## Returns {ok: bool, ast: Variant, error: Dictionary}.
 ## ok:  {ok = true,  ast = <mini AST root>, error = {}}
 ## err: {ok = false, ast = null, error = {message: String, col: int}}
+## Brackets nested past CueValidator.MAX_NESTING also carry code: E_LIMIT_DEPTH.
 static func parse(text: String) -> Dictionary:
 	var parser := _Parser.new(text)
 	var ast: Variant = parser.parse()
@@ -16,10 +17,19 @@ static func parse(text: String) -> Dictionary:
 	return {"ok": true, "ast": ast, "error": {}}
 
 
+## String.to_int with out-of-range digit runs held at a large value, which the
+## engine would otherwise report as an error. Takes an optionally signed integer.
+static func to_int_clamped(digits: String) -> int:
+	if digits.trim_prefix("-").trim_prefix("+").lstrip("0").length() > 18:
+		return -999999999999999999 if digits.begins_with("-") else 999999999999999999
+	return digits.to_int()
+
+
 class _Parser:
 	var text: String
 	var pos: int = 0
 	var error: Dictionary = {}
+	var _nesting: int = 0
 
 	func _init(p_text: String) -> void:
 		text = p_text
@@ -116,6 +126,17 @@ class _Parser:
 		return {"type": "step", "term": term, "mods": mods, "col": term["col"]}
 
 	func parse_term() -> Variant:
+		_nesting += 1
+		# A term outside any bracket is level 1.
+		if _nesting > CueValidator.MAX_NESTING + 1:
+			_fail("brackets nest deeper than %d levels" % CueValidator.MAX_NESTING, pos)
+			error["code"] = "E_LIMIT_DEPTH"
+			return null
+		var node: Variant = _parse_term_body()
+		_nesting -= 1
+		return node
+
+	func _parse_term_body() -> Variant:
 		var start := pos
 		if pos >= text.length():
 			_fail("expected a term", pos)
@@ -289,7 +310,7 @@ class _Parser:
 		var start := pos
 		while pos < text.length() and _is_digit(text[pos]):
 			pos += 1
-		return int(text.substr(start, pos - start))
+		return CueMini.to_int_clamped(text.substr(start, pos - start))
 
 	func _scan_number() -> String:
 		var start := pos

@@ -283,7 +283,7 @@ static func _eval_call(node: Dictionary, ctx: Dictionary) -> Variant:
 		return CuePattern.silence()
 
 	if receiver is Callable:
-		if kind == "method":
+		if kind == "method" or bool(entry.get("also_method", false)):
 			var receiver_transform: Callable = receiver
 			var captured_name := name
 			var captured_argv := argv
@@ -451,7 +451,7 @@ static func _s_atom(a: Dictionary) -> Variant:
 	var value := {"s": text}
 	var suffix := String(a.get("suffix", ""))
 	if suffix.is_valid_int():
-		value["n"] = suffix.to_int()
+		value["n"] = CueMini.to_int_clamped(suffix)
 	return value
 
 static func _n_atom(a: Dictionary) -> Variant:
@@ -511,7 +511,7 @@ static func _construct(name: String, argv: Array, ctx: Dictionary, site: int) ->
 			if argv[0] is CuePattern:
 				var count_pat: CuePattern = argv[0]
 				return CuePattern.patternify_inner(count_pat, func(v: Variant) -> CuePattern:
-					return _run_pattern(floori(float(v))))
+					return _run_pattern(floori(CuePattern.to_number(v))))
 			return _run_pattern(floori(float(argv[0])))
 		"game":
 			return _game_pattern(String(argv[0]))
@@ -532,7 +532,7 @@ static func _construct(name: String, argv: Array, ctx: Dictionary, site: int) ->
 				var k_pat: CuePattern = argv[0]
 				var seed := int(ctx["seed"])
 				return CuePattern.patternify_inner(k_pat, func(v: Variant) -> CuePattern:
-					return CueSignals.irand(floori(float(v)), seed, site))
+					return CueSignals.irand(floori(CuePattern.to_number(v)), seed, site))
 			return CueSignals.irand(floori(float(argv[0])), int(ctx["seed"]), site)
 	_error(ctx, null, "E_UNKNOWN_FUNCTION", "cannot construct '" + name + "'")
 	return CuePattern.silence()
@@ -625,7 +625,7 @@ static func _apply_random(name: String, recv: CuePattern, argv: Array, ctx: Dict
 			if p is CuePattern:
 				var p_pat: CuePattern = p
 				return CuePattern.patternify_inner(p_pat, func(v: Variant) -> CuePattern:
-					return recv.degrade_by(float(v), seed, site))
+					return recv.degrade_by(CuePattern.to_number(v), seed, site))
 			if p is float or p is int:
 				return recv.degrade_by(float(p), seed, site)
 			return _kind_error(ctx, recv, name)
@@ -664,11 +664,16 @@ static func _sometimes_apply(recv: CuePattern, argv: Array, ctx: Dictionary, sit
 	if default_p < 0.0:
 		p = argv[0]
 		t = argv[1]
-	if not (p is float or p is int):
-		return _kind_error(ctx, recv, "sometimesBy")
 	if not (t is Callable):
 		return _kind_error(ctx, recv, "sometimesBy")
-	return _sometimes_by(recv, float(p), t, int(ctx["seed"]), site)
+	var seed := int(ctx["seed"])
+	if p is CuePattern:
+		var p_pat: CuePattern = p
+		return CuePattern.patternify_inner(p_pat, func(v: Variant) -> CuePattern:
+			return _sometimes_by(recv, CuePattern.to_number(v), t, seed, site))
+	if not (p is float or p is int):
+		return _kind_error(ctx, recv, "sometimesBy")
+	return _sometimes_by(recv, float(p), t, seed, site)
 
 static func _sometimes_by(recv: CuePattern, p: float, t: Callable, seed: int, site: int) -> CuePattern:
 	var kept := recv.degrade_by(p, seed, site, false)
@@ -681,11 +686,16 @@ static func _some_cycles_apply(recv: CuePattern, argv: Array, ctx: Dictionary, s
 	if default_p < 0.0:
 		p = argv[0]
 		t = argv[1]
-	if not (p is float or p is int):
-		return _kind_error(ctx, recv, "someCyclesBy")
 	if not (t is Callable):
 		return _kind_error(ctx, recv, "someCyclesBy")
-	return _some_cycles_by(recv, float(p), t, int(ctx["seed"]), site)
+	var seed := int(ctx["seed"])
+	if p is CuePattern:
+		var p_pat: CuePattern = p
+		return CuePattern.patternify_inner(p_pat, func(v: Variant) -> CuePattern:
+			return _some_cycles_by(recv, CuePattern.to_number(v), t, seed, site))
+	if not (p is float or p is int):
+		return _kind_error(ctx, recv, "someCyclesBy")
+	return _some_cycles_by(recv, float(p), t, seed, site)
 
 static func _some_cycles_by(recv: CuePattern, p: float, t: Callable, seed: int, site: int) -> CuePattern:
 	var changed := t.call(recv)
@@ -703,7 +713,7 @@ static func _every(recv: CuePattern, k: Variant, t: Callable) -> CuePattern:
 	if k is CuePattern:
 		var k_pat: CuePattern = k
 		return CuePattern.patternify_inner(k_pat, func(v: Variant) -> CuePattern:
-			return _every_const(recv, floori(float(v)), t))
+			return _every_const(recv, floori(CuePattern.to_number(v)), t))
 	if k is float or k is int:
 		return _every_const(recv, floori(float(k)), t)
 	return recv
@@ -743,19 +753,19 @@ static func _euclid_apply(recv: CuePattern, k: Variant, n: Variant, r: Variant) 
 		var n_outer := n
 		var r_outer := r
 		return CuePattern.patternify_inner(k_pat, func(v: Variant) -> CuePattern:
-			return _euclid_apply(recv, floori(float(v)), n_outer, r_outer))
+			return _euclid_apply(recv, floori(CuePattern.to_number(v)), n_outer, r_outer))
 	if n is CuePattern:
 		var n_pat: CuePattern = n
 		var k_outer := k
 		var r_outer := r
 		return CuePattern.patternify_inner(n_pat, func(v: Variant) -> CuePattern:
-			return _euclid_apply(recv, k_outer, floori(float(v)), r_outer))
+			return _euclid_apply(recv, k_outer, floori(CuePattern.to_number(v)), r_outer))
 	if r is CuePattern:
 		var r_pat: CuePattern = r
 		var k_outer := k
 		var n_outer := n
 		return CuePattern.patternify_inner(r_pat, func(v: Variant) -> CuePattern:
-			return _euclid_apply(recv, k_outer, n_outer, floori(float(v))))
+			return _euclid_apply(recv, k_outer, n_outer, floori(CuePattern.to_number(v))))
 	return recv.euclid(floori(float(k)), floori(float(n)), floori(float(r)))
 
 static func _range_apply(recv: CuePattern, lo: Variant, hi: Variant) -> CuePattern:
@@ -805,7 +815,7 @@ static func _transpose_apply(recv: CuePattern, amount: Variant, add_mode: bool) 
 		var d: Dictionary = {}
 		if l is Dictionary:
 			d = (l as Dictionary).duplicate()
-		var delta := float(x)
+		var delta := CuePattern.to_number(x)
 		if add_mode:
 			if d.has("n"):
 				d["n"] = float(d["n"]) + delta

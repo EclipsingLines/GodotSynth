@@ -1,0 +1,9 @@
+// expect: ok
+// A sound pattern where a number is expected counts as 0; it is not a script error.
+state st0:
+  s("kick").range(1, 0.5)
+  s("kick").range(s("hat"), 1)
+  run(s("hat")).s("lead")
+  s("lead").degradeBy(s("hat")).every(s("hat"), rev()).euclid(s("hat"), 8)
+  s("lead").transpose(s("hat")).add(s("hat")).sometimesBy(s("hat"), rev())
+  s("kick").fast(s("hat"))
