@@ -57,7 +57,7 @@ void VASynthConfiguration::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_pitch_base_value", "value"), &VASynthConfiguration::set_pitch_base_value);
 	ClassDB::bind_method(D_METHOD("get_pitch_base_value"), &VASynthConfiguration::get_pitch_base_value);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "pitch", PROPERTY_HINT_RANGE, "0,1,0.01"),
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "pitch", PROPERTY_HINT_RANGE, "-24,24,0.01,or_less,or_greater"),
 			"set_pitch_base_value", "get_pitch_base_value");
 
 	ClassDB::bind_method(D_METHOD("set_pitch_parameter", "param"), &VASynthConfiguration::set_pitch_parameter);
