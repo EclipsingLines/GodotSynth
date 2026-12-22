@@ -27,6 +27,10 @@ func _initialize() -> void:
 	_test_regressions()
 	_test_minimise()
 	_test_limits()
+	_test_cost_rules()
+	_test_limit_sets()
+	_test_estimates()
+	_test_messages()
 	_test_headroom()
 	_test_player()
 	fuzzer.close()
@@ -160,8 +164,22 @@ func _test_limits() -> void:
 		_state("s(\"hat*64\").mask(%s)" % voices), _state("s(\"hat*65\").mask(%s)" % voices))
 	_limit("events of a stinger", "E_LIMIT_DENSITY",
 		head + "stinger x: s(\"hat\").ply(512)\n", head + "stinger x: s(\"hat\").ply(513)\n")
+	_limit("slow by a range that cannot reach 0", "E_LIMIT_DENSITY",
+		"param d 0..10 = 1\n" + _state("s(\"hat\").slow(game(\"d\").range(1, 4))"),
+		"param d 0..10 = 1\n" + _state("s(\"hat\").slow(game(\"d\").range(0, 4))"))
 	_limit("query work", "E_LIMIT_COMPLEXITY",
-		_state("s(\"hat*100\").gain(sine)"), _state("s(\"hat*100\").gain(s(\"hat*100\").gain(sine))"))
+		_state("s(\"hat*100\").gain(sine)"), _state("s(\"hat*100\").gain(s(\"hat*100\").struct(\"1\"))"))
+	var chain_at := func(bpm: int) -> String: return "tempo %d 1/4\n" % bpm + _state("s(\"hat*200\").rev().rev()")
+	_limit("work per second", "E_LIMIT_COMPLEXITY", chain_at.call(240), chain_at.call(1000))
+	# A slow cue is charged for the rate a game may speed it up to.
+	_limit("work per second of a slow cue", "E_LIMIT_COMPLEXITY",
+		"tempo 30\n" + _state("s(\"hat\").struct(\"1\")"), "tempo 30\n" + _state("s(\"hat*400\").struct(\"1\")"))
+	var players := func(states: int) -> String:
+		var text := "let x = s(\"hat kick lead arp\")\n"
+		for i: int in range(states):
+			text += "state s%d:\n  x\n" % i
+		return text
+	_limit("players", "E_LIMIT_PLAYERS", players.call(v.MAX_PLAYERS / 4), players.call(v.MAX_PLAYERS / 4 + 1))
 	_limit("long events", "E_LIMIT_COMPLEXITY",
 		_state("s(\"hat\").segment(0.01)"), _state("s(\"hat\").segment(0.0001)"))
 	var ladder := func(n: int) -> String:
@@ -172,10 +190,80 @@ func _test_limits() -> void:
 	_limit("objects built", "E_LIMIT_COMPLEXITY", ladder.call(19), ladder.call(21))
 	_limit("time resolution", "E_LIMIT_RESOLUTION",
 		_state("s(\"hat\").slow(%d)" % 5000), _state("s(\"hat\").slow(%d)" % 40000000))
+	_limit("one signal time factor on a fine grid", "E_LIMIT_RESOLUTION",
+		_state("s(\"hat*64\").fast(sine.range(1, 2))"), _state("s(\"hat\").slow(2000).fast(sine.range(1, 2))"))
+	_limit("nested signal time factors", "E_LIMIT_RESOLUTION",
+		_state("s(\"hat\").fast(sine.range(1, 2))"),
+		_state("s(\"hat\").fast(sine.range(1, 2)).fast(tri.range(1, 2))"))
 	_limit("slow by a signal that reaches 0", "E_LIMIT_DENSITY",
 		_state("s(\"hat\").slow(sine.range(1, 4))"), _state("s(\"hat\").slow(sine)"))
 	_limit("tempo", "E_LIMIT_TEMPO",
 		"tempo %d %d/4\n" % [v.MAX_BPM, v.MAX_BEATS] + head, "tempo %d\n" % (v.MAX_BPM + 1) + head)
+
+
+## Every method and constructor has its own cost rule.
+func _test_cost_rules() -> void:
+	var missing := CueCost.missing_rules(CueLib.FUNCTIONS.keys())
+	check("every function has a cost rule", missing.is_empty(), str(missing))
+	check("a function without a cost rule is found",
+		Array(CueCost.missing_rules(["plyTwice"])) == ["plyTwice"])
+
+
+## tests/fixtures/cue_limit_sets.gd: cues a musician would write, all accepted,
+## and cues that would freeze a game, all rejected. Counts and verdicts only.
+func _test_limit_sets() -> void:
+	var sets := _limit_sets()
+	var musical: Array = sets.get_script_constant_map()["MUSICAL"]
+	var hostile: Array = sets.get_script_constant_map()["HOSTILE"]
+	check("limit sets are large enough", musical.size() >= 60 and hostile.size() >= 60,
+		"%d musical, %d hostile" % [musical.size(), hostile.size()])
+	for case: Array in musical:
+		var got := _first_error(sets.expand(case[1]))
+		check("musical " + case[0], got == "ok", got)
+	for case: Array in hostile:
+		var got := _first_error(sets.expand(case[2])).get_slice(" ", 0)
+		check("hostile " + case[0], got == case[1], "expected %s, got %s" % [case[1], got])
+
+
+func _limit_sets() -> GDScript:
+	var path := ProjectSettings.globalize_path("res://").path_join("../tests/fixtures/cue_limit_sets.gd")
+	var script := GDScript.new()
+	script.source_code = FileAccess.get_file_as_string(path)
+	script.reload()
+	return script
+
+
+## Cues whose pieces or work a count of onsets alone would miss: what each
+## query really returns stays within the estimate.
+func _test_estimates() -> void:
+	var cases := {
+		"segment over a dense source": "s(\"hat*64\").segment(1)",
+		"struct over a dense source": "s(\"hat*64\").struct(\"1\").ply(3)",
+		"mask with a dense rhythm": "s(\"hat\").mask(\"1*64\")",
+		"euclid over a dense source": "s(\"hat*64\").euclid(1, 1)",
+		"patterned speed": "s(\"hat*16\").fast(\"2 3\".fast(8).segment(1))",
+		"odd speed of a lopsided pattern": "cat(s(\"hat*32\"), silence).fast(1.5)",
+		"shift of a lopsided pattern": "cat(s(\"hat*32\"), silence).late(0.5)",
+		"nested every": "s(\"hat*16\").every(\"<2 3>*4\", iter(4)).sometimesBy(\"0.5 0.2\", ply(3))",
+	}
+	for name: String in cases:
+		var source := _state(cases[name])
+		var parsed := CueParser.parse(source)
+		var estimate: float = CueCost.measure(parsed["ast"])["patterns"]["state a"]["pieces"]
+		var pattern: CuePattern = CueLib.compile(parsed["ast"], 0)["states"]["a"]
+		var most := 0
+		for cycle: int in range(4):
+			most = maxi(most, pattern.query_arc(CueFrac.make(cycle), CueFrac.make(cycle + 1)).size())
+		check("pieces within the estimate: " + name, most <= estimate, "%d pieces, estimate %d" % [most, estimate])
+
+
+func _test_messages() -> void:
+	var text := "state a:\n  s(\"kick\")\n  s(\"hat*600\")\n"
+	var diagnostics := CueValidator.validate(CueParser.parse(text)["ast"], fuzzer.catalog.validator_catalog())
+	var message: String = diagnostics[0]["message"] if diagnostics.size() == 1 else str(diagnostics)
+	check("a limit message names the heaviest layer and the figure",
+		diagnostics.size() == 1 and diagnostics[0]["line"] == 3 and message.contains("about 610 events")
+		and message.contains("limit 512") and message.contains("line 3"), message)
 
 
 ## Every real cue stays at least a factor of 4 inside the limits.
@@ -191,9 +279,14 @@ func _test_headroom() -> void:
 		# The corpus files are written for the fixture catalog, so only the
 		# limits are looked at here.
 		var cost := CueCost.measure(parsed["ast"])
+		# The work per second follows real time, so its margin is what is left
+		# below a share of a debug build's real time: at least 1.4.
+		check("headroom of the work per second " + path.get_file(),
+			cost["load"] * 1.4 <= v.MAX_WORK_PER_SECOND, str(cost["load"]))
 		check("headroom " + path.get_file(), source.length() * 4 <= v.MAX_SOURCE_LENGTH
 			and cost["events"] * 4 <= v.MAX_EVENTS_PER_CYCLE and cost["work"] * 4 <= v.MAX_QUERY_WORK
 			and cost["size"] * 4 <= v.MAX_PATTERN_SIZE and cost["resolution"] * 4 <= v.MAX_TIME_RESOLUTION
+			and cost["players"] * 4 <= v.MAX_PLAYERS
 			and cost["depth"] * 4 <= v.MAX_DEPTH, "length %d, %s" % [source.length(), cost])
 
 

@@ -1,4 +1,4 @@
-// expect: E_LIMIT_DENSITY 25:1
+// expect: E_LIMIT_DENSITY 26:29
 // A heavy pattern as the count of irand() was not counted and froze the query.
 let w0 = s("hat hat")
 let w1 = seq(w0, w0)

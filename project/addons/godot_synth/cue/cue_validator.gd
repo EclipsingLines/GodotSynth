@@ -17,9 +17,20 @@ const MAX_DEPTH: int = 128
 const MAX_REPEAT: int = 1024
 const MAX_NUMBER: int = 1000000000
 const MAX_EVENTS_PER_CYCLE: int = 512
-const MAX_QUERY_WORK: int = 2000
+const MAX_QUERY_WORK: int = 8000
+const MAX_WORK_PER_SECOND: int = 15000
+## The work per second is computed at the cue's tempo, or at this many cycles per
+## second if the cue is slower, so that a game can speed a slow cue up.
+const MIN_CHARGED_CPS: float = 1.0
+## Scheduler windows per second (one per process frame).
+const WINDOWS_PER_SECOND: int = 60
+## AudioSynthPlayer nodes a loaded cue creates.
+const MAX_PLAYERS: int = 128
 const MAX_PATTERN_SIZE: int = 20000
 const MAX_TIME_RESOLUTION: int = 32000000
+## The parts a cycle may be cut into when a signal or game() value is also used
+## as a time factor.
+const MAX_SIGNAL_GRID: int = 1024
 const MAX_BPM: int = 1000
 const MAX_BEATS: int = 64
 

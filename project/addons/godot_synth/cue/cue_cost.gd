@@ -6,21 +6,41 @@ extends RefCounted
 ## themselves are CueValidator's constants.
 ##
 ## A pattern is summarised as a Dictionary:
-##   e  events in one cycle         q  events sounding at once
-##   w  work to query one cycle     s  pattern objects compiling it builds
-##   p  parts a cycle is cut into   d  nesting depth, through lets
-##   l  longest event in cycles (struct and segment query their source over it)
-##   v  largest numeric value       r  largest denominator of a value
-##   lo smallest non-zero magnitude (0: arbitrarily close to zero, INF: always 0)
-##   neg  whether a value can be negative
+##   e   onsets in one cycle
+##   h   haps one query of a cycle returns: onsets and fragments of longer or
+##       cut events. Whatever runs once per hap costs h, not e
+##   q   haps a query of one instant returns (events sounding at once)
+##   w   work to query one cycle
+##   pw  work of a small query (one instant, or one scheduler window)
+##   s   pattern objects compiling it builds
+##   b   pattern objects applying its methods builds (again at every query
+##       where that happens inside a patterned argument)
+##   g   grid: the cycle is cut into g equal parts by constant steps and factors
+##   c   extra factor from signal or game() values used as times, 1 if none
+##   d   nesting depth, through lets
+##   l   longest event in cycles (struct and segment query their source over it)
+##   mn, mx  range of the numeric values (INF, -INF: no values)
+##   r   largest denominator of a value (CONTINUOUS for signals and game())
+##   lo  smallest non-zero magnitude (0: arbitrarily close to zero, INF: never
+##       a non-zero number)
+##   snd the values are sounds, which read as 0 where a number is expected
 ## A transform is summarised as {links: Array, d: int}; applying it folds the
-## links over a pattern summary. Bounds are deliberately generous: they must
-## never be below the real cost.
+## links over a pattern summary. Each rule mirrors the code it bounds in
+## CueLib and CuePattern.
 
 ## Denominator a continuous value can reach (CueFrac.MAX_DENOMINATOR).
 const CONTINUOUS: float = 1000000.0
 ## Bounds saturate here so that they cannot overflow.
 const HUGE: float = 1e18
+## Work of building one pattern object, in units of one hap passing one step.
+const BUILD_COST: float = 1.0
+## Work of one turn of ply()'s loop, which is cheaper than a step of a chain.
+const PLY_COST: float = 0.4
+## Methods that change values only: the argument is sampled once per hap.
+const CONTROL_LIKE: Array[String] = [
+	"s", "n", "note", "scale", "transpose", "add", "gain", "velocity", "legato",
+	"lpf", "hpf", "lpq", "attack", "decay", "sustain", "release", "pan", "detune",
+]
 
 var diags: Array[Dictionary] = []
 var _lets: Dictionary = {}
@@ -28,6 +48,11 @@ var _params: Dictionary = {}
 var _built: float = 0.0
 var _at: Dictionary = {}
 var _failed: bool = false
+## Cycles per second the work limit is applied at.
+var _cps: float = 0.0
+var _playing_figures: Dictionary = {}
+## Set for a function that has no rule: a test fails on it.
+var _unknown: Array[String] = []
 
 
 ## Diagnostics for `ast`, which must already be free of semantic errors.
@@ -37,19 +62,54 @@ static func check(ast: Dictionary) -> Array[Dictionary]:
 	return run.diags
 
 
-## The figures the limits apply to, for measuring real cues:
-## {events, work, size, resolution, depth} maxima over the program.
+## The figures the limits apply to, for measuring real cues: maxima over the
+## program of {events, pieces, work, window_work, load, size, resolution,
+## depth, players}, and under "patterns" {events, pieces, work, window_work}
+## of each "state x", "stinger y" and "fill i".
 static func measure(ast: Dictionary) -> Dictionary:
 	var run := CueCost.new()
 	return run._run(ast)
 
 
+## The names in `names` that have no cost rule. A function without one would be
+## costed as nothing in particular, so the tests require this to be empty.
+static func missing_rules(names: Array) -> Array[String]:
+	var missing: Array[String] = []
+	for name: String in names:
+		var entry: Dictionary = CueLib.FUNCTIONS.get(name, {"max_args": 1, "kind": "method"})
+		var run := CueCost.new()
+		var args: Array = []
+		var nodes: Array = []
+		for i: int in range(maxi(1, int(entry.get("max_args", 1)))):
+			var transform: bool = entry.has("arg_kinds") and not (entry["arg_kinds"] as Array).is_empty() \
+					and entry["arg_kinds"][mini(i, entry["arg_kinds"].size() - 1)] == "transform"
+			args.append({"links": [], "d": 1} if transform else run._number(1.0))
+			nodes.append({"type": "number", "value": 1.0})
+		var node := {"type": "call", "name": name, "args": nodes, "receiver": null}
+		if entry.get("kind") == "method":
+			run._apply({"name": name, "args": args, "at": node}, run._leaf())
+		if entry.get("kind") != "method" or entry.get("also_method", false):
+			run._construct(name, args if name != "game" else [run._leaf()], {"type": "call",
+				"name": name, "args": [{"type": "string", "mini": {}}]})
+		if not run._unknown.is_empty():
+			missing.append(name)
+	return missing
+
+
 func _run(ast: Dictionary) -> Dictionary:
-	var peak := {"events": 0.0, "work": 0.0, "size": 0.0, "resolution": 1.0, "depth": 0}
+	var peak := {"events": 0.0, "pieces": 0.0, "work": 0.0, "window_work": 0.0, "load": 0.0,
+		"size": 0.0, "resolution": 1.0, "depth": 0, "players": 0}
 	var items: Array = ast.get("items", [])
+	var bpm := 120.0
+	var beats := 4
 	for item: Dictionary in items:
 		if item["type"] == "param":
 			_params[item["name"]] = item
+		elif item["type"] == "tempo":
+			bpm = float(item["bpm"])
+			beats = int(item["beats"])
+	_cps = maxf(bpm / 60.0 / _bar_beats(beats), CueValidator.MIN_CHARGED_CPS)
+	var fills := 0
 	for item: Dictionary in items:
 		if _failed:
 			break
@@ -64,18 +124,51 @@ func _run(ast: Dictionary) -> Dictionary:
 				_lets[item["name"]] = _eval(item["expr"])
 			"state":
 				var layers: Array = []
+				var nodes: Array = []
 				for layer: Dictionary in item["layers"]:
 					_at = layer
 					layers.append(_pattern(_eval(layer)))
+					nodes.append(layer)
 				_at = item
-				_playing(_stack(layers), peak)
+				_playing("state " + String(item["name"]), _stack(layers), layers, nodes, peak)
 			"stinger":
-				_playing(_pattern(_eval(item["expr"])), peak)
+				var sum := _pattern(_eval(item["expr"]))
+				_playing("stinger " + String(item["name"]), sum, [sum], [item["expr"]], peak)
 			"transition":
 				if item["fill"] != null:
-					_playing(_pattern(_eval(item["fill"])), peak)
+					var sum := _pattern(_eval(item["fill"]))
+					_playing("fill %d" % fills, sum, [sum], [item["fill"]], peak)
+				fills += 1
+	if not _failed:
+		peak["players"] = _players(ast)
 	peak["size"] = _built
+	peak["patterns"] = _playing_figures
 	return peak
+
+
+static func _bar_beats(beats: int) -> float:
+	return float(maxi(1, beats))
+
+
+## A player is created for every instrument of every state, plus those of the
+## transitions and stingers.
+func _players(ast: Dictionary) -> int:
+	var groups := CueScan.instruments(ast)
+	var total := 0
+	for group: String in groups:
+		total += (groups[group] as PackedStringArray).size()
+		if total > CueValidator.MAX_PLAYERS:
+			_at = {}
+			for item: Dictionary in ast.get("items", []):
+				if item["type"] == "state" and item["name"] == group:
+					_at = item
+			var all := 0
+			for other: String in groups:
+				all += (groups[other] as PackedStringArray).size()
+			_report("E_LIMIT_PLAYERS", "the cue needs %d players (one per instrument in each state, plus transitions and stingers), limit %d" % [
+				all, CueValidator.MAX_PLAYERS])
+			break
+	return total
 
 
 ## The numbers that sit in a statement rather than in an expression.
@@ -92,15 +185,51 @@ func _statement_numbers(item: Dictionary) -> void:
 
 
 ## Checks what plays at one time: a state's layers together, a stinger or a fill.
-func _playing(sum: Dictionary, peak: Dictionary) -> void:
+## `layers` and `nodes` are its parts, to name the heaviest one.
+func _playing(label: String, sum: Dictionary, layers: Array, nodes: Array, peak: Dictionary) -> void:
+	# The scheduler also handles every onset.
+	var work: float = sum["w"] + sum["e"]
+	var load: float = work * _cps + sum["pw"] * CueValidator.WINDOWS_PER_SECOND
+	_playing_figures[label] = {"events": sum["e"], "pieces": sum["h"], "work": work, "window_work": sum["pw"]}
 	peak["events"] = maxf(peak["events"], sum["e"])
-	peak["work"] = maxf(peak["work"], sum["w"])
-	peak["resolution"] = maxf(peak["resolution"], sum["p"])
+	peak["pieces"] = maxf(peak["pieces"], sum["h"])
+	peak["work"] = maxf(peak["work"], work)
+	peak["window_work"] = maxf(peak["window_work"], sum["pw"])
+	peak["load"] = maxf(peak["load"], load)
+	peak["resolution"] = maxf(peak["resolution"], sum["g"] * sum["c"])
 	peak["depth"] = maxi(peak["depth"], sum["d"])
 	if sum["e"] > CueValidator.MAX_EVENTS_PER_CYCLE:
-		_report("E_LIMIT_DENSITY", "more than %d events in one cycle" % CueValidator.MAX_EVENTS_PER_CYCLE)
-	elif sum["w"] > CueValidator.MAX_QUERY_WORK:
-		_report("E_LIMIT_COMPLEXITY", "too expensive to query: more than %d steps for one cycle" % CueValidator.MAX_QUERY_WORK)
+		_over("E_LIMIT_DENSITY", label, "events in one cycle", sum["e"],
+			CueValidator.MAX_EVENTS_PER_CYCLE, layers, nodes, func(x: Dictionary) -> float: return x["e"])
+	elif work > CueValidator.MAX_QUERY_WORK:
+		_over("E_LIMIT_COMPLEXITY", label, "steps of work to query one cycle", work,
+			CueValidator.MAX_QUERY_WORK, layers, nodes, func(x: Dictionary) -> float: return x["w"] + x["e"])
+	elif load > CueValidator.MAX_WORK_PER_SECOND:
+		var cps := _cps
+		_over("E_LIMIT_COMPLEXITY", label, "steps of work per second at %s cycles per second" % String.num(cps, 2), load,
+			CueValidator.MAX_WORK_PER_SECOND, layers, nodes,
+			func(x: Dictionary) -> float: return (x["w"] + x["e"]) * cps + x["pw"] * CueValidator.WINDOWS_PER_SECOND)
+
+
+func _over(code: String, label: String, what: String, figure: float, limit: int,
+		layers: Array, nodes: Array, cost: Callable) -> void:
+	var heaviest := 0
+	for i: int in range(1, layers.size()):
+		if cost.call(layers[i]) > cost.call(layers[heaviest]):
+			heaviest = i
+	_at = nodes[heaviest]
+	_report(code, "%s: about %s %s, limit %d; heaviest layer: line %d, with about %s" % [label,
+		_about(figure), what, limit, int(_at.get("line", 1)), _about(cost.call(layers[heaviest]))])
+
+
+## Two significant digits, rounded up.
+static func _about(value: float) -> String:
+	if value >= HUGE:
+		return "1e18 or more"
+	var step := 1.0
+	while value / step >= 100.0:
+		step *= 10.0
+	return str(int(ceilf(value / step) * step))
 
 
 func _report(code: String, message: String) -> void:
@@ -119,12 +248,18 @@ func _report(code: String, message: String) -> void:
 
 ## Applies the limits that hold for every pattern, playing or not.
 func _checked(sum: Dictionary) -> Dictionary:
-	for key: String in ["e", "q", "w", "s", "p", "l"]:
+	for key: String in ["e", "h", "q", "w", "pw", "s", "b", "g", "c", "l"]:
 		sum[key] = minf(sum[key], HUGE)
 	if sum["d"] > CueValidator.MAX_DEPTH:
 		_report("E_LIMIT_DEPTH", "nesting is deeper than %d levels" % CueValidator.MAX_DEPTH)
-	elif sum["p"] > CueValidator.MAX_TIME_RESOLUTION:
-		_report("E_LIMIT_RESOLUTION", "a cycle is divided into more than %d parts" % CueValidator.MAX_TIME_RESOLUTION)
+	elif sum["c"] > CONTINUOUS:
+		_report("E_LIMIT_RESOLUTION", "two signal or game() time factors are nested; only one can keep time exact")
+	elif sum["c"] > 1.0 and sum["g"] > CueValidator.MAX_SIGNAL_GRID:
+		_report("E_LIMIT_RESOLUTION", "a signal or game() time factor over a cycle cut into about %s parts, limit %d" % [
+			_about(sum["g"]), CueValidator.MAX_SIGNAL_GRID])
+	elif sum["g"] > CueValidator.MAX_TIME_RESOLUTION:
+		_report("E_LIMIT_RESOLUTION", "a cycle is divided into about %s parts, limit %d" % [
+			_about(sum["g"]), CueValidator.MAX_TIME_RESOLUTION])
 	elif sum["s"] > CueValidator.MAX_PATTERN_SIZE:
 		_report("E_LIMIT_COMPLEXITY", "too large: more than %d pattern objects" % CueValidator.MAX_PATTERN_SIZE)
 	return sum
@@ -136,18 +271,26 @@ func _build(count: float) -> void:
 		_report("E_LIMIT_COMPLEXITY", "too large: more than %d pattern objects" % CueValidator.MAX_PATTERN_SIZE)
 
 
+## Counts `count` objects built by a method, both in the file's total and in `out`.
+func _add_objects(out: Dictionary, count: float) -> void:
+	_build(count)
+	out["s"] += count
+	out["b"] += count
+
+
 func _count(value: float, what: String) -> float:
 	if value > CueValidator.MAX_REPEAT:
 		_report("E_LIMIT_REPEAT", "%s is above %d" % [what, CueValidator.MAX_REPEAT])
 		return float(CueValidator.MAX_REPEAT)
-	return value
+	return maxf(value, 0.0)
 
 
 # Summaries.
 
 static func _leaf(events: float = 1.0) -> Dictionary:
-	return {"e": events, "q": minf(events, 1.0), "w": 1.0, "s": 1.0, "p": 1.0, "d": 1,
-		"v": 0.0, "r": 1.0, "lo": INF, "neg": false, "l": 1.0}
+	var haps := minf(events, 1.0)
+	return {"e": events, "h": haps, "q": haps, "w": 1.0, "pw": 1.0, "s": 1.0, "b": 0.0,
+		"g": 1.0, "c": 1.0, "d": 1, "l": 1.0, "mn": INF, "mx": -INF, "r": 1.0, "lo": INF, "snd": false}
 
 
 func _number(value: float) -> Dictionary:
@@ -155,44 +298,77 @@ func _number(value: float) -> Dictionary:
 	if absf(value) > CueValidator.MAX_NUMBER:
 		_report("E_LIMIT_NUMBER", "number is above %d" % CueValidator.MAX_NUMBER)
 		return out
-	out["v"] = absf(value)
-	out["neg"] = value < 0.0
+	out["mn"] = value
+	out["mx"] = value
+	out["r"] = _denominator(value)
 	if value != 0.0:
 		out["lo"] = absf(value)
-		var exact := CueFrac.from_float(value)
-		out["r"] = float(exact.den)
 	return out
 
 
-static func _continuous(largest: float, smallest: float, negative: bool) -> Dictionary:
+## A signal: one hap per query and no events of its own.
+static func _continuous(smallest: float, largest: float, closest: float) -> Dictionary:
 	var out := _leaf()
-	out["v"] = largest
-	out["lo"] = smallest
+	out["mn"] = smallest
+	out["mx"] = largest
+	out["lo"] = closest
 	out["r"] = CONTINUOUS
-	out["neg"] = negative
-	# A signal has no events of its own.
 	out["l"] = 0.0
 	return out
 
 
+## The largest magnitude among the values.
+static func _magnitude(sum: Dictionary) -> float:
+	return 0.0 if sum["mn"] > sum["mx"] else maxf(absf(sum["mn"]), absf(sum["mx"]))
+
+
+static func _low(sum: Dictionary) -> float:
+	return 0.0 if sum["mn"] > sum["mx"] else float(sum["mn"])
+
+
+static func _high(sum: Dictionary) -> float:
+	return 0.0 if sum["mn"] > sum["mx"] else float(sum["mx"])
+
+
 ## The value bounds of a pattern that may take any of `parts`' values.
 static func _values(out: Dictionary, parts: Array) -> void:
+	var sounds := not parts.is_empty()
 	for part: Dictionary in parts:
-		out["v"] = maxf(out["v"], part["v"])
-		out["r"] = maxf(out["r"], part["r"])
+		out["mn"] = minf(out["mn"], part["mn"])
+		out["mx"] = maxf(out["mx"], part["mx"])
 		out["lo"] = minf(out["lo"], part["lo"])
-		out["neg"] = out["neg"] or part["neg"]
+		out["r"] = maxf(out["r"], part["r"])
 		out["d"] = maxi(out["d"], part["d"] + 1)
 		out["l"] = maxf(out["l"], part["l"])
+		sounds = sounds and (part["snd"] or part["h"] == 0.0)
+	out["snd"] = sounds
+
+
+static func _lcm(a: float, b: float) -> float:
+	if a >= 1e9 or b >= 1e9:
+		return minf(maxf(a, b) if fmod(maxf(a, b), minf(a, b)) == 0.0 else a * b, HUGE)
+	var x := int(maxf(a, 1.0))
+	var y := int(maxf(b, 1.0))
+	return float(x / CueFrac._gcd(x, y)) * float(y)
+
+
+## Two grids in one pattern. A signal time already covers any constant grid it
+## is compared with, so those do not multiply.
+static func _join_grid(out: Dictionary, other: Dictionary) -> void:
+	if out["c"] > 1.0 or other["c"] > 1.0:
+		out["g"] = maxf(out["g"], other["g"])
+		out["c"] = maxf(out["c"], other["c"])
+	else:
+		out["g"] = _lcm(out["g"], other["g"])
 
 
 func _stack(parts: Array) -> Dictionary:
 	var out := _leaf(0.0)
 	_values(out, parts)
 	for part: Dictionary in parts:
-		for key: String in ["e", "q", "w", "s"]:
+		for key: String in ["e", "h", "q", "w", "pw", "s", "b"]:
 			out[key] += part[key]
-		out["p"] = maxf(out["p"], part["p"])
+		_join_grid(out, part)
 	return _checked(out)
 
 
@@ -201,26 +377,33 @@ func _alternate(parts: Array) -> Dictionary:
 	var out := _leaf(0.0)
 	_values(out, parts)
 	for part: Dictionary in parts:
-		out["e"] = maxf(out["e"], part["e"])
-		out["q"] = maxf(out["q"], part["q"])
-		out["w"] = maxf(out["w"], part["w"] + 1.0)
-		out["p"] = maxf(out["p"], part["p"])
+		for key: String in ["e", "h", "q"]:
+			out[key] = maxf(out[key], part[key])
+		out["w"] = maxf(out["w"], part["w"] + 2.0)
+		out["pw"] = maxf(out["pw"], part["pw"] + 2.0)
 		out["s"] += part["s"]
+		out["b"] += part["b"]
+		_join_grid(out, part)
 	return _checked(out)
 
 
-## Parts side by side in one cycle, which is cut into `slots`.
-func _sequence(parts: Array, slots: float) -> Dictionary:
+## Parts side by side in one cycle, which is cut into `slots`. A weighted
+## sequence is a stack of compressed parts, so a small query asks all of them.
+func _sequence(parts: Array, slots: float, weighted: bool = false) -> Dictionary:
 	var out := _leaf(0.0)
 	_values(out, parts)
-	var finest := 1.0
+	var widest := 0.0
 	for part: Dictionary in parts:
-		out["e"] += part["e"]
-		out["w"] += part["w"]
-		out["s"] += part["s"]
+		for key: String in ["e", "h", "w", "s", "b"]:
+			out[key] += part[key]
+		out["w"] += 1.0
 		out["q"] = maxf(out["q"], part["q"])
-		finest = maxf(finest, part["p"])
-	out["p"] = finest * maxf(slots, 1.0)
+		widest = maxf(widest, part["pw"])
+		_join_grid(out, part)
+	out["pw"] = widest + 2.0 + (2.0 * parts.size() if weighted else 0.0)
+	out["g"] *= maxf(slots, 1.0)
+	if not weighted and not parts.is_empty():
+		out["l"] /= parts.size()
 	return _checked(out)
 
 
@@ -230,6 +413,174 @@ static func _is_transform(value: Dictionary) -> bool:
 
 func _pattern(value: Dictionary) -> Dictionary:
 	return _leaf(0.0) if _is_transform(value) else value
+
+
+# The pieces the methods are built from.
+
+## How many cycles of its source one cycle of a sped-up pattern can reach into,
+## for counting haps.
+static func _cycles_touched(speed: float) -> float:
+	if speed <= 0.0:
+		return 1.0
+	if speed == floorf(speed):
+		return speed
+	var inverse := 1.0 / speed
+	if inverse == floorf(inverse):
+		return 1.0
+	return ceilf(speed) + 1.0
+
+
+## A constant speed-up. `aligned` is false when the factor can be any value up
+## to `speed`.
+func _sped(sum: Dictionary, speed: float, aligned: bool = true) -> Dictionary:
+	var out := sum.duplicate()
+	var touched := _cycles_touched(speed) if aligned else ceilf(maxf(speed, 0.0)) + 1.0
+	out["e"] *= maxf(speed, 1.0)
+	out["h"] *= maxf(touched, 1.0)
+	# Every hap's span is mapped back.
+	out["w"] = out["w"] * maxf(speed, 1.0) + out["h"] + 2.0
+	out["pw"] += 2.0
+	return out
+
+
+## A shift in time: a cycle of the result straddles two cycles of the source.
+static func _shifted(sum: Dictionary, whole_cycles: bool) -> Dictionary:
+	var out := sum.duplicate()
+	if not whole_cycles:
+		out["h"] *= 2.0
+	out["w"] += out["h"] + 2.0
+	out["pw"] += 2.0
+	return out
+
+
+## CuePattern.patternify_inner: the argument is queried, and for each of its
+## haps a pattern is built (`objects` of them) and queried over that hap.
+func _join(arg: Dictionary, inner: Dictionary, objects: float) -> Dictionary:
+	var out := inner.duplicate()
+	var haps := maxf(arg["h"], 1.0)
+	var voices := maxf(arg["q"], 1.0)
+	var each: float = objects * BUILD_COST + inner["pw"] + 1.0
+	out["e"] = inner["e"] * voices
+	out["h"] = inner["h"] * voices + haps * maxf(inner["q"], 1.0)
+	out["q"] = inner["q"] * voices
+	out["w"] = arg["w"] + haps * each + inner["w"] * voices + out["h"]
+	out["pw"] = arg["pw"] + voices * each
+	out["s"] += arg["s"]
+	out["d"] = maxi(out["d"], arg["d"] + 1)
+	_join_grid(out, arg)
+	return out
+
+
+## CuePattern.app_left: the argument is sampled at one instant for each hap.
+func _sample(out: Dictionary, arg: Dictionary) -> void:
+	var each: float = arg["pw"] + 1.0
+	out["w"] += maxf(out["h"], 1.0) * each
+	out["pw"] += maxf(out["q"], 1.0) * each
+	out["s"] += arg["s"]
+	_join_grid(out, arg)
+
+
+## CuePattern.struct: the source is queried over the whole of each rhythm hap.
+func _struct(sum: Dictionary, bools: Dictionary) -> Dictionary:
+	var out := sum.duplicate()
+	var voices: float = maxf(bools["q"], 1.0)
+	var source_voices: float = maxf(sum["q"], 1.0)
+	var haps: float = maxf(bools["h"], 1.0)
+	out["e"] = bools["e"] * source_voices
+	out["h"] = haps * source_voices + sum["h"] * voices
+	out["q"] = source_voices * voices
+	out["w"] = bools["w"] + haps * (sum["pw"] + 1.0) + sum["w"] * voices * maxf(bools["l"], 1.0) + out["h"]
+	out["pw"] = bools["pw"] + voices * (sum["pw"] + sum["w"] * bools["l"] + 1.0)
+	out["s"] += bools["s"]
+	out["l"] = bools["l"]
+	_join_grid(out, bools)
+	return out
+
+
+## CuePattern.mask: the rhythm is queried over each source hap.
+func _mask(sum: Dictionary, bools: Dictionary) -> Dictionary:
+	var out := sum.duplicate()
+	var voices: float = maxf(bools["q"], 1.0)
+	var source_voices: float = maxf(sum["q"], 1.0)
+	out["e"] = sum["e"] * voices
+	out["h"] = sum["h"] * voices + bools["h"] * source_voices
+	out["q"] = source_voices * voices
+	out["w"] += bools["w"] * source_voices + maxf(sum["h"], 1.0) * (bools["pw"] + 1.0) + out["h"]
+	out["pw"] += source_voices * (bools["pw"] + 1.0)
+	out["s"] += bools["s"]
+	_join_grid(out, bools)
+	return out
+
+
+## k pulses a cycle: what segment() and euclid() hand to struct.
+func _pulses(haps: float, slots: float, work: float) -> Dictionary:
+	var out := _leaf(haps)
+	out["h"] = maxf(haps, 1.0)
+	out["q"] = 1.0
+	out["w"] = work
+	out["pw"] = 3.0
+	out["l"] = 0.0 if slots <= 0.0 else 1.0 / slots
+	return out
+
+
+func _euclid(sum: Dictionary, k: float, n: float) -> Dictionary:
+	var onsets := minf(k, n)
+	var bools := _pulses(onsets, n, n + 1.0)
+	bools["g"] = maxf(n, 1.0)
+	bools["s"] = 0.0
+	return _struct(sum, bools)
+
+
+## How many parts a constant factor a/b cuts time into: up to a * b.
+static func _parts(value: float) -> float:
+	var size := minf(absf(value), CueValidator.MAX_NUMBER)
+	return _denominator(size) * maxf(ceilf(size), 1.0)
+
+
+static func _denominator(value: float) -> float:
+	return float(CueFrac.from_float(minf(absf(value), CueValidator.MAX_NUMBER)).den)
+
+
+static func _numbers(node: Variant) -> Array[float]:
+	var atoms: Array = []
+	CueLib._collect_atoms(node, atoms)
+	var out: Array[float] = []
+	for atom: Dictionary in atoms:
+		if String(atom["text"]).is_valid_float():
+			out.append(String(atom["text"]).to_float())
+	return out
+
+
+## The constant numbers a method argument is written with: the number itself, or
+## the atoms of a mini string. Empty for anything computed (a signal, a let).
+static func _written(node: Dictionary) -> Array[float]:
+	if node["type"] == "number":
+		return [float(node["value"])]
+	if node["type"] == "string":
+		return _numbers(node["mini"])
+	return []
+
+
+## Applies a time factor or offset to the grid. `arg` is its summary, `node` its
+## expression.
+static func _cut(out: Dictionary, arg: Dictionary, node: Dictionary, shift: bool) -> void:
+	var values := _written(node)
+	if values.is_empty():
+		if arg["r"] >= CONTINUOUS:
+			out["c"] *= CONTINUOUS
+		elif shift:
+			out["g"] = _lcm(out["g"], arg["r"])
+		else:
+			out["g"] *= arg["r"] * maxf(ceilf(_magnitude(arg)), 1.0)
+		return
+	var all := 1.0
+	for value: float in values:
+		if value != 0.0:
+			all = _lcm(all, _denominator(value) if shift else _parts(value))
+	if shift:
+		out["g"] = _lcm(out["g"], all)
+	else:
+		out["g"] *= all
 
 
 # Expressions.
@@ -275,7 +626,7 @@ func _call(node: Dictionary, name: String, args: Array, receiver: Variant) -> Di
 	if receiver == null:
 		if entry["kind"] == "method":
 			return {"links": [link], "d": depth}
-		return _construct(name, args)
+		return _construct(name, args, node)
 	var target: Dictionary = receiver
 	if not _is_transform(target):
 		return _apply(link, target)
@@ -288,7 +639,7 @@ func _call(node: Dictionary, name: String, args: Array, receiver: Variant) -> Di
 	return {"links": links, "d": depth}
 
 
-func _construct(name: String, args: Array) -> Dictionary:
+func _construct(name: String, args: Array, node: Dictionary) -> Dictionary:
 	_build(1)
 	match name:
 		"s", "n", "note":
@@ -302,37 +653,37 @@ func _construct(name: String, args: Array) -> Dictionary:
 		"silence":
 			return _leaf(0.0)
 		"sine", "saw", "tri", "square", "rand", "perlin":
-			return _continuous(1.0, 0.0, false)
-		"irand":
-			var out := _continuous(args[0]["v"], 1.0, args[0]["neg"])
-			out["r"] = 1.0
-			out["d"] = args[0]["d"] + 1
-			# A patterned count is queried first: one value per event of it.
+			return _continuous(0.0, 1.0, 0.0)
+		"irand", "run":
 			var count: Dictionary = args[0]
-			out["e"] = maxf(count["e"], 1.0)
-			out["q"] = maxf(count["q"], 1.0)
-			out["w"] = count["w"] + out["e"]
-			out["s"] = count["s"] + 1.0
-			out["p"] = count["p"]
-			out["l"] = count["l"]
-			return _checked(out)
-		"run":
-			var k := _count(floorf(args[0]["v"]), "run() length")
-			_build(k)
-			# A patterned count builds one run per event of it, at each query.
-			var count: Dictionary = args[0]
-			var runs := maxf(count["e"], 1.0)
-			var out := _leaf(k * maxf(count["q"], 1.0))
-			out["q"] = maxf(count["q"], 1.0)
-			out["w"] = count["w"] + runs * (k + 1.0)
-			out["s"] = k + count["s"]
-			out["p"] = maxf(k, 1.0) * count["p"]
-			out["v"] = k
-			out["lo"] = 1.0
-			out["d"] = args[0]["d"] + 1
+			var constant := _is_constant(node, 0)
+			var k := floorf(maxf(_high(count), 0.0))
+			var out: Dictionary
+			if name == "irand":
+				out = _continuous(0.0, maxf(k - 1.0, 0.0), 1.0)
+				out["r"] = 1.0
+			else:
+				k = _count(k, "run() length")
+				_build(k)
+				out = _leaf(k)
+				out["h"] = k
+				out["q"] = minf(k, 1.0)
+				out["w"] = 2.0 * k + 1.0
+				out["pw"] = 3.0
+				out["g"] = maxf(k, 1.0)
+				out["l"] = 1.0 / maxf(k, 1.0)
+				out["s"] = k
+				out["mn"] = 0.0
+				out["mx"] = maxf(k - 1.0, 0.0)
+				out["lo"] = 1.0
+			out["d"] = count["d"] + 1
+			# A patterned count builds its pattern anew for every hap of it.
+			if not constant:
+				out = _join(count, out, (k if name == "run" else 1.0) + 1.0)
 			return _checked(out)
 		"game":
-			return _game(_at)
+			return _game(node)
+	_unknown.append(name)
 	return _leaf(0.0)
 
 
@@ -343,19 +694,24 @@ func _game(node: Dictionary) -> Dictionary:
 	var param: Dictionary = _params.get(name, {"lo": 0.0, "hi": 1.0})
 	var low := float(param["lo"])
 	var high := float(param["hi"])
-	var smallest := 0.0
+	return _continuous(low, high, _closest(low, high))
+
+
+## The smallest magnitude a value anywhere in [low, high] can have.
+static func _closest(low: float, high: float) -> float:
 	if low > 0.0 or high < 0.0:
-		smallest = minf(absf(low), absf(high))
-	return _continuous(maxf(absf(low), absf(high)), smallest, low < 0.0)
+		return minf(absf(low), absf(high))
+	return 0.0
 
 
 ## s(), n() and note() give sounds, which read as 0 where a number is expected.
 static func _as_sound(source: Dictionary) -> Dictionary:
 	var out := source.duplicate()
-	out["v"] = 0.0
+	out["mn"] = INF
+	out["mx"] = -INF
 	out["r"] = 1.0
 	out["lo"] = INF
-	out["neg"] = false
+	out["snd"] = true
 	return out
 
 
@@ -375,41 +731,28 @@ static func _pattern_links(transform: Dictionary) -> Array:
 	return transform["links"] if transform.has("links") else []
 
 
-## True when the argument is one number, so the method applies it directly
-## instead of querying it at run time.
-static func _is_constant(link: Dictionary, index: int) -> bool:
-	var node: Dictionary = link["at"]["args"][index]
-	if node["type"] == "number":
+## True when the argument is one number, so CueLib applies it directly instead
+## of querying it at run time.
+static func _is_constant(node: Dictionary, index: int) -> bool:
+	var arg: Dictionary = node["args"][index]
+	if arg["type"] == "number":
 		return true
-	if node["type"] != "string":
+	if arg["type"] != "string":
 		return false
 	var atoms: Array = []
-	CueLib._collect_atoms(node["mini"], atoms)
+	CueLib._collect_atoms(arg["mini"], atoms)
 	return atoms.size() == 1 and String(atoms[0]["text"]).is_valid_float()
-
-
-## The extra cost of a method whose argument is queried as a pattern: the
-## receiver is queried again for every event of the argument.
-func _patterned(link: Dictionary, index: int, out: Dictionary, inner_work: float) -> void:
-	var arg: Dictionary = link["args"][index]
-	if _is_constant(link, index):
-		return
-	var slices := maxf(arg["e"], 1.0)
-	out["e"] *= maxf(arg["q"], 1.0)
-	out["q"] *= maxf(arg["q"], 1.0)
-	out["w"] += arg["w"] + slices * (inner_work + 1.0)
-	out["p"] *= arg["p"]
-	out["s"] += arg["s"]
 
 
 func _apply(link: Dictionary, sum: Dictionary) -> Dictionary:
 	_at = link["at"]
 	var name: String = link["name"]
 	var args: Array = link["args"]
+	var node: Dictionary = link["at"]
 	var out := sum.duplicate()
-	_build(1)
-	out["s"] += 1.0
+	_add_objects(out, 1.0)
 	out["w"] += 1.0
+	out["pw"] += 1.0
 	for arg: Dictionary in args:
 		out["d"] = maxi(out["d"], int(arg["d"]))
 	out["d"] += 1
@@ -419,151 +762,179 @@ func _apply(link: Dictionary, sum: Dictionary) -> Dictionary:
 	match name:
 		"fast", "slow":
 			var arg: Dictionary = args[0]
-			var speed: float = arg["v"]
+			var constant := _is_constant(node, 0)
+			var written := not _written(node["args"][0]).is_empty()
+			var speed := maxf(_high(arg), 0.0)
 			if name == "slow":
 				if arg["lo"] <= 0.0:
 					_report("E_LIMIT_DENSITY", "slow() argument can come arbitrarily close to 0; give it a range that does not reach 0")
 					return out
 				speed = 0.0 if is_inf(arg["lo"]) else 1.0 / arg["lo"]
 			speed = _count(speed, name + "() speed-up")
-			out["e"] *= maxf(speed, 1.0)
-			out["w"] *= maxf(speed, 1.0)
 			# Events stretch by the inverse of the slowest speed.
-			var stretch: float = arg["v"]
+			var stretch: float = _magnitude(arg)
 			if name == "fast":
 				stretch = CONTINUOUS if arg["lo"] <= 0.0 else (0.0 if is_inf(arg["lo"]) else 1.0 / arg["lo"])
+			out = _sped(out, speed, constant)
 			out["l"] *= stretch
-			# A factor a/b cuts time into up to a * b parts.
-			var parts: float = arg["r"] * (1.0 if arg["r"] >= CONTINUOUS else maxf(ceilf(arg["v"]), 1.0))
-			out["p"] *= parts
-			_patterned(link, 0, out, sum["w"])
+			_cut(out, arg, node["args"][0], false)
+			if not constant:
+				out = _join(arg, out, 2.0)
 		"early", "late":
-			_count(args[0]["v"], name + "() shift")
-			out["p"] *= args[0]["r"]
-			_patterned(link, 0, out, sum["w"])
+			_count(_magnitude(args[0]), name + "() shift")
+			var constant := _is_constant(node, 0)
+			var shift := _high(args[0])
+			out = _shifted(out, constant and shift == floorf(shift))
+			_cut(out, args[0], node["args"][0], true)
+			if not constant:
+				out = _join(args[0], out, 2.0)
 		"ply":
-			var k := _count(floorf(args[0]["v"]), "ply() count")
-			_build(k)
+			var k := _count(floorf(_high(args[0])), "ply() count")
+			_add_objects(out, 1.0)
+			var haps: float = out["h"]
+			out["h"] = minf(haps * k, (out["e"] + maxf(out["q"], 1.0)) * k + haps)
 			out["e"] *= k
-			out["w"] += sum["e"] * k
-			out["p"] *= maxf(k, 1.0)
-			_patterned(link, 0, out, sum["w"])
+			out["w"] += haps * k * PLY_COST + out["h"]
+			out["pw"] += maxf(out["q"], 1.0) * k * PLY_COST
+			out["l"] /= maxf(k, 1.0)
+			out["g"] *= maxf(k, 1.0)
+			if not _is_constant(node, 0):
+				out = _join(args[0], out, 1.0)
 		"segment":
-			var k := _count(args[0]["v"], "segment() count")
-			_build(k)
-			# The source is queried over each of the k slots, however long they are.
-			var arg: Dictionary = args[0]
-			var length: float = CONTINUOUS if arg["lo"] <= 0.0 else (0.0 if is_inf(arg["lo"]) else 1.0 / arg["lo"])
-			out["e"] = k * maxf(sum["q"], 1.0)
-			out["w"] = sum["w"] * maxf(k, 1.0) * maxf(length, 1.0) + k
-			out["l"] = length
-			out["p"] *= args[0]["r"] * maxf(ceilf(k), 1.0)
-			_patterned(link, 0, out, out["w"])
+			var k := _count(maxf(_high(args[0]), 0.0), "segment() count")
+			_add_objects(out, 3.0)
+			# The longest slot belongs to the smallest count.
+			var lowest: float = args[0]["lo"]
+			var bools := _pulses(maxf(ceilf(k), 1.0) if k > 0.0 else 0.0, k, maxf(k, 1.0) + 2.0)
+			bools["l"] = CONTINUOUS if lowest <= 0.0 else (0.0 if is_inf(lowest) else 1.0 / lowest)
+			bools["g"] = _parts(k)
+			bools["s"] = 0.0
+			out = _struct(out, bools)
+			if not _is_constant(node, 0):
+				_cut(out, args[0], node["args"][0], false)
+				out = _join(args[0], out, 4.0)
 		"iter":
-			var k := _count(floorf(args[0]["v"]), "iter() count")
-			_build(k)
-			out["s"] += k
-			out["p"] *= maxf(k, 1.0)
-			_patterned(link, 0, out, sum["w"])
-		"struct", "mask":
-			var bools: Dictionary = args[0]
-			# Each voice of the rhythm that covers an event's start repeats it.
-			var voices: float = maxf(bools["q"], 1.0)
-			out["e"] = bools["e"] * maxf(sum["q"], 1.0) if name == "struct" else sum["e"] * voices
-			out["q"] = maxf(sum["q"], 1.0) * voices
-			if name == "struct":
-				# The source is queried over the whole of each event of the rhythm.
-				out["w"] += bools["w"] + maxf(bools["e"], 1.0) * sum["w"] * maxf(bools["l"], 1.0)
-				out["l"] = bools["l"]
-			else:
-				out["w"] += bools["w"] + maxf(sum["e"], 1.0) * bools["w"]
-			out["p"] *= bools["p"]
-			out["s"] += bools["s"]
+			var k := _count(floorf(_high(args[0])), "iter() count")
+			# A shifted copy of the source for each of the k cycles.
+			_add_objects(out, 2.0 * k)
+			out = _shifted(out, k <= 1.0)
+			out["w"] += out["h"]
+			out["g"] = _lcm(out["g"], maxf(k, 1.0))
+			if not _is_constant(node, 0):
+				out = _join(args[0], out, 2.0 * k + 1.0)
+		"struct":
+			out = _struct(out, args[0])
+		"mask":
+			out = _mask(out, args[0])
 		"euclid", "euclidRot":
-			var k := _count(floorf(args[0]["v"]), "euclid() onsets")
-			var n := _count(floorf(args[1]["v"]), "euclid() steps")
-			_build(n)
-			var onsets := minf(k, n)
-			out["e"] = onsets * maxf(sum["q"], 1.0)
-			out["w"] += n + maxf(onsets, 1.0) * sum["w"]
-			out["l"] = 1.0
-			out["s"] += n
-			out["p"] *= maxf(n, 1.0)
-			for i: int in range(args.size()):
-				_patterned(link, i, out, out["w"])
-		"degrade", "rev", "palindrome":
+			var k := _count(floorf(maxf(_high(args[0]), 0.0)), "euclid() onsets")
+			var n := _count(floorf(maxf(_high(args[1]), 0.0)), "euclid() steps")
+			_add_objects(out, n + 2.0)
+			out = _euclid(out, k, n)
+			# Patterned arguments nest: the innermost builds the rhythm.
+			var objects := n + 2.0
+			for i: int in range(args.size() - 1, -1, -1):
+				if node["args"][i]["type"] != "number":
+					out = _join(args[i], out, objects)
+					objects = 1.0
+		"degrade":
 			pass
+		"rev":
+			# The query is reflected, split at cycles, and every hap reflected back.
+			out["w"] += out["h"] + 1.0
+			out["pw"] += 1.0
+		"palindrome":
+			_add_objects(out, 2.0)
+			out["w"] += 2.0
+			out["pw"] += 2.0
 		"degradeBy":
-			_patterned(link, 0, out, sum["w"])
+			if node["args"][0]["type"] != "number":
+				out = _join(args[0], out, 1.0)
 		"sometimes", "often", "rarely", "almostNever", "almostAlways", "superimpose", \
 				"sometimesBy", "someCycles", "someCyclesBy", "every", "off":
-			return _higher_order(link, sum, out)
+			return _higher_order(link, out)
 		"range":
-			return _range(link, sum, out)
+			return _range(link, out)
 		_:
-			# Controls, scale, transpose and add: the argument is sampled once per event.
+			if not CONTROL_LIKE.has(name):
+				_unknown.append(name)
 			var arg: Dictionary = args[0]
-			out["w"] += maxf(sum["e"], 1.0) * arg["w"]
-			out["p"] = maxf(out["p"], arg["p"])
-			out["s"] += arg["s"]
+			_sample(out, arg)
 			if name == "s" or name == "n" or name == "note":
 				return _checked(_as_sound(out))
-			if name == "add" or name == "transpose":
-				out["v"] += arg["v"]
-				out["r"] = maxf(out["r"], arg["r"])
+			if (name == "add" or name == "transpose") and not out["snd"]:
+				out["mn"] = _low(out) + minf(_low(arg), 0.0)
+				out["mx"] = _high(out) + maxf(_high(arg), 0.0)
 				out["lo"] = 0.0
-				out["neg"] = true
+				out["r"] = maxf(out["r"], arg["r"])
 	return _checked(out)
 
 
-func _higher_order(link: Dictionary, sum: Dictionary, out: Dictionary) -> Dictionary:
+func _higher_order(link: Dictionary, out: Dictionary) -> Dictionary:
 	var name: String = link["name"]
 	var args: Array = link["args"]
+	var node: Dictionary = link["at"]
 	var transform: Dictionary = args[args.size() - 1]
-	var source := sum
+	var source := out
 	if name == "off":
-		_count(args[0]["v"], "off() shift")
-		source = sum.duplicate()
-		source["p"] *= args[0]["r"]
+		var shift: Dictionary = args[0]
+		_count(_magnitude(shift), "off() shift")
+		var written: bool = node["args"][0]["type"] == "number"
+		source = _shifted(out, written and _high(shift) == floorf(_high(shift)))
+		_cut(source, shift, node["args"][0], true)
+		if not written:
+			source = _join(shift, source, 2.0)
 	var changed := _transformed(transform, source)
 	if _failed:
 		return out
-	out["d"] = maxi(out["d"], int(changed["d"]) + 1)
-	out["p"] = maxf(out["p"], changed["p"])
-	_values(out, [changed])
-	out["l"] = maxf(sum["l"], changed["l"])
+	var result := out.duplicate()
+	result["d"] = maxi(out["d"], int(changed["d"]) + 1)
+	_values(result, [out, changed])
+	result["d"] = maxi(out["d"], int(changed["d"]) + 1)
+	result["l"] = maxf(out["l"], changed["l"])
+	_join_grid(result, changed)
 	var alternates := name == "every" or name == "someCycles" or name == "someCyclesBy"
-	for key: String in ["e", "q", "w"]:
-		out[key] = maxf(sum[key], changed[key]) if alternates else sum[key] + changed[key]
-	out["w"] += 1.0
-	out["s"] += maxf(changed["s"] - source["s"], 0.0)
+	for key: String in ["e", "h", "q", "w", "pw"]:
+		result[key] = maxf(out[key], changed[key]) if alternates else out[key] + changed[key]
+	result["w"] += 2.0
+	result["pw"] += 2.0
+	var transform_objects: float = maxf(changed["b"] - source["b"], 0.0)
+	result["s"] += maxf(changed["s"] - source["s"], 0.0)
+	result["b"] += transform_objects
 	if name == "every":
-		var k := _count(floorf(args[0]["v"]), "every() cycle count")
-		_build(k)
-		out["s"] += k
-	if name == "every" or name == "off" or name == "sometimesBy" or name == "someCyclesBy":
-		_patterned(link, 0, out, out["w"])
-	return _checked(out)
+		var k := _count(floorf(maxf(_high(args[0]), 0.0)), "every() cycle count")
+		_add_objects(result, k)
+		if not _is_constant(node, 0):
+			result = _join(args[0], result, k + transform_objects + 2.0)
+	elif (name == "sometimesBy" or name == "someCyclesBy") and node["args"][0]["type"] != "number":
+		# The transform is applied anew for every hap of the probability.
+		result = _join(args[0], result, transform_objects + 4.0)
+	return _checked(result)
 
 
-func _range(link: Dictionary, sum: Dictionary, out: Dictionary) -> Dictionary:
+func _range(link: Dictionary, out: Dictionary) -> Dictionary:
 	var low: Dictionary = link["args"][0]
 	var high: Dictionary = link["args"][1]
-	# A 0..1 source stays between the ends; anything wider extrapolates.
-	out["v"] = sum["v"] * (low["v"] + high["v"]) + low["v"]
-	if sum["v"] <= 1.0 and not sum["neg"]:
-		out["v"] = maxf(low["v"], high["v"])
-	out["neg"] = low["neg"] or high["neg"] or sum["neg"]
-	# The values stay clear of 0 only between two ends of one sign, away from 0.
-	out["lo"] = 0.0
-	if not out["neg"] and sum["v"] <= 1.0 and low["v"] > 0.0 and high["v"] > 0.0:
-		out["lo"] = minf(low["lo"], high["lo"])
-	out["r"] = maxf(sum["r"], maxf(low["r"], high["r"]))
-	for i: int in range(2):
-		if not _is_constant(link, i):
-			var arg: Dictionary = link["args"][i]
-			out["w"] += maxf(sum["e"], 1.0) * arg["w"]
-			out["s"] += arg["s"]
+	var node: Dictionary = link["at"]
+	# Numbers are applied directly; anything else is sampled like a control.
+	if node["args"][0]["type"] != "number" or node["args"][1]["type"] != "number":
+		_sample(out, low)
+		_sample(out, high)
+	if out["snd"]:
+		return _checked(out)
+	# v * (hi - lo) + lo is linear in each of the three, so the ends bound it.
+	var smallest := INF
+	var largest := -INF
+	for v: float in [_low(out), _high(out)]:
+		for a: float in [_low(low), _high(low)]:
+			for b: float in [_low(high), _high(high)]:
+				var value := v * (b - a) + a
+				smallest = minf(smallest, value)
+				largest = maxf(largest, value)
+	out["mn"] = smallest
+	out["mx"] = largest
+	out["r"] = maxf(out["r"], maxf(low["r"], high["r"]))
+	out["lo"] = _closest(smallest, largest)
 	return _checked(out)
 
 
@@ -630,6 +1001,7 @@ func _mini_seq(steps: Array) -> Dictionary:
 	var weights: Array[CueFrac] = []
 	var last := _leaf(0.0)
 	var last_weight := CueFrac.one()
+	var weighted := false
 	for step: Dictionary in steps:
 		var copies := 1
 		if step.get("type") != "repeat_prev":
@@ -639,6 +1011,7 @@ func _mini_seq(steps: Array) -> Dictionary:
 			for mod: Dictionary in step.get("mods", []):
 				if mod["op"] == "weight" and float(mod["value"]) <= CueValidator.MAX_REPEAT:
 					last_weight = CueFrac.from_float(float(mod["value"]))
+					weighted = weighted or not last_weight.eq(CueFrac.one())
 				elif mod["op"] == "weight":
 					_count(float(mod["value"]), "weight '@'")
 		elif entries.is_empty():
@@ -659,7 +1032,7 @@ func _mini_seq(steps: Array) -> Dictionary:
 	var total := 0.0
 	for weight: CueFrac in weights:
 		total += float(weight.num) * scale / weight.den
-	return _sequence(entries, total)
+	return _sequence(entries, total, weighted)
 
 
 func _mini_step(step: Dictionary) -> Dictionary:
@@ -669,51 +1042,49 @@ func _mini_step(step: Dictionary) -> Dictionary:
 			break
 		match String(mod["op"]):
 			"fast", "slow":
-				_mini_factor(out, mod)
+				out = _mini_factor(out, mod)
 			"euclid":
 				var k := _count(float(mod["k"]), "euclid onsets")
 				var n := _count(float(mod["n"]), "euclid steps")
-				var onsets := minf(k, n)
-				out["e"] = onsets * maxf(out["q"], 1.0)
-				out["w"] = n + maxf(onsets, 1.0) * out["w"]
+				out = _euclid(out, k, n)
 				out["s"] += n
-				out["w"] *= maxf(out["l"], 1.0)
-				out["l"] = 1.0
-				out["p"] *= maxf(n, 1.0)
 				out["d"] += 1
 			"degrade":
 				out["d"] += 1
+				out["w"] += 1.0
+				out["pw"] += 1.0
 	return _checked(out)
 
 
-func _mini_factor(out: Dictionary, mod: Dictionary) -> void:
+func _mini_factor(sum: Dictionary, mod: Dictionary) -> Dictionary:
 	var arg: Dictionary = mod["arg"]
-	var atoms: Array = []
+	var values: Array[float] = []
 	if arg["type"] == "number":
-		atoms = [_number(float(arg["value"]))]
+		values = [float(arg["value"])]
 	else:
-		var found: Array = []
-		CueLib._collect_atoms(arg, found)
-		for atom: Dictionary in found:
-			if String(atom["text"]).is_valid_float():
-				atoms.append(_number(String(atom["text"]).to_float()))
+		values = _numbers(arg)
 	var speed := 0.0
 	var slowest := INF
-	var parts := 1.0
-	for atom: Dictionary in atoms:
-		if atom["v"] == 0.0:
+	var cuts := 1.0
+	for value: float in values:
+		if absf(value) > CueValidator.MAX_NUMBER:
+			_report("E_LIMIT_NUMBER", "number is above %d" % CueValidator.MAX_NUMBER)
+			return sum
+		if value <= 0.0:
 			continue
-		var factor: float = 1.0 / atom["v"] if mod["op"] == "slow" else atom["v"]
+		var factor: float = 1.0 / value if mod["op"] == "slow" else value
 		speed = maxf(speed, factor)
 		slowest = minf(slowest, factor)
-		parts = maxf(parts, atom["r"] * maxf(ceilf(atom["v"]), 1.0))
+		cuts = _lcm(cuts, _parts(value))
 	speed = _count(speed, "mini factor speed-up")
-	out["e"] *= maxf(speed, 1.0)
-	out["w"] *= maxf(speed, 1.0)
+	var out := _sped(sum, speed)
 	out["l"] *= 0.0 if is_inf(slowest) else 1.0 / slowest
-	out["p"] *= parts
+	out["g"] *= cuts
 	out["d"] += 1
 	if arg["type"] != "number":
 		# A <...> factor is queried like any patterned argument.
-		out["w"] += atoms.size() + out["w"]
-		out["s"] += atoms.size()
+		var factors := _mini(arg)
+		factors["g"] = 1.0
+		out = _join(factors, out, 2.0)
+		out["s"] += values.size()
+	return out
