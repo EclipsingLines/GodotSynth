@@ -3,6 +3,7 @@
 #include "denormal_guard.h"
 #include "engine_factory.h"
 #include "output_stage.h"
+#include "output_stage_report.h"
 #include "synth_configuration.h"
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
@@ -105,6 +106,10 @@ PackedVector2Array SynthAudioStreamPlayback::render_offline(int p_frames) {
 Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity) {
 	ERR_FAIL_COND_V_MSG(p_config.is_null(), Ref<SynthNoteContext>(), "SynthAudioStreamPlayback: config is null.");
 
+	if (OutputStage::reject_non_finite(p_note, "note") || OutputStage::reject_non_finite(p_velocity, "velocity")) {
+		return Ref<SynthNoteContext>();
+	}
+
 	Ref<AudioStreamGeneratorEngine> engine = EngineFactory::create_engine_from_config(p_config);
 	ERR_FAIL_COND_V_MSG(engine.is_null(), Ref<SynthNoteContext>(), "SynthAudioStreamPlayback: the configuration produced no engine.");
 	engine->set_sample_rate(sample_rate);
@@ -137,6 +142,10 @@ Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note_at(const Ref<SynthCon
 	ERR_FAIL_COND_V_MSG(p_config.is_null(), Ref<SynthNoteContext>(), "SynthAudioStreamPlayback: config is null.");
 	ERR_FAIL_COND_V_MSG(p_on_frame < 0, Ref<SynthNoteContext>(), "SynthAudioStreamPlayback: on_frame must be >= 0.");
 	ERR_FAIL_COND_V_MSG(p_off_frame >= 0 && p_off_frame < p_on_frame, Ref<SynthNoteContext>(), "SynthAudioStreamPlayback: off_frame is before on_frame.");
+
+	if (OutputStage::reject_non_finite(p_note, "note") || OutputStage::reject_non_finite(p_velocity, "velocity")) {
+		return Ref<SynthNoteContext>();
+	}
 
 	Ref<AudioStreamGeneratorEngine> engine = EngineFactory::create_engine_from_config(p_config);
 	ERR_FAIL_COND_V_MSG(engine.is_null(), Ref<SynthNoteContext>(), "SynthAudioStreamPlayback: the configuration produced no engine.");
@@ -186,6 +195,9 @@ bool SynthAudioStreamPlayback::queue_note_off(const Ref<SynthNoteContext> &p_con
 }
 
 bool SynthAudioStreamPlayback::queue_gain_ramp(float p_gain, int64_t p_frame, int p_ramp_frames) {
+	if (OutputStage::reject_non_finite(p_gain, "gain")) {
+		return false;
+	}
 	SynthNoteEvent event;
 	event.type = SynthNoteEvent::GAIN_RAMP;
 	event.frame = p_frame;
@@ -243,7 +255,9 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 			}
 			break;
 		case SynthNoteEvent::SET_PARAMETER:
-			if (p_event.parameter.is_valid()) {
+			// The entry points report and reject non-finite values; this covers
+			// events pushed directly.
+			if (p_event.parameter.is_valid() && !OutputStage::is_non_finite(p_event.value)) {
 				p_event.parameter->set_base_value(p_event.value);
 			}
 			break;

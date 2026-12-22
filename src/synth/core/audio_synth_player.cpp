@@ -2,6 +2,7 @@
 #include "audio_stream_generator_engine.h"
 #include "engine_factory.h"
 #include "modulated_parameter.h"
+#include "output_stage_report.h"
 #include "../effects/effect_chain.h"
 #include "synth_audio_stream_playback.h"
 #include "synth_configuration.h"
@@ -325,6 +326,9 @@ int64_t AudioSynthPlayer::get_non_finite_sample_count() const {
 Ref<SynthNoteContext> AudioSynthPlayer::schedule_note(int p_note, float p_velocity, int64_t p_on_frame, int64_t p_off_frame, const Dictionary &p_controls) {
 	ERR_FAIL_COND_V_MSG(p_on_frame < 0, Ref<SynthNoteContext>(), "AudioSynthPlayer: on_frame must be >= 0.");
 	ERR_FAIL_COND_V_MSG(p_off_frame >= 0 && p_off_frame < p_on_frame, Ref<SynthNoteContext>(), "AudioSynthPlayer: off_frame must be >= on_frame, or -1 for no note-off.");
+	if (OutputStage::reject_non_finite(p_velocity, "velocity")) {
+		return Ref<SynthNoteContext>();
+	}
 
 	Ref<SynthVoice> voice;
 	Ref<SynthNoteContext> context = prepare_note(voice);
@@ -353,6 +357,9 @@ Ref<SynthNoteContext> AudioSynthPlayer::schedule_note(int p_note, float p_veloci
 		}
 
 		String name = key;
+		if (OutputStage::reject_non_finite((float)value, name)) {
+			continue;
+		}
 		Ref<ModulatedParameter> engine_param = voice->get_engine()->resolve_parameter(name);
 		if (!engine_param.is_valid()) {
 			UtilityFunctions::push_warning("AudioSynthPlayer: unknown control '" + name + "'");
@@ -393,6 +400,9 @@ Ref<SynthNoteContext> AudioSynthPlayer::schedule_note(int p_note, float p_veloci
 }
 
 void AudioSynthPlayer::schedule_parameter(const String &p_name, float p_value, int64_t p_frame) {
+	if (OutputStage::reject_non_finite(p_value, p_name)) {
+		return;
+	}
 	if (!ensure_playback()) {
 		UtilityFunctions::push_warning("AudioSynthPlayer: cannot schedule a parameter without a playback.");
 		return;
@@ -424,6 +434,9 @@ void AudioSynthPlayer::schedule_parameter(const String &p_name, float p_value, i
 
 void AudioSynthPlayer::schedule_gain_ramp(float p_gain, int64_t p_frame, int p_ramp_frames) {
 	ERR_FAIL_COND_MSG(p_frame < 0, "AudioSynthPlayer: frame must be >= 0.");
+	if (OutputStage::reject_non_finite(p_gain, "gain")) {
+		return;
+	}
 	if (!ensure_playback()) {
 		UtilityFunctions::push_warning("AudioSynthPlayer: no playback, gain ramp dropped.");
 		return;
@@ -493,6 +506,9 @@ bool AudioSynthPlayer::queue_context_event(const Ref<SynthNoteContext> &p_contex
 }
 
 void AudioSynthPlayer::play_note_on_context(const Ref<SynthNoteContext> &p_context, float p_note, float p_velocity) {
+	if (OutputStage::reject_non_finite(p_note, "note") || OutputStage::reject_non_finite(p_velocity, "velocity")) {
+		return;
+	}
 	queue_context_event(p_context, SynthNoteEvent::NOTE_ON, p_note, p_velocity);
 }
 
@@ -512,7 +528,7 @@ void AudioSynthPlayer::stop_all_notes() {
 }
 
 void AudioSynthPlayer::set_parameter(const String &p_name, float p_value) {
-	if (!configuration.is_valid()) {
+	if (!configuration.is_valid() || OutputStage::reject_non_finite(p_value, p_name)) {
 		return;
 	}
 
