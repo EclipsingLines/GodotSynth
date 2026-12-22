@@ -21,11 +21,13 @@ constexpr float SMOOTHING_SECONDS = 0.002f;
 // loses a fifth per period. A full DC blocker (gain 0) would lead so much near
 // 0 Hz that the loop would gain a slow swing of a few Hz, which outlasts a
 // short release; the depth grows with the share to stay clear of that. The
-// shelf costs the fundamental about DC_DEPTH * share^3 per period, so long high
-// notes use a smaller share, or they could not ring as long as asked.
+// shelf costs the fundamental about DC_DEPTH * share^3 per period. That must
+// stay below what the decay asks and the damping filter does not already take,
+// so long, damped high notes use a smaller share.
 constexpr double DC_DEPTH = 4.0;
 constexpr double DC_WIDEST_SHARE = 0.05;
-constexpr double DC_LONG_NOTE = 0.35; // share^3 * decay * frequency at most.
+// share^3 * decay * frequency / (1 - damping share) at most.
+constexpr double DC_LONG_NOTE = 0.69;
 // Highest note number; higher, negative and NaN notes are held to 0..127.
 constexpr float MAX_NOTE = 127.0f;
 
@@ -317,7 +319,7 @@ void ResonatorEngine::update_string(const Ref<SynthNoteContext> &p_context, bool
 	double gain = 0.0;
 	// The DC shelf: a one-pole high-pass (pole 1 - a) next to a share that passes.
 	// It leads a little at the fundamental, so the line is made that much longer.
-	const double corner_share = std::min(DC_WIDEST_SHARE, std::cbrt(DC_LONG_NOTE / ((double)decay_time * (double)frequency)));
+	const double corner_share = std::min(DC_WIDEST_SHARE, std::cbrt(DC_LONG_NOTE * (1.0 - share) / ((double)decay_time * (double)frequency)));
 	const double depth = DC_DEPTH * corner_share;
 	const double a = 1.0 - std::exp(-PI_2 * corner_share * (double)frequency / (double)sample_rate);
 	const auto shelf = [&](double p_w) {
