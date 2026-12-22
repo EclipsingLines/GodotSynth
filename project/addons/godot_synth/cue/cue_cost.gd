@@ -364,6 +364,17 @@ static func _join_grid(out: Dictionary, other: Dictionary) -> void:
 		out["g"] = _lcm(out["g"], other["g"])
 
 
+## The haps of a small query beyond the first. A rule's constant covers one.
+static func _extra(sum: Dictionary) -> float:
+	return maxf(sum["q"] - 1.0, 0.0)
+
+
+## A step applied to every hap one at a time, in a whole cycle and in a small query.
+static func _per_hap(out: Dictionary, steps: float = 1.0) -> void:
+	out["w"] += steps * out["h"]
+	out["pw"] += steps * _extra(out)
+
+
 func _stack(parts: Array) -> Dictionary:
 	var out := _leaf(0.0)
 	_values(out, parts)
@@ -386,6 +397,8 @@ func _alternate(parts: Array) -> Dictionary:
 		out["s"] += part["s"]
 		out["b"] += part["b"]
 		_join_grid(out, part)
+	# cat() moves every hap it returns to the cycle that was asked for.
+	_per_hap(out)
 	return _checked(out)
 
 
@@ -403,9 +416,9 @@ func _sequence(parts: Array, slots: float, weighted: bool = false) -> Dictionary
 		widest = maxf(widest, part["pw"])
 		_join_grid(out, part)
 	out["pw"] = widest + 2.0 + (3.0 * parts.size() if weighted else 0.0)
-	if weighted:
-		# Each hap is compressed and shifted into its slot.
-		out["w"] += 2.0 * out["h"]
+	# Each hap is moved and sped up into its slot: cat() then fast(), or
+	# compress() in a weighted sequence.
+	_per_hap(out, 2.0)
 	out["g"] *= maxf(slots, 1.0)
 	if not weighted and not parts.is_empty():
 		out["l"] /= parts.size()
@@ -444,7 +457,7 @@ func _sped(sum: Dictionary, speed: float, aligned: bool = true) -> Dictionary:
 	out["h"] *= maxf(touched, 1.0)
 	# Every hap's span is mapped back.
 	out["w"] = out["w"] * maxf(speed, 1.0) + out["h"] + 2.0
-	out["pw"] += 2.0
+	out["pw"] += _extra(out) + 2.0
 	return out
 
 
@@ -454,7 +467,7 @@ static func _shifted(sum: Dictionary, whole_cycles: bool) -> Dictionary:
 	if not whole_cycles:
 		out["h"] *= 2.0
 	out["w"] += out["h"] + 2.0
-	out["pw"] += 2.0
+	out["pw"] += _extra(out) + 2.0
 	return out
 
 
@@ -480,7 +493,8 @@ func _join(arg: Dictionary, inner: Dictionary, objects: float) -> Dictionary:
 
 ## CuePattern.app_left: the argument is sampled at one instant for each hap.
 func _sample(out: Dictionary, arg: Dictionary) -> void:
-	var each: float = arg["pw"] + 1.0
+	# Each hap the argument returns is also turned into a control, then merged.
+	var each: float = arg["pw"] + 1.0 + _extra(arg)
 	out["w"] += maxf(out["h"], 1.0) * each
 	out["pw"] += maxf(out["q"], 1.0) * each
 	out["s"] += arg["s"]
@@ -496,9 +510,17 @@ func _struct(sum: Dictionary, bools: Dictionary) -> Dictionary:
 	out["e"] = bools["e"] * source_voices
 	out["h"] = haps * source_voices + sum["h"] * voices
 	out["q"] = source_voices * voices
-	# Each hap of the result is an intersection on top of the two queries.
-	out["w"] = bools["w"] + haps * (sum["pw"] + 1.0) + sum["w"] * voices * maxf(bools["l"], 1.0) + 2.0 * out["h"]
-	out["pw"] = bools["pw"] + voices * (sum["pw"] + sum["w"] * bools["l"]
+	# The source is queried once per piece of the rhythm, each time over that
+	# piece's whole event: a long event cut into many pieces is queried in full
+	# for each. Each hap of the result is an intersection on top of that.
+	out["w"] = bools["w"] + haps * (sum["pw"] + 1.0) \
+			+ sum["w"] * maxf(voices * maxf(bools["l"], 1.0), haps * bools["l"]) + 2.0 * out["h"]
+	# A small query is charged a whole cycle of the source even for a short
+	# event: the source's haps can all lie in that stretch of the cycle, and a
+	# small query is repeated there (per window, or per hap that samples it). A
+	# source of one hap a cycle has nothing to be uneven about.
+	var span: float = maxf(bools["l"], 1.0) if sum["h"] > 1.0 else bools["l"]
+	out["pw"] = bools["pw"] + voices * (sum["pw"] + sum["w"] * span
 			+ sum["h"] * minf(bools["l"], 1.0) + 1.0)
 	out["s"] += bools["s"]
 	out["l"] = bools["l"]
@@ -534,7 +556,9 @@ func _pulses(haps: float, slots: float, work: float) -> Dictionary:
 
 func _euclid(sum: Dictionary, k: float, n: float) -> Dictionary:
 	var onsets := minf(k, n)
-	var bools := _pulses(onsets, n, n + 1.0)
+	# seq() of n steps: one query per step, and each pulse is made, moved and
+	# filtered.
+	var bools := _pulses(onsets, n, n + 3.0 * onsets + 1.0)
 	bools["g"] = maxf(n, 1.0)
 	bools["s"] = 0.0
 	return _struct(sum, bools)
@@ -652,7 +676,12 @@ func _construct(name: String, args: Array, node: Dictionary) -> Dictionary:
 	_build(1)
 	match name:
 		"s", "n", "note":
-			return _as_sound(args[0])
+			var sound := _as_sound(args[0])
+			# Each hap of the argument becomes a control, at every level of
+			# n(n(...)). The argument's own constant covers one hap.
+			sound["w"] += maxf(sound["h"] - 1.0, 0.0)
+			sound["pw"] += _extra(sound)
+			return _checked(sound)
 		"stack":
 			return _stack(args)
 		"cat":
@@ -677,7 +706,7 @@ func _construct(name: String, args: Array, node: Dictionary) -> Dictionary:
 				out = _leaf(k)
 				out["h"] = k
 				out["q"] = minf(k, 1.0)
-				out["w"] = 2.0 * k + 1.0
+				out["w"] = 3.0 * k + 1.0
 				out["pw"] = 3.0
 				out["g"] = maxf(k, 1.0)
 				out["l"] = 1.0 / maxf(k, 1.0)
@@ -815,7 +844,7 @@ func _apply(link: Dictionary, sum: Dictionary) -> Dictionary:
 			_add_objects(out, 3.0)
 			# The longest slot belongs to the smallest count.
 			var lowest: float = args[0]["lo"]
-			var bools := _pulses(maxf(ceilf(k), 1.0) if k > 0.0 else 0.0, k, maxf(k, 1.0) + 2.0)
+			var bools := _pulses(maxf(ceilf(k), 1.0) if k > 0.0 else 0.0, k, 2.0 * maxf(k, 1.0) + 2.0)
 			bools["l"] = CONTINUOUS if lowest <= 0.0 else (0.0 if is_inf(lowest) else 1.0 / lowest)
 			bools["g"] = _parts(k)
 			bools["s"] = 0.0
@@ -828,7 +857,8 @@ func _apply(link: Dictionary, sum: Dictionary) -> Dictionary:
 			# A shifted copy of the source for each of the k cycles.
 			_add_objects(out, 2.0 * k)
 			out = _shifted(out, k <= 1.0)
-			out["w"] += out["h"]
+			# cat() moves every hap once more.
+			_per_hap(out)
 			out["g"] = _lcm(out["g"], maxf(k, 1.0))
 			if not _is_constant(node, 0):
 				out = _join(args[0], out, 2.0 * k + 1.0)
@@ -848,16 +878,21 @@ func _apply(link: Dictionary, sum: Dictionary) -> Dictionary:
 					out = _join(args[i], out, objects)
 					objects = 1.0
 		"degrade":
-			pass
+			# A random draw for every hap.
+			_per_hap(out)
 		"rev":
 			# The query is reflected, split at cycles, and every hap reflected back.
-			out["w"] += out["h"] + 1.0
+			_per_hap(out)
+			out["w"] += 1.0
 			out["pw"] += 2.0
 		"palindrome":
 			_add_objects(out, 2.0)
-			out["w"] += 2.0
-			out["pw"] += 2.0
+			# Every other cycle is a rev() of the source.
+			_per_hap(out)
+			out["w"] += 3.0
+			out["pw"] += 3.0
 		"degradeBy":
+			_per_hap(out)
 			if node["args"][0]["type"] != "number":
 				out = _join(args[0], out, 1.0)
 		"sometimes", "often", "rarely", "almostNever", "almostAlways", "superimpose", \
@@ -908,6 +943,10 @@ func _higher_order(link: Dictionary, out: Dictionary) -> Dictionary:
 		result[key] = maxf(out[key], changed[key]) if alternates else out[key] + changed[key]
 	result["w"] += 2.0
 	result["pw"] += 2.0
+	if name.begins_with("sometimes") or name in ["often", "rarely", "almostNever", "almostAlways"]:
+		# Both halves draw for every hap before keeping it. A small query of
+		# many voices is covered by the two source queries added above.
+		result["w"] += result["h"]
 	var transform_objects: float = maxf(changed["b"] - source["b"], 0.0)
 	result["s"] += maxf(changed["s"] - source["s"], 0.0)
 	result["b"] += transform_objects
@@ -930,6 +969,8 @@ func _range(link: Dictionary, out: Dictionary) -> Dictionary:
 	if node["args"][0]["type"] != "number" or node["args"][1]["type"] != "number":
 		_sample(out, low)
 		_sample(out, high)
+	else:
+		_per_hap(out)
 	if out["snd"]:
 		return _checked(out)
 	# v * (hi - lo) + lo is linear in each of the three, so the ends bound it.
@@ -1063,6 +1104,7 @@ func _mini_step(step: Dictionary) -> Dictionary:
 				out["d"] += 1
 				out["w"] += 1.0
 				out["pw"] += 1.0
+				_per_hap(out)
 	return _checked(out)
 
 

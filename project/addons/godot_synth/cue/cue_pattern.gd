@@ -7,8 +7,19 @@ class_name CuePattern extends RefCounted
 
 var query: Callable
 
+## For tests and the fuzzer: while `count_work` is on, every pattern built adds
+## one to `work_done` per query, and one per hap the query returns. Those are the
+## steps CueCost's work figures bound. It costs a playing cue nothing.
+static var count_work := false
+static var work_done := 0
+
 func _init(q: Callable = Callable()) -> void:
 	query = q
+	if count_work:
+		query = func(state: Dictionary) -> Array[CueHap]:
+			var out: Array[CueHap] = q.call(state)
+			work_done += 1 + out.size()
+			return out
 
 # Entry points.
 
