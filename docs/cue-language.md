@@ -270,12 +270,12 @@ The figures are estimated from the source, not measured. The estimate of pieces 
 
 - **Events** are onsets. They multiply through `fast ply segment * ! euclid`, and add up through `stack superimpose off sometimes` (and `often`, `rarely` and the like). Slowing a pattern down does not lower its bound.
 - **Pieces** are what a query returns: onsets and the fragments of longer or cut events (`segment`, `struct`, `mask`, `euclid`, patterned arguments). Whatever follows runs once for each piece.
-- **Work** is about one unit for one piece passing one step, roughly 10 to 35 microseconds in a debug build. A patterned argument of a control is charged the cost of reading it at one instant; a time argument (`iter`, `every`, `ply` and so on) is charged what it builds again at every query.
+- **Work** is about one unit for one piece passing one step, roughly 10 to 50 microseconds in a debug build. A patterned argument of a control is charged the cost of reading it at one instant; a time argument (`iter`, `every`, `ply` and so on) is charged what it builds again at every query.
 - **Work per second** is the work of one cycle times the cycles per second, plus the cost of a small query times 60 scheduler windows per second. A cue slower than one cycle per second (240 bpm in 4/4) is charged as if it ran at that rate, so a game may speed it up that far with `transport.set_cps()`; a tempo above it is not covered.
 - **Parts of a cycle**: constant grids combine by their least common multiple and constant time factors multiply. One signal or `game()` time factor is allowed; two nested ones are rejected.
 - **`slow()`** of a signal or a `game()` value that can come arbitrarily close to 0 is rejected with `E_LIMIT_DENSITY`, because it is an unbounded speed-up: write `slow(sine.range(1, 4))`, or give the param a range that does not reach 0.
 
-**What the limits leave.** The heaviest accepted cue found by searching near the limits used about 40% of real time in a debug build on a 4-core Linux machine, and 74 musical test cues used at most 8%. The limits apply to each state, stinger and fill on its own: during a crossfade two states, a fill and any stingers play together, so their costs add up.
+**What the limits leave.** The heaviest accepted cue found by searching near the limits used about 60% of real time in a debug build on a 4-core Linux machine (at 1000 bpm with one beat per bar), and 74 musical test cues used at most about 11%. A cue with 128 players loaded in about half a second and used about 200 MB. The limits apply to each state, stinger and fill on its own: during a crossfade two states, a fill and any stingers play together, so their costs add up.
 
 Time fractions are exact while their numbers stay small. A signal or `game()` value with many decimals used as a time factor, such as a param set to 1.234567 passed to `fast()`, can lose onsets: this is a known limitation of the time arithmetic, not something these limits prevent.
 
