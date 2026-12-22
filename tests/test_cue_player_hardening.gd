@@ -71,6 +71,7 @@ func _run() -> void:
 	test_seed()
 	test_properties()
 	test_bounded_log()
+	await test_prebuffer()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
 	quit(0 if failures.is_empty() else 1)
 
@@ -405,4 +406,52 @@ func test_bounded_log() -> void:
 			cp.set_param("p", 0.5)
 		at_cycle(cp, float(bar) + 0.1)
 	check("log: every switch is still announced", _switches == ["b", "a", "b", "a", "b", "a"], str(_switches))
+	drop(cp)
+
+func test_prebuffer() -> void:
+	var cue := "tempo 480\nstate a:\n  s(\"kick*2\")\n  s(\"hat\")\n"
+	var cp = make_player(cue)
+	cp.transport.frame_source = _fake_clock
+	check("prebuffer: refused before play", not cp.prebuffer(2.0), "")
+	cp.play()
+	var spy = SinkScript.new()
+	var both = FanoutScript.new()
+	both.sinks.assign([cp.conductor.sink, spy])
+	cp.conductor.scheduler.sink = both
+	cp._process(0.0)
+	var normal: int = spy.of_type("note").size()
+	check("prebuffer: accepted", cp.prebuffer(2.0), "")
+	var ahead: int = spy.of_type("note").back()["on_frame"]
+	check("prebuffer: schedules that much further ahead", ahead > int(1.5 * 44100) and spy.of_type("note").size() > normal, "%d notes up to frame %d" % [spy.of_type("note").size(), ahead])
+	_fake += int(1.8 * 44100)   # the blocking load
+	cp._process(0.0)
+	var kicks: Array = []
+	for note: Dictionary in spy.of_type("note"):
+		if note["track"] == "a/kick":
+			kicks.append(note["on_frame"])
+	var gapless := true
+	for i in kicks.size():
+		gapless = gapless and kicks[i] == i * CYCLE / 2
+	check("prebuffer: a shorter stall loses nothing", cp.get_skipped_note_count() == 0 and gapless and kicks.size() >= 8, "skipped %d, kicks %s" % [cp.get_skipped_note_count(), kicks])
+	drop(cp)
+
+	cp = make_player(cue)
+	check("lookahead: default", cp.lookahead == 0.15 and cp.transport.lookahead_sec == 0.15, "")
+	cp.lookahead = 0.6
+	check("lookahead: applies live", cp.transport.lookahead_sec == 0.6, str(cp.transport.lookahead_sec))
+	cp.load_source(cue)
+	check("lookahead: and to a later load", cp.transport.lookahead_sec == 0.6, str(cp.transport.lookahead_sec))
+
+	# Late events: ramps stamped for frame 0 arrive after their time on a running player.
+	var kick: AudioSynthPlayer = cp.players["a/kick"]
+	var hat: AudioSynthPlayer = cp.players["a/hat"]
+	await mix_on(kick, 1024)
+	await mix_on(hat, 1024)
+	var before: int = cp.get_late_event_count()
+	kick.schedule_gain_ramp(1.0, 0, 0)
+	hat.schedule_gain_ramp(1.0, 0, 0)
+	hat.schedule_gain_ramp(1.0, 0, 0)
+	await mix_on(kick, 1024)
+	await mix_on(hat, 1024)
+	check("late events: summed over the players", cp.get_late_event_count() - before == 3, "%d -> %d" % [before, cp.get_late_event_count()])
 	drop(cp)

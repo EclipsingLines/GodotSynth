@@ -84,7 +84,8 @@ func set_cps(p_cps: float) -> void:
 ## Next cycles [from_cycle, to_cycle) to schedule: [code]from_cycle[/code] is the previous
 ## call's [code]to_cycle[/code] (0.0 on the first call) and [code]to_cycle[/code] is the
 ## lookahead horizon, so consecutive windows neither overlap nor leave gaps.
-func poll_window() -> CycleWindow:
+## [param at_least_sec] pushes the horizon further for this call only.
+func poll_window(at_least_sec: float = 0.0) -> CycleWindow:
 	var w := CycleWindow.new()
 	w.from_cycle = _scheduled_to
 	w.to_cycle = _scheduled_to
@@ -92,7 +93,7 @@ func poll_window() -> CycleWindow:
 		return w
 	var now := _now_frame() - origin_frame
 	_prune_segments(now)
-	var horizon := now + roundi(lookahead_sec * float(sample_rate))
+	var horizon := now + roundi(maxf(lookahead_sec, at_least_sec) * float(sample_rate))
 	var to_cycle := frame_to_cycle(horizon)
 	if to_cycle > _scheduled_to:
 		w.to_cycle = to_cycle

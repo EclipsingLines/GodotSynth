@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CuePlayer.set_tempo(bpm)` and `get_tempo()`; the change starts on a bar line. `SynthTransport` drops tempo segments the audio clock has passed, so changing tempo often does not grow its map
 - `CuePlayer.override_seed` and `seed_override` give a cue another seed than its file's `seed` line, from the next load
 - `CuePlayer` exposes a loaded cue as properties, `state` and `params/<name>`, so `AnimationPlayer`, `Tween` and the remote inspector can drive it; `CueConductor.start()` takes an optional starting state
+- `CuePlayer.prebuffer(seconds)` schedules further ahead once, before a blocking load; `CuePlayer.lookahead` is exported; `get_late_event_count()` on `AudioSynthPlayer` and, summed over its players, on `CuePlayer`
 
 ### Changed
 

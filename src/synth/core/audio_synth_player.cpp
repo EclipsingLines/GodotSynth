@@ -20,6 +20,7 @@ void AudioSynthPlayer::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("get_context"), &AudioSynthPlayer::get_context);
 	ClassDB::bind_method(D_METHOD("get_mixed_frames"), &AudioSynthPlayer::get_mixed_frames);
+	ClassDB::bind_method(D_METHOD("get_late_event_count"), &AudioSynthPlayer::get_late_event_count);
 	ClassDB::bind_method(D_METHOD("schedule_note", "note", "velocity", "on_frame", "off_frame", "controls"), &AudioSynthPlayer::schedule_note, DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("schedule_parameter", "name", "value", "frame"), &AudioSynthPlayer::schedule_parameter);
 	ClassDB::bind_method(D_METHOD("schedule_gain_ramp", "gain", "frame", "ramp_frames"), &AudioSynthPlayer::schedule_gain_ramp);
@@ -284,6 +285,10 @@ Ref<SynthNoteContext> AudioSynthPlayer::get_context() {
 
 int64_t AudioSynthPlayer::get_mixed_frames() const {
 	return playback.is_valid() ? playback->get_mixed_frames() : 0;
+}
+
+int64_t AudioSynthPlayer::get_late_event_count() const {
+	return playback.is_valid() ? playback->get_late_event_count() : 0;
 }
 
 Ref<SynthNoteContext> AudioSynthPlayer::schedule_note(int p_note, float p_velocity, int64_t p_on_frame, int64_t p_off_frame, const Dictionary &p_controls) {

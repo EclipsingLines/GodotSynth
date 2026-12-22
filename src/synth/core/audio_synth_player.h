@@ -63,6 +63,9 @@ public:
 
 	// Frames the player's playback has mixed (the audio clock). 0 until the playback exists.
 	int64_t get_mixed_frames() const;
+	// Events the current playback applied after their frame, or dropped because too many were
+	// waiting. restart_stream() makes a new playback, so it counts from 0 again.
+	int64_t get_late_event_count() const;
 	// Allocates a voice now (round robin / stealing at schedule time) and queues, in this order:
 	// START_VOICE at p_on_frame, one SET_PARAMETER at p_on_frame per entry of p_controls,
 	// NOTE_ON at p_on_frame, and NOTE_OFF at p_off_frame when p_off_frame >= 0.

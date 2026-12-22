@@ -16,6 +16,13 @@ signal state_changed(from_state: String, to_state: String)
 @export var override_seed: bool = false
 ## The seed used when override_seed is on.
 @export var seed_override: int = 0
+## How far ahead of the audio clock the cue is scheduled. A frame longer than this loses notes;
+## a longer lookahead makes set_state(), stingers and params respond later.
+@export_range(0.02, 1.0, 0.01, "suffix:s") var lookahead: float = 0.15:
+	set(value):
+		lookahead = value
+		if transport != null:
+			transport.lookahead_sec = value
 ## Audio bus of every player of the cue. Empty: each instrument's configuration decides.
 @export var bus: StringName = &"":
 	set(value):
@@ -47,6 +54,9 @@ var conductor: CueConductor
 var players: Dictionary = {}          # "group/instrument" -> AudioSynthPlayer
 var pairs: Dictionary = {}            # CueScan result: {group: PackedStringArray}
 var diagnostics: Array[Dictionary] = []   # of the last load (errors and warnings)
+
+## The most prebuffer() schedules ahead: each player queues only so many events at once.
+const MAX_PREBUFFER_SEC := 10.0
 
 var _sink: CueLiveSink
 var _loaded: bool = false
@@ -123,6 +133,7 @@ func load_source(source: String) -> Array[Dictionary]:
 			players[g + "/" + inst] = p
 			_sink.register_player(g, inst, p)
 	transport = SynthTransport.new()
+	transport.lookahead_sec = lookahead
 	add_child(transport)
 	for key: Variant in players:
 		transport.players.append(players[key])
@@ -267,11 +278,29 @@ func get_param_range(name: String) -> Vector2:
 func get_skipped_note_count() -> int:
 	return _sink.skipped_notes if _sink != null else 0
 
-## Schedules everything up to the lookahead horizon.
-func _pump() -> void:
+## Events the players received too late, or had to drop, since play(). Notes a stall skipped are
+## not events and are counted by get_skipped_note_count().
+func get_late_event_count() -> int:
+	var total := 0
+	for key: Variant in players:
+		total += (players[key] as AudioSynthPlayer).get_late_event_count()
+	return total
+
+## Schedules the cue `seconds` ahead (at most MAX_PREBUFFER_SEC), once. Call it right before a
+## load that blocks the main thread, and the music plays through it. What is already scheduled
+## cannot change: a later set_state(), stinger() or param takes effect after it.
+func prebuffer(seconds: float) -> bool:
+	if not _playing:
+		push_warning("CuePlayer: prebuffer before play")
+		return false
+	_pump(clampf(seconds, 0.0, MAX_PREBUFFER_SEC))
+	return true
+
+## Schedules everything up to the lookahead horizon, or `at_least_sec` ahead if that is further.
+func _pump(at_least_sec: float = 0.0) -> void:
 	if transport.reanchor_if_unscheduled():
 		_sink.origin_frame = transport.origin_frame
-	var w := transport.poll_window()
+	var w := transport.poll_window(at_least_sec)
 	if not w.is_empty():
 		conductor.process_window(w.from_cycle, w.to_cycle)
 		# _log_seen counts all entries ever recorded; the conductor drops old ones.
