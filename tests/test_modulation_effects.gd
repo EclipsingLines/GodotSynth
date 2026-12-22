@@ -139,27 +139,29 @@ func test_interpolation(sr: int) -> void:
 	# 1e-5: the input itself is stored as 32 bit floats.
 	check("%d integer read" % sr, error < 1.0e-5, "error %s at %d samples" % [String.num_scientific(error), whole])
 
-	# Linear read: once the delay time changes it follows the fraction.
+	# Linear read: while the delay time changes, the read follows its fraction.
 	delay = make_effect("DelayEffect", {"delay_time": 0.0123456, "feedback": 0.0, "mix": 1.0}, sr)
-	var bias: float = delay.get_parameter("delay_time").base_value * sr - whole
+	var param: ModulatedParameter = delay.get_parameter("delay_time")
+	var bias: float = param.base_value * sr - whole
 	var context := make_context()
-	delay.process_sample(0.0, context)
-	delay.reset()
-	# reset() forgets the bias, so prime it again, then move the delay time.
-	delay.process_sample(input[0], context)
-	delay.get_parameter("delay_time").base_value = 0.0231234
-	var position: float = delay.get_parameter("delay_time").base_value * sr - bias
+	var positions := PackedFloat64Array()
+	positions.resize(input.size())
 	out = input.duplicate()
-	for i in range(1, input.size()):
+	for i in input.size():
+		# 0.01 samples per sample, so the fraction runs through 30 cycles
+		param.base_value = 0.0123456 + 0.01 * i / sr
+		positions[i] = param.base_value * sr - bias
 		out[i] = delay.process_sample(input[i], context)
-	error = delayed_sine_error(out, frequency, position, 1500, sr)
+	error = 0.0
+	for i in range(1500, input.size()):
+		error = maxf(error, absf(out[i] - sin(TAU * frequency * (i - positions[i]) / sr)))
 	# Linear interpolation of a sine is off by at most w^2 / 8; 5% margin.
 	var limit := w * w / 8.0 * 1.05
-	check("%d linear read" % sr, error < limit, "error %s, limit %s at %.3f samples" % [String.num_scientific(error), String.num_scientific(limit), position])
+	check("%d linear read" % sr, error < limit, "error %s, limit %s" % [String.num_scientific(error), String.num_scientific(limit)])
 
 	# Cubic read: a flanger that isn't sweeping is a plain fractional delay.
 	var flanger := make_effect("Flanger", {"delay": 0.0023456, "depth": 0.0, "feedback": 0.0, "mix": 1.0}, sr)
-	position = flanger.get_parameter("delay").base_value * sr
+	var position: float = flanger.get_parameter("delay").base_value * sr
 	out = run(flanger, input)
 	error = delayed_sine_error(out, frequency, position, 500, sr)
 	# A four point Hermite read is about ten times closer than linear here
@@ -484,9 +486,256 @@ func test_no_clicks(sr: int) -> void:
 			var got := max_diff(out, 2, change - 100, count)
 			check("%d %s %s %s -> %s without a click" % [sr, type, key, from, to], got < limit, "second difference %.5f, limit %.5f" % [got, limit])
 
+# Impulse response from now on, after enough silence for the line to empty.
+func later_impulse(effect: SynthAudioEffect, context: SynthNoteContext, silence: int) -> PackedFloat32Array:
+	for i in silence:
+		effect.process_sample(0.0, context)
+	var out := PackedFloat32Array()
+	out.resize(6000)
+	for i in out.size():
+		out[i] = effect.process_sample(1.0 if i == 0 else 0.0, context)
+	return out
+
+func difference(a: PackedFloat32Array, b: PackedFloat32Array) -> float:
+	var m := 0.0
+	for i in a.size():
+		m = maxf(m, absf(a[i] - b[i]))
+	return m
+
+# Once a delay time holds again it must sound like an effect that never had
+# another one: after a jump at once, after steps of less than a sample and after
+# sweeps once the read has glided onto a whole sample (at most 1000 samples).
+func test_time_change(sr: int) -> void:
+	# The times have different fractions of a sample at both rates.
+	var cases := [
+		["DelayEffect", "delay_time", 0.0201, {"feedback": 0.5, "mix": 1.0}],
+		["PingPongDelay", "delay_time", 0.0201, {"feedback": 0.5, "mix": 1.0}],
+		["FilteredDelay", "delay_time", 0.0201, {"feedback": 0.3, "mix": 1.0, "resonance": 0.0}],
+		["MultiTapDelay", "base_delay", 0.0601, {"feedback": 0.1, "mix": 1.0, "taps": 3.0}],
+		["CombFilterDelay", "delay_time", 0.00201041, {"feedback": 0.5, "mix": 1.0}],
+	]
+	# Each is [name, times before the final one as [offset in samples, how long]]
+	var histories := {
+		"a jump": [[217.3, 3000]],
+		"a jump of 1.4 samples": [[1.4, 3000]],
+		"a step of 0.4 samples": [[0.4, 3000]],
+		"a slow sweep": [],
+		"a stepped control": [[30.7, 256], [20.3, 256], [10.6, 256]],
+	}
+	for i in 3000:
+		histories["a slow sweep"].append([(3000 - i) * 0.003, 1])
+	for case: Array in cases:
+		var type: String = case[0]
+		var settings: Dictionary = (case[3] as Dictionary).duplicate()
+		settings[case[1]] = case[2]
+		var context := make_context()
+		var fresh := later_impulse(make_effect(type, settings, sr), context, 0)
+		for history: String in histories:
+			var effect := make_effect(type, settings, sr)
+			var param: ModulatedParameter = effect.get_parameter(case[1])
+			for step: Array in histories[history]:
+				param.base_value = case[2] + step[0] / sr
+				for i in int(step[1]):
+					effect.process_sample(0.0, context)
+			param.base_value = case[2]
+			# The filtered delay's filters are silent by then too.
+			var got := difference(later_impulse(effect, context, 8000), fresh)
+			# 1e-6: only the filtered delay's filters may keep a trace.
+			check("%d %s constant time after %s" % [sr, type, history], got < 1.0e-6, "difference %s" % String.num_scientific(got))
+
+# A jump must take effect at once, not glide: the second sample after it already
+# reads whole samples. (A tuned comb keeps any treble lost in its loop.)
+func test_jump_snaps(sr: int) -> void:
+	var effect := make_effect("DelayEffect", {"delay_time": 0.0201, "feedback": 0.0, "mix": 1.0}, sr)
+	var param: ModulatedParameter = effect.get_parameter("delay_time")
+	var context := make_context()
+	var input := noise(0.5, 4000)
+	var out := PackedFloat32Array()
+	out.resize(input.size())
+	for i in input.size():
+		if i == 2000:
+			param.base_value = 0.0100105
+		out[i] = effect.process_sample(input[i], context)
+	var whole := int(floorf(param.base_value * sr))
+	var error := 0.0
+	for i in range(2001, out.size()):
+		error = maxf(error, absf(out[i] - input[i - whole]))
+	check("%d delay time jump reads whole samples at once" % sr, error == 0.0, "largest difference %s" % String.num_scientific(error))
+
+# Sweeps the constant-time logic could mistake for a hold or a jump: a very slow
+# one, whose float delay holds for several samples at a time, and one faster than
+# a sample per sample.
+func test_extreme_sweeps(sr: int) -> void:
+	var w := TAU * 200.0 / sr
+	var input := sine(200.0, 0.5, sr, sr)
+	# [name, start in seconds, seconds per second]
+	for case: Array in [["very slow", 1.5, 0.0001], ["very fast", 1.8, -1.5]]:
+		var effect := make_effect("DelayEffect", {"delay_time": case[1], "feedback": 0.0, "mix": 1.0}, sr)
+		var param: ModulatedParameter = effect.get_parameter("delay_time")
+		var context := make_context()
+		var out := PackedFloat32Array()
+		out.resize(input.size())
+		var count := input.size()
+		# Fill the line first, so there is signal to read from the start.
+		for i in sr * 2:
+			effect.process_sample(input[i % sr], context)
+		for i in count:
+			param.base_value = case[1] + case[2] * i / sr
+			out[i] = effect.process_sample(input[i], context)
+		# Read speed is |1 - rate|; 50% margin. Whole samples would give a
+		# second difference of about A * w.
+		var speed := maxf(absf(1.0 - case[2]), 1.0)
+		var limit := 0.5 * w * w * speed * speed * 1.5
+		# The fast sweep only hears signal once the input is older than the delay.
+		var from := 2
+		var got := max_diff(out, 2, from, count)
+		check("%d DelayEffect %s sweep without steps" % [sr, case[0]], got <= limit and peak(out, from, count) > 0.4, "second difference %s, limit %s" % [String.num_scientific(got), String.num_scientific(limit)])
+
+# Two notes with different delay times on one pooled voice: the second must sound
+# as it does on a voice that never played the first.
+func test_reused_voice(sr: int) -> void:
+	for case: Array in [["DelayEffect", 0.0201, 0.0300215, {"feedback": 0.8}], ["CombFilterDelay", 0.0051, 0.00201041, {"feedback": 0.9, "resonance": 1.0}]]:
+		var type: String = case[0]
+		var config := make_config(null, make_effect(type, case[3], sr))
+		# Quiet enough that the resonating comb doesn't clip the mix
+		config.amplitude_modulation.mod_amount = 0.02
+		var renders: Array[PackedVector2Array] = []
+		for reused: bool in [false, true]:
+			var mixer := SynthOfflineMixer.new()
+			mixer.init(sr)
+			mixer.add_track(config, 1)
+			if reused:
+				mixer.schedule_note(0, 57.0, 1.0, 0, sr / 30, {"fx0.delay_time": case[1]})
+			# 4 s later the first note has died away
+			mixer.schedule_note(0, 57.0, 1.0, 4 * sr, 4 * sr + sr / 30, {"fx0.delay_time": case[2]})
+			mixer.render(4 * sr)
+			renders.append(mixer.render(sr / 2))
+		# RMS of the first difference over RMS, a measure of treble
+		var brightness: Array[float] = []
+		for render in renders:
+			var slope := 0.0
+			var level := 0.0
+			for i in range(sr / 25, sr * 7 / 100):
+				slope += pow(render[i].x - render[i - 1].x, 2)
+				level += pow(render[i].x, 2)
+			brightness.append(sqrt(slope / level) if level > 0.0 else 0.0)
+		# The oscillator is not restarted identically on a used voice, so
+		# compare the spectrum, not samples; 5% is far below the 20% and more
+		# that reading between samples loses.
+		var ratio := brightness[1] / brightness[0] if brightness[0] > 0.0 else 0.0
+		check("%d %s second note on a reused voice" % [sr, type], absf(ratio - 1.0) < 0.05, "brightness %.4f, on a fresh voice %.4f" % [brightness[1], brightness[0]])
+
+# The default ranges allow a 15 s tap; the line stops at 5 s and later taps read
+# there.
+func test_multi_tap_cap(sr: int) -> void:
+	var effect := make_effect("MultiTapDelay", {"base_delay": 1.0, "spread": 2.0, "taps": 4.0, "decay": 0.5, "feedback": 0.0, "mix": 1.0}, sr)
+	var input := PackedFloat32Array()
+	input.resize(sr * 8)
+	input[0] = 1.0
+	var out := run(effect, input)
+	# Taps at 1, 3, 5 and 7 s, levels 1, 0.5, 0.25, 0.125: the last reads at 5 s.
+	var ok := out[sr] == 1.0 and out[sr * 3] == 0.5 and out[sr * 5] == 0.375 and peak(out, sr * 5 + 1, out.size()) == 0.0
+	check("%d MultiTapDelay taps clamp at 5 s" % sr, ok, "levels %.4f %.4f %.4f, later peak %.4f" % [out[sr], out[sr * 3], out[sr * 5], peak(out, sr * 5 + 1, out.size())])
+
+# Chorus and flanger against the delays they should be reading, from a sine: this
+# pins the sweep period, depth and the spacing of the chorus voices.
+func test_sweep_shape(sr: int) -> void:
+	var rate := 2.0
+	var w := TAU * 500.0 / sr
+	var input := sine(500.0, 1.0, sr, sr)
+	for voices: int in [2, 3]:
+		var effect := make_effect("Chorus", {"rate": rate, "depth": 0.004, "delay": 0.01, "mix": 1.0, "voices": voices}, sr)
+		var out := run(effect, input)
+		var error := 0.0
+		for i in range(sr / 20, out.size()):
+			var expected := 0.0
+			for v in voices:
+				var seconds := 0.01 + 0.004 * (0.5 + 0.5 * sin(TAU * (rate * i / sr + v / 3.0)))
+				expected += sin(w * (i - seconds * sr)) / voices
+			error = maxf(error, absf(out[i] - expected))
+		# Cubic reads and float rounding; a wrong period or spacing is above 0.1.
+		check("%d chorus %d voices sweep period and spacing" % [sr, voices], error < 0.002, "largest difference %s" % String.num_scientific(error))
+
+	var flanger := make_effect("Flanger", {"rate": rate, "depth": 0.5, "delay": 0.002, "feedback": 0.0, "mix": 1.0}, sr)
+	var swept := run(flanger, input)
+	var worst := 0.0
+	for i in range(sr / 20, swept.size()):
+		var seconds := 0.002 + 0.5 * (0.01 - 0.002) * (0.5 - 0.5 * sin(TAU * (rate * i / sr + 0.25)))
+		worst = maxf(worst, absf(swept[i] - sin(w * (i - seconds * sr))))
+	check("%d flanger sweep period" % sr, worst < 0.002, "largest difference %s" % String.num_scientific(worst))
+
+	# The phaser repeats after one period and not after half of one.
+	var phaser := make_effect("Phaser", {"rate": rate, "depth": 1.0, "feedback": 0.0, "mix": 1.0}, sr)
+	var out := run(phaser, input)
+	var period := int(sr / rate)
+	var again := 0.0
+	var half := 0.0
+	for i in range(sr / 10, sr / 2):
+		again = maxf(again, absf(out[i + period] - out[i]))
+		half = maxf(half, absf(out[i + period / 2] - out[i]))
+	check("%d phaser sweep period" % sr, again < 0.002 and half > 0.1, "change after a period %s, after half of one %.3f" % [String.num_scientific(again), half])
+
+# 100 samples of a NaN parameter must leave nothing behind.
+func test_nan(sr: int) -> void:
+	var names := {
+		"Chorus": ["rate", "depth", "delay", "mix", "voices", "stereo_phase"],
+		"Flanger": ["rate", "depth", "delay", "feedback", "mix", "stereo_phase"],
+		"Phaser": ["rate", "depth", "center_frequency", "feedback", "mix", "stages", "stereo_phase"],
+	}
+	var input := sine(440.0, 0.5, 8000, sr)
+	for type: String in names:
+		for key: String in names[type]:
+			var effect: SynthAudioEffect = ClassDB.instantiate(type)
+			effect.set_sample_rate(sr)
+			var param: ModulatedParameter = effect.get_parameter(key)
+			var good := param.base_value
+			var context := make_context()
+			var out := PackedFloat32Array()
+			out.resize(input.size())
+			for i in input.size():
+				if i == 2000:
+					param.base_value = NAN
+				elif i == 2100:
+					param.base_value = good
+				out[i] = effect.process_sample(input[i], context)
+			# NaN from the first sample on, as well
+			effect.reset()
+			param.base_value = NAN
+			var from_start := run(effect, input.slice(0, 100))
+			param.base_value = good
+			from_start.append_array(run(effect, input.slice(100)))
+			var ok := all_finite(out) and all_finite(from_start) and peak(out, 0, out.size()) < 2.0 and peak(from_start, 0, from_start.size()) < 2.0
+			check("%d %s recovers from a NaN %s" % [sr, type, key], ok, "peaks %.3f and %.3f" % [peak(out, 0, out.size()), peak(from_start, 0, from_start.size())])
+
+# Switching the phaser's stage count while a sine plays.
+func test_phaser_stage_change(sr: int) -> void:
+	var input := sine(440.0, 0.5, 12000, sr)
+	var w := TAU * 440.0 / sr
+	for change: Array in [[6.0, 12.0], [12.0, 4.0], [4.0, 5.0]]:
+		var effect := make_effect("Phaser", {"stages": change[0], "feedback": 0.0}, sr)
+		var context := make_context()
+		var out := PackedFloat32Array()
+		out.resize(input.size())
+		for i in input.size():
+			if i == 6000:
+				effect.get_parameter("stages").base_value = change[1]
+			out[i] = effect.process_sample(input[i], context)
+		# As for rate and depth changes above
+		var limit := 8.0 * 0.5 * w * w
+		var got := max_diff(out, 2, 5900, out.size())
+		check("%d Phaser stages %d -> %d without a click" % [sr, change[0], change[1]], got < limit, "second difference %.5f, limit %.5f" % [got, limit])
+
 func _initialize() -> void:
 	for sr in RATES:
 		test_interpolation(sr)
+		test_time_change(sr)
+		test_jump_snaps(sr)
+		test_extreme_sweeps(sr)
+		test_reused_voice(sr)
+		test_multi_tap_cap(sr)
+		test_sweep_shape(sr)
+		test_nan(sr)
+		test_phaser_stage_change(sr)
 		test_echoes(sr)
 		test_swept_delay(sr)
 		test_reverse_time_change(sr)
