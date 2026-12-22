@@ -27,6 +27,7 @@ and enable the plugin
 ## Features
 
 - **Virtual Analog Synthesis**: High-quality oscillators with multiple waveform types
+- **Physical Modelling**: Plucked strings and struck objects (guitar, harp, marimba, bell, glass), with a helper that sounds rigid body collisions. See [the engine guide](docs/engines.md#physical-modelling-strings-and-struck-objects)
 - **Extensive Modulation System**: ADSR envelopes, LFOs, velocity tracking, keyboard tracking, and note duration modulation
 - **Rich Effects Processing**: Filters, delays, chorus, flanger, phaser, distortion, reverb and more
 - **Fully Scriptable**: Complete control from GDScript
