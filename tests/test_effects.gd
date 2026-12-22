@@ -14,8 +14,6 @@ extends SceneTree
 # NotchFilter's numbers change with the compiler's rounding (fused multiply-add), so its ceilings
 # have more room than the others.
 const KNOWN_FAILURES := {
-	"ArticulationModSource: bipolar maps the middle input to 0": "min_value, max_value and bipolar are ignored; inputs 0, 0.5, 1 give 0.000, 0.500, 1.000, expected 0.200, 0.000, 0.700",
-	"ArticulationModSource: within range when configured": "min_value, max_value and bipolar are ignored; finite values 0.000..1.000, range 0.000..0.700",
 	"BandPassFilter: bounded with cutoff at mod_max @44100": ["Chamberlin SVF is unstable at high cutoff; cutoff = 20000.0, peak non-finite", INF],
 	"BandPassFilter: does not grow with cutoff at mod_max @44100": ["Chamberlin SVF is unstable at high cutoff; cutoff = 20000.0, after the input stops: non-finite, later non-finite; peak non-finite", INF],
 	"BandPassFilter: stable over cutoff 20-20000 Hz at resonance 0 @44100": ["Chamberlin SVF is unstable at high cutoff; 6 of 13 cutoffs grow, the lowest 7777.7 Hz", 6.0],

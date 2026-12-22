@@ -75,6 +75,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `MultiTapDelay` allocated on the audio thread when `taps` was modulated or raised above its starting value
 - An `LFO` with the super saw wave swung to about twice its `amplitude`
 - `Reverb`'s `pre_delay` only switched between two feeds of the late reverb. It is now a delay of that length, so sounds with the 20 ms default (`PadSynthPreset`, `SnareDrumPreset` and others) have their late reverb 20 ms later
+- `ArticulationModSource` ignored `min_value`, `max_value` and `bipolar`. They now mean what they do on `VelocityModSource`
 - `SUPER_SAW` did not detune: its saws now run at 0, ±8, ±16 and ±24 cents, which gives the usual moving, chorused sound. Presets using it sound different (as intended).
 - The `NOISE` waveform repeated a cached 4096-sample cycle instead of being random
 - The inspector can edit a `ModulatedParameter`'s base value again, within `mod_min`..`mod_max`
