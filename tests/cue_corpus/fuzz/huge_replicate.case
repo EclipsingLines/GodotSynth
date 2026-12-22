@@ -1,0 +1,4 @@
+// expect: E_LIMIT_REPEAT 4:5
+// A replication count past int64 used to raise a script error.
+state a:
+  s("hat!99999999999999999999")

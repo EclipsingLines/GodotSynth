@@ -450,7 +450,7 @@ static func _s_atom(a: Dictionary) -> Variant:
 	var value := {"s": text}
 	var suffix := String(a.get("suffix", ""))
 	if suffix.is_valid_int():
-		value["n"] = suffix.to_int()
+		value["n"] = CueMini.to_int_clamped(suffix)
 	return value
 
 static func _n_atom(a: Dictionary) -> Variant:

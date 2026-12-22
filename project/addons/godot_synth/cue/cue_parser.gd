@@ -646,7 +646,7 @@ class _Parser:
 		var start := pos
 		while _is_digit(_peek()):
 			pos += 1
-		return int(text.substr(start, pos - start))
+		return CueMini.to_int_clamped(text.substr(start, pos - start))
 
 	func _expect(literal: String) -> void:
 		for i in range(literal.length()):

@@ -17,6 +17,14 @@ static func parse(text: String) -> Dictionary:
 	return {"ok": true, "ast": ast, "error": {}}
 
 
+## String.to_int with out-of-range digit runs held at a large value, which the
+## engine would otherwise report as an error. Takes an optionally signed integer.
+static func to_int_clamped(digits: String) -> int:
+	if digits.trim_prefix("-").trim_prefix("+").lstrip("0").length() > 18:
+		return -999999999999999999 if digits.begins_with("-") else 999999999999999999
+	return digits.to_int()
+
+
 class _Parser:
 	var text: String
 	var pos: int = 0
@@ -302,7 +310,7 @@ class _Parser:
 		var start := pos
 		while pos < text.length() and _is_digit(text[pos]):
 			pos += 1
-		return int(text.substr(start, pos - start))
+		return CueMini.to_int_clamped(text.substr(start, pos - start))
 
 	func _scan_number() -> String:
 		var start := pos
