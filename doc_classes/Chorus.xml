@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Chorus" inherits="ModulationEffect" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Two or three slowly swept copies of the signal.
+	</brief_description>
+	<description>
+		Stereo in a master effect chain, mono in a voice chain. A copy per voice is costly, so prefer [member SynthConfiguration.master_effect_chain].
+		Parameter names: [code]rate[/code], [code]depth[/code], [code]delay[/code], [code]mix[/code], [code]voices[/code], [code]stereo_phase[/code].
+		To change a setting from a script, set [member ModulatedParameter.base_value] on its parameter.
+		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="delay_parameter" type="ModulatedParameter" setter="set_indexed_parameter" getter="get_indexed_parameter">
+			The [ModulatedParameter] called [code]delay[/code]: shortest delay of the copies in seconds, 0.005..0.03 (default 0.015).
+		</member>
+		<member name="depth_parameter" type="ModulatedParameter" setter="set_indexed_parameter" getter="get_indexed_parameter">
+			The [ModulatedParameter] called [code]depth[/code]: width of the delay sweep in seconds, 0..0.01 (default 0.003).
+		</member>
+		<member name="mix_parameter" type="ModulatedParameter" setter="set_indexed_parameter" getter="get_indexed_parameter">
+			The [ModulatedParameter] called [code]mix[/code]: dry to wet balance, 0..1 (default 0.5).
+		</member>
+		<member name="rate_parameter" type="ModulatedParameter" setter="set_indexed_parameter" getter="get_indexed_parameter">
+			The [ModulatedParameter] called [code]rate[/code]: speed of the sweep in Hz, 0.05..10 (default 0.8).
+		</member>
+		<member name="stereo_phase_parameter" type="ModulatedParameter" setter="set_indexed_parameter" getter="get_indexed_parameter">
+			The [ModulatedParameter] called [code]stereo_phase[/code]: sweep offset of the right channel in cycles, 0..1 (default 0.5); used only in a master chain.
+		</member>
+		<member name="voices_parameter" type="ModulatedParameter" setter="set_indexed_parameter" getter="get_indexed_parameter">
+			The [ModulatedParameter] called [code]voices[/code]: number of copies, 2 or 3 (default 3).
+		</member>
+	</members>
+</class>

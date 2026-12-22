@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="VAOscillatorEngine" inherits="AudioStreamGeneratorEngine" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Internal virtual analog oscillator engine, one per voice.
+	</brief_description>
+	<description>
+		Internal: the player and renderers use it; game code should not need to. Configure sounds with [VASynthConfiguration].
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_bottom_waveform" qualifiers="const">
+			<return type="int" enum="WaveHelper.WaveType" />
+			<description>
+			</description>
+		</method>
+		<method name="get_middle_waveform" qualifiers="const">
+			<return type="int" enum="WaveHelper.WaveType" />
+			<description>
+			</description>
+		</method>
+		<method name="get_mod_update_rate" qualifiers="const">
+			<return type="int" />
+			<description>
+			</description>
+		</method>
+		<method name="get_parameter" qualifiers="const">
+			<return type="ModulatedParameter" />
+			<param index="0" name="name" type="String" />
+			<description>
+			</description>
+		</method>
+		<method name="get_parameters" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+			</description>
+		</method>
+		<method name="get_top_waveform" qualifiers="const">
+			<return type="int" enum="WaveHelper.WaveType" />
+			<description>
+			</description>
+		</method>
+		<method name="set_bottom_waveform">
+			<return type="void" />
+			<param index="0" name="type" type="int" enum="WaveHelper.WaveType" />
+			<description>
+			</description>
+		</method>
+		<method name="set_middle_waveform">
+			<return type="void" />
+			<param index="0" name="type" type="int" enum="WaveHelper.WaveType" />
+			<description>
+			</description>
+		</method>
+		<method name="set_mod_update_rate">
+			<return type="void" />
+			<param index="0" name="rate" type="int" />
+			<description>
+			</description>
+		</method>
+		<method name="set_parameter">
+			<return type="void" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="param" type="ModulatedParameter" />
+			<description>
+			</description>
+		</method>
+		<method name="set_top_waveform">
+			<return type="void" />
+			<param index="0" name="type" type="int" enum="WaveHelper.WaveType" />
+			<description>
+			</description>
+		</method>
+	</methods>
+</class>

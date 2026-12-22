@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="FuzzDistortion" inherits="DistortionEffect" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Fuzz with four circuit styles.
+	</brief_description>
+	<description>
+		Parameter names: [code]drive[/code], [code]mix[/code], [code]output_gain[/code], [code]fuzz_type[/code], [code]tone[/code].
+		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="drive" type="float" setter="set_drive_base_value" getter="get_drive_base_value" default="0.7">
+			Input gain: 0 to 1 means 1 to 41 times. Default 0.7. The value used is clamped to 0.1..1.
+		</member>
+		<member name="drive_parameter" type="ModulatedParameter" setter="set_drive_parameter" getter="get_drive_parameter">
+			The [ModulatedParameter] behind [member drive] (name [code]drive[/code]), with its modulation source and clamp range 0.1..1.
+		</member>
+		<member name="fuzz_type" type="float" setter="set_fuzz_type_base_value" getter="get_fuzz_type_base_value" default="0.0">
+			A [enum FuzzType] value, 0 to 3. Default 0. The value used is clamped to 0..3.
+			[b]Known issue:[/b] the inspector slider stops at 1, so set higher types from a script.
+		</member>
+		<member name="fuzz_type_parameter" type="ModulatedParameter" setter="set_fuzz_type_parameter" getter="get_fuzz_type_parameter">
+			The [ModulatedParameter] behind [member fuzz_type] (name [code]fuzz_type[/code]), with its modulation source and clamp range 0..3.
+		</member>
+		<member name="mix" type="float" setter="set_mix_base_value" getter="get_mix_base_value" default="1.0">
+			Dry to wet balance, 0 dry, 1 wet. Default 1. The value used is clamped to 0..1.
+		</member>
+		<member name="mix_parameter" type="ModulatedParameter" setter="set_mix_parameter" getter="get_mix_parameter">
+			The [ModulatedParameter] behind [member mix] (name [code]mix[/code]), with its modulation source and clamp range 0..1.
+		</member>
+		<member name="output_gain" type="float" setter="set_output_gain_base_value" getter="get_output_gain_base_value" default="0.5">
+			Wet signal level: the wet signal is multiplied by twice this. Default 0.5. It does not scale the dry signal. The value used is clamped to 0..1.
+		</member>
+		<member name="output_gain_parameter" type="ModulatedParameter" setter="set_output_gain_parameter" getter="get_output_gain_parameter">
+			The [ModulatedParameter] behind [member output_gain] (name [code]output_gain[/code]), with its modulation source and clamp range 0..1.
+		</member>
+		<member name="tone" type="float" setter="set_tone_base_value" getter="get_tone_base_value" default="0.5">
+			Filtering of the wet signal. 0 leaves it unfiltered. Default 0.5. The value used is clamped to 0..1.
+		</member>
+		<member name="tone_parameter" type="ModulatedParameter" setter="set_tone_parameter" getter="get_tone_parameter">
+			The [ModulatedParameter] behind [member tone] (name [code]tone[/code]), with its modulation source and clamp range 0..1.
+		</member>
+	</members>
+	<constants>
+		<constant name="FUZZ_CLASSIC" value="0" enum="FuzzType">
+			Hard clipping, with the negative side clipped earlier.
+		</constant>
+		<constant name="FUZZ_MODERN" value="1" enum="FuzzType">
+			Hyperbolic tangent saturation.
+		</constant>
+		<constant name="FUZZ_OCTAVE" value="2" enum="FuzzType">
+			Adds a rectified copy for an octave-up character.
+		</constant>
+		<constant name="FUZZ_GATED" value="3" enum="FuzzType">
+			Silences input below 0.1, then clips hard.
+		</constant>
+	</constants>
+</class>

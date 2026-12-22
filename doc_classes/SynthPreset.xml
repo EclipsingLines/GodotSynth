@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthPreset" inherits="Resource" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Internal base class of the presets.
+	</brief_description>
+	<description>
+		Internal. A preset builds a set of settings; assign a [VASynthPreset] subclass to [member VASynthConfiguration.preset].
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_configuration">
+			<return type="ConfigurationPrototype" />
+			<description>
+			</description>
+		</method>
+	</methods>
+</class>

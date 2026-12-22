@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="PitchHelper" inherits="RefCounted" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Static pitch and frequency conversions.
+	</brief_description>
+	<description>
+		All methods are static and safe to call at any time.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="fast_pitch" qualifiers="static">
+			<return type="float" />
+			<param index="0" name="semitones" type="float" />
+			<description>
+				Frequency ratio for an offset of [param semitones], by polynomial approximation. Accurate within 0.3 cents for -12 to 12; use [method fast_pitch_extended] outside that range.
+			</description>
+		</method>
+		<method name="fast_pitch_extended" qualifiers="static">
+			<return type="float" />
+			<param index="0" name="semitones" type="float" />
+			<description>
+				Like [method fast_pitch] for any range.
+			</description>
+		</method>
+		<method name="freq_to_midi" qualifiers="static">
+			<return type="float" />
+			<param index="0" name="freq" type="float" />
+			<description>
+				MIDI note number of [param freq] in Hz. Returns 0 for zero or negative frequencies.
+			</description>
+		</method>
+		<method name="midi_to_freq" qualifiers="static">
+			<return type="float" />
+			<param index="0" name="midi" type="float" />
+			<description>
+				Frequency in Hz of MIDI note [param midi] (69 is 440 Hz).
+			</description>
+		</method>
+	</methods>
+</class>

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="FormantFilter" inherits="FilterEffect" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Three band-pass filters tuned to a vowel.
+	</brief_description>
+	<description>
+		Cutoff, resonance and gain are not used. The vowel can be modulated and changed while notes play. Parameter names: [code]vowel_position[/code]. Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="cutoff_parameter" type="ModulatedParameter" setter="set_cutoff_parameter" getter="get_cutoff_parameter" overrides="FilterEffect" />
+		<member name="gain_parameter" type="ModulatedParameter" setter="set_gain_parameter" getter="get_gain_parameter" overrides="FilterEffect" />
+		<member name="resonance_parameter" type="ModulatedParameter" setter="set_resonance_parameter" getter="get_resonance_parameter" overrides="FilterEffect" />
+		<member name="vowel_position_base_value" type="float" setter="set_vowel_position_base_value" getter="get_vowel_position_base_value" default="0.0">
+			Vowel: 0 A, 1 E, 2 I, 3 O, 4 U, blending between neighbours. Default 0. The value used is clamped to 0..4.
+		</member>
+		<member name="vowel_position_parameter" type="ModulatedParameter" setter="set_vowel_position_parameter" getter="get_vowel_position_parameter">
+			The [ModulatedParameter] behind [member vowel_position_base_value] (name [code]vowel_position[/code]), with its modulation source and clamp range 0..4.
+		</member>
+	</members>
+</class>

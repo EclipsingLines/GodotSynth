@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Flanger" inherits="ModulationEffect" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Short swept delay with feedback.
+	</brief_description>
+	<description>
+		Stereo in a master effect chain, mono in a voice chain.
+		Parameter names: [code]rate[/code], [code]depth[/code], [code]delay[/code], [code]feedback[/code], [code]mix[/code], [code]stereo_phase[/code].
+		High feedback makes the resonances much louder than the input.
+		To change a setting from a script, set [member ModulatedParameter.base_value] on its parameter.
+		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="delay_parameter" type="ModulatedParameter" setter="set_indexed_parameter" getter="get_indexed_parameter">
+			The [ModulatedParameter] called [code]delay[/code]: shortest delay of the sweep in seconds, 0.0001..0.01 (default 0.001).
+		</member>
+		<member name="depth_parameter" type="ModulatedParameter" setter="set_indexed_parameter" getter="get_indexed_parameter">
+			The [ModulatedParameter] called [code]depth[/code]: share of the range from the delay up to 10 ms that is swept, 0..1 (default 0.7).
+		</member>
+		<member name="feedback_parameter" type="ModulatedParameter" setter="set_indexed_parameter" getter="get_indexed_parameter">
+			The [ModulatedParameter] called [code]feedback[/code]: share of the delayed signal fed back, -0.95..0.95 (default 0.5).
+		</member>
+		<member name="mix_parameter" type="ModulatedParameter" setter="set_indexed_parameter" getter="get_indexed_parameter">
+			The [ModulatedParameter] called [code]mix[/code]: dry to wet balance, 0..1 (default 0.5).
+		</member>
+		<member name="rate_parameter" type="ModulatedParameter" setter="set_indexed_parameter" getter="get_indexed_parameter">
+			The [ModulatedParameter] called [code]rate[/code]: speed of the sweep in Hz, 0.01..10 (default 0.25).
+		</member>
+		<member name="stereo_phase_parameter" type="ModulatedParameter" setter="set_indexed_parameter" getter="get_indexed_parameter">
+			The [ModulatedParameter] called [code]stereo_phase[/code]: sweep offset of the right channel in cycles, 0..1 (default 0.25); used only in a master chain.
+		</member>
+	</members>
+</class>

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="PingPongDelay" inherits="SynthAudioEffect" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Two delay lines that pass the echo between each other.
+	</brief_description>
+	<description>
+		The input enters the first line and the second is fed only by the first. In a master effect chain the lines are the left and right outputs; in a voice chain they are averaged to mono. The lines are sized from the [code]mod_max[/code] of the delay time and offset parameters.
+		Parameter names: [code]delay_time[/code], [code]feedback[/code], [code]mix[/code], [code]cross_feedback[/code], [code]offset[/code].
+		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="cross_feedback_parameter" type="ModulatedParameter" setter="set_cross_feedback_parameter" getter="get_cross_feedback_parameter">
+			The [ModulatedParameter] behind the cross feedback setting (name [code]cross_feedback[/code]), with its modulation source and clamp range 0..1 (share of the second line's feedback that returns to the first, default 0.7).
+		</member>
+		<member name="delay_time_parameter" type="ModulatedParameter" setter="set_delay_time_parameter" getter="get_delay_time_parameter">
+			The [ModulatedParameter] behind the delay time setting (name [code]delay_time[/code]), with its modulation source and clamp range 0.05..1.5 (seconds, default 0.4).
+		</member>
+		<member name="feedback_parameter" type="ModulatedParameter" setter="set_feedback_parameter" getter="get_feedback_parameter">
+			The [ModulatedParameter] behind the feedback setting (name [code]feedback[/code]), with its modulation source and clamp range 0..0.9 (default 0.4).
+		</member>
+		<member name="mix_parameter" type="ModulatedParameter" setter="set_mix_parameter" getter="get_mix_parameter">
+			The [ModulatedParameter] behind the mix setting (name [code]mix[/code]), with its modulation source and clamp range 0..1 (dry to wet, default 0.5).
+		</member>
+		<member name="offset_parameter" type="ModulatedParameter" setter="set_offset_parameter" getter="get_offset_parameter">
+			The [ModulatedParameter] behind the offset setting (name [code]offset[/code]), with its modulation source and clamp range 0..1 (lengthens the second line by up to half the delay time, default 0.5).
+		</member>
+	</members>
+</class>

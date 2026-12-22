@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthOfflineMixer" inherits="RefCounted" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Renders several tracks of frame-timed notes to stereo without an audio device.
+	</brief_description>
+	<description>
+		Call [method init], add tracks with [method add_track], schedule notes and changes, then call [method render]. Each track uses the same mixing path as an [AudioSynthPlayer], including its master effect chain and clip stage. Frames are samples at the rate given to [method init].
+		Two mixers given the same calls produce identical output unless noise is involved. Rendering in several pieces is not guaranteed to match one long render. Use one mixer from one thread.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="add_track">
+			<return type="int" />
+			<param index="0" name="config" type="SynthConfiguration" />
+			<param index="1" name="polyphony" type="int" default="16" />
+			<description>
+				Adds a track playing [param config] with [param polyphony] voices (clamped to 1..32). Only before the first [method render]. Returns the track index, or -1 on error.
+			</description>
+		</method>
+		<method name="get_clipped_sample_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Number of samples the clip stage had to limit, over all tracks.
+			</description>
+		</method>
+		<method name="get_late_event_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Events that were scheduled for a frame already rendered and so applied late, over all tracks.
+			</description>
+		</method>
+		<method name="get_mixed_frames" qualifiers="const">
+			<return type="int" />
+			<description>
+				Frames rendered so far.
+			</description>
+		</method>
+		<method name="get_non_finite_sample_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Number of bad samples silenced over all tracks, counted like [method AudioSynthPlayer.get_non_finite_sample_count].
+			</description>
+		</method>
+		<method name="get_track_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Number of tracks.
+			</description>
+		</method>
+		<method name="init">
+			<return type="bool" />
+			<param index="0" name="sample_rate" type="int" />
+			<description>
+				Sets the sample rate in Hz (8000 to 192000) and removes all tracks. Returns [code]false[/code] if the rate is out of range.
+			</description>
+		</method>
+		<method name="render">
+			<return type="PackedVector2Array" />
+			<param index="0" name="frames" type="int" />
+			<description>
+				Renders the next [param frames] frames and returns the sum of the tracks (x left, y right). Each track goes through its headroom, its gain ramp and its clip stage like an [AudioSynthPlayer]; the sum is not limited.
+			</description>
+		</method>
+		<method name="schedule_gain_ramp">
+			<return type="bool" />
+			<param index="0" name="track" type="int" />
+			<param index="1" name="gain" type="float" />
+			<param index="2" name="frame" type="int" />
+			<param index="3" name="ramp_frames" type="int" />
+			<description>
+				Like [method AudioSynthPlayer.schedule_gain_ramp], for one track.
+			</description>
+		</method>
+		<method name="schedule_note">
+			<return type="bool" />
+			<param index="0" name="track" type="int" />
+			<param index="1" name="note" type="float" />
+			<param index="2" name="velocity" type="float" />
+			<param index="3" name="on_frame" type="int" />
+			<param index="4" name="off_frame" type="int" />
+			<param index="5" name="controls" type="Dictionary" default="{}" />
+			<description>
+				Schedules a note on [param track] from [param on_frame] to [param off_frame] (-1 holds it). [param controls] works as in [method AudioSynthPlayer.schedule_note]. A voice is free half a second after its note's off frame, once its release is over. With none free, a voice whose note is over is taken first, otherwise the one released earliest. NaN and infinity are refused. Returns [code]false[/code] on invalid arguments.
+			</description>
+		</method>
+		<method name="schedule_parameter">
+			<return type="bool" />
+			<param index="0" name="track" type="int" />
+			<param index="1" name="name" type="String" />
+			<param index="2" name="value" type="float" />
+			<param index="3" name="frame" type="int" />
+			<description>
+				Schedules a parameter change on every voice of [param track]. Returns [code]false[/code] if no voice has a parameter called [param name].
+			</description>
+		</method>
+	</methods>
+</class>

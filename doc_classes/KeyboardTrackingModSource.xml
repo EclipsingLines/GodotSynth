@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="KeyboardTrackingModSource" inherits="ModulationSource" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Maps the note number to a range around a centre note.
+	</brief_description>
+	<description>
+		At [member center_note] the output is halfway between [member min_value] and [member max_value]. It moves linearly to them [member note_range] semitones below and above, and stays there beyond. The note is truncated to a whole number first.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="center_note" type="int" setter="set_center_note" getter="get_center_note" default="60">
+			MIDI note that gives the middle output. Default 60 (middle C).
+		</member>
+		<member name="max_value" type="float" setter="set_max_value" getter="get_max_value" default="1.0">
+			Output at [member note_range] above the centre or higher. Default 1.
+		</member>
+		<member name="min_value" type="float" setter="set_min_value" getter="get_min_value" default="0.0">
+			Output at [member note_range] below the centre or lower. Default 0.
+		</member>
+		<member name="note_range" type="float" setter="set_note_range" getter="get_note_range" default="24.0">
+			Semitones from the centre to either limit. Default 24. Zero or less becomes 1.
+		</member>
+	</members>
+</class>

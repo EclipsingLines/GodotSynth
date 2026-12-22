@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ModulationSource" inherits="Resource" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Base class for anything that modulates a [ModulatedParameter].
+	</brief_description>
+	<description>
+		Subclasses compute a number from a [SynthNoteContext]. Each voice has its own copy of a source. Change source settings before the voices are built, or assign the configuration again.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_value" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="context" type="SynthNoteContext" />
+			<description>
+				Returns the source's output for [param context]. The base class returns 0.
+			</description>
+		</method>
+		<method name="reset">
+			<return type="void" />
+			<description>
+				Clears any internal state. Not safe on a source the audio thread is using.
+			</description>
+		</method>
+	</methods>
+</class>

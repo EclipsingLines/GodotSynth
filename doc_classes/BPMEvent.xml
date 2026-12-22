@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="BPMEvent" inherits="RefCounted" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		One beat or subdivision reported by [BPMManager].
+	</brief_description>
+	<description>
+		Passed by [signal BPMManager.bpm_event_trigger]. It says which [enum Subdivision] elapsed, how many of that kind there have been and when.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="beat_count" type="int" setter="set_beat_count" getter="get_beat_count" default="0">
+			Count of events of this subdivision, starting at 1.
+		</member>
+		<member name="delta_time" type="float" setter="set_delta_time" getter="get_delta_time" default="0.0">
+			Length of this subdivision in seconds.
+		</member>
+		<member name="event_time" type="float" setter="set_event_time" getter="get_event_time" default="0.0">
+			Time of the event in seconds since [method BPMManager.start].
+		</member>
+		<member name="subdivision" type="int" setter="set_subdivision" getter="get_subdivision" enum="BPMEvent.Subdivision" default="2">
+			Which [enum Subdivision] this is. Default quarter.
+		</member>
+	</members>
+	<constants>
+		<constant name="WHOLE" value="0" enum="Subdivision">
+			Four beats.
+		</constant>
+		<constant name="HALF" value="1" enum="Subdivision">
+			Two beats.
+		</constant>
+		<constant name="QUARTER" value="2" enum="Subdivision">
+			One beat.
+		</constant>
+		<constant name="EIGHTH" value="3" enum="Subdivision">
+			Half a beat.
+		</constant>
+		<constant name="SIXTEENTH" value="4" enum="Subdivision">
+			A quarter of a beat.
+		</constant>
+		<constant name="SIXTYFOURTH" value="5" enum="Subdivision">
+			A sixteenth of a beat, a sixty-fourth note.
+		</constant>
+		<constant name="WHOLE_TRIPLET" value="6" enum="Subdivision">
+			Eight thirds of a beat.
+		</constant>
+		<constant name="HALF_TRIPLET" value="7" enum="Subdivision">
+			Four thirds of a beat.
+		</constant>
+		<constant name="QUARTER_TRIPLET" value="8" enum="Subdivision">
+			Two thirds of a beat.
+		</constant>
+		<constant name="EIGHTH_TRIPLET" value="9" enum="Subdivision">
+			A third of a beat.
+		</constant>
+		<constant name="SIXTEENTH_TRIPLET" value="10" enum="Subdivision">
+			A sixth of a beat.
+		</constant>
+		<constant name="SUBDIVISION_MAX" value="11" enum="Subdivision">
+			Number of subdivision types.
+		</constant>
+	</constants>
+</class>

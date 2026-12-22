@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthAudioStream" inherits="AudioStream" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Internal audio stream that [AudioSynthPlayer] creates for itself.
+	</brief_description>
+	<description>
+		Internal: the player and renderers use it; game code should not need to.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="mix_rate" type="float" setter="set_mix_rate" getter="get_mix_rate" default="44100.0">
+		</member>
+	</members>
+</class>
