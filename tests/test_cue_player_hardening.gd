@@ -69,6 +69,7 @@ func _run() -> void:
 	test_bus_and_volume()
 	test_tempo()
 	test_seed()
+	test_properties()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
 	quit(0 if failures.is_empty() else 1)
 
@@ -318,3 +319,65 @@ func test_seed() -> void:
 	var none := load_with_seed(cp, unseeded, false, 99)
 	check("seed: without an override an unseeded file is unchanged", none[0] == 0 and none[1] == zero[1], str(none[0]))
 	cp.free()
+
+func property_names(cp: Node) -> Array:
+	var out: Array = []
+	for entry: Dictionary in cp.get_property_list():
+		var n := String(entry["name"])
+		if n == "state" or n.begins_with("params/"):
+			out.append(n)
+	return out
+
+func test_properties() -> void:
+	var cp = PlayerScript.new()
+	cp.name = "Cue"
+	root.add_child(cp)
+	cp.set_process(false)
+	cp.set("state", "a")
+	cp.set("params/p", 0.5)
+	check("props: nothing loaded", property_names(cp).is_empty() and cp.get("state") == "" and cp.get("params/p") == null, str(property_names(cp)))
+
+	cp.load_source("tempo 480\nparam p 0..10 = 2\nstate a:\n  s(\"kick\")\nstate b:\n  s(\"hat\")\n")
+	check("props: state and params/<name> are listed", property_names(cp) == ["state", "params/p"], str(property_names(cp)))
+	check("props: defaults before play", cp.get("state") == "" and cp.get("params/p") == 2.0, "%s %s" % [cp.get("state"), cp.get("params/p")])
+	cp.set("params/p", 50.0)
+	cp.set("state", "b")
+	check("props: values written while stopped are kept", cp.get("params/p") == 10.0 and cp.get("state") == "b", "%s %s" % [cp.get("params/p"), cp.get("state")])
+	cp.transport.frame_source = _fake_clock
+	cp.play()
+	check("props: and apply at play()", cp.get_state() == "b" and cp.get_param("p") == 10.0 and cp.get_pending_state() == "", "%s %f" % [cp.get_state(), cp.get_param("p")])
+
+	var tween := create_tween()
+	tween.tween_property(cp, "params/p", 4.0, 1.0)
+	tween.pause()
+	tween.custom_step(0.5)
+	check("props: Tween drives a param", is_equal_approx(cp.get_param("p"), 7.0), str(cp.get_param("p")))
+	tween.kill()
+
+	var animation := Animation.new()
+	var track := animation.add_track(Animation.TYPE_VALUE)
+	animation.track_set_path(track, "Cue:params/p")
+	animation.track_insert_key(track, 0.0, 0.0)
+	animation.track_insert_key(track, 1.0, 8.0)
+	var library := AnimationLibrary.new()
+	library.add_animation("sweep", animation)
+	var animator := AnimationPlayer.new()
+	animator.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	root.add_child(animator)
+	animator.add_animation_library("", library)
+	animator.play("sweep")
+	animator.advance(0.25)
+	check("props: AnimationPlayer drives a param", is_equal_approx(cp.get_param("p"), 2.0), str(cp.get_param("p")))
+	animator.free()
+
+	cp._process(0.0)
+	cp.set("state", "a")
+	var switch_at: float = cp.conductor.get_pending_cycle()
+	var entries: int = cp.conductor.get_log().size()
+	_fake += CYCLE / 4
+	cp._process(0.0)
+	cp.set("state", "a")
+	check("props: writing the pending state again changes nothing", cp.get_pending_state() == "a" and cp.conductor.get_pending_cycle() == switch_at and cp.conductor.get_log().size() == entries, "%f -> %f" % [switch_at, cp.conductor.get_pending_cycle()])
+	cp.load_source("state z:\n  s(\"kick\")\n")
+	check("props: the list follows the loaded cue", property_names(cp) == ["state"] and cp.get("params/p") == null, str(property_names(cp)))
+	drop(cp)

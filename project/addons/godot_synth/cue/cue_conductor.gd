@@ -37,8 +37,8 @@ func _init(p_compiled: Dictionary, p_catalog: CueCatalog, p_sink: CueSink, p_cyc
 	beats_per_bar = maxi(1, int(compiled["tempo"]["beats"]))
 	_make_scheduler()
 
-## Resets all runtime state and starts the first state at cycle 0.
-func start() -> void:
+## Resets all runtime state and starts `initial` (empty or unknown: the first state) at cycle 0.
+func start(initial: String = "") -> void:
 	_current = ""
 	_current_src = ""
 	_pending = {}
@@ -55,7 +55,7 @@ func start() -> void:
 	if states.is_empty():
 		push_error("CueConductor: no states to start")
 		return
-	_current = String(states.keys()[0])
+	_current = initial if states.has(initial) else String(states.keys()[0])
 	_current_src = _new_id("state", _current)
 	scheduler.add_source(_current_src, _current, states[_current], 0.0, 0.0)
 	_started = true

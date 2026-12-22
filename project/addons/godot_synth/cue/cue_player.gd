@@ -1,6 +1,10 @@
 class_name CuePlayer
 extends Node
 ## Plays an adaptive cue (.cue file): loads it, creates the players, drives the conductor from the audio clock.
+##
+## A loaded cue also appears as properties, so AnimationPlayer, Tween and the remote inspector can
+## drive it: "state" (writing it is set_state()) and "params/<name>" (set_param()). A value written
+## while stopped is kept and applies at the next play().
 
 ## Emitted when the audio clock passes a state switch point (not when set_state was called).
 signal state_changed(from_state: String, to_state: String)
@@ -49,6 +53,8 @@ var _loaded: bool = false
 var _playing: bool = false
 var _log_seen: int = 0
 var _process_mode_before: ProcessMode = Node.PROCESS_MODE_INHERIT
+var _state_preset: String = ""        # "state" written while stopped
+var _param_presets: Dictionary = {}   # "params/<name>" written while stopped
 var _announce: Array[Dictionary] = []    # {cycle, from, to}: switches the clock has not passed yet
 
 func load_cue(path: String) -> Array[Dictionary]:
@@ -125,6 +131,7 @@ func load_source(source: String) -> Array[Dictionary]:
 	conductor = CueConductor.new(compiled, catalog, _sink, transport.cycle_to_frame, pairs)
 	_loaded = true
 	diagnostics = validated
+	notify_property_list_changed()
 	return diagnostics
 
 func _apply_bus(player: AudioSynthPlayer) -> void:
@@ -149,7 +156,11 @@ func play() -> bool:
 	_sink.origin_frame = transport.origin_frame
 	_sink.clock = transport.now_frame
 	_sink.skipped_notes = 0
-	conductor.start()
+	conductor.start(_state_preset)
+	for name: String in _param_presets:
+		conductor.set_param(name, _param_presets[name])
+	_state_preset = ""
+	_param_presets.clear()
 	_log_seen = 0
 	_announce.clear()
 	_playing = true
@@ -279,6 +290,65 @@ func _process(_delta: float) -> void:
 		var a: Dictionary = _announce.pop_front()
 		state_changed.emit(a["from"], a["to"])
 
+func _get_property_list() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if not _loaded:
+		return out
+	out.append({"name": "state", "type": TYPE_STRING, "usage": PROPERTY_USAGE_EDITOR,
+			"hint": PROPERTY_HINT_ENUM, "hint_string": ",".join(get_state_names())})
+	for name: String in get_param_names():
+		var limits := get_param_range(name)
+		out.append({"name": "params/" + name, "type": TYPE_FLOAT, "usage": PROPERTY_USAGE_EDITOR,
+				"hint": PROPERTY_HINT_RANGE, "hint_string": "%f,%f,0.001" % [limits.x, limits.y]})
+	return out
+
+# The declared param behind "params/<name>", or "" when there is none.
+func _param_of(property: StringName) -> String:
+	var path := String(property)
+	if not _loaded or not path.begins_with("params/"):
+		return ""
+	var name := path.trim_prefix("params/")
+	return name if (conductor.compiled["params"] as Dictionary).has(name) else ""
+
+func _get(property: StringName) -> Variant:
+	if property == &"state":
+		return _state_preset if not _playing and _state_preset != "" else get_state()
+	var name := _param_of(property)
+	if name == "":
+		return null
+	if not _playing and _param_presets.has(name):
+		return _param_presets[name]
+	return get_param(name)
+
+func _set(property: StringName, value: Variant) -> bool:
+	if property == &"state":
+		if not (value is String or value is StringName):
+			return false
+		_write_state(String(value))
+		return true
+	var name := _param_of(property)
+	if name == "" or not (value is float or value is int):
+		return false
+	if _playing:
+		conductor.set_param(name, float(value))
+	else:
+		var limits := get_param_range(name)
+		_param_presets[name] = clampf(float(value), limits.x, limits.y)
+	return true
+
+# With nothing loaded there is nothing to drive, and "" is what "state" reads while stopped.
+func _write_state(name: String) -> void:
+	if not _loaded or name == "":
+		return
+	if not (conductor.compiled["states"] as Dictionary).has(name):
+		push_warning("CuePlayer: unknown state '%s'" % name)
+	elif not _playing:
+		_state_preset = name
+	elif name != conductor.get_pending_state():
+		# An animation may write the same value every frame: asking again for the pending state
+		# would move its switch point each time.
+		conductor.set_state(name)
+
 ## Godot would pause the child players one at a time, and a mix step falling in between leaves
 ## their clocks a block apart for good. A parent is notified before its children, so pausing all
 ## of them here under one lock keeps them equal; the children's own pause is then a no-op.
@@ -326,6 +396,9 @@ func _unload() -> void:
 	_playing = false
 	_announce.clear()
 	_log_seen = 0
+	_state_preset = ""
+	_param_presets.clear()
+	notify_property_list_changed()
 
 ## The audio server deletes a stopped playback on its next mix step, and nothing
 ## after that: a playback still in its list when the process quits is a
