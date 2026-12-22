@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="StateVariableFilter" inherits="FilterEffect" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Base class of the low-pass, high-pass and band-pass filters.
+	</brief_description>
+	<description>
+		A two-pole state variable filter, stable over its whole range. Cutoff is in Hz. Resonance 0 to 1 sets Q from 0.707 to 10.7. Gain is not used. A cutoff or resonance that jumps during a note is followed over about half a millisecond.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="cutoff_parameter" type="ModulatedParameter" setter="set_cutoff_parameter" getter="get_cutoff_parameter" overrides="FilterEffect" />
+		<member name="gain_parameter" type="ModulatedParameter" setter="set_gain_parameter" getter="get_gain_parameter" overrides="FilterEffect" />
+		<member name="resonance_parameter" type="ModulatedParameter" setter="set_resonance_parameter" getter="get_resonance_parameter" overrides="FilterEffect" />
+	</members>
+</class>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="VADefaultPreset" inherits="VASynthPreset" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Starting point: sine, triangle and noise at the middle position, with a default [ADSR] and no effects.
+	</brief_description>
+	<description>
+		Assign it to [member VASynthConfiguration.preset].
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="VelocityModSource" inherits="ModulationSource" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Maps note velocity to a range.
+	</brief_description>
+	<description>
+		With [member bipolar] off, the output is [code]min_value + (max_value - min_value) * velocity[/code]. With it on, velocity 0 to 0.5 runs from [member min_value] to 0 and velocity 0.5 to 1 runs from 0 to [member max_value].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="bipolar" type="bool" setter="set_bipolar" getter="get_bipolar" default="false">
+			Split the mapping around 0 at velocity 0.5. Default [code]false[/code].
+		</member>
+		<member name="max_value" type="float" setter="set_max_value" getter="get_max_value" default="1.0">
+			Output at velocity 1. Default 1.
+		</member>
+		<member name="min_value" type="float" setter="set_min_value" getter="get_min_value" default="0.0">
+			Output at velocity 0. Default 0.
+		</member>
+	</members>
+</class>

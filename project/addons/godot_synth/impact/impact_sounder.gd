@@ -1,3 +1,4 @@
+@icon("res://addons/godot_synth/icons/synth_resonator.svg")
 class_name SynthImpactSounder extends Node
 ## Turns collision impulses into struck-object notes on the resonator engine.
 ##
@@ -11,9 +12,17 @@ class_name SynthImpactSounder extends Node
 ## Emitted for every hit that is played.
 signal hit(note: float, velocity: float)
 
-enum Substance { WOOD, METAL, GLASS, BELL, MEMBRANE, TUBE }
+## What an object is made of.
+enum Substance {
+	WOOD, ## A wooden bar.
+	METAL, ## A metal bar.
+	GLASS, ## Glass.
+	BELL, ## A bell.
+	MEMBRANE, ## A drum skin.
+	TUBE, ## A tube closed at one end.
+}
 
-# Per Substance: material value, decay in seconds, brightness, noise.
+## Per [enum Substance]: material value, decay in seconds, brightness and noise of the sound.
 const SOUNDS: Array[Array] = [
 	[0.0, 0.5, 0.5, 0.3],
 	[1.0, 2.0, 0.7, 0.2],
@@ -44,10 +53,10 @@ const SOUNDS: Array[Array] = [
 ## Voices of the player this node creates.
 @export_range(1, 32) var polyphony: int = 4
 
-# Contacts that already exist when the scene starts are not hits.
+## Seconds at the start in which contacts are not hits, as those there when the scene starts.
 const SETTLE_SECONDS := 0.1
-# Enough for a box in a stack: contacts past the limit are not reported, and
-# which ones are left out changes from step to step.
+## The least max_contacts_reported the node sets on its body, enough for a box in a stack:
+## contacts past the limit are not reported, and which ones are left out changes from step to step.
 const MIN_CONTACTS := 16
 
 var _age := 0.0

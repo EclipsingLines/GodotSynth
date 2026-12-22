@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthVoice" inherits="Resource" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Internal: one voice of the pool, pairing an engine with a note context.
+	</brief_description>
+	<description>
+		Internal: the player and renderers use it; game code should not need to.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="clear_context">
+			<return type="void" />
+			<description>
+			</description>
+		</method>
+		<method name="get_context">
+			<return type="SynthNoteContext" />
+			<description>
+			</description>
+		</method>
+		<method name="get_current_context" qualifiers="const">
+			<return type="SynthNoteContext" />
+			<description>
+			</description>
+		</method>
+		<method name="has_active_tail" qualifiers="const">
+			<return type="bool" />
+			<description>
+			</description>
+		</method>
+		<method name="is_active" qualifiers="const">
+			<return type="bool" />
+			<description>
+			</description>
+		</method>
+		<method name="is_finished" qualifiers="const">
+			<return type="bool" />
+			<description>
+			</description>
+		</method>
+		<method name="process_block">
+			<return type="PackedFloat32Array" />
+			<param index="0" name="buffer" type="int" />
+			<param index="1" name="time" type="float" />
+			<description>
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="engine" type="AudioStreamGeneratorEngine" setter="set_engine" getter="get_engine">
+		</member>
+	</members>
+</class>

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ModulatedParameter" inherits="Resource" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		A number with a base value, an optional modulation source and a clamp range.
+	</brief_description>
+	<description>
+		The value used is computed from [member base_value] and the [member source] output, combined according to [member mod_type], then clamped to [member mod_min]..[member mod_max]. The default range is 0..1, so raise [member mod_max] before storing anything larger, such as a frequency or a number of semitones.
+		Without a source the value is the clamped base value.
+		Voices hold their own copies. Changing this resource does not reach voices that already exist; use [method AudioSynthPlayer.set_parameter] for that. Do not change a parameter that the audio thread is using.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="duplicate" qualifiers="const">
+			<return type="ModulatedParameter" />
+			<description>
+				Returns a deep copy, including a copy of the source.
+			</description>
+		</method>
+		<method name="get_value" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="context" type="SynthNoteContext" />
+			<description>
+				Returns the value for [param context]. With a [code]null[/code] context the source is ignored.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="base_value" type="float" setter="set_base_value" getter="get_base_value" default="0.0">
+			The unmodulated value. Default 0. Setting it emits [signal Resource.changed]; the other properties do not.
+		</member>
+		<member name="invert_mod" type="bool" setter="set_invert_mod" getter="get_invert_mod" default="false">
+			If [code]true[/code], the source output [code]m[/code] is replaced by [code]1 - m[/code]. Default [code]false[/code].
+		</member>
+		<member name="mod_amount" type="float" setter="set_mod_amount" getter="get_mod_amount" default="0.0">
+			Depth of the modulation, in the parameter's unit (a factor in multiplicative mode). Default 0.
+		</member>
+		<member name="mod_max" type="float" setter="set_mod_max" getter="get_mod_max" default="1.0">
+			Upper clamp of the result. Default 1.
+		</member>
+		<member name="mod_min" type="float" setter="set_mod_min" getter="get_mod_min" default="0.0">
+			Lower clamp of the result. Default 0.
+		</member>
+		<member name="mod_type" type="int" setter="set_mod_type" getter="get_mod_type" enum="ModulationType" default="0">
+			How the source output [code]m[/code] is applied. 0 Additive: [code]base + m * amount[/code]. 1 Multiplicative: [code]base * (1 + m * amount)[/code]. 2 Absolute: [code]m * amount[/code], ignoring the base value. 3 Gate: [code]base + amount[/code] when [code]m &gt; 0.5[/code], else [code]base[/code]. Default 0.
+		</member>
+		<member name="source" type="ModulationSource" setter="set_mod_source" getter="get_mod_source">
+			The [ModulationSource], or none.
+		</member>
+	</members>
+</class>

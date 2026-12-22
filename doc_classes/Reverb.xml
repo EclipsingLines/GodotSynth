@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Reverb" inherits="SynthAudioEffect" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Reverb with early reflections and a late tail.
+	</brief_description>
+	<description>
+		Stereo in a master effect chain, mono in a voice chain. It is an expensive effect, so prefer [member SynthConfiguration.master_effect_chain], where one instance serves all voices.
+		Parameter names: [code]room_size[/code], [code]damping[/code], [code]width[/code], [code]mix[/code], [code]pre_delay[/code], [code]diffusion[/code].
+		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="damping_parameter" type="ModulatedParameter" setter="set_damping_parameter" getter="get_damping_parameter">
+			The [ModulatedParameter] behind the damping setting (name [code]damping[/code]), with its modulation source and clamp range 0..0.9 (high frequency loss in the tail, default 0.5).
+		</member>
+		<member name="diffusion_parameter" type="ModulatedParameter" setter="set_diffusion_parameter" getter="get_diffusion_parameter">
+			The [ModulatedParameter] behind the diffusion setting (name [code]diffusion[/code]), with its modulation source and clamp range 0..0.9 (mixing between reflections, default 0.6).
+		</member>
+		<member name="mix_parameter" type="ModulatedParameter" setter="set_mix_parameter" getter="get_mix_parameter">
+			The [ModulatedParameter] behind the mix setting (name [code]mix[/code]), with its modulation source and clamp range 0..1 (dry to wet, default 0.3).
+		</member>
+		<member name="pre_delay_parameter" type="ModulatedParameter" setter="set_pre_delay_parameter" getter="get_pre_delay_parameter">
+			The [ModulatedParameter] behind the pre delay setting (name [code]pre_delay[/code]), the time in seconds by which the late reverb is held back after the early reflections (0 feeds it from the dry signal), with its modulation source and clamp range 0..0.1 (default 0.02).
+		</member>
+		<member name="room_size_parameter" type="ModulatedParameter" setter="set_room_size_parameter" getter="get_room_size_parameter">
+			The [ModulatedParameter] behind the room size setting (name [code]room_size[/code]), with its modulation source and clamp range 0.1..0.95 (tail length and share of late reverb, default 0.5).
+		</member>
+		<member name="width_parameter" type="ModulatedParameter" setter="set_width_parameter" getter="get_width_parameter">
+			The [ModulatedParameter] behind the width setting (name [code]width[/code]), with its modulation source and clamp range 0..1 (stereo width, default 0.7; used only in a master chain).
+		</member>
+	</members>
+</class>

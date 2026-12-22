@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="WindPreset" inherits="VASynthPreset" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Noise meant as wind, with a low-pass filter and reverb.
+	</brief_description>
+	<description>
+		Assign it to [member VASynthConfiguration.preset].
+		The pitch is meant to drift up and down by 3 semitones.
+		[b]Known issue:[/b] this movement is not heard, because only the noise waveforms sound at the preset's waveform position and noise has no pitch.
+		[b]Known issue:[/b] the filter cutoff is currently far too low, so the sound is very quiet and dull; on the first effect of [member VASynthConfiguration.effect_chain], raise [code]cutoff_parameter.mod_max[/code] to 20000, then set [code]cutoff_base_value[/code] in Hz.
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

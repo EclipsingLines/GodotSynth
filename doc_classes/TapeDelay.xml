@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="TapeDelay" inherits="SynthAudioEffect" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Delay with wobble, filtering and saturation, like a tape echo.
+	</brief_description>
+	<description>
+		The delay line is sized from the [code]mod_max[/code] of the delay time parameter, 2 seconds by default. Each echo goes through a low-pass and a high-pass, set together by the filtering parameter, then saturation; the echoes die away at every feedback setting. Parameter names: [code]delay_time[/code], [code]feedback[/code], [code]mix[/code], [code]saturation[/code], [code]wow_amount[/code], [code]filtering[/code]. Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="delay_time_parameter" type="ModulatedParameter" setter="set_delay_time_parameter" getter="get_delay_time_parameter">
+			The [ModulatedParameter] behind the delay time setting (name [code]delay_time[/code]), with its modulation source and clamp range 0.01..2 (seconds, default 0.5).
+		</member>
+		<member name="feedback_parameter" type="ModulatedParameter" setter="set_feedback_parameter" getter="get_feedback_parameter">
+			The [ModulatedParameter] behind the feedback setting (name [code]feedback[/code]), with its modulation source and clamp range 0..0.95 (default 0.3).
+		</member>
+		<member name="filtering_parameter" type="ModulatedParameter" setter="set_filtering_parameter" getter="get_filtering_parameter">
+			The [ModulatedParameter] behind the filtering setting (name [code]filtering[/code]), with its modulation source and clamp range 0..1 (from 0 to 1 the low-pass falls from 8 kHz to 1 kHz and the high-pass rises from 20 Hz to 320 Hz; default 0.3).
+		</member>
+		<member name="mix_parameter" type="ModulatedParameter" setter="set_mix_parameter" getter="get_mix_parameter">
+			The [ModulatedParameter] behind the mix setting (name [code]mix[/code]), with its modulation source and clamp range 0..1 (default 0.5).
+		</member>
+		<member name="saturation_parameter" type="ModulatedParameter" setter="set_saturation_parameter" getter="get_saturation_parameter">
+			The [ModulatedParameter] behind the saturation setting (name [code]saturation[/code]), with its modulation source and clamp range 0..1 (soft clipping of the echo, default 0.2).
+		</member>
+		<member name="wow_parameter" type="ModulatedParameter" setter="set_wow_parameter" getter="get_wow_parameter">
+			The [ModulatedParameter] behind the wow amount setting (name [code]wow_amount[/code]), with its modulation source and clamp range 0..0.5 (depth of a 0.5 Hz wobble of the delay time, default 0.1).
+		</member>
+	</members>
+</class>

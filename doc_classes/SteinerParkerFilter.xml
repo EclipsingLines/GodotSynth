@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SteinerParkerFilter" inherits="FilterEffect" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Resonant low-pass in the style of Steiner-Parker, with a drive stage.
+	</brief_description>
+	<description>
+		Cutoff is in Hz. Resonance 0 to 1 sets Q from 0.707 to 10.7; it does not oscillate by itself. Drive saturates the input and damps a loud resonance. Gain is not used. Parameter names: [code]cutoff[/code], [code]resonance[/code], [code]drive[/code]. Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="cutoff_parameter" type="ModulatedParameter" setter="set_cutoff_parameter" getter="get_cutoff_parameter" overrides="FilterEffect" />
+		<member name="drive_base_value" type="float" setter="set_drive_base_value" getter="get_drive_base_value" default="0.0">
+			Input saturation and nonlinear feedback, default 0 (off). The value used is clamped to 0..1.
+		</member>
+		<member name="drive_parameter" type="ModulatedParameter" setter="set_drive_parameter" getter="get_drive_parameter">
+			The [ModulatedParameter] behind [member drive_base_value] (name [code]drive[/code]), with its modulation source and clamp range 0..1.
+		</member>
+		<member name="gain_parameter" type="ModulatedParameter" setter="set_gain_parameter" getter="get_gain_parameter" overrides="FilterEffect" />
+		<member name="resonance_parameter" type="ModulatedParameter" setter="set_resonance_parameter" getter="get_resonance_parameter" overrides="FilterEffect" />
+	</members>
+</class>

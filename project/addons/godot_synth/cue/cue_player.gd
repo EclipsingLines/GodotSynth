@@ -1,10 +1,11 @@
+@icon("res://addons/godot_synth/icons/synth_player.svg")
 class_name CuePlayer
 extends Node
 ## Plays an adaptive cue (.cue file): loads it, creates the players, drives the conductor from the audio clock.
 ##
 ## A loaded cue also appears as properties, so AnimationPlayer, Tween and the remote inspector can
-## drive it: "state" (writing it is set_state()) and "params/<name>" (set_param()). A value written
-## while stopped is kept and applies at the next play().
+## drive it: "state" (writing it is [method set_state]) and "params/<name>" ([method set_param]). A value
+## written while stopped is kept and applies at the next [method play].
 
 ## Emitted when the audio clock passes a state switch point (not when set_state was called).
 signal state_changed(from_state: String, to_state: String)
@@ -13,6 +14,7 @@ signal state_changed(from_state: String, to_state: String)
 @export var cue: CueFile
 ## A res://, user:// or absolute path, read as a plain file. Used when cue is empty.
 @export_file("*.cue") var cue_path: String = ""
+## Start playing when the node is ready, if a cue is assigned.
 @export var autoplay: bool = false
 ## Use seed_override for the cue's random choices instead of the file's seed line.
 ## Read when a cue is loaded: set it before load_cue(), or load again.
@@ -50,16 +52,22 @@ signal state_changed(from_state: String, to_state: String)
 			process_mode = Node.PROCESS_MODE_ALWAYS
 		else:
 			process_mode = (_process_mode_before if _process_mode_before >= 0 else Node.PROCESS_MODE_INHERIT) as ProcessMode
-## The process_mode to return to, -1 when none was recorded. Stored so that duplicate() and a
-## saved scene keep it: declared after keep_playing_when_paused, it is applied after that setter,
-## which on a copy only sees the ALWAYS that was copied first.
+## Internal, do not set. The process_mode to return to, -1 when none was recorded. Stored so that
+## duplicate() and a saved scene keep it: declared after keep_playing_when_paused, it is applied
+## after that setter, which on a copy only sees the ALWAYS that was copied first.
 @export_storage var _process_mode_before: int = -1
 
+## The instrument catalog used to check and play the cue. Set it before loading to use your own; otherwise the default one is loaded.
 var catalog: CueCatalog
+## The clock of the loaded cue, locked to the audio. [code]null[/code] with nothing loaded.
 var transport: SynthTransport
+## Runs the states, params and stingers of the loaded cue. [code]null[/code] with nothing loaded.
 var conductor: CueConductor
+## The [AudioSynthPlayer] children of the loaded cue, keyed by "group/instrument".
 var players: Dictionary = {}          # "group/instrument" -> AudioSynthPlayer
+## The instruments each group of the loaded cue uses, by group name.
 var pairs: Dictionary = {}            # CueScan result: {group: PackedStringArray}
+## Errors and warnings of the last load, each with "code", "message", "line", "col" and "severity".
 var diagnostics: Array[Dictionary] = []   # of the last load (errors and warnings)
 
 ## The most prebuffer() schedules ahead. A dense cue gets less: see prebuffer().
@@ -78,6 +86,7 @@ var _state_preset: String = ""        # "state" written while stopped
 var _param_presets: Dictionary = {}   # "params/<name>" written while stopped
 var _announce: Array[Dictionary] = []    # {cycle, from, to}: switches the clock has not passed yet
 
+## Loads the .cue file at [param path] and creates its players. Returns the diagnostics; the cue is loaded if none of them has severity "error". A cue already loaded is unloaded first.
 func load_cue(path: String) -> Array[Dictionary]:
 	_unload()
 	var file := FileAccess.open(path, FileAccess.READ)
@@ -97,6 +106,7 @@ func load_assigned() -> Array[Dictionary]:
 		return load_cue(cue_path)
 	return []
 
+## Like [method load_cue], with the cue's source text.
 func load_source(source: String) -> Array[Dictionary]:
 	_unload()
 	if catalog == null:
@@ -168,12 +178,15 @@ func load_source(source: String) -> Array[Dictionary]:
 func _apply_bus(player: AudioSynthPlayer) -> void:
 	player.bus = bus if bus != &"" else StringName(player.configuration.output_bus)
 
+## True if a cue is loaded.
 func is_loaded() -> bool:
 	return _loaded
 
+## True between [method play] and [method stop].
 func is_playing() -> bool:
 	return _playing
 
+## Starts the loaded cue from the beginning. Returns false if nothing is loaded or the node is not in the tree.
 func play() -> bool:
 	if not _loaded or transport == null or conductor == null:
 		push_warning("CuePlayer: play() before load")
@@ -199,6 +212,7 @@ func play() -> bool:
 	_playing = true
 	return true
 
+## Stops the cue and its players.
 func stop() -> void:
 	var was_running := _playing or (transport != null and transport.running)
 	_playing = false
@@ -209,34 +223,40 @@ func stop() -> void:
 	if was_running:
 		_wait_for_reaped_playbacks()
 
+## Asks for a switch to the state [param name]; the cue decides on which beat or bar it happens. Returns false before [method play] or for an unknown state.
 func set_state(name: String) -> bool:
 	if not _loaded or not _playing or conductor == null:
 		push_warning("CuePlayer: set_state before play")
 		return false
 	return conductor.set_state(name)
 
+## The state that is playing, or "" while stopped.
 func get_state() -> String:
 	if _loaded and _playing and conductor != null:
 		return conductor.get_state()
 	return ""
 
+## The state a switch is waiting to go to, or "" when none is pending.
 func get_pending_state() -> String:
 	if _loaded and conductor != null:
 		return conductor.get_pending_state()
 	return ""
 
+## Plays the stinger [param name] over the cue. Returns false before [method play] or if it cannot be played.
 func stinger(name: String) -> bool:
 	if not _loaded or not _playing or conductor == null:
 		push_warning("CuePlayer: stinger before play")
 		return false
 	return conductor.stinger(name)
 
+## Sets the cue param [param name]. Returns false before [method play], for an unknown name or for a value that is not finite.
 func set_param(name: String, value: float) -> bool:
 	if not _loaded or not _playing or conductor == null:
 		push_warning("CuePlayer: set_param before play")
 		return false
 	return conductor.set_param(name, value)
 
+## The value of the cue param [param name], or 0.0 with nothing loaded.
 func get_param(name: String) -> float:
 	if _loaded and conductor != null:
 		return conductor.get_param(name)
@@ -267,11 +287,13 @@ func get_tempo() -> float:
 		return 0.0
 	return transport.get_cps() * 60.0 * float(conductor.beats_per_bar)
 
+## Position of the audio clock in cycles (bars) of the cue.
 func get_current_cycle() -> float:
 	if transport != null:
 		return transport.get_current_cycle()
 	return 0.0
 
+## Names of the states of the loaded cue.
 func get_state_names() -> PackedStringArray:
 	var out := PackedStringArray()
 	if conductor == null:
@@ -280,6 +302,7 @@ func get_state_names() -> PackedStringArray:
 		out.append(String(key))
 	return out
 
+## Names of the stingers of the loaded cue.
 func get_stinger_names() -> PackedStringArray:
 	var out := PackedStringArray()
 	if conductor == null:
@@ -288,6 +311,7 @@ func get_stinger_names() -> PackedStringArray:
 		out.append(String(key))
 	return out
 
+## Names of the params of the loaded cue.
 func get_param_names() -> PackedStringArray:
 	var out := PackedStringArray()
 	if conductor == null:
@@ -296,6 +320,7 @@ func get_param_names() -> PackedStringArray:
 		out.append(String(key))
 	return out
 
+## Lowest (x) and highest (y) value of the param [param name], or zero if there is no such param.
 func get_param_range(name: String) -> Vector2:
 	if conductor == null:
 		return Vector2.ZERO

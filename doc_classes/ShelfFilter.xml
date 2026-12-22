@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ShelfFilter" inherits="FilterEffect" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Low or high shelf filter.
+	</brief_description>
+	<description>
+		Boosts or cuts below (low shelf, the default) or above (high shelf) the cutoff. The gain parameter sets the level of the shelf in dB, -24 to 24; at the cutoff it is half of that. Cutoff is in Hz. Resonance 0 to 1 sets Q from 0.707 to 4; above 0.707 it adds a bump and a dip around the step.
+		[b]Known issue:[/b] the shelf type is not saved with the resource, so call [method set_high_shelf] again after loading a high shelf.
+		Parameter names: [code]cutoff[/code], [code]gain[/code], [code]resonance[/code].
+		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="is_low_shelf" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] for a low shelf.
+			</description>
+		</method>
+		<method name="set_high_shelf">
+			<return type="void" />
+			<description>
+				Selects the high shelf. Not safe on a filter the audio thread is using.
+			</description>
+		</method>
+		<method name="set_low_shelf">
+			<return type="void" />
+			<description>
+				Selects the low shelf. Not safe on a filter the audio thread is using.
+			</description>
+		</method>
+	</methods>
+</class>

@@ -32,7 +32,7 @@ This builds the debug DLL with SCons, imports the project headlessly, and runs `
 
 ## Architecture map
 
-- `src/synth/register_types.cpp`: every class must be registered here (`GDREGISTER_CLASS` or `GDREGISTER_ABSTRACT_CLASS`), grouped into `register_*()` helpers. Reverb is intentionally left unregistered because of its CPU cost.
+- `src/synth/register_types.cpp`: every class must be registered here (`GDREGISTER_CLASS` or `GDREGISTER_ABSTRACT_CLASS`), grouped into `register_*()` helpers. `Reverb` is expensive and meant for the master effect chain.
 - `src/synth/core/`:
   - `AudioSynthPlayer`: the node; does voice allocation.
   - `SynthNoteContext`: per-note handle (note_on/off, `note_on_deferred`, velocity, articulation).
@@ -64,6 +64,10 @@ This builds the debug DLL with SCons, imports the project headlessly, and runs `
   - Parameters are prefixed `p_`. Properties are `set_x`/`get_x` pairs, exposed with `ClassDB::bind_method(D_METHOD(...))` plus `ADD_PROPERTY`.
 - Modulation sources implement `get_value(const Ref<SynthNoteContext>&) const`, `reset()` and `duplicate()`. Effect parameters should be `ModulatedParameter`s so they can take modulation.
 - **Audio-thread code** (anything called from the playback's mix) must not allocate, lock a mutex or call into Godot objects in the per-sample or per-block path. Hand data between threads through preallocated lock-free queues.
+- **Class reference:** `doc_classes/*.xml`, checked by `tests/test_class_docs.gd`. For a new class, or a new member: register it, build, run `godot --headless --path project --doctool .. --gdextension-docs`,
+  fill in the empty descriptions (every member for effects, modulation sources and configurations) and add the class to `[icons]` in `godot_synth.gdextension`.
+  In `git diff doc_classes`, remove the long `default="{ ... Object(ModulatedParameter ..."` that doctool adds to `parameters` in `SynthConfiguration.xml` and `ResonatorSynthConfiguration.xml`.
+  Describe what a setting is meant to do; put a current defect in its own `[b]Known issue:[/b]` line, and remove that line with the fix.
 - Update CHANGELOG.md (Keep a Changelog format) for user-visible changes.
 
 ## Godot 4 rules
