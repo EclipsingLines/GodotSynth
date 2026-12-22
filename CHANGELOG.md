@@ -67,6 +67,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Quitting while an `AudioSynthPlayer` was in the scene could crash Godot during its cleanup
 - A reused or stolen voice could start a note with the previous note's envelope still in sustain or decay, so the new note skipped its attack or was silent. Envelopes on the voice and its effects now restart with every note; delay tails are kept.
 - `AudioSynthPlayer.stop_all_notes()` reset note contexts before releasing them: modulation driven by note time jumped back to the start, and stopping while a note was ringing out its effect tail could leave the voice stuck as busy
 - An envelope on pitch, filter cutoff or another parameter could end a note that was still sounding. Only the amplitude the engine plays decides now (`tests/test_note_endings.gd`)

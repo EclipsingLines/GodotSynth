@@ -8,9 +8,16 @@
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
+#include <algorithm>
 #include <vector>
 
 namespace godot {
+
+namespace {
+// Every playback that exists. Playbacks are created and freed off the audio thread.
+std::mutex live_playbacks_mutex;
+std::vector<SynthAudioStreamPlayback *> live_playbacks;
+} // namespace
 
 void SynthAudioStreamPlayback::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_sample_rate", "sample_rate"), &SynthAudioStreamPlayback::set_sample_rate);
@@ -32,9 +39,23 @@ void SynthAudioStreamPlayback::_bind_methods() {
 }
 
 SynthAudioStreamPlayback::SynthAudioStreamPlayback() {
+	std::lock_guard<std::mutex> lock(live_playbacks_mutex);
+	live_playbacks.push_back(this);
 }
 
 SynthAudioStreamPlayback::~SynthAudioStreamPlayback() {
+	std::lock_guard<std::mutex> lock(live_playbacks_mutex);
+	live_playbacks.erase(std::remove(live_playbacks.begin(), live_playbacks.end(), this), live_playbacks.end());
+}
+
+void SynthAudioStreamPlayback::keep_remaining_alive() {
+	std::lock_guard<std::mutex> lock(live_playbacks_mutex);
+	for (SynthAudioStreamPlayback *playback : live_playbacks) {
+		// Two references: Godot calls into the extension again when the count drops to one.
+		playback->reference();
+		playback->reference();
+	}
+	live_playbacks.clear();
 }
 
 void SynthAudioStreamPlayback::set_generator(const Ref<AudioStreamGenerator> &p_generator) {
