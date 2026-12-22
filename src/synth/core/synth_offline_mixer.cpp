@@ -197,7 +197,8 @@ bool SynthOfflineMixer::schedule_gain_ramp(int p_track, float p_gain, int64_t p_
 
 void SynthOfflineMixer::push_due_events(Track &r_track, int64_t p_until_frame) {
 	while (r_track.queue_head < r_track.queue.size() && r_track.queue[r_track.queue_head].frame < p_until_frame) {
-		if (!r_track.playback->push_event(r_track.queue[r_track.queue_head])) {
+		// Retried on the next slice, so a refusal here is not a lost event.
+		if (!r_track.playback->push_events(&r_track.queue[r_track.queue_head], 1, false)) {
 			break;
 		}
 		r_track.queue_head++;

@@ -9,6 +9,9 @@ const FADE_SEGMENTS := 16
 
 var scheduler: CueScheduler            # public: params and controls live here (GS-028)
 var beats_per_bar: int = 4
+## Entries get_log() keeps at most; past it the oldest quarter is dropped, so a param set every
+## frame cannot grow the log for as long as the game runs. 0 keeps everything (offline rendering).
+var log_limit: int = 1024
 var compiled: Dictionary
 var catalog: CueCatalog
 var sink: CueSink
@@ -24,6 +27,7 @@ var _scheduled_to: float = 0.0
 var _live: Array[Dictionary] = []      # {id, state} for old instances that may still be fading
 var _ramps: Array[Dictionary] = []     # queued gain entries {group, gain, start, end}
 var _log: Array[Dictionary] = []
+var _log_dropped: int = 0
 var _counter: int = 0
 var _started: bool = false
 
@@ -37,8 +41,8 @@ func _init(p_compiled: Dictionary, p_catalog: CueCatalog, p_sink: CueSink, p_cyc
 	beats_per_bar = maxi(1, int(compiled["tempo"]["beats"]))
 	_make_scheduler()
 
-## Resets all runtime state and starts the first state at cycle 0.
-func start() -> void:
+## Resets all runtime state and starts `initial` (empty or unknown: the first state) at cycle 0.
+func start(initial: String = "") -> void:
 	_current = ""
 	_current_src = ""
 	_pending = {}
@@ -48,6 +52,7 @@ func start() -> void:
 	_stinger_src = {}
 	_bind_last = {}
 	_log = []
+	_log_dropped = 0
 	_counter = 0
 	_started = false
 	_make_scheduler()
@@ -55,7 +60,7 @@ func start() -> void:
 	if states.is_empty():
 		push_error("CueConductor: no states to start")
 		return
-	_current = String(states.keys()[0])
+	_current = initial if states.has(initial) else String(states.keys()[0])
 	_current_src = _new_id("state", _current)
 	scheduler.add_source(_current_src, _current, states[_current], 0.0, 0.0)
 	_started = true
@@ -75,12 +80,12 @@ func set_state(name: String) -> bool:
 	if name == _current:
 		if not _pending.is_empty():
 			_pending = {}
-			_log.append({"type": "request", "cycle": _scheduled_to, "from": _current, "to": name, "cancelled": true})
+			_record({"type": "request", "cycle": _scheduled_to, "from": _current, "to": name, "cancelled": true})
 		return true
 	var rule := _find_rule(_current, name)
 	var t_sw := CueScheduler.next_boundary(_scheduled_to, rule["quant"], beats_per_bar)
 	_pending = {"to": name, "t_sw": t_sw, "rule": rule}
-	_log.append({
+	_record({
 		"type": "request",
 		"cycle": _scheduled_to,
 		"from": _current,
@@ -127,8 +132,24 @@ func process_window(from_c: float, to_c: float) -> void:
 	scheduler.process_window(from_c, to_c)
 	_scheduled_to = to_c
 
+## The most recent entries, oldest first. See log_limit.
 func get_log() -> Array[Dictionary]:
 	return _log
+
+## Entries dropped from the front of get_log() since start(): entry i there is number
+## get_log_dropped() + i of all that were recorded.
+func get_log_dropped() -> int:
+	return _log_dropped
+
+func _record(entry: Dictionary) -> void:
+	_log.append(entry)
+	if log_limit <= 0 or _log.size() <= log_limit:
+		return
+	var cut := _log.size() - (log_limit - log_limit / 4)
+	for i in range(_log.size() - cut):
+		_log[i] = _log[i + cut]   # in place: callers may hold the array
+	_log.resize(_log.size() - cut)
+	_log_dropped += cut
 
 ## Plays `name` from its next quantized boundary, layered over the current state. A retrigger
 ## ends the previous instance at the new start. False when not started or unknown.
@@ -145,7 +166,7 @@ func stinger(name: String) -> bool:
 			scheduler.set_source_end(_stinger_src[name], t0)
 	scheduler.add_source(id, "stingers", st["pattern"], t0, t0, t0 + float(st["len"]))
 	_stinger_src[name] = id
-	_log.append({"type": "stinger", "cycle": t0, "name": name, "requested": _scheduled_to})
+	_record({"type": "stinger", "cycle": t0, "name": name, "requested": _scheduled_to})
 	return true
 
 ## Sets a game param, clamped into its declared range. False when not started or unknown.
@@ -156,7 +177,7 @@ func set_param(name: String, value: float) -> bool:
 	var p: Dictionary = compiled["params"][name]
 	var v := clampf(value, float(p["lo"]), float(p["hi"]))
 	scheduler.controls["params"][name] = v
-	_log.append({"type": "param", "cycle": _scheduled_to, "name": name, "value": v})
+	_record({"type": "param", "cycle": _scheduled_to, "name": name, "value": v})
 	return true
 
 func get_param(name: String) -> float:
@@ -238,7 +259,7 @@ func _apply_switch() -> void:
 		_ramps.append({"group": to, "gain": 1.0, "start": t, "end": t})
 	if rule["fill"] != null:
 		scheduler.add_source(_new_id("fill", to), "transitions", rule["fill"], t, t, t + maxf(1.0, fade))
-	_log.append({"type": "switch", "cycle": t, "from": old, "to": to, "fade": fade, "fill": rule["fill"] != null})
+	_record({"type": "switch", "cycle": t, "from": old, "to": to, "fade": fade, "fill": rule["fill"] != null})
 
 func _emit_binds(from_c: float) -> void:
 	var params: Dictionary = scheduler.controls["params"]

@@ -257,6 +257,7 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog) ->
 	var sinks: Array[CueSink] = [offline, recording]
 	var fanout := FanoutScript.new(sinks)
 	var conductor := ConductorScript.new(compiled, catalog, fanout, transport.cycle_to_frame, scan)
+	conductor.log_limit = 0   # the sections and the report need the whole log
 	conductor.start()
 
 	var n_windows: int = ceili(duration / WINDOW_CYCLES - 1e-9)
