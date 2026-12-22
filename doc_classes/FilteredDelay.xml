@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="FilteredDelay" inherits="SynthAudioEffect" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Delay with filtering and soft clipping in the feedback loop.
+	</brief_description>
+	<description>
+		The delay line holds 2 seconds.
+		Parameter names: [code]delay_time[/code], [code]feedback[/code], [code]mix[/code], [code]lp_freq[/code], [code]hp_freq[/code], [code]resonance[/code].
+		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="delay_time" type="float" setter="set_delay_time_base_value" getter="get_delay_time_base_value" default="0.5">
+			Delay in seconds. Default 0.5. The inspector slider stops at 1. The value used is clamped to 0.01..2.
+		</member>
+		<member name="delay_time_parameter" type="ModulatedParameter" setter="set_delay_time_parameter" getter="get_delay_time_parameter">
+			The [ModulatedParameter] behind [member delay_time] (name [code]delay_time[/code]), with its modulation source and clamp range 0.01..2.
+		</member>
+		<member name="feedback" type="float" setter="set_feedback_base_value" getter="get_feedback_base_value" default="0.6">
+			Default 0.6. The value used is clamped to 0..0.95.
+		</member>
+		<member name="feedback_parameter" type="ModulatedParameter" setter="set_feedback_parameter" getter="get_feedback_parameter">
+			The [ModulatedParameter] behind [member feedback] (name [code]feedback[/code]), with its modulation source and clamp range 0..0.95.
+		</member>
+		<member name="hp_freq" type="float" setter="set_hp_freq_base_value" getter="get_hp_freq_base_value" default="0.2">
+			Named high-pass, but today a second low-pass: 0 to 1 means 20 Hz to 2 kHz, so low values muffle the echoes heavily. Default 0.2. The value used is clamped to 0..0.8.
+		</member>
+		<member name="hp_freq_parameter" type="ModulatedParameter" setter="set_hp_freq_parameter" getter="get_hp_freq_parameter">
+			The [ModulatedParameter] behind [member hp_freq] (name [code]hp_freq[/code]), with its modulation source and clamp range 0..0.8.
+		</member>
+		<member name="lp_freq" type="float" setter="set_lp_freq_base_value" getter="get_lp_freq_base_value" default="0.7">
+			Low-pass in the loop: 0 to 1 means 500 Hz to 12 kHz. Default 0.7. The value used is clamped to 0.1..1.
+		</member>
+		<member name="lp_freq_parameter" type="ModulatedParameter" setter="set_lp_freq_parameter" getter="get_lp_freq_parameter">
+			The [ModulatedParameter] behind [member lp_freq] (name [code]lp_freq[/code]), with its modulation source and clamp range 0.1..1.
+		</member>
+		<member name="mix" type="float" setter="set_mix_base_value" getter="get_mix_base_value" default="0.5">
+			Dry to wet balance. Default 0.5. The value used is clamped to 0..1.
+		</member>
+		<member name="mix_parameter" type="ModulatedParameter" setter="set_mix_parameter" getter="get_mix_parameter">
+			The [ModulatedParameter] behind [member mix] (name [code]mix[/code]), with its modulation source and clamp range 0..1.
+		</member>
+		<member name="resonance" type="float" setter="set_resonance_base_value" getter="get_resonance_base_value" default="0.3">
+			Extra gain of up to 4 times into a soft clipper inside the loop. Default 0.3. The value used is clamped to 0..0.9.
+		</member>
+		<member name="resonance_parameter" type="ModulatedParameter" setter="set_resonance_parameter" getter="get_resonance_parameter">
+			The [ModulatedParameter] behind [member resonance] (name [code]resonance[/code]), with its modulation source and clamp range 0..0.9.
+		</member>
+	</members>
+</class>

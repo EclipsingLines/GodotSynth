@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthConfiguration" inherits="Resource" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Base class for a synthesizer sound: parameters, effects and output settings.
+	</brief_description>
+	<description>
+		Use [VASynthConfiguration], the engine that ships. An [AudioSynthPlayer] copies the configuration into its voices when it is assigned, so later edits to this resource do not reach those voices.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="create_engine" qualifiers="const">
+			<return type="AudioStreamGeneratorEngine" />
+			<description>
+				Builds an engine for one voice. The base class returns [code]null[/code].
+			</description>
+		</method>
+		<method name="get_effect_chain" qualifiers="const">
+			<return type="EffectChain" />
+			<description>
+				Returns the per-voice [EffectChain].
+			</description>
+		</method>
+		<method name="get_parameter" qualifiers="const">
+			<return type="ModulatedParameter" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Returns the [ModulatedParameter] stored under [param name], or [code]null[/code].
+			</description>
+		</method>
+		<method name="set_effect_chain">
+			<return type="void" />
+			<param index="0" name="chain" type="EffectChain" />
+			<description>
+				Sets the per-voice [EffectChain]. Every voice runs its own copy. Affects voices built afterwards.
+			</description>
+		</method>
+		<method name="set_parameter">
+			<return type="void" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="param" type="ModulatedParameter" />
+			<description>
+				Stores [param param] under [param name]. Affects voices built afterwards.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="master_effect_chain" type="EffectChain" setter="set_master_effect_chain" getter="get_master_effect_chain">
+			Optional [EffectChain] run once on the stereo mix of all voices, after the per-voice chain. [PingPongDelay] and [Reverb] run in true stereo there; other effects run on left and right separately. The player copies it when the configuration is assigned. Default: none.
+		</member>
+		<member name="mod_update_rate" type="int" setter="set_mod_update_rate" getter="get_mod_update_rate" default="8">
+			How many samples pass between updates of the waveform, amplitude and pulse width modulation. Default 8. 1 is the most accurate and the most expensive. Pitch modulation is updated once per processing block and effect parameters every sample, whatever this is. Set it from a script: the inspector's list stores the position in the list (0 to 4) instead of the number shown.
+		</member>
+		<member name="output_bus" type="String" setter="set_output_bus" getter="get_output_bus" default="&quot;Master&quot;">
+			Name of the audio bus the player uses. Default [code]Master[/code].
+		</member>
+		<member name="parameters" type="Dictionary" setter="" getter="get_parameters">
+			Dictionary of parameter name to [ModulatedParameter]. This is how the parameters are saved; read one with [method get_parameter] and change entries with [method set_parameter]. Reading this property returns the live dictionary, not a copy.
+		</member>
+	</members>
+</class>

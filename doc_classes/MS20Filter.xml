@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="MS20Filter" inherits="FilterEffect" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Filter modelled on the MS-20 low-pass. Not usable today.
+	</brief_description>
+	<description>
+		Today this filter outputs invalid samples (NaN) or runs away at its default settings and at most other combinations of cutoff and resonance. Do not use it in a sound until that is fixed.
+		Parameter names: [code]cutoff[/code], [code]resonance[/code], [code]saturation[/code].
+		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="cutoff_parameter" type="ModulatedParameter" setter="set_cutoff_parameter" getter="get_cutoff_parameter" overrides="FilterEffect" />
+		<member name="gain_parameter" type="ModulatedParameter" setter="set_gain_parameter" getter="get_gain_parameter" overrides="FilterEffect" />
+		<member name="resonance_parameter" type="ModulatedParameter" setter="set_resonance_parameter" getter="get_resonance_parameter" overrides="FilterEffect" />
+		<member name="saturation_base_value" type="float" setter="set_saturation_base_value" getter="get_saturation_base_value" default="0.5">
+			Soft clipping of the input, default 0.5. The value used is clamped to 0..1.
+		</member>
+		<member name="saturation_parameter" type="ModulatedParameter" setter="set_saturation_parameter" getter="get_saturation_parameter">
+			The [ModulatedParameter] behind [member saturation_base_value] (name [code]saturation[/code]), with its modulation source and clamp range 0..1.
+		</member>
+	</members>
+</class>

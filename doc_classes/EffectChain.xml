@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="EffectChain" inherits="Resource" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		An ordered list of audio effects.
+	</brief_description>
+	<description>
+		Each sample goes through the effects in order. A configuration's chain is copied for every voice, or once for the master bus, so its effects and their settings are a template: changing them does not reach voices that already exist. Use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;param&gt;[/code] for live changes to a voice chain.
+		Effects added with [method add_effect] or [member effects] keep their sample rate until [method set_sample_rate] is called. The engine calls it when it takes the chain.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="add_effect">
+			<return type="void" />
+			<param index="0" name="effect" type="SynthAudioEffect" />
+			<description>
+				Appends [param effect]. Main thread only, not on a chain the audio thread is using. [code]null[/code] is ignored.
+			</description>
+		</method>
+		<method name="get_max_tail_length" qualifiers="const">
+			<return type="float" />
+			<description>
+				Longest [method SynthAudioEffect.get_tail_length] in the chain, in seconds.
+			</description>
+		</method>
+		<method name="get_sample_rate" qualifiers="const">
+			<return type="float" />
+			<description>
+				Sample rate in Hz last passed to [method set_sample_rate]. Default 44100.
+			</description>
+		</method>
+		<method name="process_sample">
+			<return type="float" />
+			<param index="0" name="sample" type="float" />
+			<param index="1" name="context" type="SynthNoteContext" />
+			<description>
+				Runs one mono [param sample] through the chain and returns the result. For offline use; [param context] must not be [code]null[/code] or the effects pass the sample through.
+			</description>
+		</method>
+		<method name="reset">
+			<return type="void" />
+			<description>
+				Clears the state of every effect (delay lines, filter memory). Not safe on a chain the audio thread is using.
+			</description>
+		</method>
+		<method name="set_sample_rate">
+			<return type="void" />
+			<param index="0" name="sample_rate" type="float" />
+			<description>
+				Passes [param sample_rate] in Hz to every effect. This may reallocate and clear delay lines. Main thread only, before playback.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="effects" type="SynthAudioEffect[]" setter="set_effects" getter="get_effects" default="[]">
+			The [SynthAudioEffect] list, processed first to last. Assign the whole array or use [method add_effect]; editing the returned array in place is not picked up until [method set_sample_rate] is called.
+		</member>
+	</members>
+</class>

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="MultiTapDelay" inherits="SynthAudioEffect" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Delay with several taps.
+	</brief_description>
+	<description>
+		The delay line holds 3 seconds; later taps are limited to that.
+		Parameter names: [code]base_delay[/code], [code]feedback[/code], [code]mix[/code], [code]spread[/code], [code]taps[/code], [code]decay[/code].
+		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="base_delay" type="float" setter="set_base_delay_base_value" getter="get_base_delay_base_value" default="0.3">
+			Time of the first tap in seconds. Default 0.3. The value used is clamped to 0.05..1.
+		</member>
+		<member name="base_delay_parameter" type="ModulatedParameter" setter="set_base_delay_parameter" getter="get_base_delay_parameter">
+			The [ModulatedParameter] behind [member base_delay] (name [code]base_delay[/code]), with its modulation source and clamp range 0.05..1.
+		</member>
+		<member name="decay" type="float" setter="set_decay_base_value" getter="get_decay_base_value" default="0.7">
+			Tap [code]n[/code] plays at level [code]decay[/code] to the power [code]n[/code]. Default 0.7. The value used is clamped to 0.1..0.95.
+		</member>
+		<member name="decay_parameter" type="ModulatedParameter" setter="set_decay_parameter" getter="get_decay_parameter">
+			The [ModulatedParameter] behind [member decay] (name [code]decay[/code]), with its modulation source and clamp range 0.1..0.95.
+		</member>
+		<member name="feedback" type="float" setter="set_feedback_base_value" getter="get_feedback_base_value" default="0.3">
+			Share of the summed taps fed back, default 0.3. The sum can exceed 1, so high values with many taps grow without limit. The value used is clamped to 0..0.9.
+		</member>
+		<member name="feedback_parameter" type="ModulatedParameter" setter="set_feedback_parameter" getter="get_feedback_parameter">
+			The [ModulatedParameter] behind [member feedback] (name [code]feedback[/code]), with its modulation source and clamp range 0..0.9.
+		</member>
+		<member name="mix" type="float" setter="set_mix_base_value" getter="get_mix_base_value" default="0.5">
+			Dry to wet balance. Default 0.5. The value used is clamped to 0..1.
+		</member>
+		<member name="mix_parameter" type="ModulatedParameter" setter="set_mix_parameter" getter="get_mix_parameter">
+			The [ModulatedParameter] behind [member mix] (name [code]mix[/code]), with its modulation source and clamp range 0..1.
+		</member>
+		<member name="spread" type="float" setter="set_spread_base_value" getter="get_spread_base_value" default="0.5">
+			Tap [code]n[/code] (from 0) is at [code]base_delay * (1 + n * spread)[/code]. Default 0.5. The value used is clamped to 0.1..2.
+		</member>
+		<member name="spread_parameter" type="ModulatedParameter" setter="set_spread_parameter" getter="get_spread_parameter">
+			The [ModulatedParameter] behind [member spread] (name [code]spread[/code]), with its modulation source and clamp range 0.1..2.
+		</member>
+		<member name="taps" type="float" setter="set_taps_base_value" getter="get_taps_base_value" default="4.0">
+			Number of taps, a whole number. Default 4. The inspector slider stops at 1, so set it from a script. The value used is clamped to 2..8.
+		</member>
+		<member name="taps_parameter" type="ModulatedParameter" setter="set_taps_parameter" getter="get_taps_parameter">
+			The [ModulatedParameter] behind [member taps] (name [code]taps[/code]), with its modulation source and clamp range 2..8.
+		</member>
+	</members>
+</class>

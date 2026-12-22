@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ClipDistortion" inherits="SynthAudioEffect" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Soft to hard clipping.
+	</brief_description>
+	<description>
+		The soft curve is an approximation of tanh that keeps growing for large inputs instead of levelling off at 1: full drive on a full-scale input gives about 2.4.
+		Parameter names: [code]drive[/code], [code]mix[/code], [code]output_gain[/code], [code]threshold[/code], [code]hardness[/code].
+		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="drive" type="float" setter="set_drive_base_value" getter="get_drive_base_value" default="0.5">
+			Input gain: 0 to 1 means 1 to 20 times. Default 0.5. The value used is clamped to 0..1.
+		</member>
+		<member name="drive_parameter" type="ModulatedParameter" setter="set_drive_parameter" getter="get_drive_parameter">
+			The [ModulatedParameter] behind [member drive] (name [code]drive[/code]), with its modulation source and clamp range 0..1.
+		</member>
+		<member name="hardness" type="float" setter="set_hardness_base_value" getter="get_hardness_base_value" default="0.5">
+			Blend from soft curve (0) to hard clip (1). Default 0.5. The value used is clamped to 0..1.
+		</member>
+		<member name="hardness_parameter" type="ModulatedParameter" setter="set_hardness_parameter" getter="get_hardness_parameter">
+			The [ModulatedParameter] behind [member hardness] (name [code]hardness[/code]), with its modulation source and clamp range 0..1.
+		</member>
+		<member name="mix" type="float" setter="set_mix_base_value" getter="get_mix_base_value" default="1.0">
+			Dry to wet balance, 0 dry, 1 wet. Default 1. The value used is clamped to 0..1.
+		</member>
+		<member name="mix_parameter" type="ModulatedParameter" setter="set_mix_parameter" getter="get_mix_parameter">
+			The [ModulatedParameter] behind [member mix] (name [code]mix[/code]), with its modulation source and clamp range 0..1.
+		</member>
+		<member name="output_gain" type="float" setter="set_output_gain_base_value" getter="get_output_gain_base_value" default="0.7">
+			Linear output level. Default 0.7. The inspector slider stops at 1. The value used is clamped to 0..1.5.
+		</member>
+		<member name="output_gain_parameter" type="ModulatedParameter" setter="set_output_gain_parameter" getter="get_output_gain_parameter">
+			The [ModulatedParameter] behind [member output_gain] (name [code]output_gain[/code]), with its modulation source and clamp range 0..1.5.
+		</member>
+		<member name="threshold" type="float" setter="set_threshold_base_value" getter="get_threshold_base_value" default="0.5">
+			Hard clip level: 0 to 1 means 0.1 to 1. Default 0.5. The value used is clamped to 0.01..1.
+		</member>
+		<member name="threshold_parameter" type="ModulatedParameter" setter="set_threshold_parameter" getter="get_threshold_parameter">
+			The [ModulatedParameter] behind [member threshold] (name [code]threshold[/code]), with its modulation source and clamp range 0.01..1.
+		</member>
+	</members>
+</class>

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="NotchFilter" inherits="StateVariableFilter" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Notch filter. It has no audible effect today.
+	</brief_description>
+	<description>
+		The filter reads cutoff as a fraction of the Nyquist frequency, but the cutoff parameter is in Hz and clamped to 20..20000, so whole-number cutoffs leave the signal almost unchanged and other values give unpredictable results. Resonance has no effect.
+		Parameter names: [code]cutoff[/code], [code]resonance[/code], [code]bandwidth[/code].
+		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="bandwidth" type="float" setter="set_bandwidth_base_value" getter="get_bandwidth_base_value" default="0.5">
+			Notch width factor, default 0.5. Setting it clamps to 0..1.
+		</member>
+		<member name="bandwidth_parameter" type="ModulatedParameter" setter="set_bandwidth_parameter" getter="get_bandwidth_parameter">
+			The [ModulatedParameter] behind [member bandwidth] (name [code]bandwidth[/code]), with clamp range 0.1..2.
+		</member>
+		<member name="cutoff_parameter" type="ModulatedParameter" setter="set_cutoff_parameter" getter="get_cutoff_parameter" overrides="FilterEffect" />
+		<member name="gain_parameter" type="ModulatedParameter" setter="set_gain_parameter" getter="get_gain_parameter" overrides="FilterEffect" />
+		<member name="resonance_parameter" type="ModulatedParameter" setter="set_resonance_parameter" getter="get_resonance_parameter" overrides="FilterEffect" />
+	</members>
+</class>

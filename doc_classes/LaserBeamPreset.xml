@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="LaserBeamPreset" inherits="VASynthPreset" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Zap meant as a laser, with a band-pass filter and clipping.
+	</brief_description>
+	<description>
+		Assign it to [member VASynthConfiguration.preset]. Today its pitch is held at +24 semitones for the whole note, so the intended pitch movement is not heard. Its filter cutoff is below the 20 Hz minimum, so the filter runs at 20 Hz and the sound is far quieter and duller than intended.
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

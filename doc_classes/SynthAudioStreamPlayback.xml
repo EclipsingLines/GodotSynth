@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthAudioStreamPlayback" inherits="AudioStreamPlayback" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Internal playback that mixes voices on the audio thread.
+	</brief_description>
+	<description>
+		Internal: the player and renderers use it; game code should not need to. Tests use its offline methods on an instance they create themselves.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_active_voice_count" qualifiers="const">
+			<return type="int" />
+			<description>
+			</description>
+		</method>
+		<method name="get_late_event_count" qualifiers="const">
+			<return type="int" />
+			<description>
+			</description>
+		</method>
+		<method name="get_mixed_frames" qualifiers="const">
+			<return type="int" />
+			<description>
+			</description>
+		</method>
+		<method name="get_pending_event_count" qualifiers="const">
+			<return type="int" />
+			<description>
+			</description>
+		</method>
+		<method name="queue_note">
+			<return type="SynthNoteContext" />
+			<param index="0" name="config" type="SynthConfiguration" />
+			<param index="1" name="note" type="float" />
+			<param index="2" name="velocity" type="float" />
+			<description>
+			</description>
+		</method>
+		<method name="queue_note_at">
+			<return type="SynthNoteContext" />
+			<param index="0" name="config" type="SynthConfiguration" />
+			<param index="1" name="note" type="float" />
+			<param index="2" name="velocity" type="float" />
+			<param index="3" name="on_frame" type="int" />
+			<param index="4" name="off_frame" type="int" default="-1" />
+			<description>
+			</description>
+		</method>
+		<method name="queue_note_off">
+			<return type="bool" />
+			<param index="0" name="context" type="SynthNoteContext" />
+			<description>
+			</description>
+		</method>
+		<method name="release_all">
+			<return type="bool" />
+			<param index="0" name="frame" type="int" default="-1" />
+			<description>
+			</description>
+		</method>
+		<method name="render_offline">
+			<return type="PackedVector2Array" />
+			<param index="0" name="frames" type="int" />
+			<description>
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="sample_rate" type="float" setter="set_sample_rate" getter="get_sample_rate" default="44100.0">
+		</member>
+	</members>
+</class>

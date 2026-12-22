@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="RectifierDistortion" inherits="DistortionEffect" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Half-wave, full-wave or asymmetric rectifier.
+	</brief_description>
+	<description>
+		Parameter names: [code]drive[/code], [code]mix[/code], [code]output_gain[/code], [code]mode[/code], [code]asymmetry[/code].
+		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="asymmetry" type="float" setter="set_asymmetry_base_value" getter="get_asymmetry_base_value" default="0.5">
+			In asymmetric mode, weights the positive half by twice this and the flipped negative half by twice one minus this. Default 0.5. The value used is clamped to 0..1.
+		</member>
+		<member name="asymmetry_parameter" type="ModulatedParameter" setter="set_asymmetry_parameter" getter="get_asymmetry_parameter">
+			The [ModulatedParameter] behind [member asymmetry] (name [code]asymmetry[/code]), with its modulation source and clamp range 0..1.
+		</member>
+		<member name="drive" type="float" setter="set_drive_base_value" getter="get_drive_base_value" default="0.5">
+			Input gain: 0 to 1 means 0.1 to 10 times. Default 0.5. The value used is clamped to 0..1.
+		</member>
+		<member name="drive_parameter" type="ModulatedParameter" setter="set_drive_parameter" getter="get_drive_parameter">
+			The [ModulatedParameter] behind [member drive] (name [code]drive[/code]), with its modulation source and clamp range 0..1.
+		</member>
+		<member name="mix" type="float" setter="set_mix_base_value" getter="get_mix_base_value" default="1.0">
+			Dry to wet balance, 0 dry, 1 wet. Default 1. The value used is clamped to 0..1.
+		</member>
+		<member name="mix_parameter" type="ModulatedParameter" setter="set_mix_parameter" getter="get_mix_parameter">
+			The [ModulatedParameter] behind [member mix] (name [code]mix[/code]), with its modulation source and clamp range 0..1.
+		</member>
+		<member name="mode" type="float" setter="set_mode_base_value" getter="get_mode_base_value" default="0.0">
+			A [enum RectifierMode] value. Default 0. The inspector slider stops at 1, so set [constant ASYMMETRIC] from a script. The value used is clamped to 0..2.
+		</member>
+		<member name="mode_parameter" type="ModulatedParameter" setter="set_mode_parameter" getter="get_mode_parameter">
+			The [ModulatedParameter] behind [member mode] (name [code]mode[/code]), with its modulation source and clamp range 0..2.
+		</member>
+		<member name="output_gain" type="float" setter="set_output_gain_base_value" getter="get_output_gain_base_value" default="1.0">
+			Level of the rectified signal; the dry signal is not scaled. Default 1. The inspector slider stops at 1. The value used is clamped to 0..2.
+		</member>
+		<member name="output_gain_parameter" type="ModulatedParameter" setter="set_output_gain_parameter" getter="get_output_gain_parameter">
+			The [ModulatedParameter] behind [member output_gain] (name [code]output_gain[/code]), with its modulation source and clamp range 0..2.
+		</member>
+	</members>
+	<constants>
+		<constant name="HALF_WAVE" value="0" enum="RectifierMode">
+			Keeps the positive half.
+		</constant>
+		<constant name="FULL_WAVE" value="1" enum="RectifierMode">
+			Flips the negative half up.
+		</constant>
+		<constant name="ASYMMETRIC" value="2" enum="RectifierMode">
+			Full wave with unequal weights for the two halves.
+		</constant>
+	</constants>
+</class>

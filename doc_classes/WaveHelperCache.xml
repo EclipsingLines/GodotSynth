@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="WaveHelperCache" inherits="RefCounted" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Lookup tables of single waveform cycles, for scripts.
+	</brief_description>
+	<description>
+		The synth engines and LFOs do not use this class. Tables are built on first use. Use one instance from one thread.
+		Tables built before a change of resolution keep their old size, so call [method clear_cache] before calling [method initialize] with a different resolution; otherwise [method get_sample] can read out of bounds.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="clear_cache">
+			<return type="void" />
+			<description>
+				Frees all tables.
+			</description>
+		</method>
+		<method name="get_sample">
+			<return type="float" />
+			<param index="0" name="phase" type="float" />
+			<param index="1" name="type" type="int" enum="WaveHelper.WaveType" />
+			<param index="2" name="pulse_width" type="float" />
+			<description>
+				Returns the sample of waveform [param type] at [param phase] (cycles, wrapped to 0..1) with [param pulse_width]. Noise is not cached. Waveform values: 0 Sine, 1 Square, 2 Triangle, 3 Saw, 4 Log Saw, 5 Exp Saw, 6 Pulse, 7 Noise, 8 Super Saw, 9 Sub Square, 10 Pulse Train, 11 Sine Fold, 12 Additive, 13 Sync Saw.
+			</description>
+		</method>
+		<method name="initialize">
+			<return type="void" />
+			<param index="0" name="resolution" type="int" default="4096" />
+			<param index="1" name="pulse_width_step" type="float" default="0.01" />
+			<description>
+				Sets the samples per cycle and the pulse width quantization step, and builds the common tables. Defaults: 4096 and 0.01. Both must be positive.
+			</description>
+		</method>
+	</methods>
+</class>

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ArticulationModSource" inherits="ModulationSource" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Outputs the note's articulation value.
+	</brief_description>
+	<description>
+		Returns [member SynthNoteContext.articulation] unchanged. [member min_value], [member max_value] and [member bipolar] are stored but have no effect.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_value" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="context" type="SynthNoteContext" />
+			<description>
+				Returns the articulation of [param context]. A [code]null[/code] context returns 1 and prints an error.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="bipolar" type="bool" setter="set_bipolar" getter="get_bipolar" default="false">
+			No effect. Default [code]false[/code].
+		</member>
+		<member name="max_value" type="float" setter="set_max_value" getter="get_max_value" default="1.0">
+			No effect. Default 1.
+		</member>
+		<member name="min_value" type="float" setter="set_min_value" getter="get_min_value" default="0.0">
+			No effect. Default 0.
+		</member>
+	</members>
+</class>

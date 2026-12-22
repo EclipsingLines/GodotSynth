@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="AudioSynthPlayer" inherits="AudioStreamPlayer" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Plays notes from a [SynthConfiguration] with a fixed pool of voices.
+	</brief_description>
+	<description>
+		Set [member configuration], then start a note with [method get_context] followed by [method SynthNoteContext.note_on_deferred], or queue one at exact audio frames with [method schedule_note].
+		The player is an [AudioStreamPlayer] that creates its own stream. It starts playing when it enters the tree and sets [code]volume_db[/code] to 0 then and whenever it restarts the stream.
+		Each voice gets its own copy of the configuration's parameters, waveforms and effects when the voices are built, which happens when [member configuration] or [member polyphony] is assigned. Editing the configuration resource afterwards does not change those voices. Use [method set_parameter] for live changes, or assign the configuration again.
+		When every voice is busy, a new note takes over the next voice in round-robin order.
+		Call these methods from the main thread. While notes are playing, the note and parameter methods are safe: they queue an event that the audio thread applies. If the queue is full, the event is dropped and a warning is printed.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_context">
+			<return type="SynthNoteContext" />
+			<description>
+				Reserves a voice and returns a new [SynthNoteContext] for it, in the ready state. Call [method SynthNoteContext.note_on_deferred] or [method play_note_on_context] to make it sound. The voice stays reserved until the note ends, or until another note takes it over. Returns [code]null[/code] if there is no configuration or the event queue is full.
+			</description>
+		</method>
+		<method name="get_mixed_frames" qualifiers="const">
+			<return type="int" />
+			<description>
+				Number of audio frames this player's stream has mixed, silent or not. Use it as the clock for [method schedule_note]. Returns 0 until the stream has started.
+			</description>
+		</method>
+		<method name="has_parameter" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Returns [code]true[/code] if [param name] is a parameter that [method set_parameter] can address: an engine parameter ([code]waveform[/code], [code]amplitude[/code], [code]pitch[/code], [code]pulse_width[/code]) or [code]fx&lt;i&gt;.&lt;param&gt;[/code] for a parameter of effect [code]i[/code] (0-based) in the voice effect chain, for example [code]fx0.cutoff[/code]. Returns [code]false[/code] with no configuration.
+			</description>
+		</method>
+		<method name="play_note_off_context">
+			<return type="void" />
+			<param index="0" name="context" type="SynthNoteContext" />
+			<description>
+				Queues a note-off for [param context]. The note then goes through its release.
+			</description>
+		</method>
+		<method name="play_note_on_context">
+			<return type="void" />
+			<param index="0" name="context" type="SynthNoteContext" />
+			<param index="1" name="note" type="float" />
+			<param index="2" name="velocity" type="float" />
+			<description>
+				Queues a note-on for [param context]. [param note] is a MIDI note number (fractions allowed, 69 is 440 Hz) and [param velocity] is 0 to 1. A velocity of 0 renders silence and leaves the voice busy until another note takes it over.
+			</description>
+		</method>
+		<method name="restart_stream">
+			<return type="void" />
+			<description>
+				Stops and restarts the stream. Playing notes are dropped, [method get_mixed_frames] starts again from 0 and the output gain returns to 1. Restart several players between [method AudioServer.lock] and [method AudioServer.unlock] to give them the same clock.
+			</description>
+		</method>
+		<method name="schedule_gain_ramp">
+			<return type="void" />
+			<param index="0" name="gain" type="float" />
+			<param index="1" name="frame" type="int" />
+			<param index="2" name="ramp_frames" type="int" />
+			<description>
+				Queues a ramp of the player's output gain from its current value to [param gain] (clamped to 0..4), over [param ramp_frames] frames starting at frame [param frame]. 0 ramp frames is an immediate step. The gain is applied after the master effect chain. It starts at 1.
+			</description>
+		</method>
+		<method name="schedule_note">
+			<return type="SynthNoteContext" />
+			<param index="0" name="note" type="int" />
+			<param index="1" name="velocity" type="float" />
+			<param index="2" name="on_frame" type="int" />
+			<param index="3" name="off_frame" type="int" />
+			<param index="4" name="controls" type="Dictionary" default="{}" />
+			<description>
+				Queues a note that starts at [param on_frame] and is released at [param off_frame], both counted like [method get_mixed_frames]. Pass -1 as [param off_frame] to hold the note. [param controls] maps parameter names (see [method has_parameter]) to numbers that are set on this note's voice at [param on_frame]. A control stays on that voice for later notes until it is set again, so send every control with every note. A frame that has already passed takes effect at the next block. Returns the note's context, or [code]null[/code] on error.
+			</description>
+		</method>
+		<method name="schedule_parameter">
+			<return type="void" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="value" type="float" />
+			<param index="2" name="frame" type="int" />
+			<description>
+				Queues a change of parameter [param name] to [param value] on every voice at [param frame]. Unlike [method set_parameter] it does not change the value stored in [member configuration].
+			</description>
+		</method>
+		<method name="set_parameter">
+			<return type="void" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="value" type="float" />
+			<description>
+				Sets the base value of parameter [param name] (see [method has_parameter]) in the configuration and on every voice. Safe while notes play. The value is clamped by the parameter's [member ModulatedParameter.mod_min] and [member ModulatedParameter.mod_max] when it is read. Unknown names are ignored. Master chain parameters cannot be addressed.
+			</description>
+		</method>
+		<method name="stop_all_notes">
+			<return type="void" />
+			<description>
+				Releases every playing voice. The notes ring out through their release and effect tails.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="configuration" type="SynthConfiguration" setter="set_configuration" getter="get_configuration">
+			The sound to play. Assigning it releases the playing notes, rebuilds the voices, selects the configuration's [member SynthConfiguration.output_bus] (or [code]Master[/code] if that bus does not exist) and installs its [member SynthConfiguration.master_effect_chain]. Default: none.
+		</member>
+		<member name="polyphony" type="int" setter="set_polyphony" getter="get_polyphony" default="8">
+			Number of voices, 1 to 32. Default 8. Assigning it rebuilds the voices without releasing held notes, so release them first.
+		</member>
+	</members>
+</class>

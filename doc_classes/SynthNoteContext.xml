@@ -1,0 +1,177 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthNoteContext" inherits="Resource" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		State of one note: pitch, velocity, articulation and timing.
+	</brief_description>
+	<description>
+		Get one from [method AudioSynthPlayer.get_context] or [method AudioSynthPlayer.schedule_note]; each note has its own. Modulation sources read it.
+		While the player is playing, start and stop notes with [method note_on_deferred] and [method note_off_deferred], which hand the change to the audio thread. The other methods that change state act immediately on the calling thread and are meant for contexts that no audio thread is using, such as in tests. The audio thread overwrites the timing values while the note plays.
+		[member velocity] and [member articulation] may be set from the main thread while the note plays; the voice picks the new value up at its next read.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_has_active_tail" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while the voice's effects are still within their tail time after note-off.
+			</description>
+		</method>
+		<method name="get_note_state" qualifiers="const">
+			<return type="int" enum="SynthNoteContext.NoteState" />
+			<description>
+				Returns the current state as a number: 0 ready, 1 active, 2 releasing, 3 released, 4 finished.
+			</description>
+		</method>
+		<method name="get_note_state_name" qualifiers="const">
+			<return type="String" />
+			<description>
+				Returns the current state as text: [code]READY[/code], [code]ACTIVE[/code], [code]RELEASING[/code], [code]RELEASED[/code] or [code]FINISHED[/code].
+			</description>
+		</method>
+		<method name="is_fully_released" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] once the envelope has fallen below 0.001 during the release, or 5 seconds after note-off.
+			</description>
+		</method>
+		<method name="is_note_active_state" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] in the active state.
+			</description>
+		</method>
+		<method name="is_note_finished" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] in the finished state, when the voice is free.
+			</description>
+		</method>
+		<method name="is_note_ready" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] in the ready state, before note-on.
+			</description>
+		</method>
+		<method name="is_note_released" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] in the released state: the release is over but effect tails may still sound.
+			</description>
+		</method>
+		<method name="is_note_releasing" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] in the releasing state.
+			</description>
+		</method>
+		<method name="is_note_triggered" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] from note-on until the first time update.
+			</description>
+		</method>
+		<method name="is_releasing" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if note-off has happened since the last note-on.
+			</description>
+		</method>
+		<method name="note_off">
+			<return type="void" />
+			<param index="0" name="note_off_time" type="float" />
+			<description>
+				Releases the note immediately, recording [param note_off_time] (normally [member absolute_time]). Does nothing if the note is not held.
+			</description>
+		</method>
+		<method name="note_off_deferred">
+			<return type="void" />
+			<description>
+				Queues a note-off for the audio thread, after any note-on queued before it. Falls back to an immediate note-off if no player owns this context.
+			</description>
+		</method>
+		<method name="note_on">
+			<return type="void" />
+			<param index="0" name="note" type="float" />
+			<param index="1" name="velocity" type="float" />
+			<description>
+				Starts the note immediately and resets its clock to 0. Prefer [method note_on_deferred] while a player is playing, because this changes state the audio thread is reading. [param note] is a MIDI note number, [param velocity] is 0 to 1.
+			</description>
+		</method>
+		<method name="note_on_deferred">
+			<return type="void" />
+			<param index="0" name="note" type="float" />
+			<param index="1" name="velocity" type="float" />
+			<description>
+				Queues a note-on for the audio thread. Same as [method AudioSynthPlayer.play_note_on_context]. Falls back to [method note_on] if no player owns this context.
+			</description>
+		</method>
+		<method name="reset_release_state">
+			<return type="void" />
+			<description>
+				Clears the release flags and amplitude tracking. Used by the engine.
+			</description>
+		</method>
+		<method name="set_has_active_tail">
+			<return type="void" />
+			<param index="0" name="has_tail" type="bool" />
+			<description>
+				Used by the engine to say whether effect tails are still sounding.
+			</description>
+		</method>
+		<method name="set_note_state">
+			<return type="void" />
+			<param index="0" name="state" type="int" enum="SynthNoteContext.NoteState" />
+			<description>
+				Forces the note state. Used by the engine.
+			</description>
+		</method>
+		<method name="start_release">
+			<return type="void" />
+			<param index="0" name="time" type="float" />
+			<description>
+				Enters the releasing state at [param time] even if the note is not held. Used by the engine; call [method note_off_deferred] to release a note.
+			</description>
+		</method>
+		<method name="update_amplitude">
+			<return type="void" />
+			<param index="0" name="amplitude" type="float" />
+			<description>
+				Records the envelope level, 0 to 1. Used by [ADSR] to detect the end of the release.
+			</description>
+		</method>
+		<method name="update_time">
+			<return type="void" />
+			<param index="0" name="absolute_time" type="float" />
+			<description>
+				Moves the note's clock to [param absolute_time] seconds and advances the state. Used by the engine.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="absolute_time" type="float" setter="set_absolute_time" getter="get_absolute_time" default="0.0">
+			Time of this note's clock, in seconds. Reset to 0 by [method note_on] and advanced by the voice while it renders.
+		</member>
+		<member name="articulation" type="float" setter="set_articulation" getter="get_articulation" default="1.0">
+			Free per-note value, 1 by default. [ArticulationModSource] reads it. Any range is accepted.
+		</member>
+		<member name="note" type="float" setter="set_note" getter="get_note" default="60.0">
+			MIDI note number, fractions allowed (69 is 440 Hz). Default 60.
+		</member>
+		<member name="note_active" type="bool" setter="set_note_active" getter="is_note_on" default="false">
+			[code]true[/code] while the note is held: after note-on and before note-off. Default [code]false[/code].
+		</member>
+		<member name="note_off_time" type="float" setter="set_note_off_time" getter="get_note_off_time" default="-1.0">
+			[member absolute_time] at which the note was released, in seconds. -1 on a new context, set to 0 by [method note_on].
+		</member>
+		<member name="note_on_time" type="float" setter="set_note_on_time" getter="get_note_on_time" default="0.0">
+			[member absolute_time] at which note-on happened, in seconds.
+		</member>
+		<member name="note_time" type="float" setter="set_note_time" getter="get_note_time" default="0.0">
+			Seconds since note-on. This is the time that LFOs and envelopes use.
+		</member>
+		<member name="velocity" type="float" setter="set_velocity" getter="get_velocity" default="1.0">
+			Note strength, 0 to 1. Default 1. The voice multiplies its output by it.
+		</member>
+	</members>
+</class>

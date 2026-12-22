@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="NoteDurationModSource" inherits="ModulationSource" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Output that depends on how long the note has been playing.
+	</brief_description>
+	<description>
+		Today the output is not a single ramp. It rises from [member min_value] to [member max_value] over [member attack_time], then drops to the fraction [code]attack_time / max_time[/code] of the range and rises again, reaching [member max_value] at [member max_time]. With the defaults the drop at 0.1 s is from 1 to 0.02.
+		The time is measured from note-on and keeps counting after note-off.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="attack_time" type="float" setter="set_attack_time" getter="get_attack_time" default="0.1">
+			Seconds of the first rise. Default 0.1. Zero or less becomes 0.001.
+		</member>
+		<member name="invert" type="bool" setter="set_invert" getter="get_invert" default="false">
+			Swap direction: start at [member max_value]. Default [code]false[/code].
+		</member>
+		<member name="max_time" type="float" setter="set_max_time" getter="get_max_time" default="5.0">
+			Seconds after note-on at which the output reaches its end value. Default 5. Raised to [member attack_time] if set lower, so set [member attack_time] first.
+		</member>
+		<member name="max_value" type="float" setter="set_max_value" getter="get_max_value" default="1.0">
+			Output at the end. Default 1.
+		</member>
+		<member name="min_value" type="float" setter="set_min_value" getter="get_min_value" default="0.0">
+			Output at the start. Default 0.
+		</member>
+	</members>
+</class>

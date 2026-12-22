@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="CombFilterDelay" inherits="DelayEffect" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Comb filter made from a very short delay.
+	</brief_description>
+	<description>
+		Uses the delay time (default 0.01 s, clamped to 0.001..0.05), feedback (default 0.7, 0..0.95) and mix (default 0.5) from [DelayEffect].
+		Parameter names: [code]delay_time[/code], [code]feedback[/code], [code]mix[/code], [code]resonance[/code], [code]polarity[/code].
+		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="delay_time" type="float" setter="set_delay_time_base_value" getter="get_delay_time_base_value" overrides="DelayEffect" default="0.01" />
+		<member name="delay_time_parameter" type="ModulatedParameter" setter="set_delay_time_parameter" getter="get_delay_time_parameter" overrides="DelayEffect" />
+		<member name="feedback" type="float" setter="set_feedback_base_value" getter="get_feedback_base_value" overrides="DelayEffect" default="0.7" />
+		<member name="feedback_parameter" type="ModulatedParameter" setter="set_feedback_parameter" getter="get_feedback_parameter" overrides="DelayEffect" />
+		<member name="mix_parameter" type="ModulatedParameter" setter="set_mix_parameter" getter="get_mix_parameter" overrides="DelayEffect" />
+		<member name="polarity" type="float" setter="set_polarity_base_value" getter="get_polarity_base_value" default="0.0">
+			Below 0.5 the delayed signal is added, from 0.5 it is subtracted. Default 0. The value used is clamped to 0..1.
+		</member>
+		<member name="polarity_parameter" type="ModulatedParameter" setter="set_polarity_parameter" getter="get_polarity_parameter">
+			The [ModulatedParameter] behind [member polarity] (name [code]polarity[/code]), with its modulation source and clamp range 0..1.
+		</member>
+		<member name="resonance" type="float" setter="set_resonance_base_value" getter="get_resonance_base_value" default="0.5">
+			Scales the feedback by [code]0.5 + resonance / 2[/code]. Default 0.5. The value used is clamped to 0..0.99.
+		</member>
+		<member name="resonance_parameter" type="ModulatedParameter" setter="set_resonance_parameter" getter="get_resonance_parameter">
+			The [ModulatedParameter] behind [member resonance] (name [code]resonance[/code]), with its modulation source and clamp range 0..0.99.
+		</member>
+	</members>
+</class>

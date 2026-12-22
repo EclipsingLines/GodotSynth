@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="VASynthConfiguration" inherits="SynthConfiguration" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		A virtual analog sound: three waveforms to morph between, with modulation and effects.
+	</brief_description>
+	<description>
+		The oscillator blends [member bottom_waveform], [member middle_waveform] and [member top_waveform] according to the waveform position, applies the amplitude parameter and the note velocity, then the effect chain.
+		Created in the editor, a new configuration starts with the [VADefaultPreset] parameters. Created with [code]VASynthConfiguration.new()[/code] in a running game, it has no parameters and is silent: assign [member preset] or the four [code]*_modulation[/code] parameters first. The plain number members read 0 and ignore writes until their parameter exists.
+		The amplitude parameter normally has an [ADSR] source. Without one the level stays constant and a released note keeps sounding for 5 seconds.
+		A [ModulatedParameter] clamps to 0..1 unless you change [member ModulatedParameter.mod_min] and [member ModulatedParameter.mod_max]; set them to about -24 and 24 on a pitch parameter.
+		Waveform values: 0 Sine, 1 Square, 2 Triangle, 3 Saw, 4 Log Saw, 5 Exp Saw, 6 Pulse, 7 Noise, 8 Super Saw, 9 Sub Square, 10 Pulse Train, 11 Sine Fold, 12 Additive, 13 Sync Saw.
+		Changes affect voices built afterwards. While notes play, use [method AudioSynthPlayer.set_parameter].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="amplitude" type="float" setter="set_amplitude_base_value" getter="get_amplitude_base_value" default="0.0">
+			Base value of [member amplitude_modulation], 0 to 1. Unused when that parameter's [member ModulatedParameter.mod_type] is absolute, as in the presets.
+		</member>
+		<member name="amplitude_modulation" type="ModulatedParameter" setter="set_amplitude_parameter" getter="get_amplitude_parameter">
+			Level of the voice before velocity. Name for live changes: [code]amplitude[/code].
+		</member>
+		<member name="bottom_waveform" type="int" setter="set_bottom_waveform" getter="get_bottom_waveform" enum="WaveHelper.WaveType" default="0">
+			Waveform at position 0. Default Sine.
+		</member>
+		<member name="effect_chain" type="EffectChain" setter="set_effect_chain" getter="get_effect_chain">
+			Per-voice [EffectChain]; every voice runs its own copy.
+		</member>
+		<member name="middle_waveform" type="int" setter="set_middle_waveform" getter="get_middle_waveform" enum="WaveHelper.WaveType" default="2">
+			Waveform at position 0.5. Default Triangle.
+		</member>
+		<member name="pitch" type="float" setter="set_pitch_base_value" getter="get_pitch_base_value" default="0.0">
+			Base value of [member pitch_modulation]: an offset in semitones from the played note, not a frequency or note number. 0 plays the note as given.
+		</member>
+		<member name="pitch_modulation" type="ModulatedParameter" setter="set_pitch_parameter" getter="get_pitch_parameter">
+			Pitch offset in semitones, updated once per processing block. The presets clamp it to -24..24. Name for live changes: [code]pitch[/code].
+		</member>
+		<member name="preset" type="VASynthPreset" setter="set_preset" getter="get_preset">
+			Assigning a [VASynthPreset] copies its waveforms, parameters and effect chain into this configuration. The preset itself is not remembered: reading this property returns [code]null[/code].
+		</member>
+		<member name="pulse_width" type="float" setter="set_pulse_width_base_value" getter="get_pulse_width_base_value" default="0.5">
+			Base value of [member pulse_width_modulation], 0 to 1. Default 0.5. It sets the duty cycle of square and pulse waves and shapes most other waveforms.
+		</member>
+		<member name="pulse_width_modulation" type="ModulatedParameter" setter="set_pulse_width_parameter" getter="get_pulse_width_parameter">
+			Pulse width, 0 to 1 (used as 0.01..0.99). Name for live changes: [code]pulse_width[/code].
+		</member>
+		<member name="top_waveform" type="int" setter="set_top_waveform" getter="get_top_waveform" enum="WaveHelper.WaveType" default="7">
+			Waveform at position 1. Default Noise.
+		</member>
+		<member name="waveform" type="float" setter="set_waveform_base_value" getter="get_waveform_base_value" default="0.5">
+			Base value of [member waveform_modulation]: the morph position, 0 bottom, 0.5 middle, 1 top. Default 0.5.
+		</member>
+		<member name="waveform_modulation" type="ModulatedParameter" setter="set_waveform_parameter" getter="get_waveform_parameter">
+			Morph position, 0 to 1. Name for live changes: [code]waveform[/code].
+		</member>
+	</members>
+</class>

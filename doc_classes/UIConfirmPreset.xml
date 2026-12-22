@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="UIConfirmPreset" inherits="VASynthPreset" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Interface sound for confirming, with a little reverb.
+	</brief_description>
+	<description>
+		Assign it to [member VASynthConfiguration.preset]. Today its pitch is held at +24 semitones for the whole note, so the intended pitch movement is not heard.
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

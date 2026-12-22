@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ReverseDelay" inherits="DelayEffect" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Plays recorded input backwards.
+	</brief_description>
+	<description>
+		Uses the delay time (default 1 s, clamped to 0.1..2), feedback (0..0.9) and mix from [DelayEffect]. Feedback scales the recorded segment after each backward pass.
+		Today the segment that is replayed is the start of a 2 second recording buffer, so new input reaches it only once every 2 seconds.
+		Parameter names: [code]delay_time[/code], [code]feedback[/code], [code]mix[/code], [code]crossfade[/code].
+		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="crossfade_base_value" type="float" setter="set_crossfade_base_value" getter="get_crossfade_base_value" default="0.1">
+			Fade at each end of the reversed segment, as a fraction of its length. Default 0.1. The value used is clamped to 0..0.5.
+		</member>
+		<member name="crossfade_parameter" type="ModulatedParameter" setter="set_crossfade_parameter" getter="get_crossfade_parameter">
+			The [ModulatedParameter] behind [member crossfade_base_value] (name [code]crossfade[/code]), with its modulation source and clamp range 0..0.5.
+		</member>
+		<member name="delay_time" type="float" setter="set_delay_time_base_value" getter="get_delay_time_base_value" overrides="DelayEffect" default="1.0" />
+		<member name="delay_time_parameter" type="ModulatedParameter" setter="set_delay_time_parameter" getter="get_delay_time_parameter" overrides="DelayEffect" />
+		<member name="feedback_parameter" type="ModulatedParameter" setter="set_feedback_parameter" getter="get_feedback_parameter" overrides="DelayEffect" />
+		<member name="mix_parameter" type="ModulatedParameter" setter="set_mix_parameter" getter="get_mix_parameter" overrides="DelayEffect" />
+	</members>
+</class>

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="BitcrushDistortion" inherits="SynthAudioEffect" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Reduces bit depth and sample rate.
+	</brief_description>
+	<description>
+		Small values of [member sample_rate] give the usual crushed sound.
+		Parameter names: [code]drive[/code], [code]mix[/code], [code]output_gain[/code], [code]bit_depth[/code], [code]sample_rate[/code].
+		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="bit_depth" type="float" setter="set_bit_depth_base_value" getter="get_bit_depth_base_value" default="0.5">
+			0 to 1 means 1 to 16 bits. Default 0.5. The value used is clamped to 0..1.
+		</member>
+		<member name="bit_depth_parameter" type="ModulatedParameter" setter="set_bit_depth_parameter" getter="get_bit_depth_parameter">
+			The [ModulatedParameter] behind [member bit_depth] (name [code]bit_depth[/code]), with its modulation source and clamp range 0..1.
+		</member>
+		<member name="drive" type="float" setter="set_drive_base_value" getter="get_drive_base_value" default="0.5">
+			Input gain: 0 to 1 means 1 to 5 times. Default 0.5. The value used is clamped to 0..1.
+		</member>
+		<member name="drive_parameter" type="ModulatedParameter" setter="set_drive_parameter" getter="get_drive_parameter">
+			The [ModulatedParameter] behind [member drive] (name [code]drive[/code]), with its modulation source and clamp range 0..1.
+		</member>
+		<member name="mix" type="float" setter="set_mix_base_value" getter="get_mix_base_value" default="1.0">
+			Dry to wet balance, 0 dry, 1 wet. Default 1. The value used is clamped to 0..1.
+		</member>
+		<member name="mix_parameter" type="ModulatedParameter" setter="set_mix_parameter" getter="get_mix_parameter">
+			The [ModulatedParameter] behind [member mix] (name [code]mix[/code]), with its modulation source and clamp range 0..1.
+		</member>
+		<member name="output_gain" type="float" setter="set_output_gain_base_value" getter="get_output_gain_base_value" default="0.7">
+			Linear output level. Default 0.7. The inspector slider stops at 1. The value used is clamped to 0..1.5.
+		</member>
+		<member name="output_gain_parameter" type="ModulatedParameter" setter="set_output_gain_parameter" getter="get_output_gain_parameter">
+			The [ModulatedParameter] behind [member output_gain] (name [code]output_gain[/code]), with its modulation source and clamp range 0..1.5.
+		</member>
+		<member name="sample_rate" type="float" setter="set_sample_rate_base_value" getter="get_sample_rate_base_value" default="0.5">
+			Amount of sample rate reduction, not a rate: 0 is the least, 1 the most. Each held value lasts about [code]2 + value * value * (rate / 2 - 1)[/code] samples, so the default 0.5 updates only about 8 times a second at 44100 Hz. This property does not change the rate in Hz set with [method SynthAudioEffect.set_sample_rate]. The value used is clamped to 0..1.
+		</member>
+		<member name="sample_rate_parameter" type="ModulatedParameter" setter="set_sample_rate_parameter" getter="get_sample_rate_parameter">
+			The [ModulatedParameter] behind [member sample_rate] (name [code]sample_rate[/code]), with its modulation source and clamp range 0..1.
+		</member>
+	</members>
+</class>

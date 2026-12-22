@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="OverdriveDistortion" inherits="SynthAudioEffect" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Overdrive with tone and character controls.
+	</brief_description>
+	<description>
+		Parameter names: [code]drive[/code], [code]mix[/code], [code]output_gain[/code], [code]tone[/code], [code]character[/code].
+		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="character" type="float" setter="set_character_base_value" getter="get_character_base_value" default="0.5">
+			Morphs the clipping curve from smooth (0) to aggressive (1). Default 0.5. The value used is clamped to 0..1.
+		</member>
+		<member name="character_parameter" type="ModulatedParameter" setter="set_character_parameter" getter="get_character_parameter">
+			The [ModulatedParameter] behind [member character] (name [code]character[/code]), with its modulation source and clamp range 0..1.
+		</member>
+		<member name="drive" type="float" setter="set_drive_base_value" getter="get_drive_base_value" default="0.5">
+			Input gain: 0 to 1 means 1 to 10 times. Default 0.5. The value used is clamped to 0..1.
+		</member>
+		<member name="drive_parameter" type="ModulatedParameter" setter="set_drive_parameter" getter="get_drive_parameter">
+			The [ModulatedParameter] behind [member drive] (name [code]drive[/code]), with its modulation source and clamp range 0..1.
+		</member>
+		<member name="mix" type="float" setter="set_mix_base_value" getter="get_mix_base_value" default="1.0">
+			Dry to wet balance, 0 dry, 1 wet. Default 1. The value used is clamped to 0..1.
+		</member>
+		<member name="mix_parameter" type="ModulatedParameter" setter="set_mix_parameter" getter="get_mix_parameter">
+			The [ModulatedParameter] behind [member mix] (name [code]mix[/code]), with its modulation source and clamp range 0..1.
+		</member>
+		<member name="output_gain" type="float" setter="set_output_gain_base_value" getter="get_output_gain_base_value" default="0.7">
+			Linear output level. Default 0.7. The inspector slider stops at 1. The value used is clamped to 0..1.5.
+		</member>
+		<member name="output_gain_parameter" type="ModulatedParameter" setter="set_output_gain_parameter" getter="get_output_gain_parameter">
+			The [ModulatedParameter] behind [member output_gain] (name [code]output_gain[/code]), with its modulation source and clamp range 0..1.5.
+		</member>
+		<member name="tone" type="float" setter="set_tone_base_value" getter="get_tone_base_value" default="0.5">
+			Sets two filters on the wet signal. Today both are low-passes: at 0 they are at 1 kHz, at 0.5 about 8.5 kHz and 510 Hz, at 1 16 kHz and 20 Hz, so turning the tone up past the middle makes the output much quieter. Default 0.5. The value used is clamped to 0..1.
+		</member>
+		<member name="tone_parameter" type="ModulatedParameter" setter="set_tone_parameter" getter="get_tone_parameter">
+			The [ModulatedParameter] behind [member tone] (name [code]tone[/code]), with its modulation source and clamp range 0..1.
+		</member>
+	</members>
+</class>

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="BPMManager" inherits="Node" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Node that emits a signal on the beats and subdivisions of a tempo.
+	</brief_description>
+	<description>
+		Add it to the tree and call [method start]. It counts time in [code]_process[/code], so signals arrive with frame jitter; for timing tied to the audio, schedule notes by frame with [method AudioSynthPlayer.schedule_note].
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="start">
+			<return type="void" />
+			<param index="0" name="bpm" type="float" />
+			<description>
+				Starts from time 0 at [param bpm] beats per minute. Zero or less prints an error.
+			</description>
+		</method>
+		<method name="stop">
+			<return type="void" />
+			<description>
+				Stops emitting and resets the time.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="bpm" type="float" setter="set_bpm" getter="get_bpm" default="0.0">
+			Tempo in beats (quarter notes) per minute. 0 until started. Zero or less is ignored. Today, changing it while running emits again all the events since [method start], in one frame.
+		</member>
+	</members>
+	<signals>
+		<signal name="bpm_event_trigger">
+			<param index="0" name="event" type="BPMEvent" />
+			<description>
+				Emitted once for every elapsed subdivision, with a [BPMEvent] as [param event]. All subdivision types are reported; filter on [member BPMEvent.subdivision].
+			</description>
+		</signal>
+	</signals>
+</class>

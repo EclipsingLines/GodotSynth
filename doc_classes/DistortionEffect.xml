@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="DistortionEffect" inherits="SynthAudioEffect" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Base class of [FuzzDistortion] and [RectifierDistortion].
+	</brief_description>
+	<description>
+		Holds the [code]drive[/code], [code]mix[/code] and [code]output_gain[/code] parameter names. Each subclass sets its own defaults and ranges. The other distortion effects derive from [SynthAudioEffect] directly.
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

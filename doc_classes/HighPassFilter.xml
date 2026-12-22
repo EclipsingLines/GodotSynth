@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HighPassFilter" inherits="StateVariableFilter" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		High-pass filter, two poles.
+	</brief_description>
+	<description>
+		Cutoff is in Hz. Resonance 0 to 1 sets Q from 0.707 to 10.7. Gain is not used.
+		Today the filter becomes unstable at high cutoffs and outputs invalid samples (NaN) until it is reset: at a 44100 Hz sample rate, from about 7.7 kHz at resonance 0, 16.5 kHz at 0.5 and 18 kHz at 1.
+		Parameter names: [code]cutoff[/code], [code]resonance[/code].
+		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="cutoff_parameter" type="ModulatedParameter" setter="set_cutoff_parameter" getter="get_cutoff_parameter" overrides="FilterEffect" />
+		<member name="gain_parameter" type="ModulatedParameter" setter="set_gain_parameter" getter="get_gain_parameter" overrides="FilterEffect" />
+		<member name="resonance_parameter" type="ModulatedParameter" setter="set_resonance_parameter" getter="get_resonance_parameter" overrides="FilterEffect" />
+	</members>
+</class>
