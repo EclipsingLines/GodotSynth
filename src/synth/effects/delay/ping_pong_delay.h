@@ -4,7 +4,7 @@
 #include "../../core/modulated_parameter.h"
 #include "../../core/synth_note_context.h"
 #include "../synth_audio_effect.h"
-#include <vector>
+#include "delay_line.h"
 
 namespace godot {
 
@@ -12,12 +12,14 @@ class PingPongDelay : public SynthAudioEffect {
 	GDCLASS(PingPongDelay, SynthAudioEffect)
 
 private:
-	// Two delay buffers for ping-pong effect, sized to MAX_DELAY_SECONDS at the current sample rate
-	static constexpr float MAX_DELAY_SECONDS = 2.0f;
-	std::vector<float> delay_buffer_1;
-	std::vector<float> delay_buffer_2;
-	int buffer_position_1 = 0;
-	int buffer_position_2 = 0;
+	// Two delay lines for the ping-pong effect. The second one is longer by the
+	// largest offset.
+	DelayLine line_1;
+	DelayLine line_2;
+	DelayReadBias bias_1;
+	DelayReadBias bias_2;
+
+	void size_lines();
 
 public:
 	// Parameter names
@@ -29,6 +31,7 @@ public:
 
 protected:
 	static void _bind_methods();
+	void parameters_changed() override;
 
 public:
 	PingPongDelay();

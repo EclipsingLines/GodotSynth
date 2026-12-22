@@ -73,10 +73,6 @@ void FilteredDelay::_bind_methods() {
 }
 
 FilteredDelay::FilteredDelay() {
-	// Initialize delay buffer (MAX_DELAY_SECONDS at the current sample rate)
-	delay_buffer.resize(static_cast<size_t>(MAX_DELAY_SECONDS * sample_rate), 0.0f);
-	buffer_position = 0;
-
 	// Initialize filter states
 	lp_state = 0.0f;
 	hp_state = 0.0f;
@@ -165,12 +161,6 @@ float FilteredDelay::process_sample(float sample, const Ref<SynthNoteContext> &c
 		resonance = res_param->get_value(context);
 	}
 
-	// Calculate delay in samples at the current sample rate
-	int delay_samples = static_cast<int>(delay_time * sample_rate);
-	if (delay_samples >= delay_buffer.size()) {
-		delay_samples = delay_buffer.size() - 1;
-	}
-
 	// Map normalized parameter values to filter frequencies
 	float lp_cutoff = 500.0f + lp_freq * 11500.0f; // 500Hz to 12kHz
 	float hp_cutoff = 20.0f + hp_freq * 1980.0f; // 20Hz to 2kHz
@@ -184,14 +174,8 @@ float FilteredDelay::process_sample(float sample, const Ref<SynthNoteContext> &c
 
 	float input = sample;
 
-	// Calculate read position with wraparound
-	int read_pos = buffer_position - delay_samples;
-	if (read_pos < 0) {
-		read_pos += delay_buffer.size();
-	}
-
 	// Read delayed sample
-	float delayed_sample = delay_buffer[read_pos];
+	float delayed_sample = line.read_linear(read_bias.apply(delay_time * sample_rate));
 
 	// Apply filters to the feedback path
 	// Low-pass filter
@@ -210,33 +194,35 @@ float FilteredDelay::process_sample(float sample, const Ref<SynthNoteContext> &c
 	}
 
 	// Write to delay buffer with feedback
-	delay_buffer[buffer_position] = input + filtered_sample * feedback;
-
-	// Increment and wrap buffer position
-	buffer_position = (buffer_position + 1) % delay_buffer.size();
+	line.push(input + filtered_sample * feedback);
 
 	// Mix dry and wet signals
 	return input * (1.0f - mix) + filtered_sample * mix;
 }
 
 void FilteredDelay::reset() {
-	// Clear delay buffer
-	std::fill(delay_buffer.begin(), delay_buffer.end(), 0.0f);
-	buffer_position = 0;
+	line.clear();
+	read_bias.reset();
 
 	// Reset filter states
 	lp_state = 0.0f;
 	hp_state = 0.0f;
 }
 
+int FilteredDelay::get_line_samples() const {
+	return DelayLine::samples_for(get_parameter_limit(PARAM_DELAY_TIME, 2.0f), sample_rate);
+}
+
+void FilteredDelay::parameters_changed() {
+	line.set_max_delay(get_line_samples());
+}
+
 void FilteredDelay::set_sample_rate(float p_sample_rate) {
 	SynthAudioEffect::set_sample_rate(p_sample_rate);
 
 	// Main thread only, before playback: reallocating here is allowed
-	delay_buffer.assign(static_cast<size_t>(MAX_DELAY_SECONDS * sample_rate), 0.0f);
-	buffer_position = 0;
-	lp_state = 0.0f;
-	hp_state = 0.0f;
+	line.set_max_delay(get_line_samples());
+	reset();
 }
 
 float FilteredDelay::get_tail_length() const {

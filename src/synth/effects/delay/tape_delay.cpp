@@ -48,10 +48,6 @@ void TapeDelay::_bind_methods() {
 }
 
 TapeDelay::TapeDelay() {
-	// Initialize delay buffer (MAX_DELAY_SECONDS at the current sample rate)
-	delay_buffer.resize(static_cast<size_t>(MAX_DELAY_SECONDS * sample_rate), 0.0f);
-	write_position = 0;
-	read_position = 0.0f;
 	last_delay_time = 0.5f;
 
 	// Initialize filter states
@@ -162,33 +158,8 @@ float TapeDelay::process_sample(float sample, const Ref<SynthNoteContext> &conte
 	float wow_mod = wow_amount * 0.005f * std::sin(wow_phase); // +/- 0.5% variation
 	float current_delay_time = delay_time * (1.0f + wow_mod);
 
-	// Calculate delay in samples at the current sample rate, kept inside the buffer
-	float delay_samples = current_delay_time * sample_rate;
-	const float max_delay_samples = static_cast<float>(delay_buffer.size() - 1);
-	if (delay_samples > max_delay_samples) {
-		delay_samples = max_delay_samples;
-	}
-	if (delay_samples < 0.0f) {
-		delay_samples = 0.0f;
-	}
-
-	// Calculate read position with wraparound
-	float read_pos = write_position - delay_samples;
-	while (read_pos < 0) {
-		read_pos += delay_buffer.size();
-	}
-
-	// Fractional read with linear interpolation
-	int read_pos_int = static_cast<int>(read_pos);
-	if (read_pos_int >= static_cast<int>(delay_buffer.size())) {
-		read_pos_int = 0; // Float rounding can land exactly on size()
-	}
-	float frac = read_pos - read_pos_int;
-	int read_pos_next = (read_pos_int + 1) % delay_buffer.size();
-
-	// Read delayed sample with interpolation
-	float delayed_sample = delay_buffer[read_pos_int] * (1.0f - frac) +
-			delay_buffer[read_pos_next] * frac;
+	// Fractional read, so wow and delay time changes don't step
+	float delayed_sample = line.read_linear(current_delay_time * sample_rate);
 
 	// Apply filtering (tape-like EQ)
 	// Low-pass filter
@@ -207,20 +178,14 @@ float TapeDelay::process_sample(float sample, const Ref<SynthNoteContext> &conte
 	}
 
 	// Write to delay buffer with feedback
-	delay_buffer[write_position] = sample + delayed_sample * feedback;
-
-	// Increment and wrap write position
-	write_position = (write_position + 1) % delay_buffer.size();
+	line.push(sample + delayed_sample * feedback);
 
 	// Mix dry and wet signals
 	return sample * (1.0f - mix) + delayed_sample * mix;
 }
 
 void TapeDelay::reset() {
-	// Clear delay buffer
-	std::fill(delay_buffer.begin(), delay_buffer.end(), 0.0f);
-	write_position = 0;
-	read_position = 0.0f;
+	line.clear();
 	last_delay_time = 0.5f;
 
 	// Reset filter states
@@ -231,13 +196,23 @@ void TapeDelay::reset() {
 	wow_phase = 0.0f;
 }
 
+int TapeDelay::get_line_samples() const {
+	// Wow stretches the delay by up to 0.5% of its amount (see process_sample)
+	const float wow_limit = MAX(0.0f, get_parameter_limit(PARAM_WOW_AMOUNT, 0.5f));
+	const float seconds = get_parameter_limit(PARAM_DELAY_TIME, 2.0f) * (1.0f + wow_limit * 0.005f);
+	return DelayLine::samples_for(seconds, sample_rate);
+}
+
+void TapeDelay::parameters_changed() {
+	line.set_max_delay(get_line_samples());
+}
+
 void TapeDelay::set_sample_rate(float p_sample_rate) {
 	SynthAudioEffect::set_sample_rate(p_sample_rate);
 
 	// Main thread only, before playback: reallocating here is allowed
-	delay_buffer.assign(static_cast<size_t>(MAX_DELAY_SECONDS * sample_rate), 0.0f);
-	write_position = 0;
-	read_position = 0.0f;
+	line.set_max_delay(get_line_samples());
+	line.clear();
 	lp_state = 0.0f;
 	hp_state = 0.0f;
 }

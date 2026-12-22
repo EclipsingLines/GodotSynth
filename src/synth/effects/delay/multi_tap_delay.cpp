@@ -73,10 +73,6 @@ void MultiTapDelay::_bind_methods() {
 }
 
 MultiTapDelay::MultiTapDelay() {
-	// Initialize delay buffer (MAX_DELAY_SECONDS at the current sample rate)
-	delay_buffer.resize(static_cast<size_t>(MAX_DELAY_SECONDS * sample_rate), 0.0f);
-	buffer_position = 0;
-
 	// Create default parameters
 	Ref<ModulatedParameter> base_delay_param = memnew(ModulatedParameter);
 	base_delay_param->set_base_value(0.3f); // 300ms base delay
@@ -192,44 +188,47 @@ float MultiTapDelay::process_sample(float sample, const Ref<SynthNoteContext> &c
 
 	// Process each tap
 	for (size_t t = 0; t < taps.size(); t++) {
-		// Calculate delay in samples at the current sample rate
-		int delay_samples = static_cast<int>(taps[t].delay_time * sample_rate);
-		if (delay_samples >= delay_buffer.size()) {
-			delay_samples = delay_buffer.size() - 1;
-		}
-
-		// Calculate read position with wraparound
-		int read_pos = buffer_position - delay_samples;
-		if (read_pos < 0) {
-			read_pos += delay_buffer.size();
-		}
+		const float delay_samples = taps[t].delay_time * sample_rate;
+		const float read_delay = t < tap_bias.size() ? tap_bias[t].apply(delay_samples) : delay_samples;
 
 		// Read delayed sample and add to output
-		output += delay_buffer[read_pos] * taps[t].level;
+		output += line.read_linear(read_delay) * taps[t].level;
 	}
 
 	// Write to delay buffer with feedback
-	delay_buffer[buffer_position] = input + output * feedback;
-
-	// Increment and wrap buffer position
-	buffer_position = (buffer_position + 1) % delay_buffer.size();
+	line.push(input + output * feedback);
 
 	// Mix dry and wet signals
 	return input * (1.0f - mix) + output * mix;
 }
 
 void MultiTapDelay::reset() {
-	// Clear delay buffer
-	std::fill(delay_buffer.begin(), delay_buffer.end(), 0.0f);
-	buffer_position = 0;
+	line.clear();
+	for (DelayReadBias &bias : tap_bias) {
+		bias.reset();
+	}
+}
+
+void MultiTapDelay::size_line() {
+	const float delay_limit = get_parameter_limit(PARAM_BASE_DELAY, 1.0f);
+	const float spread_limit = MAX(0.0f, get_parameter_limit(PARAM_SPREAD, 2.0f));
+	const int taps_limit = static_cast<int>(CLAMP(get_parameter_limit(PARAM_TAPS, 8.0f), 2.0f, 64.0f));
+	// The last tap is the longest one (see update_taps)
+	const float longest = delay_limit * (1.0f + (taps_limit - 1) * spread_limit);
+	line.set_max_delay(DelayLine::samples_for(longest, sample_rate));
+	tap_bias.resize(taps_limit);
+}
+
+void MultiTapDelay::parameters_changed() {
+	size_line();
 }
 
 void MultiTapDelay::set_sample_rate(float p_sample_rate) {
 	SynthAudioEffect::set_sample_rate(p_sample_rate);
 
 	// Main thread only, before playback: reallocating here is allowed
-	delay_buffer.assign(static_cast<size_t>(MAX_DELAY_SECONDS * sample_rate), 0.0f);
-	buffer_position = 0;
+	size_line();
+	reset();
 }
 
 float MultiTapDelay::get_tail_length() const {

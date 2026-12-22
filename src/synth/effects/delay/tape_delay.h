@@ -4,7 +4,7 @@
 #include "../../core/modulated_parameter.h"
 #include "../../core/synth_note_context.h"
 #include "../synth_audio_effect.h"
-#include <vector>
+#include "delay_line.h"
 
 namespace godot {
 
@@ -12,11 +12,10 @@ class TapeDelay : public SynthAudioEffect {
 	GDCLASS(TapeDelay, SynthAudioEffect)
 
 private:
-	// Delay buffer, sized to MAX_DELAY_SECONDS at the current sample rate
-	static constexpr float MAX_DELAY_SECONDS = 2.0f;
-	std::vector<float> delay_buffer;
-	float read_position = 0.0f; // Fractional read position for smooth time changes
-	int write_position = 0;
+	DelayLine line;
+
+	int get_line_samples() const;
+
 	float last_delay_time = 0.5f; // Track previous delay time for smooth transitions
 
 	// Low/high pass filter state variables
@@ -37,6 +36,7 @@ public:
 
 protected:
 	static void _bind_methods();
+	void parameters_changed() override;
 
 public:
 	TapeDelay();
