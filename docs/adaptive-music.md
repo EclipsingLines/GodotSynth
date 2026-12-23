@@ -81,6 +81,46 @@ music.state_changed.connect(func(from: String, to: String) -> void: print(from, 
 
 `state_changed` fires when the switch is heard, not when you ask for it. `get_state()` runs ahead of it: it gives the state the music is being made in, so it changes when the switch is scheduled, a moment before you hear it. After `stop()` no signal follows: a switch that was scheduled but not yet heard is never reported, though `get_state()` had already shown it (and reads `""` while stopped).
 
+## Layers: exploring, danger rises, drums come in
+
+For music that gets fuller as something in the game grows, keep one state and give it named layers. Nothing restarts: the layers play silently from the start and fade in where the music is.
+
+```cue
+tempo 96
+param danger 0..1 = 0
+
+state explore:
+  n("<0 2 4 [6 4]>").scale("D3:minor").s("pad").slow(2)
+  n("0 ~ 0 3").scale("D2:minor").s("bass")
+  layer drums when danger > 0.5 margin 0.1 fade 1:
+    s("kick(3,8)")
+    s("~ snare ~ snare").gain(0.8)
+    s("hat*8").gain(0.4)
+  layer alarm when danger > 0.8 fade 2:
+    n("0 4").scale("D4:minor").s("lead")
+
+state fight:
+  n("0 0 3 4").scale("D2:minor").s("bass").fast(2)
+  s("kick*4")
+  s("~ snare")
+
+transition explore -> fight on bar fade 0.5 sync
+transition fight -> explore on bar fade 2 sync
+bind pad.gain <- danger 1..0.6
+```
+
+```gdscript
+func _process(_delta: float) -> void:
+    music.set_param("danger", clampf(1.0 - nearest_enemy_distance() / 30.0, 0.0, 1.0))
+```
+
+- The drums join above 0.5 and leave at 0.4 or below (`margin 0.1`), so a distance that trembles does not switch them back and forth.
+- They take a bar to fade in or out (`fade 1`), and turn around from where they are if the danger passes.
+- `bind pad.gain` turns the pad down as the danger rises, also the chord that is sounding.
+- `sync` on the transitions keeps the beat going through the switch to `fight` and back, instead of starting the state over.
+
+The [language reference](cue-language.html#layers) has the exact rules.
+
 ## 3. Play your own patches
 
 A cue can play any sound you have made, not only the built-in instruments.

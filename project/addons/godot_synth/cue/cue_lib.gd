@@ -2,7 +2,7 @@
 ##
 ## FUNCTIONS is the single source of truth for names, kinds and arities, and the
 ## validator reads it too. compile() evaluates program items in file order and
-## returns the compiled lets, states, stingers, transitions, params and binds.
+## returns the compiled lets, states, layers, stingers, transitions, params and binds.
 class_name CueLib extends RefCounted
 
 const FUNCTIONS: Dictionary = {
@@ -77,6 +77,14 @@ const CONTROL_METHODS: Array[String] = [
 	"sustain", "release", "pan", "detune",
 ]
 
+## The margin of a layer without one, as a part of its param's range.
+const DEFAULT_MARGIN := 0.05
+
+## A twentieth of the range, but no more than the param has behind the threshold, so that
+## "danger > 0" goes off again at 0.
+static func default_margin(lo: float, hi: float, threshold: float, above: bool) -> float:
+	return clampf(threshold - lo if above else hi - threshold, 0.0, DEFAULT_MARGIN * (hi - lo))
+
 static func has_function(name: String) -> bool:
 	return FUNCTIONS.has(name)
 
@@ -91,6 +99,7 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 	var ctx := {"seed": seed_value, "site_counter": 0, "lets": {}, "errors": []}
 	var lets: Dictionary = {}
 	var states: Dictionary = {}
+	var named: Dictionary = {}   # state -> Array of its named layers
 	var stingers: Dictionary = {}
 	var transitions: Array = []
 	var params: Dictionary = {}
@@ -123,14 +132,21 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 				params[name] = {"lo": lo, "hi": hi, "default": default_value}
 			"state":
 				var name := String(node.get("name", ""))
-				var layers: Array[CuePattern] = []
-				for layer: Variant in node.get("layers", []):
-					var value := _eval(layer, ctx)
-					if value is CuePattern:
-						layers.append(CuePattern.cached(value))
-					else:
-						_error(ctx, layer, "E_KIND", "state layer must be a pattern")
-				states[name] = CuePattern.stack(layers)
+				states[name] = _layer_stack(node.get("layers", []), ctx)
+				var blocks: Array = []
+				for block: Dictionary in node.get("blocks", []):
+					blocks.append({
+						"name": String(block["name"]),
+						"group": name + "#" + String(block["name"]),
+						"param": String(block["param"]),
+						"above": bool(block["above"]),
+						"threshold": float(block["threshold"]),
+						"margin": _nullable_float(block.get("margin")),
+						"fade": _num(block.get("fade"), 0.0),
+						"pattern": _layer_stack(block["lines"], ctx),
+					})
+				if not blocks.is_empty():
+					named[name] = blocks
 			"stinger":
 				var name := String(node.get("name", ""))
 				var pattern := _eval(node.get("expr", {}), ctx)
@@ -157,6 +173,7 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 					"to": String(node.get("to", "")),
 					"quant": _quant(node.get("quant"), "bar", 1),
 					"fade": _num(node.get("fade"), 0.0),
+					"sync": bool(node.get("sync", false)),
 					"fill": fill,
 				})
 			"bind":
@@ -168,9 +185,17 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 					"hi": _nullable_float(node.get("hi")),
 				})
 
+	# A margin that is not written depends on the param's range, wherever it is declared.
+	for blocks: Array in named.values():
+		for block: Dictionary in blocks:
+			if block["margin"] == null:
+				var range_of: Dictionary = params.get(block["param"], {"lo": 0.0, "hi": 1.0})
+				block["margin"] = default_margin(range_of["lo"], range_of["hi"], block["threshold"], block["above"])
+
 	return {
 		"lets": lets,
 		"states": states,
+		"layers": named,
 		"stingers": stingers,
 		"transitions": transitions,
 		"params": params,
@@ -179,6 +204,16 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 		"seed": seed_value,
 		"errors": ctx["errors"],
 	}
+
+static func _layer_stack(lines: Array, ctx: Dictionary) -> CuePattern:
+	var patterns: Array[CuePattern] = []
+	for line: Variant in lines:
+		var value := _eval(line, ctx)
+		if value is CuePattern:
+			patterns.append(CuePattern.cached(value))
+		else:
+			_error(ctx, line, "E_KIND", "state layer must be a pattern")
+	return CuePattern.stack(patterns)
 
 static func _num(v: Variant, default_value: float) -> float:
 	if v is Dictionary:
