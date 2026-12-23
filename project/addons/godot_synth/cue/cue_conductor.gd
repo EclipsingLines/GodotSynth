@@ -7,8 +7,9 @@ extends RefCounted
 ## the same state logic. Frames are relative to cycle 0, as the scheduler and sink expect.
 
 const FADE_SEGMENTS := 16
-## A change of gain that would be a step is ramped over this many frames where something can be
-## sounding: a layer with no fade time, or a switch without fade back to a state that is fading.
+## A change of gain that would be a step is ramped over at least this many frames where something
+## can be sounding: a layer with no fade time, or a switch without fade back to a state that is
+## fading.
 const DECLICK_FRAMES := 256
 
 var scheduler: CueScheduler            # public: params and controls live here (GS-028)
@@ -29,7 +30,8 @@ var _current_srcs: PackedStringArray = []  # the state's own source and one per 
 var _origin: float = 0.0               # the cycle the current state's patterns count from
 var _envelopes: Dictionary = {}        # state -> Array of {start, end, from, to}: its crossfade gain
 var _latch: Dictionary = {}            # layer group -> bool: is the layer on
-var _layer_env: Dictionary = {}        # layer group -> {start, end, from, to}: its gain
+var _layer_env: Dictionary = {}        # layer group -> {start, end, from, to}: its gain, in cycles
+var _moving: Dictionary = {}           # layer groups whose gain has still to be sent
 var _layers_started: bool = false
 var _pending: Dictionary = {}          # {to, t_sw, rule} or empty
 var _scheduled_to: float = 0.0
@@ -58,6 +60,7 @@ func start(initial: String = "") -> void:
 	_envelopes = {}
 	_latch = {}
 	_layer_env = {}
+	_moving = {}
 	_layers_started = false
 	_pending = {}
 	_scheduled_to = 0.0
@@ -139,11 +142,12 @@ func process_window(from_c: float, to_c: float) -> void:
 		if scheduler.has_source(String(entry["id"])):
 			live.append(entry)
 	_live = live
-	# Before a switch: a state that enters takes its layers as they are at its start.
-	_update_layers(from_c)
+	# Before the switch: what enters in this window is still to come, and is set, not faded.
+	_update_layers(from_c, to_c)
 	if not _pending.is_empty() and float(_pending["t_sw"]) < to_c:
 		_apply_switch()
 	_emit_ramps(to_c)
+	_emit_layers(from_c, to_c)
 	_emit_binds(from_c, to_c)
 	scheduler.process_window(from_c, to_c)
 	_scheduled_to = to_c
@@ -237,10 +241,6 @@ func _find_rule(from: String, to: String) -> Dictionary:
 		return fallback
 	return {"quant": {"kind": "bar", "count": 1}, "fade": 0.0, "fill": null}
 
-## True while the layer [param name] of [param state] is on.
-func is_layer_on(state: String, name: String) -> bool:
-	return _latch.get(state + "#" + name, false)
-
 func _layers_of(state: String) -> Array:
 	return (compiled.get("layers", {}) as Dictionary).get(state, [])
 
@@ -258,74 +258,86 @@ func _is_sounding(state: String) -> bool:
 		return true
 	return _live.any(func(entry: Dictionary) -> bool: return entry["state"] == state)
 
-# Turns each layer on or off by its param, and ramps those that can be heard.
-func _update_layers(from_c: float) -> void:
+# Turns each layer on or off by its param. A state that is heard fades its layers at their own
+# rate. One that is not has them where the param stands, ready for when it enters.
+func _update_layers(from_c: float, to_c: float) -> void:
 	var all: Dictionary = compiled.get("layers", {})
 	if all.is_empty():
 		return
 	var params: Dictionary = scheduler.controls["params"]
 	for state: String in all:
-		var sounding := _is_sounding(state)
+		# For a state that enters in this window, what counts is how things are at the switch.
+		var entering: bool = not _pending.is_empty() and _pending["to"] == state and float(_pending["t_sw"]) < to_c
+		var look := float(_pending["t_sw"]) if entering else from_c
+		var heard := _is_heard(state, look)
 		for layer: Dictionary in all[state]:
 			var group: String = layer["group"]
 			var value := float(params.get(layer["param"], 0.0))
-			var threshold := float(layer["threshold"])
-			var above: bool = layer["above"]
-			var on: bool = _latch.get(group, false)
-			# On past the threshold, off only a margin back from it.
-			if not on:
-				on = value > threshold if above else value < threshold
-			elif value <= threshold - float(layer["margin"]) if above else value >= threshold + float(layer["margin"]):
-				on = false
-			var changed: bool = on != _latch.get(group, false)
+			var was: bool = _latch.get(group, false)
+			var on := CueLib.layer_is_on(layer["above"], layer["threshold"], layer["margin"], value, was)
 			_latch[group] = on
 			if not _layers_started:
-				if state == _current:
-					_set_layer(layer, from_c, 0)
-			elif changed and sounding:
-				_fade_layer(layer, from_c)
-				_record({"type": "layer", "cycle": from_c, "state": state, "name": layer["name"], "on": on})
+				_set_layer(layer, from_c)
+				continue
+			if heard:
+				if on != was:
+					_fade_layer(layer, from_c, float(layer["fade"]))
+					_record({"type": "layer", "cycle": from_c, "state": state, "name": layer["name"], "on": on})
+				continue
+			var env: Dictionary = _layer_env[group]
+			if on == was and not (entering and (env["to"] != (1.0 if on else 0.0) or float(env["end"]) > look)):
+				continue
+			# Where the state's own gain is 0, or nothing of it has played yet, a step cannot be
+			# heard, and a first hit on the switch keeps its attack. Where notes of the last visit
+			# may still ring (it was left without a fade), it is a short ramp.
+			if not _envelopes.has(state) or _state_gain(state, look) <= 1.0e-6:
+				_set_layer(layer, look)
+			else:
+				_fade_layer(layer, from_c, 0.0)
 	_layers_started = true
 
-# The layer's gain at once, or over `frames`: for one that cannot be heard yet.
-func _set_layer(layer: Dictionary, at: float, frames: int) -> void:
+# Whether the state's patterns are still playing at `at`.
+func _is_heard(state: String, at: float) -> bool:
+	return state == _current or _live.any(func(entry: Dictionary) -> bool:
+		return entry["state"] == state and float(scheduler.get_source(String(entry["id"])).get("end", at)) > at)
+
+# The layer's gain at its target from `at` on.
+func _set_layer(layer: Dictionary, at: float) -> void:
 	var group: String = layer["group"]
 	var target := 1.0 if _latch.get(group, false) else 0.0
 	_layer_env[group] = {"start": at, "end": at, "from": target, "to": target}
-	sink.layer_gain_ramp(group, target, int(cycle_to_frame.call(at)), frames)
+	_moving[group] = true
 	scheduler.audible_until[group] = INF if target > 0.0 else at
 
-# A layer of a state that enters at `at`: what it starts there must be at its gain from the
-# first frame. A player that never had a ramp is silent and is set at once; one with tails of an
-# earlier visit is ramped to end at `at`, as far as the window allows.
-func _enter_layer(layer: Dictionary, at: float) -> void:
-	if not _layer_env.has(layer["group"]):
-		_set_layer(layer, at, 0)
-		return
-	var f1 := int(cycle_to_frame.call(at))
-	var per_cycle := maxi(1, int(cycle_to_frame.call(at + 1.0)) - f1)
-	var from := maxf(_scheduled_to, at - float(DECLICK_FRAMES) / float(per_cycle))
-	_set_layer(layer, from, f1 - int(cycle_to_frame.call(from)))
-	if scheduler.audible_until[layer["group"]] != INF:
-		scheduler.audible_until[layer["group"]] = at
-
-# Towards on or off at the layer's rate, from the gain it has: a fade that turns around half way
-# takes half as long back.
-func _fade_layer(layer: Dictionary, at: float) -> void:
+# Towards on or off at `rate` cycles from silent to full, from the gain it has: a fade that turns
+# around half way takes half as long back.
+func _fade_layer(layer: Dictionary, at: float, rate: float) -> void:
 	var group: String = layer["group"]
 	var target := 1.0 if _latch[group] else 0.0
 	var gain := _gain_of(_layer_env.get(group, {}), at)
-	var f0 := int(cycle_to_frame.call(at))
-	var per_cycle := maxi(1, int(cycle_to_frame.call(at + 1.0)) - f0)
-	var length := absf(target - gain) * float(layer["fade"])
-	var end := at + maxf(length, float(DECLICK_FRAMES) / float(per_cycle))
+	var per_cycle := maxi(1, int(cycle_to_frame.call(at + 1.0)) - int(cycle_to_frame.call(at)))
+	var end := at + maxf(absf(target - gain) * rate, float(DECLICK_FRAMES) / float(per_cycle))
 	_layer_env[group] = {"start": at, "end": end, "from": gain, "to": target}
-	sink.layer_gain_ramp(group, target, f0, maxi(DECLICK_FRAMES, int(cycle_to_frame.call(end)) - f0))
-	if target > 0.0:
-		scheduler.audible_until[group] = INF
-	else:
-		# It is still heard while it fades, unless it has no fade.
-		scheduler.audible_until[group] = end if float(layer["fade"]) > 0.0 else at
+	_moving[group] = true
+	# It is still heard while it fades, unless it has no fade.
+	scheduler.audible_until[group] = INF if target > 0.0 else (end if rate > 0.0 else at)
+
+# Sends the part of each layer's fade that falls into the window, so that it is turned into frames
+# at the tempo that plays it. A piece ends on a whole cycle, where the tempo may change.
+func _emit_layers(from_c: float, to_c: float) -> void:
+	for group: String in _moving.keys():
+		var env: Dictionary = _layer_env[group]
+		var at := maxf(from_c, float(env["start"]))
+		var stop := maxf(at, minf(to_c, float(env["end"])))
+		while true:
+			var next := minf(stop, floorf(at) + 1.0)
+			var f0 := int(cycle_to_frame.call(at))
+			sink.layer_gain_ramp(group, _gain_of(env, next), f0, maxi(0, int(cycle_to_frame.call(next)) - f0))
+			if next >= stop:
+				break
+			at = next
+		if float(env["end"]) <= to_c:
+			_moving.erase(group)
 
 static func _gain_of(segment: Dictionary, at: float) -> float:
 	if segment.is_empty():
@@ -344,13 +356,12 @@ func _state_gain(state: String, at: float) -> float:
 	return _gain_of(current, at)
 
 # Forgets the segments that will not be ramped any more, and all but the last that began.
-func _cut_envelope(state: String, at: float) -> Array:
+func _cut_envelope(state: String, at: float) -> void:
 	var kept: Array = []
 	for segment: Dictionary in _envelopes.get(state, []):
 		if float(segment["start"]) < at:
 			kept = [segment]
 	_envelopes[state] = kept
-	return kept
 
 func _ramp(state: String, from_gain: float, gain: float, start: float, end: float) -> void:
 	_ramps.append({"group": state, "gain": gain, "start": start, "end": end})
@@ -379,7 +390,8 @@ func _apply_switch() -> void:
 	# Where the two states' gains are now, before their queued ramps are dropped.
 	var in_gain := _state_gain(to, t)
 	var out_gain := _state_gain(old, t)
-	var in_partial := in_gain > 1.0e-6 and in_gain < 1.0 - 1.0e-6
+	# Only a state that is still heard goes on from there: one that was cut off starts over.
+	var in_partial := to_sounding and in_gain > 1.0e-6
 	var kept: Array[Dictionary] = []
 	for entry in _ramps:
 		var group := String(entry["group"])
@@ -393,12 +405,9 @@ func _apply_switch() -> void:
 	# A synced state takes over the count of the one it replaces.
 	_origin = _origin if sync else t
 	_add_state(to, _origin, t)
-	if not to_sounding:
-		for layer: Dictionary in _layers_of(to):
-			_enter_layer(layer, t)
 	if fade > 0.0:
 		# A state that is still fading goes on up from where it is; any other starts at 0.
-		var angle := asin(in_gain) if in_partial else 0.0
+		var angle := asin(minf(in_gain, 1.0)) if in_partial else 0.0
 		if not in_partial:
 			_ramp(to, 0.0, 0.0, t, t)
 		var up_before := in_gain if in_partial else 0.0

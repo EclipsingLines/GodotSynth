@@ -278,7 +278,7 @@ class _Run:
 		var col := int(block.get("threshold_col", 1))
 		if threshold >= hi if above else threshold <= lo:
 			_warn("W_LAYER_NEVER", "this layer is never on: '%s' stays within %s..%s" % [name, lo, hi], line, col)
-		elif threshold - back < lo if above else threshold + back > hi:
+		elif CueLib.layer_is_on(above, threshold, back, lo if above else hi, true):
 			_warn("W_LAYER_STAYS", "once on, this layer never goes off: '%s' cannot get %s back past %s" % [
 					name, back, threshold], line, col)
 

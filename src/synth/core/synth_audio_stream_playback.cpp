@@ -542,8 +542,10 @@ void SynthAudioStreamPlayback::process_events(int64_t p_block_start) {
 			frame = p_block_start;
 		}
 		// A late ramp still ends on its frame: the ramp after it starts from there.
-		if (late && event.type == SynthNoteEvent::RAMP_PARAMETER) {
-			event.ramp_frames = (int32_t)MAX((int64_t)0, event.ramp_frames - (p_block_start - event.frame));
+		// A gain keeps a few milliseconds of it, or the rest of the way would click.
+		if (late && (event.type == SynthNoteEvent::RAMP_PARAMETER || event.type == SynthNoteEvent::GAIN_RAMP)) {
+			const int32_t shortest = event.type == SynthNoteEvent::GAIN_RAMP ? MIN(event.ramp_frames, LATE_GAIN_RAMP_FRAMES) : 0;
+			event.ramp_frames = (int32_t)MAX((int64_t)shortest, event.ramp_frames - (p_block_start - event.frame));
 		}
 
 		if (pending_count >= PENDING_EVENT_CAPACITY) { // Not reachable: see outstanding_events.

@@ -176,7 +176,7 @@ func _players(ast: Dictionary) -> int:
 			var all := 0
 			for other: String in groups:
 				all += (groups[other] as PackedStringArray).size()
-			_report("E_LIMIT_PLAYERS", "the cue needs %d players (one per instrument in each state, plus transitions and stingers), limit %d" % [
+			_report("E_LIMIT_PLAYERS", "the cue needs %d players (one per instrument in each state and in each of its layers, plus transitions and stingers), limit %d" % [
 				all, CueValidator.MAX_PLAYERS])
 			break
 	return total

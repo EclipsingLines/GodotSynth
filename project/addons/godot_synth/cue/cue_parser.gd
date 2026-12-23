@@ -90,6 +90,9 @@ class _Parser:
 	func _parse_statement() -> Variant:
 		var keyword := _match_word(["tempo", "seed", "let", "param", "transition", "stinger", "bind", "state"])
 		if keyword == "":
+			# A layer header at column 0: the likeliest way to get here with these letters.
+			if not error.is_empty() and text.substr(pos, 6) == "layer ":
+				error["message"] += ": a layer belongs inside a state, indented by two spaces"
 			return null
 		var keyword_pos := pos - keyword.length()
 		_sp1()
@@ -463,9 +466,12 @@ class _Parser:
 			_fail(pos, "expected '>' or '<'")
 			return null
 		pos += 1
+		var equals := _peek() == "="
 		_sp()
 		var threshold := _number(true)
 		if not error.is_empty():
+			if equals:
+				error["message"] += ": a layer compares with > or <, not with >= or <="
 			return null
 		var margin: Variant = null
 		var fade: Variant = null
@@ -484,8 +490,13 @@ class _Parser:
 				return null
 			fade = fade_number["value"]
 		_sp()
+		var rest := text.substr(pos, 6)
 		_expect(":")
 		if not error.is_empty():
+			if rest == "margin":
+				error["message"] += ": margin comes before fade"
+			elif rest.begins_with("and ") or rest.begins_with("or ") or rest.begins_with("&&") or rest.begins_with("||"):
+				error["message"] += ": a layer has one condition, param > number or param < number"
 			return null
 		_end_of_line()
 		if not error.is_empty():
@@ -493,6 +504,8 @@ class _Parser:
 		var lines: Array = []
 		# The first line must follow the header directly.
 		if not _parse_state_line("    ", lines):
+			if error["message"] == "expected '    '":
+				error["message"] += ": a layer's lines are indented by four spaces"
 			return null
 		while pos < text.length():
 			if _skip_blank_line():

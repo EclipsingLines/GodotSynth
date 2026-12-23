@@ -34,7 +34,8 @@ class SynthConfiguration;
  * frame; -1 means "at the start of the next block".
  *
  * GAIN_RAMP ramps one of the playback's output gains to `value` over
- * `ramp_frames` frames starting at `frame` (0 = a step).
+ * `ramp_frames` frames starting at `frame` (0 = a step). One that arrives late
+ * still ends on `frame + ramp_frames` (see LATE_GAIN_RAMP_FRAMES).
  */
 struct SynthNoteEvent {
 	enum Type {
@@ -87,6 +88,8 @@ public:
 	// Output gains that ramp independently and multiply. The first is the one a
 	// plain gain ramp sets; cues use the others for layers and bound gains.
 	static const int GAIN_STAGES = 3;
+	// A gain ramp that arrives late is shortened to end on time, but not below this.
+	static const int LATE_GAIN_RAMP_FRAMES = 256;
 
 private:
 	Ref<AudioStreamGenerator> generator;

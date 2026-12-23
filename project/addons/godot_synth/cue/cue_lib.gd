@@ -85,6 +85,15 @@ const DEFAULT_MARGIN := 0.05
 static func default_margin(lo: float, hi: float, threshold: float, above: bool) -> float:
 	return clampf(threshold - lo if above else hi - threshold, 0.0, DEFAULT_MARGIN * (hi - lo))
 
+## Whether a layer with "> threshold" ([param above]) or "< threshold" is on at [param value]: on
+## past the threshold, and off only when back at the threshold less the margin. "Back at" allows
+## for rounding, as 0.3 - 0.1 is a little below 0.2.
+static func layer_is_on(above: bool, threshold: float, margin: float, value: float, was_on: bool) -> bool:
+	if value > threshold if above else value < threshold:
+		return true
+	var slack := 1.0e-6 * maxf(absf(threshold), margin)
+	return was_on and (value > threshold - margin + slack if above else value < threshold + margin - slack)
+
 static func has_function(name: String) -> bool:
 	return FUNCTIONS.has(name)
 
