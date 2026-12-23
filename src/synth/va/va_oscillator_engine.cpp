@@ -180,7 +180,7 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 	sample_rate_inv = 1.0f / sample_rate;
 
 	// Note plus pitch modulation, in semitones relative to A4 (MIDI 69).
-	float semitones = ctx->get_note() - 69.0f;
+	float semitones = ctx->get_note() - 69.0f + pitch_offset;
 	if (param_pitch) {
 		semitones += param_pitch->get_value(context);
 	}

@@ -17,6 +17,7 @@
 #include "core/synth_note_context.h"
 #include "core/synth_offline_mixer.h"
 #include "core/synth_offline_renderer.h"
+#include "core/synth_speaker.h"
 #include "core/synth_voice.h"
 #include "core/synth_voice_pool.h"
 #include "core/wave_helper_cache.h"
@@ -109,6 +110,9 @@ void register_core_classes() {
 	GDREGISTER_ABSTRACT_CLASS(SynthConfiguration);
 	GDREGISTER_CLASS(SynthAudioStream);
 	GDREGISTER_CLASS(SynthAudioStreamPlayback);
+	GDREGISTER_CLASS(SynthSpeakerStream); // Exposed: a scene saved while running holds one
+	GDREGISTER_INTERNAL_CLASS(SynthSpeakerPlayback);
+	GDREGISTER_INTERNAL_CLASS(SynthDriverPlayback);
 	GDREGISTER_CLASS(AudioSynthPlayer);
 }
 
@@ -261,6 +265,7 @@ void initialize_gdextension_types(ModuleInitializationLevel p_level) {
 
 void uninitialize_gdextension_types(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
+		SynthDriverPlayback::keep_remaining_alive();
 		SynthAudioStreamPlayback::keep_remaining_alive();
 	}
 }

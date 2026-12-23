@@ -6,6 +6,7 @@
 #include "output_stage_report.h"
 #include "synth_configuration.h"
 #include <algorithm>
+#include <cmath>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -676,11 +677,83 @@ void SynthAudioStreamPlayback::remove_active_voice_at(int p_index) {
 }
 
 int SynthAudioStreamPlayback::_mix(AudioFrame *p_buffer, float p_rate_scale, int p_frames) {
+	if (driver_number.load(std::memory_order_relaxed) != 0) {
+		// A SynthDriverPlayback renders now; this entry is on its way out.
+		for (int i = 0; i < p_frames; i++) {
+			p_buffer[i] = AudioFrame();
+		}
+		return p_frames;
+	}
+	render(p_buffer, p_rate_scale, p_frames);
+	return p_frames;
+}
+
+bool SynthAudioStreamPlayback::render_as_driver(uint64_t p_number, AudioFrame *p_buffer, float p_rate_scale, int p_frames) {
+	if (p_number != driver_number.load(std::memory_order_relaxed)) {
+		return false;
+	}
+	render(p_buffer, p_rate_scale, p_frames);
+	return true;
+}
+
+uint64_t SynthAudioStreamPlayback::next_driver() {
+	return driver_number.fetch_add(1) + 1;
+}
+
+void SynthAudioStreamPlayback::set_host_state(bool p_hosted, float p_gain) {
+	follower_gain.store(p_gain, std::memory_order_relaxed);
+	if (p_hosted) {
+		had_host.store(true, std::memory_order_relaxed);
+	} else {
+		host_rate.store(1.0f, std::memory_order_relaxed);
+		own_silent.store(false);
+	}
+	hosted.store(p_hosted, std::memory_order_release);
+}
+
+// Audio thread. Keeps the block for the host and fades the node's own output.
+void SynthAudioStreamPlayback::follow(AudioFrame *p_buffer, int p_frames) {
+	// A block too long to keep, which the AudioServer never asks for, stays on
+	// the node's own output: heard without a position rather than not at all.
+	const bool host = hosted.load(std::memory_order_acquire) && p_frames <= BLOCK_CAPACITY;
+	if (p_frames <= BLOCK_CAPACITY) {
+		block_serial++;
+		for (int i = 0; i < p_frames; i++) {
+			block_mono[block_serial & 1][i] = 0.5f * (p_buffer[i].left + p_buffer[i].right);
+		}
+		block_frames = p_frames;
+	}
+	own_silent.store(host);
+
+	const float target = host ? 0.0f : 1.0f;
+	if (own_gain == 1.0f && target == 1.0f) {
+		return;
+	}
+	const float step = (target - own_gain) / (float)p_frames;
+	for (int i = 0; i < p_frames; i++) {
+		const float gain = own_gain == target ? target : own_gain + step * (float)(i + 1);
+		p_buffer[i].left *= gain;
+		p_buffer[i].right *= gain;
+	}
+	own_gain = target;
+}
+
+void SynthAudioStreamPlayback::render(AudioFrame *p_buffer, float p_rate_scale, int p_frames) {
 	// The thread belongs to Godot: restored on every exit.
 	const ScopedDenormalGuard denormal_guard;
 
 	const int64_t block_start = mixed_frames.load(std::memory_order_relaxed);
 	process_events(block_start);
+	if (block_start == 0 && hosted.load(std::memory_order_acquire)) {
+		own_gain = 0.0f; // Nothing heard yet: no fade from the node to the host
+	}
+
+	double scale = (double)p_rate_scale;
+	if (hosted.load(std::memory_order_acquire)) {
+		scale *= (double)host_rate.load(std::memory_order_relaxed);
+	}
+	scale = scale > 0.0 ? CLAMP(scale, 1.0 / 16.0, 16.0) : 1.0; // NaN lands on 1
+	pitch_target = scale == 1.0 ? 0.0f : (float)(12.0 * std::log2(scale));
 
 	int done = 0;
 	while (done < p_frames) {
@@ -711,13 +784,21 @@ int SynthAudioStreamPlayback::_mix(AudioFrame *p_buffer, float p_rate_scale, int
 		if (measure_tail) {
 			master_bus.parameters_moved(sample_rate);
 		}
+		for (int i = 0; i < active_voice_count; i++) {
+			if (active_voices[i]->is_gliding(pitch_target)) {
+				frames = MIN(frames, PITCH_CHUNK);
+				break;
+			}
+		}
 		mix_chunk(p_buffer + done, frames);
 		done += frames;
 	}
 	// Every frame this call mixed, silent or not. Kept out of mix_chunk, which
 	// returns early on silence.
 	mixed_frames.fetch_add(p_frames, std::memory_order_release);
-	return p_frames;
+	if (had_host.load(std::memory_order_relaxed)) {
+		follow(p_buffer, p_frames);
+	}
 }
 
 void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames) {
@@ -743,6 +824,9 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames) {
 	const double now = start + time_per_frame * p_frames;
 	current_time.store(now, std::memory_order_relaxed);
 
+	// How far a gliding note moves towards a new pitch in this chunk.
+	const float pitch_step = (float)(1.0 - std::exp(-p_frames / (PITCH_GLIDE_SECONDS * sample_rate)));
+
 	// Process each voice, removing the ones that are completely finished
 	const bool voices_playing = active_voice_count > 0;
 	int non_finite = 0;
@@ -752,6 +836,7 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames) {
 		const Ref<SynthVoice> &voice = active_voices[i];
 
 		if (voice.is_valid()) {
+			voice->follow_pitch(pitch_target, pitch_step);
 			voice->render(voice_buffer, p_frames, now);
 			// Before the sum: one bad voice must not reach the master chain.
 			bool flush = false;

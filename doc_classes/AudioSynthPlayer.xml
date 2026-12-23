@@ -33,6 +33,12 @@
 				Number of events that can still be queued for notes. A note takes 2 (3 with an off frame) plus one per control, [method schedule_parameter], [method schedule_parameter_ramp] and [method schedule_gain_ramp] one each. Note-offs may also use 128 further places that are not counted here.
 			</description>
 		</method>
+		<method name="get_host" qualifiers="const">
+			<return type="Node" />
+			<description>
+				The node the synth is heard through, as set by [method set_host] or found at [member host_path]; null if there is none. It can be a node of the wrong kind, which the synth does not use.
+			</description>
+		</method>
 		<method name="get_late_event_count" qualifiers="const">
 			<return type="int" />
 			<description>
@@ -140,6 +146,13 @@
 				Stopping or restarting the stream sets a running ramp to [param value] and drops the ones still waiting; pausing holds them. A ramp stays with the voices it was queued for, so voices made by assigning [member configuration] or [member polyphony] start from the configuration's value. A change for the master chain is dropped when that chain is replaced. A player runs 64 ramps at once; one more jumps to its value and is counted by [method get_ramp_overflow_count].
 			</description>
 		</method>
+		<method name="set_host">
+			<return type="void" />
+			<param index="0" name="host" type="Node" />
+			<description>
+				Like [member host_path], with the node itself: it stays the host when either node is moved in the tree, and can be set before they are in it. It is not saved with a scene, and clears [member host_path]. null clears the host.
+			</description>
+		</method>
 		<method name="set_parameter">
 			<return type="void" />
 			<param index="0" name="name" type="String" />
@@ -158,6 +171,11 @@
 	<members>
 		<member name="configuration" type="SynthConfiguration" setter="set_configuration" getter="get_configuration">
 			The sound to play. Assigning it releases the playing notes, rebuilds the voices and installs its [member SynthConfiguration.master_effect_chain]. It also sets the player's [code]bus[/code] to the configuration's [member SynthConfiguration.output_bus] (or [code]Master[/code] if that bus does not exist), unless you have given the player a bus of your own. To force [code]Master[/code] then, set [code]bus[/code] after assigning the configuration. Default: none.
+		</member>
+		<member name="host_path" type="NodePath" setter="set_host_path" getter="get_host_path" default="NodePath(&quot;&quot;)">
+			An [AudioStreamPlayer2D] or [AudioStreamPlayer3D] to be heard through, so that the sound comes from a place in the world. Empty (default): the player's own output, not positional.
+			The synth puts its stream on that node and plays it; a stream the node had is given back, not playing, when the synth leaves it. Notes, scheduling, parameters, effects and the frame clock of [method get_mixed_frames] stay with the player and do not depend on the host: a host that is out of range, paused or out of the tree is only silent. While a host is set the player is never heard without position, so with a missing or freed host it is silent.
+			The host's [code]bus[/code], volume, distance settings, area overrides and process mode apply, and the player's [code]volume_db[/code] on top; the player's [code]bus[/code] is not used. The host's [code]pitch_scale[/code] and Doppler tracking change the pitch of the voices, not their envelopes, LFOs or effects. The sound reaches the host mixed to mono. Several players can share one host (up to 16). Stop and pause the player, not the host.
 		</member>
 		<member name="polyphony" type="int" setter="set_polyphony" getter="get_polyphony" default="8">
 			Number of voices, 1 to 32. Default 8. Assigning it rebuilds the voices without releasing held notes, so release them first. Notes already scheduled play on the voices built before.

@@ -201,6 +201,30 @@ private:
 	};
 	GainStage gain_stages[GAIN_STAGES];
 
+	// Rate scale of the voices' pitch: that of the node which plays the synth, times
+	// the host's while there is one. Followed over PITCH_GLIDE_SECONDS, in chunks of
+	// PITCH_CHUNK frames, and in semitones: at a scale of 1 nothing changes.
+	static constexpr double PITCH_GLIDE_SECONDS = 0.02;
+	static const int PITCH_CHUNK = 64;
+	float pitch_target = 0.0f; // Semitones, audio thread
+
+	// A host (see synth_speaker.h). While there is one the node's own output is
+	// silent and each rendered block is kept for the host to copy, mixed to mono.
+	static const int BLOCK_CAPACITY = 512; // The AudioServer's mix step
+	std::atomic<bool> hosted{ false };
+	std::atomic<float> follower_gain{ 1.0f };
+	std::atomic<float> host_rate{ 1.0f };
+	std::atomic<uint64_t> driver_number{ 0 }; // 0: the playback itself is mixed
+	std::atomic<bool> had_host{ false }; // Sticky: a host that was cleared still fades out
+	float own_gain = 1.0f; // Audio thread
+	std::atomic<bool> own_silent{ false }; // The last block was faded to the host
+	float block_mono[2][BLOCK_CAPACITY]; // By block_serial & 1
+	int block_frames = 0;
+	uint64_t block_serial = 0;
+
+	void render(AudioFrame *p_buffer, float p_rate_scale, int p_frames);
+	void follow(AudioFrame *p_buffer, int p_frames);
+
 	// Renders one chunk (frames <= MIX_CHUNK) into p_buffer.
 	void mix_chunk(AudioFrame *p_buffer, int p_frames);
 
@@ -265,6 +289,22 @@ public:
 	// reads as finished) and its voices are let go. The master chain rings on.
 	void abandon();
 	bool is_abandoned() const { return abandoned; }
+
+	// Main thread. p_hosted: a host plays this synth. p_gain: the player's volume,
+	// which its own node can no longer apply.
+	void set_host_state(bool p_hosted, float p_gain);
+	// Main thread: the next SynthDriverPlayback's number; the one before stops.
+	uint64_t next_driver();
+	// Audio thread (see synth_speaker.h).
+	bool render_as_driver(uint64_t p_number, AudioFrame *p_buffer, float p_rate_scale, int p_frames);
+	void set_host_rate(float p_rate) { host_rate.store(p_rate, std::memory_order_relaxed); }
+	float get_host_rate() const { return host_rate.load(std::memory_order_relaxed); }
+	float get_follower_gain() const { return follower_gain.load(std::memory_order_relaxed); }
+	// This block, or the one before it (p_serial - 1).
+	const float *get_block(uint64_t p_serial) const { return block_mono[p_serial & 1]; }
+	bool is_own_silent() const { return own_silent.load(); }
+	int get_block_frames() const { return block_frames; }
+	uint64_t get_block_serial() const { return block_serial; }
 
 	// Mixes p_frames on the calling thread. Only for a playback that is NOT registered with
 	// the AudioServer (one made with SynthAudioStreamPlayback.new()): it calls _mix directly.

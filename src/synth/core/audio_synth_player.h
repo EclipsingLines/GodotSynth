@@ -9,6 +9,7 @@ namespace godot {
 
 class SynthConfiguration;
 class SynthPreset;
+class SynthSpeakerStream;
 
 class AudioSynthPlayer : public AudioStreamPlayer {
 	GDCLASS(AudioSynthPlayer, AudioStreamPlayer);
@@ -43,10 +44,47 @@ private:
 	// How long a stopped stream keeps its playback before _process() releases it.
 	static constexpr uint64_t STOP_GRACE_MSEC = 100;
 	uint64_t stopped_at_msec = 0;
+	// A playback that play() replaced, kept while Godot fades it out.
+	Ref<SynthAudioStreamPlayback> replaced_playback;
+	uint64_t replaced_at_msec = 0;
+
+	// The host (see synth_speaker.h): a node set by path or directly. All of what
+	// concerns it is in audio_synth_player_host.cpp.
+	NodePath host_path;
+	uint64_t host_object = 0;
+	uint64_t attached_host = 0; // Instance id of the node attached to
+	Ref<SynthSpeakerStream> speaker; // Null when the host has been taken over
+	uint64_t speaker_playback = 0; // Instance id of the playback the speaker copies
+	uint64_t ordered_play = 0; // The host playback this node was last restarted for
+	uint64_t host_played_at_msec = 0;
+	bool host_warned = false;
+	// The host's pitch_scale and the rate its playback reported when last looked at
+	// (see hand_over_host_pitch()).
+	float host_pitch_seen = 1.0f;
+	float host_rate_seen = 1.0f;
+	String editor_warnings; // As last shown (editor only)
+
+	bool has_host_setting() const { return !host_path.is_empty() || host_object != 0; }
+	Node *find_host() const;
+	// What is wrong with the host setting; empty when nothing is.
+	String host_problem() const;
+	// Attaches, detaches and keeps the host playing, as the setting asks.
+	void update_host();
+	void attach_host(Node *p_host);
+	void detach_host();
+	void retake_host();
+	// The playback or the volume changed.
+	void sync_host();
+	// The host's playback reports the rate scale only after the synth has rendered,
+	// so a new pitch_scale of the host is passed on before a note is queued.
+	void hand_over_host_pitch();
 
 	// Gives up the current playback: the notes it holds are dropped (their
 	// contexts read as finished) and the pool's voices are free again.
 	void release_playback();
+	// play() on a playing player gives it a new playback: takes that one over.
+	void follow_play();
+	void abandon_replaced();
 
 	// Helper methods for voice pool
 	void initialize_voice_pool();
@@ -76,6 +114,8 @@ private:
 
 protected:
 	static void _bind_methods();
+	static void _bind_host_methods();
+	void _notification(int p_what);
 	// Only notes writes to `bus` and returns false, so that the engine still applies them.
 	bool _set(const StringName &p_name, const Variant &p_value);
 
@@ -88,6 +128,14 @@ public:
 
 	void set_configuration(const Ref<SynthConfiguration> &p_config);
 	Ref<SynthConfiguration> get_configuration() const;
+
+	// The AudioStreamPlayer2D or 3D the synth is heard through; empty or null for
+	// the synth's own, non-positional output.
+	void set_host_path(const NodePath &p_path);
+	NodePath get_host_path() const { return host_path; }
+	void set_host(Node *p_host);
+	Node *get_host() const { return find_host(); }
+	PackedStringArray _get_configuration_warnings() const override;
 
 	// Polyphony management
 	void set_polyphony(int p_polyphony);
