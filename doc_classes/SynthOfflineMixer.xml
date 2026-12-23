@@ -86,6 +86,16 @@
 				Like [method AudioSynthPlayer.schedule_gain_ramp], for one track.
 			</description>
 		</method>
+		<method name="schedule_macro">
+			<return type="bool" />
+			<param index="0" name="track" type="int" />
+			<param index="1" name="name" type="String" />
+			<param index="2" name="value" type="float" />
+			<param index="3" name="frame" type="int" />
+			<description>
+				Like [method AudioSynthPlayer.schedule_macro], for one track. Each track has its own values, which start at the configuration's defaults. [code]false[/code] for a macro the track's configuration does not have.
+			</description>
+		</method>
 		<method name="schedule_note">
 			<return type="bool" />
 			<param index="0" name="track" type="int" />

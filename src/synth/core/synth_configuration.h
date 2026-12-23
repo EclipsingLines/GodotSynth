@@ -1,6 +1,8 @@
 #pragma once
+#include "synth_macros.h"
 #include <godot_cpp/classes/resource.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/typed_array.hpp>
 
 namespace godot {
 
@@ -17,6 +19,8 @@ private:
 	// Optional. Runs once on the stereo mix of all voices (after the per-voice
 	// effect_chain), so delays and reverb cost the same for 1 or 32 voices.
 	Ref<EffectChain> master_effect_chain;
+	// Values the game sets by name (see SynthMacro).
+	TypedArray<SynthMacro> macros;
 	String output_bus = "Master";
 	int mod_update_rate = 8; // Default to 8 - controls how often modulation values are updated
 	// Output stage, applied to the player's whole output. Both off by default.
@@ -46,6 +50,9 @@ public:
 
 	void set_master_effect_chain(const Ref<EffectChain> &p_chain);
 	Ref<EffectChain> get_master_effect_chain() const;
+
+	void set_macros(const TypedArray<SynthMacro> &p_macros);
+	TypedArray<SynthMacro> get_macros() const { return macros; }
 
 	void set_output_bus(const String &p_bus);
 	String get_output_bus() const;

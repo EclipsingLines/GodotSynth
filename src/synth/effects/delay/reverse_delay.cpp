@@ -171,15 +171,15 @@ float ReverseDelay::get_tail_length() const {
 
 	ModulatedParameter *delay_param = find_parameter(PARAM_DELAY_TIME);
 	if (delay_param) {
-		delay_time = delay_param->get_base_value();
+		delay_time = delay_param->get_held_value();
 	}
 	ModulatedParameter *fb_param = find_parameter(PARAM_FEEDBACK);
 	if (fb_param) {
-		feedback = fb_param->get_base_value();
+		feedback = fb_param->get_held_value();
 	}
 	ModulatedParameter *crossfade_param = find_parameter(PARAM_CROSSFADE);
 	if (crossfade_param) {
-		crossfade = crossfade_param->get_base_value();
+		crossfade = crossfade_param->get_held_value();
 	}
 
 	// The last input of a segment, played past the next one's end, comes out up

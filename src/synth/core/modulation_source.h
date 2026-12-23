@@ -32,6 +32,10 @@ public:
 	// SynthOfflineMixer asks, to see which voices only ring out.
 	virtual float get_release_time() const { return 0.0f; }
 
+	// Audio thread: true, with the value in r_value, for a source that holds its
+	// value while a sound rings on (a macro). Tail lengths are measured with it.
+	virtual bool get_held_value(float &r_value) const { return false; }
+
 	// Reset the modulation source state
 	virtual void reset();
 

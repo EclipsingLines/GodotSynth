@@ -60,6 +60,8 @@ public:
 	float get_value(const Ref<SynthNoteContext> &context) const;
 	// The value get_value() returns when the source returns p_mod_value.
 	float get_value_for(float p_mod_value) const;
+	// For tail lengths: the base value, or what a macro holds the parameter at.
+	float get_held_value() const;
 	// Audio thread: the source without taking a reference.
 	const ModulationSource *get_mod_source_ptr() const { return mod_source.ptr(); }
 

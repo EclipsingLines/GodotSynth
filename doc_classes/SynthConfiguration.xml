@@ -48,6 +48,9 @@
 		<member name="headroom_db" type="float" setter="set_headroom_db" getter="get_headroom_db" default="0.0">
 			Turns the player's output down by this many dB, 0 to 24, before the clip stage. Default 0. A change applies at once, without a ramp. [SynthOfflineMixer] reads it in [method SynthOfflineMixer.add_track] only.
 		</member>
+		<member name="macros" type="SynthMacro[]" setter="set_macros" getter="get_macros" default="[]">
+			The [SynthMacro]s of this sound: named values from 0 to 1 that the game sets with [method AudioSynthPlayer.set_macro] and that parameters follow through a [SynthMacroModSource]. At most 16; entries without a name, and a name declared twice, are left out with a warning. A source may also name a macro that is not listed here: it then has the defaults of [SynthMacro].
+		</member>
 		<member name="master_effect_chain" type="EffectChain" setter="set_master_effect_chain" getter="get_master_effect_chain">
 			Optional [EffectChain] run once on the stereo mix of all voices, after the per-voice chain. [PingPongDelay], [Reverb], [Chorus], [Flanger] and [Phaser] run in true stereo there; other effects run on left and right separately. The player copies it when the configuration is assigned. Default: none.
 		</member>

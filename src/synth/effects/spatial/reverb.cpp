@@ -353,7 +353,7 @@ float Reverb::get_tail_length() const {
 
     ModulatedParameter *room_size_param = find_parameter(PARAM_ROOM_SIZE);
     if (room_size_param) {
-        room_size = room_size_param->get_base_value();
+        room_size = room_size_param->get_held_value();
     }
 
     // Time for the late network to decay by 60 dB: passes through an average
@@ -365,7 +365,7 @@ float Reverb::get_tail_length() const {
     float pre_delay = 0.02f;
     ModulatedParameter *pre_delay_param = find_parameter(PARAM_PRE_DELAY);
     if (pre_delay_param) {
-        pre_delay = MAX(pre_delay_param->get_base_value(), 0.0f);
+        pre_delay = MAX(pre_delay_param->get_held_value(), 0.0f);
     }
     return passes * average_late_seconds + 1327.0f / DELAY_TUNING_RATE + pre_delay;
 }

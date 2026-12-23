@@ -112,6 +112,11 @@ float ModulatedParameter::get_value(const Ref<SynthNoteContext> &context) const 
 	return Math::clamp(base_value, mod_min, mod_max);
 }
 
+float ModulatedParameter::get_held_value() const {
+	float held = 0.0f;
+	return mod_source.is_valid() && mod_source->get_held_value(held) ? get_value_for(held) : base_value;
+}
+
 float ModulatedParameter::get_value_for(float p_mod_value) const {
 	float value = base_value;
 	// Apply inversion if needed

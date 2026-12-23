@@ -5,6 +5,7 @@
 #include "output_stage.h"
 #include "synth_audio_stream_playback.h"
 #include "synth_configuration.h"
+#include "synth_macros.h"
 #include "synth_master_bus.h"
 #include "synth_note_context.h"
 #include "synth_voice.h"
@@ -55,6 +56,7 @@ PackedVector2Array SynthOfflineRenderer::render_note_stereo(const Ref<SynthConfi
 	SynthMasterBus bus;
 	float tail_seconds = 0.0f;
 	Ref<EffectChain> chain = SynthMasterBus::prepare_chain(p_config->get_master_effect_chain(), p_sample_rate, tail_seconds);
+	synth_bind_macros(chain, synth_default_macros(p_config));
 	bus.swap_chain(chain, tail_seconds, p_sample_rate);
 
 	const float headroom = OutputStage::headroom_to_gain(p_config->get_headroom_db());
@@ -117,6 +119,7 @@ PackedFloat32Array render_voice(const Ref<SynthConfiguration> &p_config, float p
 	Ref<AudioStreamGeneratorEngine> engine = EngineFactory::create_engine_from_config(p_config);
 	ERR_FAIL_COND_V_MSG(engine.is_null(), output, "SynthOfflineRenderer: the configuration produced no engine.");
 	engine->set_sample_rate(p_sample_rate);
+	synth_bind_macros(engine, synth_default_macros(p_config));
 
 	Ref<SynthVoice> voice;
 	voice.instantiate();

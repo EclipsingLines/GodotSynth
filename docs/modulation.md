@@ -18,6 +18,7 @@ The Godot Synth Engine features a powerful modulation system that allows you to 
 - **Velocity Tracking**: Modulate parameters based on note velocity (hardcoded to amplitude)
 - **Keyboard Tracking**: Modulate parameters based on note position
 - **Note Duration**: Modulate parameters based on how long a note has been playing
+- **Macro**: a value the game sets by name, shared by all notes and the master effects (see [Macros](#macros))
 - **Articulation**: Freely assignable parameter. Articulation 0 to 1 maps to `min_value` to `max_value`, or with `bipolar` 0, 0.5 and 1 give `min_value`, 0 and `max_value`, as for velocity. Values outside 0 to 1 are extrapolated.
 
 ## Modulation Types
@@ -34,6 +35,81 @@ The Godot Synth Engine features a powerful modulation system that allows you to 
 Expanding the modulated parameter allows for control of the modulation source and depth.
 
 The white bar in the visualizer indicates the base value, the blue area represents the modulated region.
+
+## Macros
+
+A game has a value, such as danger, speed or depth, that should open a filter, raise the drive and lengthen the reverb at once. Give each of those parameters a `SynthMacroModSource` with the same macro name, set how far each moves with its `mod_amount`, and call one method:
+
+```gdscript
+player.set_macro("danger", 0.7) # 0 to 1; every frame is fine
+```
+
+This script is a whole example. Put it on a `Node` in an empty scene and run it: a held pad gets brighter, rougher and more distant as `danger` rises and falls.
+
+```gdscript
+extends Node
+
+var player := AudioSynthPlayer.new()
+var time := 0.0
+
+func _ready() -> void:
+	var sound := VASynthConfiguration.new()
+	sound.bottom_waveform = 3 # Saw
+	sound.middle_waveform = 3
+	sound.top_waveform = 3
+
+	var danger := SynthMacro.new()
+	danger.name = "danger"
+	danger.smoothing_ms = 40.0
+	sound.macros = [danger] as Array[SynthMacro]
+
+	var filter := LowPassFilter.new()
+	follow(filter.cutoff_parameter, 400.0, 3600.0) # 400 Hz, at 1 4000 Hz
+	var drive := OverdriveDistortion.new()
+	follow(drive.get_parameter("drive"), 0.1, 0.7)
+	var voice_effects := EffectChain.new()
+	voice_effects.add_effect(drive)
+	voice_effects.add_effect(filter)
+	sound.effect_chain = voice_effects
+
+	var reverb := Reverb.new()
+	follow(reverb.room_size_parameter, 0.2, 0.7)
+	follow(reverb.mix_parameter, 0.1, 0.35)
+	var master_effects := EffectChain.new()
+	master_effects.add_effect(reverb)
+	sound.master_effect_chain = master_effects
+
+	sound.headroom_db = 6.0
+	player.configuration = sound
+	add_child(player)
+	var note := player.get_context()
+	player.play_note_on_context(note, 45, 0.8)
+
+# The parameter is `base` at danger 0 and `base + amount` at danger 1.
+func follow(parameter: ModulatedParameter, base: float, amount: float) -> void:
+	var source := SynthMacroModSource.new()
+	source.macro = "danger"
+	parameter.base_value = base
+	parameter.mod_amount = amount
+	parameter.source = source
+
+func _process(delta: float) -> void:
+	time += delta
+	player.set_macro("danger", 0.5 - 0.5 * cos(time))
+```
+
+In the inspector the same is: add a `SynthMacro` to the configuration's `macros`, pick `SynthMacroModSource` as the source of a parameter, type the macro's name, and set `mod_amount`.
+
+- **The source** gives `min_value + (max_value - min_value) * macro ^ curve`. `min_value` above `max_value` turns it round. With modulation type Additive (the default) the parameter is `base_value + source * mod_amount`, within `mod_min` and `mod_max`.
+- **The list** on the configuration gives each macro its `default_value` and `smoothing_ms`, at most 16 macros. A source may name a macro that is not listed: it starts at 0 with 20 ms of smoothing.
+- **Smoothing.** A change glides to its target in a straight line over `smoothing_ms`, in steps of 16 frames. Sounding notes and master effects follow. When nothing is sounding, the next note starts at the value without a glide.
+- **Per player.** All voices of a player share a value. Two players with one configuration each have their own. The value stays when the stream restarts or the player gets another configuration.
+- **On the beat, and offline.** `schedule_macro(name, value, frame)` makes the change at a frame of the audio clock, on `AudioSynthPlayer` and `SynthOfflineMixer` (there with the track first). Of a scheduled and an immediate change the one applied last wins; at the same frame the scheduled one does.
+- **As a parameter name.** `macro.<name>` works in `set_parameter`, `schedule_parameter`, `schedule_parameter_ramp` (which glides over `ramp_frames`, or the smoothing time if that is longer), `has_parameter`, note controls (every note shares the macro, so the control sets it for all of them on that note's frame) and [cue catalog targets](cue-language.md#macro-targets).
+- **Offline renders without a player** (`SynthOfflineRenderer`) use the defaults.
+- **Amplitude.** A macro on the amplitude parameter replaces its envelope, so a released note is faded out in a few milliseconds. To fade a sound that has an envelope, put the macro on an effect's `output_gain`.
+- **Some settings are read only when a note starts** (such as the resonator's pick position); a macro on one of them is heard from the next note.
+- A source added to a sound reaches a player when the configuration is assigned to it again.
 
 ## Note Starts
 

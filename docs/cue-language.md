@@ -368,14 +368,42 @@ A control is an object:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `target` | | A parameter of the sound: one of the engine's (`pitch`, `pulse_width`, a resonator's `decay` or `release`) or `fx<i>.<name>` for effect `i` of the voice effect chain, such as `fx0.cutoff`, or `master.fx<i>.<name>` for one of the master chain (of a saved patch; all notes share it). |
+| `target` | | A parameter of the sound: one of the engine's (`pitch`, `pulse_width`, a resonator's `decay` or `release`) or `fx<i>.<name>` for effect `i` of the voice effect chain, such as `fx0.cutoff`, or `master.fx<i>.<name>` for one of the master chain (of a saved patch; all notes share it), or `macro.<name>` for a [macro](#macro-targets) of a saved patch. |
 | `lo`, `hi` | | The range a cue writes. Values outside it are clamped. |
 | `curve` | `"linear"` | `"linear"` or `"log"` (with `lo` above 0). |
 | `out_lo`, `out_hi` | `lo`, `hi` | The parameter values that `lo` and `hi` give. |
 
 A control sets the parameter's base value, so it replaces what the patch saved there, and the parameter's modulation still applies on top.
 
-A control whose `target` the sound does not have is left out of patterns and binds, and loading a cue that plays the instrument says so once (`W_CATALOG`). Unknown keys of an entry are ignored with a warning. So is a control named `gain`, `velocity` or `legato`. A control with a name the language does not have is warned about too: no pattern can set it, though a `bind` can.
+A control whose `target` the sound does not have is left out of patterns and binds, and loading a cue that plays the instrument says so once (`W_CATALOG`). Unknown keys of an entry are ignored with a warning. So is a control named `gain`, `velocity` or `legato`. A control with a name the language does not have is warned about too: no pattern can set it, though a `bind` can. A control with a `macro.` target is for binds and is not warned about.
+
+<a id="macro-targets"></a>
+**Macro targets.** A [macro](modulation.html#macros) of a saved patch moves many settings at once, so one `bind` can too. With a patch that has a macro `danger`, the control may have any name:
+
+```json
+{
+  "version": 1,
+  "instruments": {
+    "menace": {
+      "config": "res://sounds/menace.tres",
+      "role": "pad",
+      "description": "A pad that gets rougher with danger.",
+      "controls": {"danger": {"target": "macro.danger", "lo": 0, "hi": 1}}
+    }
+  }
+}
+```
+
+```
+param threat 0..1 = 0
+
+state explore:
+  s("menace")
+
+bind menace.danger <- threat
+```
+
+A bound macro does not set a base value: the parameters that follow it move as their sources say. It glides over the scheduling window, or over the macro's `smoothing_ms` if that is longer, the same live and in a render. A macro belongs to the instrument's player: the same macro on two instruments needs a bind for each. A patch without the macro makes the control one the sound does not have (`W_CATALOG`).
 
 Problems in the project catalog are warned about once, and the built-in instruments keep working. A patch that cannot be loaded stops a cue that plays it from loading, with an `E_CATALOG` diagnostic that says why. `CueCatalog.load_project().validate_presets()` loads every instrument and lists what is wrong, including control targets a sound does not have.
 

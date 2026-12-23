@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthMacro" inherits="Resource" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		A named value from 0 to 1 that the game sets and many parameters of a sound follow.
+	</brief_description>
+	<description>
+		An entry of [member SynthConfiguration.macros]. A game value such as danger or speed moves a filter, a drive and a reverb at once: give each of those parameters a [SynthMacroModSource] with this [member name], and call [method AudioSynthPlayer.set_macro]. How far each parameter moves is its [member ModulatedParameter.mod_amount]. All voices of a player share the value; two players with the same configuration each have their own.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="default_value" type="float" setter="set_default_value" getter="get_default_value" default="0.0">
+			The value until something sets the macro, 0 to 1. Also what an offline render of the configuration uses. A player takes a changed default only if [method AudioSynthPlayer.set_macro] has not been called for the macro.
+		</member>
+		<member name="name" type="String" setter="set_macro_name" getter="get_macro_name" default="&quot;&quot;">
+			The name used in [method AudioSynthPlayer.set_macro] and [member SynthMacroModSource.macro].
+		</member>
+		<member name="smoothing_ms" type="float" setter="set_smoothing_ms" getter="get_smoothing_ms" default="20.0">
+			A change glides to its target in a straight line over this many milliseconds, so that it cannot be heard as a step. 0 is a step. Default 20. The value moves every 16 frames while it glides.
+		</member>
+	</members>
+</class>

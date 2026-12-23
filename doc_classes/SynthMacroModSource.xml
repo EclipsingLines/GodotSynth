@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthMacroModSource" inherits="ModulationSource" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Modulation source that follows a macro of the player.
+	</brief_description>
+	<description>
+		Gives [code]min_value + (max_value - min_value) * macro ^ curve[/code], where macro is the value of the [SynthMacro] named [member macro]. Use it as the source of any [ModulatedParameter]: of the engine, of a voice effect or of a master effect. The values belong to the player (or the [SynthOfflineMixer] track) that plays a copy of the sound; a source on its own, as in [method ModulationSource.get_value] from a script, takes the macro as 0.
+		On the amplitude parameter it replaces the envelope, so a released note is faded out in a few milliseconds. To fade a sound that has an envelope, put the macro on an effect's [code]output_gain[/code].
+		[codeblock]
+		var source := SynthMacroModSource.new()
+		source.macro = "danger"
+		filter.cutoff_parameter.source = source
+		filter.cutoff_parameter.mod_amount = 4000.0 # Added to base_value at danger 1.
+		[/codeblock]
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="curve" type="float" setter="set_curve" getter="get_curve" default="1.0">
+			Exponent applied to the macro before it is scaled, 0.01 to 100. 1 (the default) is linear; above 1 most of the change comes late, below 1 early.
+		</member>
+		<member name="macro" type="String" setter="set_macro" getter="get_macro" default="&quot;&quot;">
+			Name of the macro. It need not be listed in [member SynthConfiguration.macros]; it then starts at 0 with 20 ms of smoothing.
+		</member>
+		<member name="max_value" type="float" setter="set_max_value" getter="get_max_value" default="1.0">
+			What the source gives at macro 1. Default 1.
+		</member>
+		<member name="min_value" type="float" setter="set_min_value" getter="get_min_value" default="0.0">
+			What the source gives at macro 0. Default 0. May be larger than [member max_value], to move the other way.
+		</member>
+	</members>
+</class>

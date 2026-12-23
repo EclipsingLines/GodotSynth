@@ -291,7 +291,7 @@ float MultiTapDelay::get_tail_length() const {
 
 	ModulatedParameter *decay_param = find_parameter(PARAM_DECAY);
 	if (decay_param) {
-		decay = decay_param->get_base_value();
+		decay = decay_param->get_held_value();
 	}
 	num_taps = MIN(num_taps, static_cast<int>(tap_bias.size()));
 
