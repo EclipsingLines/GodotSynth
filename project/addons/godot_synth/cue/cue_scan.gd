@@ -26,6 +26,10 @@ static func instruments(ast: Dictionary) -> Dictionary:
 				var layers: Array = node.get("layers", [])
 				for layer: Variant in layers:
 					run.walk(layer, s)
+				# An intro and an outro play on the players of their state.
+				for section: Dictionary in node.get("sections", []):
+					for line: Variant in section.get("lines", []):
+						run.walk(line, s)
 				var state := String(node.get("name", ""))
 				result[state] = _sorted(s)
 				# Each named layer is a group of its own, "state#layer", with its own players.

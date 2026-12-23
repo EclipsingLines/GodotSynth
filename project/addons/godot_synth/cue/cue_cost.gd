@@ -142,6 +142,16 @@ func _run(ast: Dictionary) -> Dictionary:
 					nodes.append(layer)
 				_at = item
 				_playing("state " + String(item["name"]), _stack(layers), layers, nodes, peak)
+				# An intro or an outro plays in place of the state's lines, so each is costed alone.
+				for section: Dictionary in item.get("sections", []):
+					if _failed:
+						break
+					var parts: Array = []
+					for line: Dictionary in section["lines"]:
+						_at = line
+						parts.append(_pattern(_eval(line)))
+					_at = section
+					_playing("%s %s" % [section["kind"], item["name"]], _stack(parts), parts, section["lines"], peak)
 			"stinger":
 				var sum := _pattern(_eval(item["expr"]))
 				_playing("stinger " + String(item["name"]), sum, [sum], [item["expr"]], peak)
@@ -190,6 +200,10 @@ func _statement_numbers(item: Dictionary) -> void:
 			values.append(float(item[key]))
 	if item.get("quant") != null:
 		values.append(float(item["quant"]["count"]))
+	for section: Dictionary in item.get("sections", []):
+		if absf(float(section["bars"])) > CueValidator.MAX_NUMBER:
+			_at = section   # the line of its header, not the state's
+			values.append(float(section["bars"]))
 	for block: Dictionary in item.get("blocks", []):
 		for key: String in ["threshold", "margin", "fade"]:
 			if block.get(key) != null:

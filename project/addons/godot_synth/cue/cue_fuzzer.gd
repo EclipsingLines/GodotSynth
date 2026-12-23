@@ -277,6 +277,10 @@ func _playing_patterns(compiled: Dictionary) -> Dictionary:
 			for layer: Dictionary in layers[name]:
 				parts.append(layer["pattern"])
 			out["state " + name] = CuePattern.stack(parts)
+	var sections: Dictionary = compiled["sections"]
+	for name: String in sections:
+		for kind: String in sections[name]:
+			out["%s %s" % [kind, name]] = sections[name][kind]["pattern"]
 	for name: String in compiled["stingers"]:
 		out["stinger " + name] = compiled["stingers"][name]["pattern"]
 	var transitions: Array = compiled["transitions"]
@@ -449,9 +453,13 @@ func _weighted() -> String:
 			out += "  layer l0%swhen%sp0%s%s%s0.5%s:%s\n" % [_derive("sp1"), _derive("sp1"), _derive("sp"),
 				_pick([">", "<"]), _derive("sp"), _derive("sp"), _derive("sp")]
 			out += "    " + _weighted_expr(1) + _derive("sp") + "\n"
+		for kind: String in ["intro", "outro"]:
+			if _chance(0.2):
+				out += "  %s%s%d%s:%s\n" % [kind, _derive("sp1"), _rng.randi_range(1, 2), _derive("sp"), _derive("sp")]
+				out += "    " + _weighted_expr(1) + _derive("sp") + "\n"
 	if _chance(0.3):
 		out += "transition %s%s->%s%s on %s fade %d%s\n" % [_pick(states + ["*"]), _derive("sp"), _derive("sp"),
-			_pick(states), _derive("quant"), _rng.randi_range(0, 2), _pick(["", " sync"])]
+			_pick(states), _derive("quant"), _rng.randi_range(0, 2), _pick(["", " sync", " skip outro", " sync skip outro"])]
 	if _chance(0.3):
 		out += "stinger hit on %s: %s\n" % [_derive("quant"), _weighted_expr(1)]
 	if params and _chance(0.5):
@@ -541,6 +549,11 @@ func _program() -> String:
 			lines.append("  " + _pattern(3))
 		if _chance(0.04):
 			lines.append("  " + _cut_up())
+		for kind: String in ["intro", "outro"]:
+			if _chance(0.15):
+				lines.append(_section_header(kind))
+				for line: int in range(_rng.randi_range(1, 2)):
+					lines.append("    " + _pattern(2))
 		if not _params.is_empty():
 			for block: int in range(_rng.randi_range(0, 2) if _chance(0.3) else 0):
 				lines.append(_layer_header(block))
@@ -554,6 +567,8 @@ func _program() -> String:
 			line += " fade " + _pick(["0", "0.5", "1", "2"])
 		if _chance(0.3):
 			line += " sync"
+		if _chance(0.2):
+			line += " skip outro"
 		if _chance(0.4):
 			line += " fill " + _pattern(1)
 		lines.append(line)
@@ -567,6 +582,10 @@ func _program() -> String:
 	if not _params.is_empty() and _chance(0.2):
 		lines.append("bind %s.%s <- %s" % [_pick(["pad", "bass", "kick"]), _pick(["lpf", "gain", "lpq"]), _pick(_params)])
 	return "\n".join(lines) + "\n"
+
+
+func _section_header(kind: String) -> String:
+	return "  %s %s:" % [kind, _extreme().trim_prefix("-") if _chance(0.03) else _pick(["1", "1", "2", "4"])]
 
 
 func _layer_header(index: int) -> String:

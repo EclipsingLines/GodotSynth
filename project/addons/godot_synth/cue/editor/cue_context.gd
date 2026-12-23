@@ -206,6 +206,7 @@ func _read_place(source: TextEdit, line: int, column: int) -> Dictionary:
 	# A line in column 0 that starts no statement may still be in open parentheses.
 	var before: Array = []
 	var statement := ""
+	var nested := false   # under the header of a layer, an intro or an outro
 	for i: int in range(from, line):
 		var tokens: Array = lex(source.get_line(i))["tokens"]
 		if tokens.is_empty():
@@ -217,17 +218,23 @@ func _read_place(source: TextEdit, line: int, column: int) -> Dictionary:
 		if statement == "state" and i > from and row.begins_with("  ") and row.length() > 2 \
 				and row[2] != " " and row[2] != "." and not continues(before):
 			before.clear()
+		if row.begins_with("  ") and row.length() > 2 and row[2] != " " and row[2] != ".":
+			nested = tokens.size() > 1 and tokens[0][1] in ["layer", "intro", "outro"] \
+					and tokens[tokens.size() - 1][1] == ":"
 		before.append_array(tokens)
 	if first_on_line and indent == 0 and not continues(before):
 		out["place"] = "statement"
 		return out
 	if from == line and _starts_statement(text):
 		statement = head[0][1] if not head.is_empty() else ""
-	elif statement == "state" and indent == 2 and first_on_line and not continues(before):
+	elif statement == "state" and (indent == 2 or indent == 4 and nested) and first_on_line and not continues(before):
+		# Indented by two: a line of the state, or the header of a section. By four: a line of a
+		# layer or a section.
 		out["place"] = "expression"
 		out["wants"] = "pattern"
+		out["header"] = indent == 2
 		return out
-	elif statement == "state" and indent == 2 and not first_on_line and text[2] != "." and not continues(before):
+	elif statement == "state" and (indent == 2 or indent == 4 and nested) and not first_on_line and text[indent] != "." and not continues(before):
 		before.clear()
 	elif indent == 0 and not continues(before) and not head.is_empty():
 		return out
@@ -329,7 +336,10 @@ static func _transition(out: Dictionary, tokens: Array) -> void:
 	elif arrow == tokens.size() - 1:
 		out["place"] = "state"
 	elif arrow > 0:
-		_clauses(out, tokens, arrow + 2, ["on", "fade", "fill"])
+		if tokens[tokens.size() - 1][1] == "skip":
+			_words(out, ["outro"])
+		else:
+			_clauses(out, tokens, arrow + 2, ["on", "fade", "sync", "skip", "fill"])
 
 
 static func _bind(out: Dictionary, tokens: Array) -> void:
