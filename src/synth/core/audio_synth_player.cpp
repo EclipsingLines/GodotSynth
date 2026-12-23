@@ -179,7 +179,12 @@ void AudioSynthPlayer::follow_play() {
 	abandon_replaced(); // Two play() in a row
 	replaced_playback = playback;
 	replaced_at_msec = Time::get_singleton()->get_ticks_msec();
-	// The one before fades out with its own voices.
+	// The one before fades out with its own voices. It hands on the macro values
+	// now: its abandon() comes later and must not end the new one's glides.
+	AudioServer *server = AudioServer::get_singleton();
+	server->lock();
+	playback->release_macros();
+	server->unlock();
 	initialize_voice_pool();
 	acquire_playback();
 }
