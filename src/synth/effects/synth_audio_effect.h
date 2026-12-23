@@ -32,10 +32,10 @@ protected:
 	// playback (main thread); effects use it for every time-to-samples conversion.
 	float sample_rate = 44100.0f;
 
-	// Lookup cache for get_parameter(const char *), keyed by the name pointer.
-	// Effects look their parameters up by static name constants (PARAM_*) on
-	// every sample, and the String/Dictionary lookup allocates. With this
-	// cache, only the first lookup of each name after a set_parameter() does.
+	// Lookup cache for find_parameter(), keyed by the name pointer. Effects
+	// look their parameters up by static name constants (PARAM_*) on every
+	// sample, and the String/Dictionary lookup allocates. With this cache, only
+	// the first lookup of each name after a set_parameter() does.
 	static const int PARAM_CACHE_SIZE = 16;
 	struct ParamCacheEntry {
 		const char *key;
@@ -43,6 +43,20 @@ protected:
 	};
 	mutable ParamCacheEntry param_cache[PARAM_CACHE_SIZE];
 	mutable int param_cache_count = 0;
+
+	// Audio thread: the parameter under a name with static storage, or null.
+	// Takes no reference (copying a Ref calls into the engine, too slow for
+	// every sample); `parameters` owns it, so it is valid only while no other
+	// thread calls set_parameter() or add_parameter(). See param_cache.
+	ModulatedParameter *find_parameter(const char *p_name) const {
+		for (int i = 0; i < param_cache_count; i++) {
+			if (param_cache[i].key == p_name) {
+				return param_cache[i].param;
+			}
+		}
+		return find_parameter_uncached(p_name);
+	}
+	ModulatedParameter *find_parameter_uncached(const char *p_name) const;
 
 	// Called by set_parameter() and add_parameter(), on the main thread.
 	// Effects whose buffer sizes depend on parameter ranges resize here.
@@ -110,9 +124,9 @@ public:
 
 	void set_parameter(const String &name, const Ref<ModulatedParameter> &param);
 	Ref<ModulatedParameter> get_parameter(const String &name) const;
-	// Audio-thread lookup by a name with static storage (a PARAM_* constant or
-	// a string literal); see param_cache. Calls with a literal or a const
-	// char * pick this overload automatically.
+	// The same by a name with static storage (a PARAM_* constant or a string
+	// literal). Calls with a literal or a const char * pick this overload
+	// automatically. Process functions use find_parameter() instead.
 	Ref<ModulatedParameter> get_parameter(const char *name) const;
 	Dictionary get_parameters() const;
 

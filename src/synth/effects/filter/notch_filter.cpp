@@ -43,18 +43,18 @@ float NotchFilter::process_sample(float sample, const Ref<SynthNoteContext> &con
 	float resonance = 0.0f;
 	float bandwidth = 0.5f;
 
-	Ref<ModulatedParameter> cutoff_param = get_parameter(PARAM_CUTOFF);
-	if (cutoff_param.is_valid()) {
+	ModulatedParameter *cutoff_param = find_parameter(PARAM_CUTOFF);
+	if (cutoff_param) {
 		cutoff = cutoff_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> resonance_param = get_parameter(PARAM_RESONANCE);
-	if (resonance_param.is_valid()) {
+	ModulatedParameter *resonance_param = find_parameter(PARAM_RESONANCE);
+	if (resonance_param) {
 		resonance = Math::clamp(resonance_param->get_value(context), 0.0f, 1.0f);
 	}
 
-	Ref<ModulatedParameter> bandwidth_param = get_parameter(PARAM_BANDWIDTH);
-	if (bandwidth_param.is_valid()) {
+	ModulatedParameter *bandwidth_param = find_parameter(PARAM_BANDWIDTH);
+	if (bandwidth_param) {
 		bandwidth = Math::clamp(bandwidth_param->get_value(context), 0.01f, 100.0f);
 	}
 

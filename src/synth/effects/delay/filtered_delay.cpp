@@ -131,33 +131,33 @@ float FilteredDelay::process_sample(float sample, const Ref<SynthNoteContext> &c
 	float hp_freq = 0.2f; // Default: 20% (maps to ~200Hz)
 	float resonance = 0.3f; // Default: 30% resonance
 
-	Ref<ModulatedParameter> delay_param = get_parameter(PARAM_DELAY_TIME);
-	if (delay_param.is_valid()) {
+	ModulatedParameter *delay_param = find_parameter(PARAM_DELAY_TIME);
+	if (delay_param) {
 		delay_time = delay_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> fb_param = get_parameter(PARAM_FEEDBACK);
-	if (fb_param.is_valid()) {
+	ModulatedParameter *fb_param = find_parameter(PARAM_FEEDBACK);
+	if (fb_param) {
 		feedback = fb_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> mix_param = get_parameter(PARAM_MIX);
-	if (mix_param.is_valid()) {
+	ModulatedParameter *mix_param = find_parameter(PARAM_MIX);
+	if (mix_param) {
 		mix = mix_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> lp_param = get_parameter(PARAM_LP_FREQ);
-	if (lp_param.is_valid()) {
+	ModulatedParameter *lp_param = find_parameter(PARAM_LP_FREQ);
+	if (lp_param) {
 		lp_freq = lp_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> hp_param = get_parameter(PARAM_HP_FREQ);
-	if (hp_param.is_valid()) {
+	ModulatedParameter *hp_param = find_parameter(PARAM_HP_FREQ);
+	if (hp_param) {
 		hp_freq = hp_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> res_param = get_parameter(PARAM_RESONANCE);
-	if (res_param.is_valid()) {
+	ModulatedParameter *res_param = find_parameter(PARAM_RESONANCE);
+	if (res_param) {
 		resonance = res_param->get_value(context);
 	}
 
@@ -166,8 +166,8 @@ float FilteredDelay::process_sample(float sample, const Ref<SynthNoteContext> &c
 	float hp_cutoff = 20.0f + hp_freq * 1980.0f; // 20Hz to 2kHz
 
 	// Calculate filter coefficients
-	float lp_coeff = std::exp(-2.0f * Math::PI * lp_cutoff / sample_rate);
-	float hp_coeff = std::exp(-2.0f * Math::PI * hp_cutoff / sample_rate);
+	const float lp_coeff = lp_coefficient.get(lp_cutoff, sample_rate);
+	const float hp_coeff = hp_coefficient.get(hp_cutoff, sample_rate);
 
 	// Resonance factor (1.0 to 4.0)
 	float res_factor = 1.0f + resonance * 3.0f;
@@ -233,13 +233,13 @@ float FilteredDelay::get_tail_length() const {
 	float delay_time = 0.5f; // Default: 500ms
 	float feedback = 0.6f; // Default: 60%
 
-	Ref<ModulatedParameter> delay_param = get_parameter(PARAM_DELAY_TIME);
-	if (delay_param.is_valid()) {
+	ModulatedParameter *delay_param = find_parameter(PARAM_DELAY_TIME);
+	if (delay_param) {
 		delay_time = get_parameter_reach(PARAM_DELAY_TIME, delay_time);
 	}
 
-	Ref<ModulatedParameter> fb_param = get_parameter(PARAM_FEEDBACK);
-	if (fb_param.is_valid()) {
+	ModulatedParameter *fb_param = find_parameter(PARAM_FEEDBACK);
+	if (fb_param) {
 		feedback = get_parameter_reach(PARAM_FEEDBACK, feedback);
 	}
 
@@ -251,8 +251,8 @@ float FilteredDelay::get_tail_length() const {
 	// The first echo comes out as loud as the resonance boost makes it, and each
 	// later one is at least `feedback` times quieter: count down to -60dB.
 	float gain = 1.0f;
-	Ref<ModulatedParameter> res_param = get_parameter(PARAM_RESONANCE);
-	if (res_param.is_valid() && res_param->get_base_value() > 0.0f) {
+	ModulatedParameter *res_param = find_parameter(PARAM_RESONANCE);
+	if (res_param && res_param->get_base_value() > 0.0f) {
 		gain = 1.0f + res_param->get_base_value() * 3.0f;
 	}
 	const float repeats = std::log(0.001f / gain) / std::log(MIN(feedback, 0.999f));

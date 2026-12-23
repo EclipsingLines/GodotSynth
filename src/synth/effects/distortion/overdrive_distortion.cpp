@@ -116,28 +116,28 @@ float OverdriveDistortion::process_sample(float sample, const Ref<SynthNoteConte
 	float tone = 0.5f; // Default: neutral tone
 	float character = 0.5f; // Default: medium character
 
-	Ref<ModulatedParameter> drive_param = get_parameter(PARAM_DRIVE);
-	if (drive_param.is_valid()) {
+	ModulatedParameter *drive_param = find_parameter(PARAM_DRIVE);
+	if (drive_param) {
 		drive = drive_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> mix_param = get_parameter(PARAM_MIX);
-	if (mix_param.is_valid()) {
+	ModulatedParameter *mix_param = find_parameter(PARAM_MIX);
+	if (mix_param) {
 		mix = mix_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> output_gain_param = get_parameter(PARAM_OUTPUT_GAIN);
-	if (output_gain_param.is_valid()) {
+	ModulatedParameter *output_gain_param = find_parameter(PARAM_OUTPUT_GAIN);
+	if (output_gain_param) {
 		output_gain = output_gain_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> tone_param = get_parameter(PARAM_TONE);
-	if (tone_param.is_valid()) {
+	ModulatedParameter *tone_param = find_parameter(PARAM_TONE);
+	if (tone_param) {
 		tone = tone_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> character_param = get_parameter(PARAM_CHARACTER);
-	if (character_param.is_valid()) {
+	ModulatedParameter *character_param = find_parameter(PARAM_CHARACTER);
+	if (character_param) {
 		character = character_param->get_value(context);
 	}
 
@@ -151,8 +151,8 @@ float OverdriveDistortion::process_sample(float sample, const Ref<SynthNoteConte
 	float lp_freq = 1000.0f + tone * 15000.0f; // 1kHz to 16kHz
 	const float hp_freq = 20.0f;
 
-	float lp_coeff = std::exp(-2.0f * Math::PI * lp_freq / sample_rate);
-	float hp_coeff = std::exp(-2.0f * Math::PI * hp_freq / sample_rate);
+	const float lp_coeff = lp_coefficient.get(lp_freq, sample_rate);
+	const float hp_coeff = hp_coefficient.get(hp_freq, sample_rate);
 
 	float input = sample;
 

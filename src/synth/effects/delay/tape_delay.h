@@ -21,6 +21,8 @@ private:
 	// Low/high pass filter state variables
 	float lp_state = 0.0f;
 	float hp_state = 0.0f;
+	OnePoleCoefficient lp_coefficient;
+	OnePoleCoefficient hp_coefficient;
 
 	// Wow and flutter LFO
 	float wow_phase = 0.0f;

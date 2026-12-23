@@ -20,6 +20,8 @@ private:
 	// Filter state variables
 	float lp_state = 0.0f;
 	float hp_state = 0.0f;
+	OnePoleCoefficient lp_coefficient;
+	OnePoleCoefficient hp_coefficient;
 
 public:
 	// Parameter names
