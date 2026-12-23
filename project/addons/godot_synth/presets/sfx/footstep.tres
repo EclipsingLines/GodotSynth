@@ -95,5 +95,11 @@ pitch_modulation = SubResource("ModulatedParameter_3xads")
 pulse_width_modulation = SubResource("ModulatedParameter_iout3")
 effect_chain = SubResource("EffectChain_pxjtg")
 headroom_db = 2.3
+parameters = {
+"amplitude": SubResource("ModulatedParameter_4mjl2"),
+"pitch": SubResource("ModulatedParameter_3xads"),
+"pulse_width": SubResource("ModulatedParameter_iout3"),
+"waveform": SubResource("ModulatedParameter_v5f2g")
+}
 metadata/synth_note = 60
 metadata/synth_tags = PackedStringArray("sfx", "footstep", "short")

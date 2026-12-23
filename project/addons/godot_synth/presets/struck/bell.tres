@@ -60,5 +60,18 @@ stiffness_modulation = SubResource("ModulatedParameter_v0d5q")
 material_modulation = SubResource("ModulatedParameter_m4j14")
 strike_position_modulation = SubResource("ModulatedParameter_pdrrl")
 headroom_db = 8.5
+parameters = {
+"amplitude": SubResource("ModulatedParameter_cmlo8"),
+"brightness": SubResource("ModulatedParameter_2ptaa"),
+"damping": SubResource("ModulatedParameter_op1hh"),
+"decay": SubResource("ModulatedParameter_4dgav"),
+"material": SubResource("ModulatedParameter_m4j14"),
+"noise": SubResource("ModulatedParameter_wc8h3"),
+"pick_position": SubResource("ModulatedParameter_r832r"),
+"pitch": SubResource("ModulatedParameter_d32af"),
+"release": SubResource("ModulatedParameter_qkgkd"),
+"stiffness": SubResource("ModulatedParameter_v0d5q"),
+"strike_position": SubResource("ModulatedParameter_pdrrl")
+}
 metadata/synth_note = 72
 metadata/synth_tags = PackedStringArray("struck", "bell", "ringing")

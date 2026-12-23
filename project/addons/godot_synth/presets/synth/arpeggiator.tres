@@ -83,5 +83,11 @@ pitch_modulation = SubResource("ModulatedParameter_vkkih")
 pulse_width_modulation = SubResource("ModulatedParameter_f4517")
 effect_chain = SubResource("EffectChain_q6hic")
 headroom_db = 2.0
+parameters = {
+"amplitude": SubResource("ModulatedParameter_nly50"),
+"pitch": SubResource("ModulatedParameter_vkkih"),
+"pulse_width": SubResource("ModulatedParameter_f4517"),
+"waveform": SubResource("ModulatedParameter_gwkc5")
+}
 metadata/synth_note = 72
 metadata/synth_tags = PackedStringArray("synth", "arp", "plucky")

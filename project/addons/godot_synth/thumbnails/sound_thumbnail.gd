@@ -18,6 +18,23 @@ const AXIS := Color(0.29, 0.34, 0.43)
 const WAVE := Color(0.36, 0.83, 0.96)
 
 
+## Whether a resource of this class gets a thumbnail.
+static func handles(type: String) -> bool:
+	return ClassDB.class_exists(type) and ClassDB.is_parent_class(type, "SynthConfiguration")
+
+
+## A copy to render, with envelopes and effects of its own, or null when resource
+## is no sound. The copying itself reads the resource.
+static func copy_of(resource: Resource) -> SynthConfiguration:
+	var config := resource as SynthConfiguration
+	return config.duplicate(true) as SynthConfiguration if config != null else null
+
+
+## The file as it is on disk, loaded apart from the one the editor holds.
+static func fresh(path: String) -> SynthConfiguration:
+	return ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE) as SynthConfiguration
+
+
 ## The thumbnail of config, or null when it has no engine to play it.
 static func make(config: SynthConfiguration, size: Vector2i) -> Image:
 	if config == null or config.create_engine() == null:

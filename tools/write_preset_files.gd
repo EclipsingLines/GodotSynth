@@ -79,14 +79,5 @@ func _write(type: String) -> bool:
 	if error != OK:
 		push_error("%s: %s" % [path, error_string(error)])
 		return false
-	_strip_parameters(path)
 	return true
 
-
-# "parameters" repeats the *_modulation properties and nothing reads it back.
-func _strip_parameters(path: String) -> void:
-	var regex := RegEx.create_from_string("\\nparameters = \\{[^{}]*\\}")
-	var text := regex.sub(FileAccess.get_file_as_string(path), "")
-	var file := FileAccess.open(path, FileAccess.WRITE)
-	file.store_string(text)
-	file.close()

@@ -118,5 +118,11 @@ amplitude_modulation = SubResource("ModulatedParameter_4d70h")
 pitch_modulation = SubResource("ModulatedParameter_p2qod")
 pulse_width_modulation = SubResource("ModulatedParameter_6wn5w")
 effect_chain = SubResource("EffectChain_3fxtw")
+parameters = {
+"amplitude": SubResource("ModulatedParameter_4d70h"),
+"pitch": SubResource("ModulatedParameter_p2qod"),
+"pulse_width": SubResource("ModulatedParameter_6wn5w"),
+"waveform": SubResource("ModulatedParameter_cu66m")
+}
 metadata/synth_note = 60
 metadata/synth_tags = PackedStringArray("sfx", "wind", "ambient", "sustained")

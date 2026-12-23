@@ -24,7 +24,7 @@ Select a file to hear it: the inspector's play strip starts at the note the soun
 
 ## Make your own copy
 
-A file is shared by everything that uses it. Changing a preset in the inspector and saving changes the file inside `addons/`: every player that uses it sounds different, and updating the addon overwrites your work. So copy it first:
+A file is shared by everything that uses it. Change a preset in the inspector and save, or just save the scene, and the file inside `addons/` changes: every player that uses it sounds different, and updating the addon overwrites your work. So copy it first:
 
 - in the FileSystem dock, right-click the file, choose **Duplicate**, save the copy outside `addons/` and use that; or
 - on a player that already has the preset, open the menu of the **Configuration** slot, choose **Make Unique (Recursive)**, then **Save As**. Plain *Make Unique* is not enough: the envelopes and effects would still be the preset's.
@@ -64,7 +64,7 @@ All of them follow the note you play. The note below is the one each file is lev
 
 Each is the same sound as the class of its name (`synth/bass` is `BassPreset`), turned down with `headroom_db` to a common level: held sounds (`pad`, `bass`, `lead`, `wind`) to -19 LUFS, all others to a peak of -10 dBFS. `ui_error`, `laser_beam` and `wind` are a little below that already and are left as they are. The classes are not turned down, so `preset = BassPreset.new()` is louder than the file. How loud a sound is in your game is up to you.
 
-A project that exports all resources includes these files (about 60 KB). One that exports only selected scenes or resources includes the ones you refer to; add any that you load by a path built in code to the include filter.
+A project that exports all resources includes these files (about 70 KB). One that exports only selected scenes or resources includes the ones you refer to; add any that you load by a path built in code to the include filter.
 
 ## Contribute a sound
 

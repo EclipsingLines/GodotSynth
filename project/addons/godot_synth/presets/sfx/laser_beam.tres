@@ -89,5 +89,11 @@ pitch = 24.0
 pitch_modulation = SubResource("ModulatedParameter_8oifv")
 pulse_width_modulation = SubResource("ModulatedParameter_d30p8")
 effect_chain = SubResource("EffectChain_c10px")
+parameters = {
+"amplitude": SubResource("ModulatedParameter_bedfp"),
+"pitch": SubResource("ModulatedParameter_8oifv"),
+"pulse_width": SubResource("ModulatedParameter_d30p8"),
+"waveform": SubResource("ModulatedParameter_3ysl4")
+}
 metadata/synth_note = 60
 metadata/synth_tags = PackedStringArray("sfx", "laser")

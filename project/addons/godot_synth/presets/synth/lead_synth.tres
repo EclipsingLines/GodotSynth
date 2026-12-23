@@ -87,5 +87,11 @@ pitch_modulation = SubResource("ModulatedParameter_fs85a")
 pulse_width_modulation = SubResource("ModulatedParameter_c3wod")
 effect_chain = SubResource("EffectChain_0066p")
 headroom_db = 9.5
+parameters = {
+"amplitude": SubResource("ModulatedParameter_am5m8"),
+"pitch": SubResource("ModulatedParameter_fs85a"),
+"pulse_width": SubResource("ModulatedParameter_c3wod"),
+"waveform": SubResource("ModulatedParameter_j5orp")
+}
 metadata/synth_note = 72
 metadata/synth_tags = PackedStringArray("synth", "lead", "sustained")

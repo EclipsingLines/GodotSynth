@@ -35,5 +35,11 @@ amplitude_modulation = SubResource("ModulatedParameter_mh5by")
 pitch_modulation = SubResource("ModulatedParameter_kxc65")
 pulse_width_modulation = SubResource("ModulatedParameter_dkbqc")
 headroom_db = 2.0
+parameters = {
+"amplitude": SubResource("ModulatedParameter_mh5by"),
+"pitch": SubResource("ModulatedParameter_kxc65"),
+"pulse_width": SubResource("ModulatedParameter_dkbqc"),
+"waveform": SubResource("ModulatedParameter_jiwvk")
+}
 metadata/synth_note = 60
 metadata/synth_tags = PackedStringArray("ui", "accept")

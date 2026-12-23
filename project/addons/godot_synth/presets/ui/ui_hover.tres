@@ -37,5 +37,11 @@ pitch = 12.0
 pitch_modulation = SubResource("ModulatedParameter_iujne")
 pulse_width_modulation = SubResource("ModulatedParameter_067xa")
 headroom_db = 1.1
+parameters = {
+"amplitude": SubResource("ModulatedParameter_jmodk"),
+"pitch": SubResource("ModulatedParameter_iujne"),
+"pulse_width": SubResource("ModulatedParameter_067xa"),
+"waveform": SubResource("ModulatedParameter_f6ho5")
+}
 metadata/synth_note = 60
 metadata/synth_tags = PackedStringArray("ui", "hover")

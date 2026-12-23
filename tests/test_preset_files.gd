@@ -115,9 +115,6 @@ func check_identical() -> void:
 		check(name + " sounds like " + entry[0], fingerprint(copy, entry[2]) == expected.get(entry[0]),
 				"the samples differ; run tools/write_preset_files.sh (noisy sounds listed "
 				+ "after the first difference may only be out of step with it)")
-		# Left out by the writer: it repeats the *_modulation properties.
-		check(name + " holds its sound once", not FileAccess.get_file_as_string(entry[1]).contains("\nparameters = "),
-				"run tools/write_preset_files.sh")
 		var made := from_class(entry[0])
 		var differing: Array[String] = []
 		for property: String in ["soft_clip", "output_bus", "mod_update_rate", "reset_phase_on_note"]:
@@ -136,6 +133,32 @@ func median_tap_peak(config: SynthConfiguration, note: int) -> float:
 	peaks.sort()
 	return peaks[HITS / 2]
 
+# The editor writes a "parameters" block beside the *_modulation properties. It
+# saves a file again with every scene that uses it, so a file without the block
+# would change although nobody touched the sound.
+func check_as_saved(name: String, text: String, config: SynthConfiguration) -> void:
+	var block := RegEx.create_from_string("\\nparameters = \\{[^{}]*\\}").search(text)
+	var missing: Array[String] = []
+	for parameter: String in config.get_parameters():
+		if block == null or not block.get_string().contains("\"%s\": SubResource(" % parameter):
+			missing.append(parameter)
+	check(name + " is as the editor saves it", block != null and missing.is_empty(),
+			"save it from the editor; missing from parameters: %s" % [missing])
+
+func check_uids(files: Array[String]) -> void:
+	var owners := {} # uid -> file
+	var shared: Array[String] = []
+	var regex := RegEx.create_from_string("uid=\"(uid://[a-z0-9]+)\"")
+	for path: String in files:
+		var found := regex.search(FileAccess.get_file_as_string(path).get_slice("\n", 0))
+		if found == null:
+			continue # reported by the file's own check
+		var uid := found.get_string(1)
+		if owners.has(uid):
+			shared.append("%s and %s" % [owners[uid], path.get_file()])
+		owners[uid] = path.get_file()
+	check("every file has its own uid", shared.is_empty(), "the same uid in %s" % [shared])
+
 func check_file(path: String) -> void:
 	var name := path.get_file()
 	var text := FileAccess.get_file_as_string(path)
@@ -146,6 +169,7 @@ func check_file(path: String) -> void:
 	check(name + " loads", config != null and config.create_engine() != null)
 	if config == null:
 		return
+	check_as_saved(name, text, config)
 	var note: Variant = config.get_meta("synth_note", -1)
 	var tags: Variant = config.get_meta("synth_tags", PackedStringArray())
 	check(name + " has a note and tags", note is int and note >= 0 and note <= 127
@@ -193,8 +217,19 @@ func check_use() -> void:
 
 	var audition := Audition.new()
 	var bass: SynthConfiguration = load(ROOT.path_join("synth/bass.tres"))
+	var plain := VASynthConfiguration.new()
+	audition.activate(plain)
+	audition.note_on("key", 67, 0.8)
+	audition.note_off("key")
 	audition.activate(bass)
 	check("the audition strip starts at the file's note", audition.last_note == 36, str(audition.last_note))
+	audition.activate(plain)
+	check("a sound without a note gets the one played before", audition.last_note == 67, str(audition.last_note))
+	# The inspector lets go of one sound before it shows the next.
+	audition.activate(bass)
+	audition.clear()
+	audition.activate(VASynthConfiguration.new())
+	check("also after the strip was closed", audition.last_note == 67, str(audition.last_note))
 	audition.clear()
 	audition.free()
 
@@ -210,6 +245,7 @@ func _initialize() -> void:
 	check("preset files found", files.size() >= preset_classes().size(), str(files.size()))
 	for path: String in files:
 		check_file(path)
+	check_uids(files)
 	check_catalog_levels()
 	check_use()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))

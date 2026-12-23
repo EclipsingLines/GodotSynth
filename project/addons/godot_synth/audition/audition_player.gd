@@ -26,6 +26,8 @@ var velocity := 0.8
 var loop_enabled := false
 var midi_enabled := false
 var last_note := 60
+# The last note of a sound that suggests none of its own.
+var _own_note := last_note
 
 var _config: SynthConfiguration
 var _player := AudioSynthPlayer.new()
@@ -75,8 +77,8 @@ func activate(config: SynthConfiguration) -> void:
 	clear()
 	_config = config
 	# A preset file says which note shows it off.
-	if config != null and config.has_meta("synth_note"):
-		last_note = Thumbnail.note_of(config)
+	if config != null:
+		last_note = Thumbnail.note_of(config) if config.has_meta("synth_note") else _own_note
 	_take_snapshot()
 	state_changed.emit()
 
@@ -85,6 +87,8 @@ func activate(config: SynthConfiguration) -> void:
 func clear() -> void:
 	stop_all()
 	_unwatch()
+	if _config != null and not _config.has_meta("synth_note"):
+		_own_note = last_note
 	_config = null
 	_snapshot = {}
 	_dirty = false

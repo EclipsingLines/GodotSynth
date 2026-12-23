@@ -59,5 +59,18 @@ stiffness_modulation = SubResource("ModulatedParameter_wocel")
 material_modulation = SubResource("ModulatedParameter_x8d3f")
 strike_position_modulation = SubResource("ModulatedParameter_8fsi3")
 headroom_db = 4.8
+parameters = {
+"amplitude": SubResource("ModulatedParameter_6eyia"),
+"brightness": SubResource("ModulatedParameter_ht61m"),
+"damping": SubResource("ModulatedParameter_3m672"),
+"decay": SubResource("ModulatedParameter_0t5d3"),
+"material": SubResource("ModulatedParameter_x8d3f"),
+"noise": SubResource("ModulatedParameter_d3odr"),
+"pick_position": SubResource("ModulatedParameter_xwych"),
+"pitch": SubResource("ModulatedParameter_x5lu3"),
+"release": SubResource("ModulatedParameter_h10xf"),
+"stiffness": SubResource("ModulatedParameter_wocel"),
+"strike_position": SubResource("ModulatedParameter_8fsi3")
+}
 metadata/synth_note = 60
 metadata/synth_tags = PackedStringArray("struck", "harp", "plucked")

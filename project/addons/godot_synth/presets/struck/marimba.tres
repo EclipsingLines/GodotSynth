@@ -58,5 +58,18 @@ stiffness_modulation = SubResource("ModulatedParameter_18vil")
 material_modulation = SubResource("ModulatedParameter_2o1iq")
 strike_position_modulation = SubResource("ModulatedParameter_c1n50")
 headroom_db = 6.1
+parameters = {
+"amplitude": SubResource("ModulatedParameter_dto5l"),
+"brightness": SubResource("ModulatedParameter_wpbyj"),
+"damping": SubResource("ModulatedParameter_pt8vb"),
+"decay": SubResource("ModulatedParameter_hqy57"),
+"material": SubResource("ModulatedParameter_2o1iq"),
+"noise": SubResource("ModulatedParameter_3qxbg"),
+"pick_position": SubResource("ModulatedParameter_x070v"),
+"pitch": SubResource("ModulatedParameter_2i1n5"),
+"release": SubResource("ModulatedParameter_k2x8p"),
+"stiffness": SubResource("ModulatedParameter_18vil"),
+"strike_position": SubResource("ModulatedParameter_c1n50")
+}
 metadata/synth_note = 60
 metadata/synth_tags = PackedStringArray("struck", "marimba", "mallet")

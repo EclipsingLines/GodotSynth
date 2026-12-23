@@ -70,5 +70,11 @@ pitch_modulation = SubResource("ModulatedParameter_7h6m5")
 pulse_width_modulation = SubResource("ModulatedParameter_jptkw")
 effect_chain = SubResource("EffectChain_y2gqy")
 headroom_db = 2.5
+parameters = {
+"amplitude": SubResource("ModulatedParameter_nlxg7"),
+"pitch": SubResource("ModulatedParameter_7h6m5"),
+"pulse_width": SubResource("ModulatedParameter_jptkw"),
+"waveform": SubResource("ModulatedParameter_y14ag")
+}
 metadata/synth_note = 60
 metadata/synth_tags = PackedStringArray("sfx", "water", "short")

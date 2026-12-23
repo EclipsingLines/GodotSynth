@@ -67,5 +67,11 @@ pitch = 5.0
 pitch_modulation = SubResource("ModulatedParameter_e51rg")
 pulse_width_modulation = SubResource("ModulatedParameter_jng3j")
 effect_chain = SubResource("EffectChain_qt6cx")
+parameters = {
+"amplitude": SubResource("ModulatedParameter_1xuah"),
+"pitch": SubResource("ModulatedParameter_e51rg"),
+"pulse_width": SubResource("ModulatedParameter_jng3j"),
+"waveform": SubResource("ModulatedParameter_8q8g4")
+}
 metadata/synth_note = 60
 metadata/synth_tags = PackedStringArray("ui", "error")

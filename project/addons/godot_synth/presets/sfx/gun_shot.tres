@@ -97,5 +97,11 @@ pitch_modulation = SubResource("ModulatedParameter_6v6ng")
 pulse_width_modulation = SubResource("ModulatedParameter_xerqs")
 effect_chain = SubResource("EffectChain_t47p8")
 headroom_db = 1.7
+parameters = {
+"amplitude": SubResource("ModulatedParameter_n00ub"),
+"pitch": SubResource("ModulatedParameter_6v6ng"),
+"pulse_width": SubResource("ModulatedParameter_xerqs"),
+"waveform": SubResource("ModulatedParameter_6ogf7")
+}
 metadata/synth_note = 60
 metadata/synth_tags = PackedStringArray("sfx", "gun", "noisy")

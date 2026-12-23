@@ -121,6 +121,8 @@ func check_render() -> void:
 	check("a render on a thread is the same", threaded != null and threaded.get_data() == first.get_data())
 	check("no sound, no image", Thumbnail.make(null, SIZE) == null)
 
+	check_generator_steps(hover)
+
 	var slowest := 0
 	for path: String in ["synth/pad_synth.tres", "sfx/wind.tres", "sfx/explosion.tres", "struck/bell.tres"]:
 		var config: SynthConfiguration = load(PRESETS + path)
@@ -130,6 +132,28 @@ func check_render() -> void:
 	# About 40 ms here; the limit is wide so that a slow CI machine passes.
 	print("slowest thumbnail: %d ms" % slowest)
 	check("a thumbnail takes bounded time", slowest < 2000, "%d ms" % slowest)
+
+# What the editor's generator does before it draws. The generator itself can only
+# be made inside the editor.
+func check_generator_steps(hover: SynthConfiguration) -> void:
+	check("every kind of sound gets a thumbnail", Thumbnail.handles("VASynthConfiguration")
+			and Thumbnail.handles("ResonatorSynthConfiguration") and Thumbnail.handles("SynthConfiguration"))
+	check("other resources do not", not Thumbnail.handles("Resource") and not Thumbnail.handles("ADSR")
+			and not Thumbnail.handles("VASynthPreset") and not Thumbnail.handles("NoSuchClass"))
+	var copy := Thumbnail.copy_of(hover)
+	var envelope: Resource = hover.amplitude_modulation.source
+	check("the copy has parts of its own", copy != null and copy != hover
+			and copy.amplitude_modulation != hover.amplitude_modulation
+			and copy.amplitude_modulation.source != envelope)
+	check("only sounds are copied", Thumbnail.copy_of(Resource.new()) == null and Thumbnail.copy_of(null) == null)
+
+	# An edit that is not saved is not in the file.
+	var decay: float = envelope.decay
+	envelope.decay = 0.9
+	var loaded := Thumbnail.fresh(PRESETS + "ui/ui_hover.tres")
+	check("a file is loaded apart from the edited one", loaded != null and loaded != hover
+			and is_equal_approx(loaded.amplitude_modulation.source.decay, decay))
+	envelope.decay = decay
 
 func _initialize() -> void:
 	check_drawing()

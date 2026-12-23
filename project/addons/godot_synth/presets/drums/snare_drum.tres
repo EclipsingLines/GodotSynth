@@ -118,5 +118,11 @@ pitch_modulation = SubResource("ModulatedParameter_cypp6")
 pulse_width_modulation = SubResource("ModulatedParameter_b84if")
 effect_chain = SubResource("EffectChain_wwd76")
 headroom_db = 6.2
+parameters = {
+"amplitude": SubResource("ModulatedParameter_kq6pb"),
+"pitch": SubResource("ModulatedParameter_cypp6"),
+"pulse_width": SubResource("ModulatedParameter_b84if"),
+"waveform": SubResource("ModulatedParameter_n7rsu")
+}
 metadata/synth_note = 48
 metadata/synth_tags = PackedStringArray("drums", "snare", "noisy")
