@@ -137,12 +137,12 @@ Patterned arguments: every numeric argument of a method accepts a number, a mini
 <!-- BEGIN GENERATED: functions -->
 | Name | Kind | Signature | What it does |
 |---|---|---|---|
-| `add` | method | `add(numeric)` | Adds to the numbers. |
+| `add` | method | `add(numeric)` | Adds to the numbers: scale degrees before scale(), semitones after it. |
 | `almostAlways` | method | `almostAlways(transform)` | Applies the transform to about 90 % of the events. |
 | `almostNever` | method | `almostNever(transform)` | Applies the transform to about 10 % of the events. |
-| `attack` | method | `attack(numeric)` | Envelope attack, on instruments that have it. |
+| `attack` | method | `attack(numeric)` | Envelope attack. No built-in instrument has it: "choir" stands for one of your catalog that does. |
 | `cat` | constructor | `cat(pattern...)` | Plays one pattern per cycle, in turn. |
-| `decay` | method | `decay(numeric)` | Envelope decay, on instruments that have it. |
+| `decay` | method | `decay(numeric)` | Envelope decay. No built-in instrument has it: "choir" stands for one of your catalog that does. |
 | `degrade` | method | `degrade()` | Drops about half the events, seeded. |
 | `degradeBy` | method | `degradeBy(numeric)` | Drops events with this probability, seeded. |
 | `detune` | method | `detune(numeric)` | Pitch offset in cents, on instruments that have it. |
@@ -166,13 +166,13 @@ Patterned arguments: every numeric argument of a method accepts a number, a mini
 | `off` | method | `off(numeric, transform)` | Layers a transformed copy, shifted late, over the pattern. |
 | `often` | method | `often(transform)` | Applies the transform to about 75 % of the events. |
 | `palindrome` | method | `palindrome()` | Plays forwards and backwards in turn. |
-| `pan` | method | `pan(numeric)` | Stereo position, on instruments that have it. |
+| `pan` | method | `pan(numeric)` | Stereo position. No built-in instrument has it: "choir" stands for one of your catalog that does. |
 | `perlin` | signal | `perlin` | Smooth seeded noise from 0 to 1. |
 | `ply` | method | `ply(numeric)` | Repeats every event inside its own time. |
 | `rand` | signal | `rand` | A seeded random value from 0 to 1. |
 | `range` | method | `range(numeric, numeric)` | Maps a 0..1 signal onto the range from low to high. |
 | `rarely` | method | `rarely(transform)` | Applies the transform to about 25 % of the events. |
-| `release` | method | `release(numeric)` | Envelope release, on instruments that have it. |
+| `release` | method | `release(numeric)` | Envelope release. No built-in instrument has it: "choir" stands for one of your catalog that does. |
 | `rev` | method | `rev()` | Plays each cycle backwards. |
 | `run` | constructor | `run(numeric)` | The numbers 0 to the count minus one, in one cycle. |
 | `s` | constructor, method | `s(string)` | Plays instruments of the catalog by name. |
@@ -191,7 +191,7 @@ Patterned arguments: every numeric argument of a method accepts a number, a mini
 | `stack` | constructor | `stack(pattern...)` | Plays the patterns at the same time. |
 | `struct` | method | `struct(numeric)` | Takes the rhythm from another pattern: its events that are not 0. |
 | `superimpose` | method | `superimpose(transform)` | Layers a transformed copy over the pattern. |
-| `sustain` | method | `sustain(numeric)` | Envelope sustain level, on instruments that have it. |
+| `sustain` | method | `sustain(numeric)` | Envelope sustain level. No built-in instrument has it: "choir" stands for one of your catalog that does. |
 | `transpose` | method | `transpose(numeric)` | Moves the notes by semitones. |
 | `tri` | signal | `tri` | A triangle wave from 0 to 1, one period per cycle. |
 | `velocity` | method | `velocity(numeric)` | How hard the notes are played, 0 to 1 (default 0.8). |

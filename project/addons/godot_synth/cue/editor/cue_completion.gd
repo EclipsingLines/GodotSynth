@@ -36,8 +36,14 @@ func entries(source: TextEdit, line: int, column: int, explicit: bool) -> Array:
 		return []
 	var out: Array = []
 	var lower := prefix.to_lower()
+	# A note's letter may be either case: the one typed stays.
+	var capital := prefix.left(1) if at["place"] == "string" and at["of"] in ["root", "note"] \
+			and prefix.left(1) != lower.left(1) else ""
 	for entry: Dictionary in _all(source, line, column, at):
 		if String(entry["name"]).to_lower().begins_with(lower):
+			if not capital.is_empty():
+				for part: String in ["name", "insert", "label"]:
+					entry[part] = capital + String(entry[part]).substr(1)
 			if not explicit and entry["name"] == prefix:
 				return []
 			out.append(entry)

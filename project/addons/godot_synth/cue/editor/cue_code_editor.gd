@@ -57,7 +57,6 @@ func _init() -> void:
 	code = CodeEditScript.new(catalog)
 	code.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	code.size_flags_stretch_ratio = 4.0
-	code.custom_minimum_size.y = 60.0
 	code.syntax_highlighter = _highlighter
 	code.gutters_draw_line_numbers = true
 	code.highlight_current_line = true
@@ -106,6 +105,9 @@ func _ready() -> void:
 
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_THEME_CHANGED:
+		# Room for a line and a row of the completion list at any editor scale.
+		code.custom_minimum_size.y = 60.0 * get_theme_default_base_scale()
 	if what == NOTIFICATION_THEME_CHANGED and is_node_ready() and not _custom_colors:
 		_use_default_colors()
 	elif what == NOTIFICATION_EXIT_TREE:
@@ -133,7 +135,7 @@ func reload_catalog() -> void:
 ## Loads a text as the unmodified one, with an empty undo history.
 func set_text(text: String) -> void:
 	code.text = text
-	code.cancel_code_completion()
+	code.dismiss_list()
 	code.clear_undo_history()
 	_baseline = code.text
 	_update_modified()
@@ -153,7 +155,7 @@ func replace_text(text: String) -> void:
 	var scroll := code.scroll_vertical
 	var editable := code.editable
 	code.editable = true
-	code.cancel_code_completion()
+	code.dismiss_list()
 	code.remove_secondary_carets()
 	code.begin_complex_operation()
 	code.select_all()
@@ -208,6 +210,7 @@ func shutdown() -> void:
 ## Puts the caret at a 1-based line and column.
 func goto(line: int, column: int) -> void:
 	var at := clampi(line - 1, 0, code.get_line_count() - 1)
+	code.dismiss_list()
 	code.remove_secondary_carets()
 	code.deselect()
 	code.set_caret_line(at)
@@ -235,6 +238,7 @@ func toggle_comments() -> void:
 		var at := text.length() - text.lstrip(" \t").length()
 		indent = mini(indent, at)
 		all_commented = all_commented and text.substr(at, 2) == "//"
+	code.dismiss_list()
 	code.begin_complex_operation()
 	for line: int in lines:
 		var text := code.get_line(line)

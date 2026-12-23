@@ -18,6 +18,35 @@ const CACHE_SIZE: int = 4000
 # Line text -> {tokens: Array, comment: int}. A token is
 # [Tok, text, first column, column after it, string closed].
 var _cache: Dictionary = {}
+# What analyze() and declarations() found in the text as it is: a key asks for
+# the same place several times, and a long statement takes a while to read.
+var _source: int = 0             # instance id of the TextEdit they were asked about
+var _places: Dictionary = {}     # Vector2i(column, line) -> analyze()
+var _declared: Dictionary = {}
+
+
+## Drops everything remembered about lines and texts.
+func clear_cache() -> void:
+	_cache.clear()
+	_forget()
+
+
+func _forget() -> void:
+	_places.clear()
+	_declared = {}
+
+
+func _on_edit(_from_line: int, _to_line: int) -> void:
+	_forget()
+
+
+func _follow(source: TextEdit) -> void:
+	if source.get_instance_id() == _source:
+		return
+	_source = source.get_instance_id()
+	_forget()
+	if not source.lines_edited_from.is_connected(_on_edit):
+		source.lines_edited_from.connect(_on_edit)
 
 
 func lex(line: String) -> Dictionary:
@@ -65,6 +94,13 @@ func lex(line: String) -> Dictionary:
 ## dictionary by name. It reads the lines that start a statement, so a broken
 ## line elsewhere does not hide them.
 func declarations(source: TextEdit) -> Dictionary:
+	_follow(source)
+	if _declared.is_empty():
+		_declared = _read_declarations(source)
+	return _declared
+
+
+func _read_declarations(source: TextEdit) -> Dictionary:
 	var states: Dictionary = {}
 	var stingers: Dictionary = {}
 	var params: Dictionary = {}
@@ -93,8 +129,11 @@ func declarations(source: TextEdit) -> Dictionary:
 				params[name] = entry
 			"let":
 				var transform := false
-				if tokens.size() > 3 and tokens[3][0] == Tok.WORD:
-					var first: String = tokens[3][1]
+				var at := 3
+				while at < tokens.size() and tokens[at][1] == "(":
+					at += 1
+				if at < tokens.size() and tokens[at][0] == Tok.WORD:
+					var first: String = tokens[at][1]
 					if lets.has(first):
 						transform = lets[first]["transform"]
 					elif CueLib.FUNCTIONS.has(first):
@@ -116,7 +155,18 @@ func declarations(source: TextEdit) -> Dictionary:
 ##   state, instrument, control, param    a name of that kind; "of" is the
 ##               instrument of a control
 ## "call" and "arg" name the function whose parentheses hold the place, if any.
+## The result is kept until the text changes: do not write to it.
 func analyze(source: TextEdit, line: int, column: int) -> Dictionary:
+	_follow(source)
+	var key := Vector2i(column, line)
+	var known: Variant = _places.get(key)
+	if known == null:
+		known = _read_place(source, line, column)
+		_places[key] = known
+	return known
+
+
+func _read_place(source: TextEdit, line: int, column: int) -> Dictionary:
 	var out := {"place": "nothing", "prefix": "", "start": column, "call": "", "arg": 0, "wants": "",
 			"of": "", "words": PackedStringArray()}
 	if line < 0 or line >= source.get_line_count():

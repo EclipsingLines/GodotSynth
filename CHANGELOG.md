@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Code completion in the **Cue** dock, as you type and on Ctrl+Space: statements, functions, methods, instruments (project catalog and saved patches included), scales, notes, the states and params of the file and an instrument's controls, with a hint of the arguments inside a call (`tests/test_cue_completion.gd`)
+- Code completion in the **Cue** dock, as you type and on Ctrl+Space: statements, functions, methods, instruments (project catalog and saved patches included), scales, notes, the states and params of the file and an instrument's controls, with a hint of the arguments inside a call (`tests/test_cue_completion.gd`, `tests/test_cue_typing.gd`)
 - Help on hover in the **Cue** dock, with signatures and examples, and wavy underlines under the words that errors and warnings are about
 - The cue language reference has a table of keywords, and its function table says what each function does.
 - `schedule_parameter_ramp(name, value, frame, ramp_frames)` on `AudioSynthPlayer` and `SynthOfflineMixer`: a sample-timed glide without stepping noise. A straight line, or equal ratios for a `cutoff`. A player runs 64 ramps at once; `get_ramp_overflow_count()` counts the ones that had to jump.

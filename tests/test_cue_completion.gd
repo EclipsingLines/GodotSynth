@@ -1,6 +1,7 @@
 extends SceneTree
 # Completion, the call hint, help on hover and underlines of the Cue dock.
 # In the tables, ¦ marks the caret ( | means something in mini-notation).
+# Whole cues are typed in test_cue_typing.gd.
 # Run: Godot --headless --audio-driver Dummy --path project -s ../tests/test_cue_completion.gd
 
 const CodeScript = preload("res://addons/godot_synth/cue/editor/cue_code_editor.gd")
@@ -15,6 +16,10 @@ const TWO := "state calm:\n  s(\"kick\")\nstate fight:\n  s(\"snare\")\n"
 const PARAM := "param danger 0..1 = 0.25\n"
 ## Slowest answer allowed at any caret place, with room for a slow CI machine.
 const SLOWEST_MSEC := 100.0
+## A time over this is measured again, and the quickest counts: a busy machine
+## slows one try, slow code all of them.
+const AGAIN_OVER_MSEC := 25.0
+const TRIES := 5
 
 var failures: Array[String] = []
 var completion: CompletionScript
@@ -43,8 +48,15 @@ func _run() -> void:
 	test_project_catalog()
 	test_hints()
 	test_help()
+	test_cache()
+	test_examples()
 	await test_typing()
+	await test_keys_in_one_frame()
+	await test_list_left_behind()
+	await test_list_on_screen()
 	await test_underlines()
+	await test_wrapped_lines()
+	await test_off_the_list_and_hint()
 	scratch.free()
 	await process_frame
 	await process_frame
@@ -152,6 +164,11 @@ func test_places() -> void:
 	offers("let soft = gain(0.5)\nstate x:\n  so¦", [], ["soft"])
 	offers("let soft = gain(0.5)\nlet tune = s(\"pad\")\nstate x:\n  s(\"a\").every(2, ¦", ["soft"], ["tune"], true)
 	offers("let soft = gain(0.5)\nlet softer = soft\nstate x:\n  s(\"a\").off(1, so¦", ["soft", "softer"])
+	# A let cannot use itself.
+	offers("let bass = ba¦", [], ["bass"])
+	offers("let bass = s(\"a\")\nlet bus = b¦", ["bass"], ["bus"])
+	offers("let t = (fast(2))\nstate x:\n  s(\"a\").every(4, ¦", ["t"], [], true)
+	offers("let p = (s(\"a\")).fast(2)\nstate x:\n  s(\"a\").every(4, ¦", ["rev"], ["p"], true)
 	offers("let x = lp¦", ["lpf", "lpq"])
 	offers("let x = ¦", ["s", "sine", "rev"], [], true)
 	offers("let x = s(\"a\").¦", ["rev"])
@@ -181,6 +198,15 @@ func test_places() -> void:
 	offers("state a:\n  note(\"c#¦", ["c#3", "c#4"], ["d3"], true)
 	offers("state a:\n  note(\"c4¦", [])
 	offers("state a:\n  note(\"e¦", [])
+	# Either case names a note, and the letter typed stays.
+	offers("state a:\n  n(\"0\").scale(\"D¦", [])
+	offers("state a:\n  n(\"0\").scale(\"D¦", ["D", "D#", "Db"], ["d", "d#"], true)
+	offers("state a:\n  n(\"0\").scale(\"D4¦", [])
+	offers("state a:\n  n(\"0\").scale(\"F#¦", [])
+	offers("state a:\n  note(\"C#¦", [])
+	offers("state a:\n  note(\"Eb¦", [])
+	offers("state a:\n  note(\"C#¦", ["C#3", "C#4"], ["c#3"], true)
+	offers("state a:\n  s(\"KI¦", ["kick"])
 	# Declared names.
 	offers(PARAM + "state a:\n  s(\"x\").gain(game(\"¦", ["danger"])
 	offers(PARAM + "state a:\n  s(\"x\").gain(game(da¦", ["danger"])
@@ -260,6 +286,8 @@ func test_accept() -> void:
 	accepts(a + "s(\"a\").fa¦st(2)", "fast", a + "s(\"a\").fast¦(2)", true)
 	accepts(a + "n(\"0\").scale(\"c#¦\")", "c#", a + "n(\"0\").scale(\"c#:¦\")")
 	accepts(a + "n(\"0\").scale(\"c¦:minor\")", "c", a + "n(\"0\").scale(\"c¦:minor\")")
+	accepts(a + "n(\"0\").scale(\"D¦\")", "D", a + "n(\"0\").scale(\"D:¦\")")
+	accepts(a + "note(\"C#¦\")", "C#4", a + "note(\"C#4¦\")")
 	accepts(a + "s(ki¦", "kick", a + "s(\"kick\"¦")
 	accepts("st¦", "state", "state ¦")
 	accepts("st¦ a:", "state", "state¦ a:")
@@ -301,6 +329,19 @@ func cue_paths() -> Array[String]:
 			"res://addons/godot_synth/cue/demo"])
 
 
+# The time `what` takes. A slow try is repeated, with nothing remembered.
+func quickest_msec(what: Callable, context: RefCounted) -> float:
+	var best := INF
+	for i: int in TRIES:
+		var start := Time.get_ticks_usec()
+		what.call()
+		best = minf(best, (Time.get_ticks_usec() - start) / 1000.0)
+		if best <= AGAIN_OVER_MSEC:
+			break
+		context.clear_cache()
+	return best
+
+
 # Asks everything at every caret place of every cue, and of every cue cut off
 # there, as when it is being typed.
 func test_every_position() -> void:
@@ -318,12 +359,11 @@ func test_every_position() -> void:
 						var lines := text.split("\n")
 						var head := "\n".join(lines.slice(0, line))
 						scratch.text = head + ("\n" if line > 0 else "") + lines[line].left(column)
-					var start := Time.get_ticks_usec()
-					completion.entries(scratch, line, column, false)
-					completion.entries(scratch, line, column, true)
-					completion.hint(scratch, line, column)
-					completion.help(scratch, line, column)
-					var msec := (Time.get_ticks_usec() - start) / 1000.0
+					var msec := quickest_msec(func() -> void:
+						completion.entries(scratch, line, column, false)
+						completion.entries(scratch, line, column, true)
+						completion.hint(scratch, line, column)
+						completion.help(scratch, line, column), completion.context)
 					places += 1
 					if msec > worst:
 						worst = msec
@@ -407,7 +447,7 @@ func test_help() -> void:
 		var example: String = function["example"]
 		var layer := example if not example.begins_with("sine.") else "s(\"hat\").gain(%s)" % example
 		var diagnostics: Array = CheckerScript.check_source("param danger = 0\nstate a:\n  %s\n" % layer, "",
-				CueCatalog.load_default().validator_catalog())["diagnostics"]
+				example_catalog().validator_catalog())["diagnostics"]
 		if not diagnostics.is_empty() or not example.contains(name):
 			missing.append("example of %s: %s" % [name, diagnostics])
 	check("every function and method has help with a working example", missing.is_empty(), str(missing))
@@ -492,7 +532,102 @@ func test_help() -> void:
 	check("help is wrapped", long_lines.is_empty(), str(long_lines))
 
 
-func key(keycode: Key, unicode: int = 0, ctrl: bool = false, alt: bool = false) -> void:
+# The events of the first eight cycles of a layer.
+func events(layer: String) -> PackedStringArray:
+	var parsed: Dictionary = ParserScript.parse("param danger = 0.5\nstate a:\n  %s\n" % layer)
+	var out := PackedStringArray()
+	if not parsed["ok"]:
+		return out
+	var pattern: CuePattern = CueLib.compile(parsed["ast"], 1)["states"]["a"]
+	for hap: CueHap in pattern.onsets_in(CueFrac.make(0), CueFrac.make(8)):
+		out.append("%s %s %s" % [hap.whole.begin, hap.whole.end, hap.value])
+	out.sort()
+	return out
+
+
+# The layer without its calls of one method.
+func without(layer: String, method: String) -> String:
+	var at := layer.find("." + method + "(")
+	while at >= 0:
+		var depth := 0
+		var end := at + method.length() + 1
+		while end < layer.length():
+			depth += 1 if layer[end] == "(" else -1 if layer[end] == ")" else 0
+			end += 1
+			if depth == 0:
+				break
+		layer = layer.left(at) + layer.substr(end)
+		at = layer.find("." + method + "(")
+	return layer
+
+
+# With the instrument the examples use for the controls no built-in one has.
+static func example_catalog() -> CueCatalog:
+	var controls := {}
+	for name: String in ["attack", "decay", "sustain", "release", "pan"]:
+		controls[name] = {"target": name, "lo": 0, "hi": 4}
+	var own := CueCatalog.from_dict({"version": 1, "instruments": {"choir": {"preset": "PadSynthPreset", "role": "pad",
+			"description": "My choir.", "controls": controls}}})
+	var catalog := CueCatalog.load_default()
+	for name: String in own._inst:
+		catalog._inst[name] = own._inst[name]
+	return catalog
+
+
+# An example has to do what the help says, not only to check without errors.
+func test_examples() -> void:
+	var catalog := example_catalog()
+	var wrong: Array[String] = []
+	var instrument := RegEx.create_from_string("s\\(\"(\\w+)")
+	var scale := RegEx.create_from_string("scale\\(\"([^\"]+)\"\\)")
+	var no_built_in: Array[String] = []
+	for name: String in CueLib.FUNCTIONS:
+		var function: Dictionary = CueLib.FUNCTIONS[name]
+		var example: String = function["example"]
+		var layer := example if not example.begins_with("sine.") else "s(\"hat*8\").gain(%s)" % example
+		if function["kind"] == "method" and events(layer) == events(without(layer, name)) and not name in CueLib.CONTROL_METHODS:
+			wrong.append(name + " changes nothing")
+		if name in CueLib.CONTROL_METHODS and name not in ["gain", "velocity", "legato"]:
+			var used := instrument.search(example).get_string(1)
+			if not name in catalog.control_names(used):
+				wrong.append("%s: %s has no such control" % [name, used])
+			var built_in := false
+			for other: String in CueCatalog.load_default().instrument_names():
+				built_in = built_in or name in CueCatalog.load_default().control_names(other)
+			if not built_in:
+				no_built_in.append(name)
+				if not (function["help"].contains("No built-in instrument") and function["help"].contains("\"%s\"" % used)):
+					wrong.append(name + " does not say that it needs an instrument of yours")
+		# Notes read from a scale stay in it, unless the example moves by semitones on purpose.
+		var found := scale.search(example)
+		if found != null and name != "transpose":
+			var parsed := CueTheory.parse_scale(found.get_string(1))
+			var allowed: Array = parsed["steps"].map(func(step: int) -> int: return posmod(parsed["root_midi"] + step, 12))
+			for event: String in events(layer):
+				var note := RegEx.create_from_string("\"note\": ([\\d.]+)").search(event)
+				if note != null and not posmod(int(note.get_string(1).to_float()), 12) in allowed:
+					wrong.append("%s leaves the scale: %s" % [name, event])
+					break
+	check("every example does what its help says", wrong.is_empty() and no_built_in.size() == 5,
+			"%s %s" % [wrong, no_built_in])
+
+
+func test_cache() -> void:
+	put(scratch, "state a:\n  s(\"kick\").fa¦")
+	var first: Dictionary = completion.context.analyze(scratch, 1, 14)
+	var declared: Dictionary = completion.context.declarations(scratch)
+	check("a place of one text is read once", is_same(first, completion.context.analyze(scratch, 1, 14))
+			and is_same(declared, completion.context.declarations(scratch)))
+	scratch.insert_text("let x = 1\n", 0, 0)
+	check("and again after an edit", completion.context.declarations(scratch)["lets"].has("x")
+			and completion.context.analyze(scratch, 1, 14)["place"] != first["place"])
+	var other := CodeEdit.new()
+	other.text = "let y = 1"
+	check("and for another text", completion.context.declarations(other)["lets"].keys() == ["y"])
+	other.free()
+
+
+func key(keycode: Key, unicode: int = 0, ctrl: bool = false, alt: bool = false, shift: bool = false) -> void:
 	for pressed: bool in [true, false]:
 		var event := InputEventKey.new()
 		event.keycode = keycode
@@ -500,6 +635,7 @@ func key(keycode: Key, unicode: int = 0, ctrl: bool = false, alt: bool = false) 
 		event.unicode = unicode if pressed else 0
 		event.ctrl_pressed = ctrl
 		event.alt_pressed = alt
+		event.shift_pressed = shift
 		event.pressed = pressed
 		root.push_input(event)
 
@@ -509,12 +645,317 @@ func frames(count: int = 3) -> void:
 		await process_frame
 
 
+func type_key(c: String) -> void:
+	if c == "\n":
+		key(KEY_ENTER)
+	elif c == "\t":
+		key(KEY_TAB)
+	else:
+		key(KEY_SPACE if c == " " else OS.find_keycode_from_string(c.to_upper()), c.unicode_at(0))
+
+
 func type_text(text: String) -> void:
 	for c: String in text:
-		var code := c.unicode_at(0)
-		var keycode := KEY_SPACE if c == " " else OS.find_keycode_from_string(c.to_upper())
-		key(keycode, code)
+		type_key(c)
 		await frames()
+
+
+# All the keys in one frame, as when the editor was busy while they were typed.
+func burst(text: String) -> void:
+	for c: String in text:
+		type_key(c)
+	await frames()
+
+
+func click(at: Vector2, double: bool = false) -> void:
+	for pressed: bool in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed else 0
+		event.position = at
+		event.global_position = at
+		event.double_click = double and pressed
+		event.pressed = pressed
+		root.push_input(event)
+
+
+func make_editor(size: Vector2 = Vector2(800, 500)) -> CodeScript:
+	var editor := CodeScript.new()
+	editor.size = size
+	root.add_child(editor)
+	return editor
+
+
+func drop_editor(editor: CodeScript) -> void:
+	editor.shutdown()
+	editor.free()
+
+
+func test_keys_in_one_frame() -> void:
+	var editor := make_editor()
+	var code := editor.code
+	var a := "state a:\n  "
+	# [before, typed with a frame after each key, then in one frame, expected]
+	var cases := [
+		[a + "s(\"a\")¦", ".re", "v\n", a + "s(\"a\").rev\n  ¦"],
+		[a + "¦", "s(\"kic", "k\")\n", a + "s(\"kick\")\n  ¦"],
+		[a + "s(\"a\")¦", ".ga", "x\n", a + "s(\"a\").gax\n  ¦"],
+		[a + "s(\"kick\")¦", ".fas", "t(2)\n", a + "s(\"kick\").fast(2)\n  ¦"],
+		[a + "s(\"a\")¦", ".re", "v\t", a + "s(\"a\").rev  ¦"],
+		# Nothing was on screen yet, so nothing can have been chosen.
+		[a + "¦", "", "sta\n", a + "sta\n  ¦"],
+		# The list of ".r" is updated before Enter takes from it.
+		[a + "s(\"a\")¦", ".r", "el\n", a + "s(\"a\").release(¦)"],
+	]
+	for entry: Array in cases:
+		await start(editor, entry[0])
+		await type_text(entry[1])
+		await burst(entry[2])
+		check("%s then %s in one frame" % [(entry[0] + entry[1]).c_escape(), entry[2].c_escape()],
+				marked_text(code) == entry[3], marked_text(code).c_escape())
+
+	await start(editor, a + "s(\"a\")¦")
+	await burst(".every(4, ")
+	check("the hint after keys in one frame", code.underlines.hint == "every(numeric, transform)", code.underlines.hint)
+	key(KEY_ESCAPE)
+	await frames()
+	await start(editor, a + "s(\"a\")¦")
+	for c: String in ".every(":
+		type_key(c)
+	key(KEY_ESCAPE)
+	await frames()
+	check("Escape in the same frame as the call leaves no hint", code.underlines.hint == "" and not code.is_completing(),
+			code.underlines.hint)
+
+	# Ctrl+Space in the same frame as the key before it keeps its list.
+	await start(editor, a + "¦")
+	type_key("s")
+	key(KEY_SPACE, 0, true)
+	await frames()
+	check("Ctrl+Space right after a key leaves its list open", code.is_completing())
+	await start(editor, a + "s(\"a\")¦")
+	await type_text(".")
+	type_key("r")
+	key(KEY_DOWN)
+	await frames()
+	check("the arrows right after a key choose from the updated list", code.is_completing()
+			and code.get_code_completion_selected_index() == 1, str(code.get_code_completion_selected_index()))
+	# A modifier between two keys of one frame is not the last key typed.
+	await start(editor, a + "¦")
+	type_key("s")
+	type_key("t")
+	key(KEY_SHIFT)
+	await frames()
+	check("Shift does not stop the list from opening", code.is_completing())
+	drop_editor(editor)
+
+
+# Opens a list on "sta", does something to the text or caret and presses the key
+# that takes an entry, all in one frame.
+func left_behind(editor: CodeScript, what: String, change: Callable, keycode: Key, wait: bool = false) -> void:
+	var code := editor.code
+	editor.set_text("")
+	await start(editor, "seed 1\nstate a:\n  s(\"gong\")\n  ¦")
+	await type_text("sta")
+	var open := code.is_completing()
+	change.call()
+	if wait:
+		await frames()
+	key(keycode)
+	await frames()
+	check("%s, then %s%s: nothing is taken" % [what, OS.get_keycode_string(keycode), " a frame later" if wait else ""],
+			open and not code.text.contains("stack"), "%s open=%s" % [code.text.c_escape(), open])
+
+
+func test_list_left_behind() -> void:
+	var editor := make_editor()
+	var code := editor.code
+	var elsewhere := LineEdit.new()
+	root.add_child(elsewhere)
+	var changes := {
+		"goto()": func() -> void: editor.goto(3, 6),
+		"Ctrl+A": func() -> void: key(KEY_A, 0, true),
+		"a click elsewhere": func() -> void:
+			click(code.global_position + Vector2(code.get_rect_at_line_column(0, 3).get_center())),
+		"text without a key": func() -> void: code.insert_text_at_caret("x"),
+		"Ctrl+Z": func() -> void: key(KEY_Z, 0, true),
+		"Ctrl+Z and Ctrl+Shift+Z": func() -> void:
+			key(KEY_Z, 0, true)
+			key(KEY_Z, 0, true, false, true),
+		"Ctrl+K": func() -> void: key(KEY_K, 0, true),
+		"a reload": func() -> void: editor.replace_text("state b:\n  s(\"kick\")\n  sta"),
+		"set_text()": func() -> void: editor.set_text("state b:\n  s(\"kick\")\n  sta"),
+		"focus lost, text changed, focus back": func() -> void:
+			elsewhere.grab_focus()
+			code.insert_text_at_caret("x")
+			code.grab_focus(),
+	}
+	for what: String in changes:
+		for keycode: Key in [KEY_ENTER, KEY_TAB]:
+			for wait: bool in [false, true]:
+				# Undo and redo leave the same text and caret, in two edits.
+				if not (wait and what == "Ctrl+Z and Ctrl+Shift+Z"):
+					await left_behind(editor, what, changes[what], keycode, wait)
+
+	# goto() and Ctrl+A leave no list to be seen, and the key does what it does without one.
+	for what: String in ["goto()", "Ctrl+A"]:
+		var texts := PackedStringArray()
+		for listed: bool in [true, false]:
+			editor.set_text("")
+			await start(editor, "state a:\n  s(\"gong\")\n  sta¦" if not listed else "state a:\n  s(\"gong\")\n  ¦")
+			if listed:
+				await type_text("sta")
+			changes[what].call()
+			await frames()
+			check("%s closes the list" % what, not code.is_completing())
+			key(KEY_ENTER)
+			await frames()
+			texts.append(marked_text(code))
+		check("%s then Enter is as without a list" % what, texts[0] == texts[1], str(texts))
+
+	# Typing over an automatic bracket moves the caret without an edit.
+	await start(editor, "state a:\n  s(\"¦\")")
+	await type_text("ki")
+	var open := code.is_completing()
+	await type_text("\"")
+	check("typing over an automatic quote closes the list", open and not code.is_completing(), code.text.c_escape())
+
+	# Entries only confirm for the place they were listed for.
+	await start(editor, "state a:\n  ¦")
+	await type_text("sta")
+	code.insert_text_at_caret("x")
+	code.confirm_code_completion()
+	check("accepting refuses an entry of another text", code.text == "state a:\n  stax", code.text.c_escape())
+	await start(editor, "state a:\n  ¦")
+	await type_text("sta")
+	code.set_caret_column(2)
+	code.confirm_code_completion()
+	check("or of another caret", code.text == "state a:\n  sta", code.text.c_escape())
+
+	# Accepting a call with quotes goes on to their list, unless the text is undone first.
+	await start(editor, "state a:\n  s(\"a\")¦")
+	await type_text(".sca")
+	key(KEY_ENTER)
+	key(KEY_Z, 0, true)
+	await frames()
+	check("undo in the same frame as an accept opens nothing", not code.is_completing(), code.text.c_escape())
+
+	# What was typed before a jump opens nothing where the caret lands.
+	await start(editor, "state a:\n  si\n  ¦")
+	type_key("s")
+	editor.goto(2, 5)
+	await frames()
+	check("a key and goto() in one frame open nothing", not code.is_completing())
+
+	elsewhere.free()
+	drop_editor(editor)
+
+
+# The first row of the list, where CodeEdit puts it below the caret.
+func list_row(code: CodeEdit, row: int) -> Vector2:
+	var caret := Rect2(code.get_rect_at_line_column(code.get_caret_line(), code.get_caret_column()))
+	return code.global_position + Vector2(caret.end.x, caret.end.y + code.get_line_height() * (row + 0.6))
+
+
+func test_list_on_screen() -> void:
+	var editor := make_editor()
+	var code := editor.code
+	var a := "state a:\n  "
+
+	# The mouse.
+	await start(editor, a + "¦")
+	await type_text("si")
+	click(list_row(code, 1))
+	await frames()
+	var index := code.get_code_completion_selected_index()
+	check("a click in the list marks an entry", index == 1, str(index))
+	var chosen: String = code.get_code_completion_option(maxi(index, 0))["default_value"]["name"]
+	click(list_row(code, 1), true)
+	await frames()
+	check("a double click takes it", code.text == a + chosen, code.text.c_escape())
+	await start(editor, a + "¦")
+	await type_text("si")
+	var at := list_row(code, 1)
+	code.insert_text_at_caret("x")
+	click(at, true)
+	await frames()
+	check("a double click on a list of another text takes nothing", not code.text.contains("(")
+			and not code.is_completing(), code.text.c_escape())
+
+	# Enter and Tab put the entry in front of the rest of a word, with Shift over it.
+	for entry: Array in [[KEY_ENTER, false, "kick¦ck"], [KEY_TAB, false, "kick¦ck"], [KEY_ENTER, true, "kick¦"],
+			[KEY_TAB, true, "kick¦"], [KEY_KP_ENTER, false, "kick¦ck"]]:
+		await start(editor, a + "s(\"k¦ck\")")
+		await type_text("i")
+		key(entry[0], 0, false, false, entry[1])
+		await frames()
+		check("%s%s in the middle of a word" % ["Shift+" if entry[1] else "", OS.get_keycode_string(entry[0])],
+				marked_text(code) == a + "s(\"%s\")" % entry[2], marked_text(code).c_escape())
+		code.undo()
+		check("one undo takes it back", code.text == a + "s(\"kick\")", code.text.c_escape())
+
+	await start(editor, a + "n(\"0\").scale(\"¦\")")
+	await type_text("D4")
+	key(KEY_ENTER)
+	await frames()
+	check("an upper-case root that is complete stays as typed", code.text.contains("scale(\"D4\n"), code.text.c_escape())
+
+	await start(editor, a + "s¦")
+	code.add_caret(0, 0)
+	key(KEY_SPACE, 0, true)
+	await frames()
+	check("nothing is offered with several carets", not code.is_completing())
+	code.remove_secondary_carets()
+
+	# The catalog.
+	await start(editor, a + "s(\"¦\")")
+	await type_text("k")
+	code.set_catalog(CueCatalog.load_default())
+	check("a new catalog closes the list", not code.is_completing())
+	var path := "user://test_cue_completion_catalog.json"
+	FileAccess.open(path, FileAccess.WRITE).store_string(JSON.stringify({"version": 1, "instruments": {"choir":
+			{"preset": "PadSynthPreset", "role": "pad", "description": "My choir.", "controls": {}}}}))
+	var before: Variant = ProjectSettings.get_setting(CueCatalog.PROJECT_SETTING, "")
+	ProjectSettings.set_setting(CueCatalog.PROJECT_SETTING, path)
+	editor.reload_catalog()
+	await start(editor, a + "s(\"¦\")")
+	await type_text("ch")
+	check("completion offers the instruments of a reloaded catalog", code.is_completing()
+			and code.get_code_completion_option(0)["default_value"]["name"] == "choir", code.text.c_escape())
+	ProjectSettings.set_setting(CueCatalog.PROJECT_SETTING, before)
+	DirAccess.remove_absolute(path)
+	drop_editor(editor)
+
+	await test_low_dock()
+
+
+func test_low_dock() -> void:
+	var editor := make_editor()
+	var scaled := Theme.new()
+	scaled.default_base_scale = 2.0
+	editor.theme = scaled
+	check("the text area's least height grows with the editor scale", editor.code.custom_minimum_size.y == 120.0,
+			str(editor.code.custom_minimum_size.y))
+	drop_editor(editor)
+
+	var code := EditScript.new()
+	root.add_child(code)
+	var row := float(code.get_line_height())
+	for entry: Array in [[row + 8.0, false, "one row high"], [row * 2.0 + 20.0, true, "with a row below the caret"]]:
+		code.size = Vector2(500, entry[0])
+		code.text = ""
+		code.grab_focus()
+		await frames()
+		await type_text("st")
+		check("a text area %s %s the list" % [entry[2], "shows" if entry[1] else "does not open"],
+				code.is_completing() == entry[1], str(code.size.y))
+	code.size.y = row + 8.0
+	await frames()
+	check("a list that loses its room closes", not code.is_completing())
+	key(KEY_ENTER)
+	await frames()
+	check("and Enter is a new line", code.text == "st\n", code.text.c_escape())
+	code.free()
 
 
 func start(editor: CodeScript, marked: String) -> void:
@@ -805,9 +1246,8 @@ func test_underlines() -> void:
 	editor.set_text(many)
 	await wait_checked(editor)
 	await frames()
-	var begin := Time.get_ticks_usec()
+	var msec := quickest_msec(func() -> void: found = underlines.rects(), code.completion.context)
 	found = underlines.rects()
-	var msec := (Time.get_ticks_usec() - begin) / 1000.0
 	check("with %d errors drawing looks only at the screen" % editor.diagnostics.size(),
 			editor.diagnostics.size() > 3000 and found.size() < 100 and msec < 30.0,
 			"%d rects, %.1f ms" % [found.size(), msec])
@@ -837,6 +1277,86 @@ func test_underlines() -> void:
 	editor.shutdown()
 	check("nothing is left running", not editor.is_checking())
 	editor.free()
+
+
+# Every character of a wrapped line, from the first of a row to the last.
+func test_wrapped_lines() -> void:
+	var editor := make_editor()
+	var code := editor.code
+	code.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	var wrong: Array[String] = []
+	var rows_seen := 0
+	for indented: bool in [false, true]:
+		code.indent_wrapped_lines = indented
+		for width: int in [150, 260, 370]:
+			for text: String in ["  s(\"kick ~ snare ~ kick ~ snare ~ kick ~ snare ~ kick ~ snare\")",
+					"  s(\"" + "abcdegh".repeat(12) + "\")"]:
+				editor.size = Vector2(width, 600)
+				code.text = text
+				await frames(2)
+				var first := 0
+				var rows := code.get_line_wrapped_text(0)
+				for k: int in rows.size():
+					var y := Rect2(code.get_rect_at_line_column(0, 1)).get_center().y + k * code.get_line_height()
+					var got: Array[int] = []
+					for x: int in int(code.size.x):
+						var at := code.char_at(Vector2(x + 0.5, y))
+						if at.y == 0 and at.x < text.length() and (got.is_empty() or got[-1] != at.x):
+							got.append(at.x)
+					var expected: Array[int] = []
+					for column: int in range(first, first + rows[k].length()):
+						if text[column] != " " or column in got:
+							expected.append(column)
+					if got != expected:
+						wrong.append("width %d row %d: %s not %s" % [width, k, got, expected])
+					first += rows[k].length()
+					rows_seen += 1
+	check("hover finds every character of wrapped rows", rows_seen > 30 and wrong.is_empty(), str(wrong.slice(0, 3)))
+
+	# A word that is broken over rows is underlined on each, up to the row's end.
+	code.indent_wrapped_lines = false
+	editor.size = Vector2(200, 600)
+	code.text = "gong".repeat(20)
+	code.underlines.set_diagnostics([diagnostic(1, 1)])
+	await frames()
+	var rows := code.get_line_wrapped_text(0)
+	var found := code.underlines.rects()
+	var font := code.get_theme_font("font")
+	var font_size := code.get_theme_font_size("font_size")
+	wrong.clear()
+	for k: int in mini(rows.size(), found.size()):
+		var wide := font.get_string_size(rows[k], HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+		var rect: Rect2 = found[k]["rect"]
+		if absf(rect.size.x - wide) > 3.0 or absf(rect.position.x - found[0]["rect"].position.x) > 1.0:
+			wrong.append("row %d: %s for %s" % [k, rect, wide])
+	check("a broken word is underlined on every row", rows.size() > 2 and found.size() == rows.size() and wrong.is_empty(),
+			"%d rows, %d rects %s" % [rows.size(), found.size(), wrong])
+	drop_editor(editor)
+
+
+func test_off_the_list_and_hint() -> void:
+	var editor := make_editor()
+	var code := editor.code
+	var underlines := code.underlines
+	await start(editor, "  gonk(1)     gang(2)\n  s(\"a\").every¦")
+	await type_text("(")
+	underlines.set_diagnostics([diagnostic(1, 3), diagnostic(1, 15)])
+	await frames()
+	var all := underlines.rects()
+	var box := underlines.hint_rect()
+	var drawn := underlines.drawn()
+	check("the lines keep off the code hint, and only off it", all.size() == 2 and drawn.size() == 1
+			and drawn[0] == all[0] and box.intersects(all[1]["rect"]) and not box.intersects(all[0]["rect"]),
+			"hint %s, drawn %s of %s" % [box, drawn, all])
+	await start(editor, "  gonk(1)\n  s(\"a\")¦")
+	await type_text(".")
+	underlines.set_diagnostics([diagnostic(1, 3)])
+	await frames()
+	check("and none are drawn over the list", code.is_completing() and underlines.rects().size() == 1
+			and underlines.drawn().is_empty(), str(underlines.drawn()))
+	code.cancel_code_completion()
+	check("and they come back", underlines.drawn().size() == 1)
+	drop_editor(editor)
 
 
 func wait_checked(editor: CodeScript) -> void:

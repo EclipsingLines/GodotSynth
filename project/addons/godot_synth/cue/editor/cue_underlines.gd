@@ -22,6 +22,8 @@ const MAX_CHARS: int = 200
 var hint: String = ""
 var hint_below: bool = false
 
+var _hint_lead: String = ""   # the hint up to its current argument, where the caret is
+
 var _edit: CodeEdit
 var _context: ContextScript
 # Line -> {text: the line as it was checked, spans: [{from, to, error, message}]}
@@ -35,6 +37,13 @@ func _init(edit: CodeEdit, context: ContextScript) -> void:
 	focus_mode = Control.FOCUS_NONE
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	clip_contents = true
+
+
+## Takes the text given to set_code_hint().
+func set_hint(text: String) -> void:
+	var mark := String.chr(0xFFFF)
+	_hint_lead = text.left(maxi(text.find(mark), 0))
+	hint = text.replace(mark, "")
 
 
 func set_diagnostics(diagnostics: Array) -> void:
@@ -115,12 +124,28 @@ func rects() -> Array:
 	return out
 
 
+## Where the character at a column is, with a negative x off screen. CodeEdit
+## gives it for the column after the character, which after the last one of a
+## wrapped row is on the next row: that one is placed after the one before it.
+func char_rect(line: int, column: int) -> Rect2:
+	var length := _edit.get_line(line).length()
+	var after := mini(column + 1, length)
+	if column > 0 and after < length \
+			and _edit.get_line_wrap_index_at_column(line, column) != _edit.get_line_wrap_index_at_column(line, after):
+		var before := Rect2(_edit.get_rect_at_line_column(line, column))
+		if before.position.x < 0.0:
+			return before
+		var width := _edit.get_theme_font("font").get_char_size(_edit.get_line(line).unicode_at(column),
+				_edit.get_theme_font_size("font_size")).x
+		return Rect2(before.end.x, before.position.y, width, before.size.y)
+	return Rect2(_edit.get_rect_at_line_column(line, after))
+
+
 func _add_rects(out: Array, line: int, entry: Dictionary) -> void:
 	var length := _edit.get_line(line).length()
 	var run := Rect2()
 	for column: int in range(entry["from"], mini(entry["to"], entry["from"] + MAX_CHARS)):
-		# CodeEdit gives the rectangle of the character before a column.
-		var at := Rect2(_edit.get_rect_at_line_column(line, mini(column + 1, length)))
+		var at := char_rect(line, column)
 		if at.position.x < 0.0:
 			continue
 		if column >= length:   # the cell after the line
@@ -145,21 +170,28 @@ func thickness() -> float:
 	return maxf(1.0, roundf(_edit.get_theme_font_size("font_size") / 14.0))
 
 
-func _draw() -> void:
-	# The completion list is drawn by the CodeEdit below this, so keep off it.
+## The rects() to draw: none while the completion list is open, which CodeEdit
+## draws below this child, and none where the code hint is.
+func drawn() -> Array:
 	if _lines.is_empty() or _edit.get_code_completion_selected_index() >= 0:
+		return []
+	var covered := hint_rect()
+	return rects().filter(func(entry: Dictionary) -> bool: return not covered.intersects(entry["rect"]))
+
+
+func _draw() -> void:
+	var found := drawn()
+	if found.is_empty():
 		return
 	var dark := _edit.get_theme_color("font_color").get_luminance() > 0.5
 	var error := Color(1.0, 0.36, 0.36) if dark else Color(0.82, 0.0, 0.05)
 	var warning := Color(1.0, 0.82, 0.25) if dark else Color(0.68, 0.43, 0.0)
 	var width := thickness()
-	var covered := _hint_rect()
 	# Warnings first, so that an error on the same word stays on top.
-	var found := rects()
 	for errors: bool in [false, true]:
 		for entry: Dictionary in found:
 			var rect: Rect2 = entry["rect"]
-			if entry["error"] != errors or covered.intersects(rect):
+			if entry["error"] != errors:
 				continue
 			var y := rect.end.y - width * 2.0
 			var points := PackedVector2Array()
@@ -173,13 +205,17 @@ func _draw() -> void:
 			draw_polyline(points, error if errors else warning, width, true)
 
 
-# Where CodeEdit's code hint is, about: the row above or below the caret's.
-func _hint_rect() -> Rect2:
+## Where CodeEdit draws the code hint: from the current argument's place at the
+## caret, on the row above or below it.
+func hint_rect() -> Rect2:
 	if hint.is_empty():
 		return Rect2()
-	var caret := _edit.get_caret_draw_pos()
-	var height := float(_edit.get_line_height())
-	var top := caret.y if hint_below else caret.y - height * 2.0
-	var width := _edit.get_theme_font("font").get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1,
-			_edit.get_theme_font_size("font_size")).x
-	return Rect2(caret.x - width, top, width * 2.0, height)
+	var font := _edit.get_theme_font("font")
+	var font_size := _edit.get_theme_font_size("font_size")
+	var box := _edit.get_theme_stylebox("panel", "TooltipPanel").get_minimum_size() + Vector2(
+			font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x, font.get_height(font_size))
+	var at := _edit.get_caret_draw_pos()
+	var spacing := float(_edit.get_theme_constant("line_spacing"))
+	at.x -= font.get_string_size(_hint_lead, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	at.y += spacing / 2.0 if hint_below else spacing - box.y - _edit.get_line_height()
+	return Rect2(at, box)
