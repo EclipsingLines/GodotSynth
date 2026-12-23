@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An **Instruments** dock for the project's cue catalog: add a saved patch by dragging it in, name it, hear it, pick which of its settings cues may move, set its level with **Measure** and save. No JSON by hand; a file written by hand keeps everything that is not changed in the panel (`tests/test_instrument_rack.gd`).
 - Named layers in cue states: `layer drums when danger > 0.5 fade 2:` with its own lines. A layer plays in phase with its state all the time and fades in and out with a param, with hysteresis (`margin`), also for notes that are already sounding. A state's crossfade and a layer's fade multiply. A silent layer does not play instruments of the role `drums`, and is left out of `note_played` and `get_upcoming_notes()` (`tests/test_cue_layers.gd`).
 - `sync` on a transition: the new state enters in phase with the one it replaces instead of starting over.
 - `bind inst.gain <- param` now changes the volume of the instrument's players, also of sounding notes.

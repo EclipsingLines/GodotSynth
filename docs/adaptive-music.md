@@ -130,7 +130,27 @@ The [language reference](cue-language.html#layers) has the exact rules.
 A cue can play any sound you have made, not only the built-in instruments.
 
 1. In the inspector, save the sound's configuration (`VASynthConfiguration` or `ResonatorSynthConfiguration`) as a resource, for example `res://sounds/choir.tres`.
-2. Write a project catalog, `res://music/instruments.json`:
+2. Open the **Instruments** dock at the bottom of the editor, beside **Cue**. The first time, press **Create**: it writes `res://cue_instruments.json` and sets the project setting `godot_synth/cue/project_catalog`.
+3. Drag `choir.tres` from the FileSystem dock onto the panel (or use **Add Patch...**). The instrument gets the file's name, and the usual controls the sound has (`lpf`, `lpq`, `hpf`, `detune`).
+4. Set the role and the default note, listen with **Play note** and **Phrase**, and press **Measure**: it sets `trim_db` so that the sound is as loud as the built-in instruments.
+5. Press **Save** (or Ctrl+S), and use the name in a cue:
+
+```cue
+state calm:
+  n("<0 2 4>").scale("D3:minor").s("choir")
+```
+
+The **Cue** dock completes and checks the new name at once.
+
+In the panel:
+
+- **Controls a cue can move**: each row is a control a cue writes (`.lpf(800)`), the parameter of the sound it sets, the range the cue writes and the range the parameter gets. The list of parameters holds only what this sound has. The sliders under **Hear it** move a control while a note plays; they save nothing.
+- Built-in instruments are read-only. **Copy to project** makes your own version; with the same name it replaces the built-in one.
+- **Add > Built-in preset** and **Add > Silent marker** add the other two kinds of instrument.
+- After a rename, the panel lists the cues that still use the old name. It does not change them.
+- **More > Copy instrument table for prompts** copies the saved instruments for a language model that writes cues.
+
+The catalog is a JSON file, and you can also edit it by hand. The panel leaves what you did not change as it was written, so the two go together:
 
 ```json
 {
@@ -141,15 +161,7 @@ A cue can play any sound you have made, not only the built-in instruments.
 }
 ```
 
-3. Choose that file in **Project > Project Settings > Godot Synth > Cue > Project Catalog**.
-4. Use the name in a cue:
-
-```cue
-state calm:
-  n("<0 2 4>").scale("D3:minor").s("choir")
-```
-
-The built-in instruments stay available, and an entry with one of their names replaces it. The [catalog reference](cue-language.html#project-catalog) lists every key, including `controls` that let a cue set the patch's filter, pitch and other parameters.
+The built-in instruments stay available, and an entry with one of their names replaces it. The [catalog reference](cue-language.html#project-catalog) lists every key.
 
 ## 4. Set a parameter
 

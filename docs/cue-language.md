@@ -328,6 +328,8 @@ snare | drums | punchy, noisy | gain, velocity, legato, hpf | Snare drum: noise 
 
 The project setting `godot_synth/cue/project_catalog` names a JSON file of your own instruments. It is merged over the default catalog: a new name is added, and a name that exists is replaced as a whole. `CuePlayer`, `CueRenderer`, `tools/cue_check.gd`, the editor's check on save and `tools/cue_prompt.gd` all use the merged catalog. A catalog given explicitly (`CuePlayer.catalog`, `--catalog`) is used alone. In a script, `CueCatalog.load_project()` returns the merged catalog and `CueCatalog.load_default()` the built-in one.
 
+The **Instruments** dock edits this file, so you need not write it by hand: see [Play your own patches](adaptive-music.html#3-play-your-own-patches).
+
 ```json
 {
   "version": 1,
