@@ -171,8 +171,8 @@ private:
 	// what the audio thread reads.
 	std::shared_ptr<SynthMacroBlock> macro_owner;
 	std::atomic<SynthMacroBlock *> macros{ nullptr };
-	// Audio thread: the last chunk was not silent, so a macro glides.
-	bool heard = false;
+	// Audio thread, with macros: the frame after the last sample a voice put out.
+	int64_t sounded_until = 0;
 
 	// Audio thread.
 	SynthParameterRamps parameter_ramps;

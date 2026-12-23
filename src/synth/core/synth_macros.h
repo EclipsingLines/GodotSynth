@@ -82,7 +82,8 @@ public:
 	// Takes in the changes made with set(), as of p_frame.
 	void take_changes(int64_t p_frame, float p_sample_rate);
 	// Heads for p_value from p_frame on, over the macro's smoothing time or
-	// over p_frames if that is longer.
+	// over p_frames if that is longer. With p_frames > 0 it is a ramp that was
+	// asked for, which runs its length also while nothing sounds.
 	void set_target(int p_slot, float p_value, int64_t p_frame, int64_t p_frames, float p_sample_rate);
 	enum Change {
 		STILL,
@@ -90,19 +91,27 @@ public:
 		ARRIVED, ///< A value reached its target.
 	};
 	// Writes the values for the block that starts at p_position. With p_jump
-	// every value is at its target at once: nothing is sounding.
+	// nothing is sounding: every glide that is not a ramp is at its target at once.
 	Change update(int64_t p_position, bool p_jump);
 	// The most frames that can be mixed from p_position before a value changes.
 	int64_t frames_until_change(int64_t p_position) const;
+	// Every value arrives: the clock the glides were counted on ends here.
+	void finish_all();
+	// A scheduled change reached the slot: a new default leaves it alone.
+	void keep_value(int p_slot) {
+		if (p_slot >= 0 && p_slot < count.load(std::memory_order_acquire)) {
+			slots[p_slot].set_by_game.store(true, std::memory_order_relaxed);
+		}
+	}
 
 private:
 	struct Slot {
 		// Main thread
 		String name;
 		float declared_default = 0.0f;
-		bool set_by_game = false;
 		bool warned = false;
 		// Both threads
+		std::atomic<bool> set_by_game{ false };
 		std::atomic<float> pending{ 0.0f };
 		std::atomic<bool> has_pending{ false };
 		std::atomic<float> published{ 0.0f };
@@ -113,6 +122,7 @@ private:
 		float to = 0.0f;
 		int64_t start = 0;
 		int64_t length = 0; // 0: at rest
+		bool ramp = false; // Asked for with a length of its own
 	};
 
 	Slot slots[CAPACITY];

@@ -449,6 +449,7 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 		case SynthNoteEvent::SET_MACRO:
 			if (macro_owner && !OutputStage::is_non_finite(p_event.value)) {
 				macro_owner->set_target(p_event.macro, CLAMP(p_event.value, 0.0f, 1.0f), p_event.frame, p_event.ramp_frames, sample_rate);
+				macro_owner->keep_value(p_event.macro);
 			}
 			break;
 		case SynthNoteEvent::SET_MASTER_CHAIN:
@@ -514,6 +515,9 @@ void SynthAudioStreamPlayback::abandon() {
 	parameter_ramps.finish_all();
 	// The player's next playback advances the macros. The master chain that rings
 	// on here goes on reading them.
+	if (macros.load(std::memory_order_relaxed) != nullptr) {
+		macro_owner->finish_all();
+	}
 	macros.store(nullptr, std::memory_order_release);
 
 	while (active_voice_count > 0) {
@@ -566,7 +570,7 @@ void SynthAudioStreamPlayback::process_events(int64_t p_block_start) {
 		}
 		// A late ramp still ends on its frame: the ramp after it starts from there.
 		// A gain keeps a few milliseconds of it, or the rest of the way would click.
-		if (late && (event.type == SynthNoteEvent::RAMP_PARAMETER || event.type == SynthNoteEvent::GAIN_RAMP)) {
+		if (late && (event.type == SynthNoteEvent::RAMP_PARAMETER || event.type == SynthNoteEvent::GAIN_RAMP || event.type == SynthNoteEvent::SET_MACRO)) {
 			const int32_t shortest = event.type == SynthNoteEvent::GAIN_RAMP ? MIN(event.ramp_frames, LATE_GAIN_RAMP_FRAMES) : 0;
 			event.ramp_frames = (int32_t)MAX((int64_t)shortest, event.ramp_frames - (p_block_start - event.frame));
 		}
@@ -715,6 +719,10 @@ int SynthAudioStreamPlayback::_mix(AudioFrame *p_buffer, float p_rate_scale, int
 	int done = 0;
 	while (done < p_frames) {
 		const int64_t position = block_start + done;
+		// Asked before this frame's events: with a voice in the mix, or within a
+		// master tail of the last sample one put out, a macro glides. Counted in
+		// samples, so that the answer does not depend on how the mix is cut up.
+		const bool heard = active_voice_count > 0 || (sounded_until > 0 && position - sounded_until < master_bus.get_tail_frames());
 		apply_pending_until(position);
 		int frames = MIN(MIX_CHUNK, p_frames - done);
 		if (pending_count > 0) {
@@ -748,7 +756,17 @@ int SynthAudioStreamPlayback::_mix(AudioFrame *p_buffer, float p_rate_scale, int
 		if (measure_tail) {
 			master_bus.parameters_moved(sample_rate);
 		}
+		const bool voiced = active_voice_count > 0;
 		mix_chunk(p_buffer + done, frames);
+		if (values != nullptr && voiced) {
+			int last = frames - 1;
+			while (last >= 0 && mono_mix[last] == 0.0f) {
+				last--;
+			}
+			if (last >= 0) {
+				sounded_until = position + last + 1;
+			}
+		}
 		done += frames;
 	}
 	// Every frame this call mixed, silent or not. Kept out of mix_chunk, which
@@ -758,8 +776,7 @@ int SynthAudioStreamPlayback::_mix(AudioFrame *p_buffer, float p_rate_scale, int
 }
 
 void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames) {
-	heard = active_voice_count > 0 || master_bus.is_ringing();
-	if (!heard) {
+	if (active_voice_count == 0 && !master_bus.is_ringing()) {
 		master_bus.idle();
 		master_bypassed.store(false, std::memory_order_relaxed);
 		// Fill with silence

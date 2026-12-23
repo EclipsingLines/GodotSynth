@@ -56,7 +56,8 @@ private:
 	void release_playback();
 
 	// Helper methods for voice pool
-	void initialize_voice_pool();
+	// p_read_macros: sources may have been added since the configuration was assigned.
+	void initialize_voice_pool(bool p_read_macros = true);
 	// The pool with voices that can play, built if need be; false without an engine.
 	bool ensure_voice_pool();
 	bool ensure_playback();

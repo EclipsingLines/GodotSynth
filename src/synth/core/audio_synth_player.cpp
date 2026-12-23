@@ -246,7 +246,7 @@ void AudioSynthPlayer::set_configuration(const Ref<SynthConfiguration> &p_config
 	sync_output_stage();
 
 	// Reinitialize the voice pool with the new configuration
-	initialize_voice_pool();
+	initialize_voice_pool(false);
 }
 
 Ref<SynthConfiguration> AudioSynthPlayer::get_configuration() const {
@@ -270,9 +270,12 @@ void AudioSynthPlayer::set_steal_policy(StealPolicy p_policy) {
 	}
 }
 
-void AudioSynthPlayer::initialize_voice_pool() {
+void AudioSynthPlayer::initialize_voice_pool(bool p_read_macros) {
 	// A new pool. Notes already queued or sounding keep the one they were made
 	// for, which the playback holds until they are over.
+	if (p_read_macros) {
+		macro_block->declare(configuration);
+	}
 	voice_pool.instantiate();
 	voice_pool->set_steal_policy(steal_policy);
 

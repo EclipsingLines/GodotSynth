@@ -90,7 +90,7 @@ void SynthMacroBlock::declare(const Ref<SynthConfiguration> &p_config) {
 		slot.smoothing_ms.store(p_smoothing_ms, std::memory_order_relaxed);
 		if (known && slot.declared_default != p_default) {
 			slot.declared_default = p_default;
-			if (!slot.set_by_game) {
+			if (!slot.set_by_game.load(std::memory_order_relaxed)) {
 				slot.published.store(p_default, std::memory_order_relaxed);
 				slot.pending.store(p_default, std::memory_order_relaxed);
 				slot.has_pending.store(true, std::memory_order_release);
@@ -150,7 +150,7 @@ void SynthMacroBlock::declare(const Ref<SynthConfiguration> &p_config) {
 
 void SynthMacroBlock::set(int p_slot, float p_value) {
 	Slot &slot = slots[p_slot];
-	slot.set_by_game = true;
+	slot.set_by_game.store(true, std::memory_order_relaxed);
 	slot.published.store(p_value, std::memory_order_relaxed);
 	slot.pending.store(p_value, std::memory_order_relaxed);
 	slot.has_pending.store(true, std::memory_order_release);
@@ -192,19 +192,21 @@ void SynthMacroBlock::set_target(int p_slot, float p_value, int64_t p_frame, int
 	}
 	Slot &slot = slots[p_slot];
 	slot.published.store(p_value, std::memory_order_relaxed);
-	// Asked for again while on the way there: the glide goes on as it is.
-	if (p_value == slot.to && p_frames == 0) {
-		return;
-	}
-	const float from = slot.length > 0 ? value_at(slot, p_frame) : slot.to;
 	const int64_t smoothing = (int64_t)Math::round((double)slot.smoothing_ms.load(std::memory_order_relaxed) * 0.001 * (double)p_sample_rate);
 	// A step still takes one frame, so that update() sees it.
 	const int64_t length = MAX(MAX(smoothing, p_frames), (int64_t)1);
+	// There already, or asked for again while on the way: nothing changes, unless
+	// this change would get there sooner than the running ramp.
+	if (p_value == slot.to && (slot.length == 0 || (p_frames == 0 && slot.start + slot.length <= p_frame + length))) {
+		return;
+	}
+	const float from = slot.length > 0 ? value_at(slot, p_frame) : slot.to;
 	moving += slot.length > 0 ? 0 : 1;
 	slot.from = from;
 	slot.to = p_value;
 	slot.start = p_frame;
 	slot.length = length;
+	slot.ramp = p_frames > 0;
 }
 
 SynthMacroBlock::Change SynthMacroBlock::update(int64_t p_position, bool p_jump) {
@@ -220,7 +222,7 @@ SynthMacroBlock::Change SynthMacroBlock::update(int64_t p_position, bool p_jump)
 			continue;
 		}
 		// A glide of one frame is a step: it is there at once.
-		if (p_jump || slot.length <= 1 || p_position - slot.start >= slot.length) {
+		if ((p_jump && !slot.ramp) || slot.length <= 1 || p_position - slot.start >= slot.length) {
 			slot.length = 0;
 			moving--;
 			arrived = true;
@@ -252,6 +254,17 @@ std::shared_ptr<SynthMacroBlock> synth_default_macros(const Ref<SynthConfigurati
 	std::shared_ptr<SynthMacroBlock> macros = std::make_shared<SynthMacroBlock>();
 	macros->declare(p_config);
 	return macros;
+}
+
+void SynthMacroBlock::finish_all() {
+	const int size = count.load(std::memory_order_acquire);
+	for (int i = 0; i < size; i++) {
+		if (slots[i].length > 0) {
+			slots[i].length = 0;
+			slots[i].value.store(slots[i].to, std::memory_order_relaxed);
+		}
+	}
+	moving = 0;
 }
 
 namespace {

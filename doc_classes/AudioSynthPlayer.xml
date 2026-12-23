@@ -134,7 +134,7 @@
 			<param index="1" name="value" type="float" />
 			<param index="2" name="frame" type="int" />
 			<description>
-				Like [method set_macro], from frame [param frame] of the audio clock on (see [method get_mixed_frames]), for a change on the beat or a result an offline render can repeat. It takes one event. Of a scheduled and an immediate change the one applied last wins: an immediate one is applied at the start of the next mixed block and leaves later scheduled ones waiting. Returns [code]false[/code] if it was not queued. The same as [code]schedule_parameter("macro.&lt;name&gt;", value, frame)[/code]; [method schedule_parameter_ramp] with that name glides over [code]ramp_frames[/code], or the smoothing time if that is longer.
+				Like [method set_macro], from frame [param frame] of the audio clock on (see [method get_mixed_frames]), for a change on the beat or a result an offline render can repeat. It takes one event. Of a scheduled and an immediate change the one applied last wins: an immediate one is applied at the start of the next mixed block and leaves later scheduled ones waiting. Returns [code]false[/code] if it was not queued. The same as [code]schedule_parameter("macro.&lt;name&gt;", value, frame)[/code]; [method schedule_parameter_ramp] with that name glides over [code]ramp_frames[/code], or the smoothing time if that is longer. Such a ramp runs also while nothing sounds, and a late one still ends on [code]frame + ramp_frames[/code], taking the smoothing time at least.
 			</description>
 		</method>
 		<method name="schedule_note">

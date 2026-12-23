@@ -4,6 +4,7 @@
 #include "output_stage.h"
 #include <godot_cpp/classes/audio_server.hpp>
 #include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/variant/callable_method_pointer.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
 namespace godot {
@@ -96,7 +97,20 @@ Ref<EffectChain> SynthConfiguration::get_master_effect_chain() const {
 }
 
 void SynthConfiguration::set_macros(const TypedArray<SynthMacro> &p_macros) {
+	const Callable on_changed = callable_mp(this, &SynthConfiguration::on_macro_changed);
+	for (int i = 0; i < macros.size(); i++) {
+		const Ref<SynthMacro> macro = macros[i];
+		if (macro.is_valid() && macro->is_connected("changed", on_changed)) {
+			macro->disconnect("changed", on_changed);
+		}
+	}
 	macros = p_macros;
+	for (int i = 0; i < macros.size(); i++) {
+		const Ref<SynthMacro> macro = macros[i];
+		if (macro.is_valid() && !macro->is_connected("changed", on_changed)) {
+			macro->connect("changed", on_changed);
+		}
+	}
 	emit_changed();
 }
 

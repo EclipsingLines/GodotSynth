@@ -21,6 +21,8 @@ private:
 	Ref<EffectChain> master_effect_chain;
 	// Values the game sets by name (see SynthMacro).
 	TypedArray<SynthMacro> macros;
+	// Passes an edit of a macro on as `changed`, to the players.
+	void on_macro_changed() { emit_changed(); }
 	String output_bus = "Master";
 	int mod_update_rate = 8; // Default to 8 - controls how often modulation values are updated
 	// Output stage, applied to the player's whole output. Both off by default.

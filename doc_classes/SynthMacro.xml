@@ -10,13 +10,13 @@
 	</tutorials>
 	<members>
 		<member name="default_value" type="float" setter="set_default_value" getter="get_default_value" default="0.0">
-			The value until something sets the macro, 0 to 1. Also what an offline render of the configuration uses. A player takes a changed default only if [method AudioSynthPlayer.set_macro] has not been called for the macro.
+			The value until something sets the macro, 0 to 1. Also what an offline render of the configuration uses. A change reaches the players of a configuration that lists the macro; they take a changed default only if neither [method AudioSynthPlayer.set_macro] nor a schedule has set the macro.
 		</member>
 		<member name="name" type="String" setter="set_macro_name" getter="get_macro_name" default="&quot;&quot;">
 			The name used in [method AudioSynthPlayer.set_macro] and [member SynthMacroModSource.macro].
 		</member>
 		<member name="smoothing_ms" type="float" setter="set_smoothing_ms" getter="get_smoothing_ms" default="20.0">
-			A change glides to its target in a straight line over this many milliseconds, so that it cannot be heard as a step. 0 is a step. Default 20. The value moves every 16 frames while it glides.
+			A change glides to its target in a straight line over this many milliseconds, so that it cannot be heard as a step. 0 is a step. Default 20. An edit applies from the next change of the value on. The value moves every 16 frames while it glides.
 		</member>
 	</members>
 </class>

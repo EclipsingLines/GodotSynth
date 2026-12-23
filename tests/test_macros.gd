@@ -268,6 +268,111 @@ func test_zipper() -> void:
 	check("zipper: cutoff: as smooth as a slow ramp", measured[0] < 3.0 * measured[2] and measured[1] > 5.0 * measured[0],
 			"glide %f, step %f, 500 ms %f" % measured)
 
+# A glide cut off by the next value goes on from where it is: a game sets one every frame.
+func test_interrupted() -> void:
+	var changes: Array = []
+	for k in 8:
+		changes.append([1001 + 735 * k, [1.0, 0.2, 0.9, 0.4][k % 4]])
+	# The same number again, as a game that sends it on every frame does.
+	for k in 4:
+		changes.append([changes[7][0] + 300 * (k + 1), changes[7][1]])
+	var m := mixer_for(patch([gain_effect(1.0, follow("g"))], [], [macro("g")]))
+	m.schedule_note(0, 69.0, 1.0, 0, -1)
+	for change: Array in changes:
+		m.schedule_macro(0, "g", change[1], change[0])
+	var expected := func(i: int) -> float:
+		var from := 0.0
+		var to := 0.0
+		var at := 0
+		for k in 8:
+			if changes[k][0] > i:
+				break
+			from = lerpf(from, to, minf(float(changes[k][0] - at) / GLIDE, 1.0))
+			to = changes[k][1]
+			at = changes[k][0]
+		return from if at == 0 else glide(i, from, to, at)
+	var off := first_off(m.render(9000), unit(9000), expected)
+	check("interrupted: a new value goes on from where the glide is", off < 0, "off at %d" % off)
+
+	# The same target during a long ramp: the shorter glide takes over.
+	m = mixer_for(patch([gain_effect(1.0, follow("g"))], [], [macro("g")]))
+	m.schedule_note(0, 69.0, 1.0, 0, -1)
+	m.schedule_parameter_ramp(0, "macro.g", 1.0, 0, 2 * SR)
+	m.schedule_macro(0, "g", 1.0, 1001)
+	off = first_off(m.render(4000), unit(4000), func(i: int) -> float:
+		return glide(i, 0.0, 1.0, 0, 2 * SR) if i < 1001 else glide(i, 1001.0 / (2 * SR), 1.0, 1001))
+	check("interrupted: the same target takes over from a longer ramp", off < 0, "off at %d" % off)
+
+# A ramp that was asked for runs its length, with the first note and in the gaps.
+func test_ramps_in_silence() -> void:
+	var sound := patch([gain_effect(1.0, follow("g"))], [], [macro("g")])
+	for case: Array in [[0, 0, 44100], [0, 22050, 44100], [1000, 1000, 500]]:
+		var start: int = case[0]
+		var length: int = case[2]
+		var m := mixer_for(sound)
+		m.schedule_note(0, 69.0, 1.0, case[1], -1)
+		m.schedule_parameter_ramp(0, "macro.g", 1.0, start, length)
+		var off := first_off(m.render(46000), unit(46000, case[1]), func(i: int) -> float:
+			return glide(i, 0.0, 1.0, start, maxi(length, GLIDE)))
+		check("silence: a ramp of %d from %d, note at %d" % [length, start, case[1]], off < 0, "off at %d" % off)
+
+	# A scheduled value is clamped, as one that is set.
+	var m := mixer_for(patch([gain_effect(1.0, follow("g", 0.0, 0.5))]))
+	m.schedule_note(0, 69.0, 1.0, 0, -1)
+	m.schedule_macro(0, "g", 3.0, 0)
+	var off := first_off(m.render(3000), unit(3000), func(_i: int) -> float: return 0.5)
+	check("values: a scheduled value is clamped", off < 0, "off at %d" % off)
+
+# Whether a change glides or jumps does not depend on how the render is cut up.
+func test_block_sizes() -> void:
+	for tail: bool in [false, true]:
+		var master: Array = []
+		if tail:
+			var delay := DelayEffect.new()
+			delay.get_parameter("delay_time").base_value = 0.05
+			delay.get_parameter("feedback").base_value = 0.0
+			master = [delay]
+		var sound := patch([gain_effect(1.0, follow("g"))], master, [macro("g", 0.0, 1000.0)])
+		# Without a master chain, around where the voice leaves; with one, around
+		# where its tail ends too.
+		var frames: Array = []
+		for f in range(3010, 3500, 13):
+			frames.append(f)
+		for f in range(5298, 5482, 26):
+			frames.append(f)
+		if tail:
+			var length := int(delay_tail(master[0]) * SR)
+			for f in range(3000 + length - 600, 3000 + length + 1100, 31):
+				frames.append(f)
+		var differing: Array = []
+		var glided := 0
+		var jumped := 0
+		for f: int in frames:
+			var make := func() -> SynthOfflineMixer:
+				var m := mixer_for(sound)
+				m.schedule_note(0, 69.0, 1.0, 0, 3000)
+				m.schedule_macro(0, "g", 1.0, f)
+				m.schedule_note(0, 69.0, 1.0, f, -1)
+				return m
+			var total := f + 700
+			var whole: PackedVector2Array = make.call().render(total)
+			if peak(whole, f, total) > 0.1:
+				jumped += 1
+			else:
+				glided += 1
+			for size: int in [64, 441, 512, 1000]:
+				var m: SynthOfflineMixer = make.call()
+				var pieces := PackedVector2Array()
+				while pieces.size() < total:
+					pieces.append_array(m.render(mini(size, total - pieces.size())))
+				if differs(pieces.slice(f), whole.slice(f)) >= 0:
+					differing.append([f, size])
+		check("block sizes: glide or jump, master tail %s" % tail, differing.is_empty() and jumped > 0 and (not tail or glided > 0),
+				"%d glide, %d jump, differ: %s" % [glided, jumped, str(differing.slice(0, 6))])
+
+func delay_tail(effect: SynthAudioEffect) -> float:
+	return effect.get_tail_length()
+
 # "macro.<name>" in the parameter calls and in a note's controls.
 func test_names() -> void:
 	var reference := unit(6000)
@@ -430,6 +535,69 @@ func test_defaults_change() -> void:
 			and is_equal_approx(p.get_macro("h"), 0.7), str([p.get_macro("g"), p.get_macro("h")]))
 	p.free()
 
+# A tail that a slow ramp is lengthening is measured while it moves.
+func test_tail_while_moving() -> void:
+	var renders: Array = []
+	for by_macro: bool in [false, true]:
+		var r := Reverb.new()
+		r.room_size_parameter.base_value = 0.1
+		r.mix_parameter.base_value = 1.0
+		if by_macro:
+			drive(r.room_size_parameter, follow("size"), 0.8, 0.1)
+		var m := mixer_for(patch([], [r], [macro("size")]))
+		m.schedule_note(0, 69.0, 1.0, 0, 2 * SR)
+		m.schedule_parameter_ramp(0, "macro.size" if by_macro else "master.fx0.room_size", 1.0 if by_macro else 0.9, 0, 3 * SR)
+		renders.append(m.render(5 * SR))
+	var worst := 0.0
+	for i in renders[0].size():
+		worst = maxf(worst, absf(renders[0][i].x - renders[1][i].x))
+	check("tails: measured while a ramp moves", worst < TOLERANCE, "differs by %f" % worst)
+
+# Edits of a SynthMacro and sources added before the pool is built again reach a player.
+func test_live_edits() -> void:
+	var sound := patch([gain_effect(1.0, follow("g"))], [], [macro("g")])
+	var p := AudioSynthPlayer.new()
+	p.configuration = sound
+	sound.macros[0].default_value = 0.6
+	check("edits: a macro's default reaches the player", is_equal_approx(p.get_macro("g"), 0.6), str(p.get_macro("g")))
+	sound.effect_chain.get_effects()[0].get_parameter("mix").source = follow("late")
+	p.polyphony = 4
+	check("edits: a source added later is known once the voices are built", p.has_macro("late") and p.set_macro("late", 0.5),
+			str(p.get_macro_names()))
+	p.free()
+
+# What a playback does with its macros, on the player's own clock: a late ramp,
+# a smoothing time changed while playing, and a value set by schedule when the
+# configuration is swapped.
+func test_on_playback() -> void:
+	var sound := patch([gain_effect(1.0, follow("g"))], [], [macro("g")])
+	var p := AudioSynthPlayer.new()
+	p.configuration = sound
+	root.add_child(p)
+	AudioServer.lock()
+	p.restart_stream()
+	var playback: SynthAudioStreamPlayback = p.get_stream_playback()
+	p.schedule_note(69, 1.0, 0, -1)
+	var out := playback.render_offline(20480)
+	p.schedule_parameter_ramp("macro.g", 1.0, 10240, 20480) # Late: ends on frame 30720.
+	out.append_array(playback.render_offline(20480))
+	var off := first_off(out, unit(40960), func(i: int) -> float: return glide(i, 0.0, 1.0, 20480, 10240))
+	check("late: a ramp still ends on its frame", off < 0, "off at %d" % off)
+
+	sound.macros[0].smoothing_ms = 100.0
+	p.schedule_macro("g", 0.0, 40960)
+	out.append_array(playback.render_offline(8192))
+	off = first_off(out, unit(49152), func(i: int) -> float:
+		return glide(i, 0.0, 1.0, 20480, 10240) if i < 40960 else glide(i, 1.0, 0.0, 40960, 4410))
+	check("edits: a changed smoothing_ms applies while playing", off < 0, "off at %d" % off)
+
+	p.schedule_macro("g", 0.5, 49152)
+	playback.render_offline(8192)
+	p.configuration = patch([], [], [macro("g", 0.9)])
+	check("changed: a scheduled value stays", is_equal_approx(p.get_macro("g"), 0.5), str(p.get_macro("g")))
+	AudioServer.unlock()
+	p.free()
+
 # A new playback counts its frames from 0: a glide under way must not be left behind.
 func test_new_playback() -> void:
 	var sound := patch([gain_effect(1.0, follow("g"))], [], [macro("g", 0.0, 1000.0)])
@@ -438,7 +606,7 @@ func test_new_playback() -> void:
 	root.add_child(p)
 	AudioServer.lock()
 	p.restart_stream()
-	p.schedule_macro("g", 1.0, 0)
+	p.schedule_parameter_ramp("macro.g", 1.0, 0, SR)
 	var first: SynthAudioStreamPlayback = p.get_stream_playback()
 	p.schedule_note(69, 1.0, 0, -1)
 	first.render_offline(1024)
@@ -522,6 +690,11 @@ func _initialize() -> void:
 	test_values()
 	test_schedule()
 	test_silence()
+	test_interrupted()
+	test_ramps_in_silence()
+	test_block_sizes()
+	test_tail_while_moving()
+	test_live_edits()
 	test_zipper()
 	test_names()
 	test_player_values()
@@ -612,6 +785,7 @@ func _process(delta: float) -> bool:
 				check("live: a value stays across restart_stream", level > 0.02 and is_equal_approx(player.get_macro("level"), 0.6), str(level))
 				player.free()
 				test_new_playback()
+				test_on_playback()
 				return finish()
 	return false
 

@@ -51,6 +51,9 @@ public:
 	// longer, and it is never made shorter.
 	void parameters_moved(float p_sample_rate);
 
+	// Audio thread: how long the chain rings after its input, in frames.
+	int64_t get_tail_frames() const { return chain.is_valid() && !bypassed ? tail_frames : 0; }
+
 	// True while the chain still has a tail to play after the voices stopped.
 	bool is_ringing() const;
 
