@@ -11,7 +11,7 @@ class SynthVoice : public Resource {
 	GDCLASS(SynthVoice, Resource);
 
 private:
-	// Written by the main thread (reserve) and the audio thread (start/finish).
+	// Written by the audio thread (start/finish), and by reset() while it is not mixing.
 	std::atomic<bool> active{ false };
 	// For the choice of a voice (SynthVoicePool::choose): if all the voice still
 	// does is ring out its effects, the frames since its note ended (negative

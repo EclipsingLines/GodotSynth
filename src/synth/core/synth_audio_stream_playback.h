@@ -84,7 +84,7 @@ private:
 	Ref<AudioStreamGenerator> generator;
 
 	// Voices currently being mixed. Owned by the audio thread only: the main
-	// thread never touches this list, it pushes START_VOICE events instead.
+	// thread never touches this list, it pushes START_NOTE or START_VOICE events instead.
 	// Kept in start order (index 0 is the oldest), fixed size, no allocation.
 	Ref<SynthVoice> active_voices[MAX_ACTIVE_VOICES];
 	int active_voice_count = 0;

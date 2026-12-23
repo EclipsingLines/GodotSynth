@@ -434,7 +434,7 @@ void SynthAudioStreamPlayback::clear_event(SynthNoteEvent &p_event) {
 void SynthAudioStreamPlayback::abandon() {
 	std::unique_lock<std::mutex> lock = lock_producers();
 	// Every note that has not left the mix is in an active voice or has a
-	// START_VOICE event waiting.
+	// START_NOTE or START_VOICE event waiting.
 	const auto drop = [](SynthNoteEvent &p_event) {
 		if ((p_event.type == SynthNoteEvent::START_VOICE || p_event.type == SynthNoteEvent::START_NOTE) && p_event.context.is_valid()) {
 			p_event.context->drop();
