@@ -157,6 +157,7 @@ private:
 	float mono_mix[MIX_CHUNK];
 	float side_left[MIX_CHUNK]; // Voices away from the centre
 	float side_right[MIX_CHUNK];
+	bool mixed_sides = false; // The last chunk with a voice wrote them
 	float out_left[MIX_CHUNK];
 	float out_right[MIX_CHUNK];
 

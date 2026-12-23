@@ -370,6 +370,23 @@ func test_block_sizes() -> void:
 		check("block sizes: glide or jump, master tail %s" % tail, differing.is_empty() and jumped > 0 and (not tail or glided > 0),
 				"%d glide, %d jump, differ: %s" % [glided, jumped, str(differing.slice(0, 6))])
 
+# A voice on one side is not in the mono mix. Its master tail counts as sounding all the same: a
+# change during it glides.
+func test_panned_tail() -> void:
+	for pan: float in [0.5, 0.0, 1.0]:
+		var renders: Array = []
+		for change: bool in [false, true]:
+			var delay := DelayEffect.new()
+			delay.get_parameter("delay_time").base_value = 0.2
+			delay.get_parameter("feedback").base_value = 0.0
+			var m := mixer_for(patch([], [delay, gain_effect(1.0, follow("g"))], [macro("g", 1.0, 1000.0)]))
+			m.schedule_note(0, 69.0, 1.0, 0, 6000, {"pan": pan})
+			if change:
+				m.schedule_macro(0, "g", 0.0, 9500) # Between the note and its echo
+			renders.append(m.render(14000))
+		var kept := peak(renders[1], 10500, 13000) / maxf(peak(renders[0], 10500, 13000), 1.0e-9)
+		check("a change during the master tail glides, pan %.1f" % pan, peak(renders[0], 10500, 13000) > 0.01 and kept > 0.9, "%.3f of the echo is left" % kept)
+
 func delay_tail(effect: SynthAudioEffect) -> float:
 	return effect.get_tail_length()
 
@@ -693,6 +710,7 @@ func _initialize() -> void:
 	test_interrupted()
 	test_ramps_in_silence()
 	test_block_sizes()
+	test_panned_tail()
 	test_tail_while_moving()
 	test_live_edits()
 	test_zipper()

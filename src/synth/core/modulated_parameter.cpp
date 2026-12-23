@@ -114,7 +114,7 @@ float ModulatedParameter::get_value(const Ref<SynthNoteContext> &context) const 
 
 float ModulatedParameter::get_held_value() const {
 	float held = 0.0f;
-	return mod_source.is_valid() && mod_source->get_held_value(held) ? get_value_for(held) : base_value;
+	return mod_source.is_valid() && mod_source->get_held_value(held) ? get_value_for(held) : base_value.value;
 }
 
 float ModulatedParameter::get_value_for(float p_mod_value) const {
