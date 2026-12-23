@@ -14,6 +14,7 @@ var player: PlayerScript
 var pulse: ColorRect
 var lane: Control
 var line: ColorRect
+var band_bars: Array[ColorRect] = []
 var position_label: Label
 var judge_label: Label
 var offset_label: Label
@@ -26,6 +27,7 @@ func _ready() -> void:
 	player = PlayerScript.new()
 	player.name = "CuePlayer"
 	add_child(player)
+	player.meter_enabled = true
 	var diagnostics: Array[Dictionary] = player.load_cue(CUE_PATH)
 	_build_ui()
 	if not player.is_loaded():
@@ -69,6 +71,16 @@ func _build_ui() -> void:
 	back.color = Color(0.12, 0.12, 0.16)
 	back.size = LANE_SIZE
 	lane.add_child(back)
+	# Low, mid and high level of the music.
+	var meters := Control.new()
+	meters.custom_minimum_size = Vector2(72, LANE_SIZE.y)
+	row.add_child(meters)
+	for i in 3:
+		var bar := ColorRect.new()
+		bar.color = Color(0.4, 0.85, 0.5)
+		bar.position = Vector2(i * 26, LANE_SIZE.y)
+		meters.add_child(bar)
+		band_bars.append(bar)
 	line = ColorRect.new()
 	line.position = Vector2(0, LINE_Y)
 	line.size = Vector2(LANE_SIZE.x, 4)
@@ -140,6 +152,10 @@ func _process(delta: float) -> void:
 	pulse.color = Color(0.2, 0.25, 0.35).lerp(Color(1.0, 0.8, 0.2), _flash)
 	pulse.scale = Vector2.ONE * (1.0 + 0.2 * _flash)
 	line.color = Color(0.5, 0.5, 0.6).lerp(Color.WHITE, _line_flash)
+	for i in band_bars.size():
+		var height := LANE_SIZE.y * minf(1.0, 2.0 * player.get_band_level(i as AudioSynthPlayer.MeterBand))
+		band_bars[i].position.y = LANE_SIZE.y - height
+		band_bars[i].size = Vector2(20, height)
 	var now := player.get_heard_cycle()
 	position_label.text = "%s  bar %d  beat %.2f" % [player.get_state(), int(now), fposmod(now, 1.0) * 4.0 + 1.0]
 	var used := 0

@@ -34,6 +34,12 @@ void SynthAudioStreamPlayback::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_master_chain_bypassed"), &SynthAudioStreamPlayback::is_master_chain_bypassed);
 	ClassDB::bind_method(D_METHOD("set_output_stage", "soft_clip", "headroom_db"), &SynthAudioStreamPlayback::set_output_stage);
 	ClassDB::bind_method(D_METHOD("get_active_voice_count"), &SynthAudioStreamPlayback::get_active_voice_count);
+	ClassDB::bind_method(D_METHOD("set_meter_enabled", "enabled"), &SynthAudioStreamPlayback::set_meter_enabled);
+	ClassDB::bind_method(D_METHOD("is_meter_enabled"), &SynthAudioStreamPlayback::is_meter_enabled);
+	ClassDB::bind_method(D_METHOD("set_meter_release_ms", "ms"), &SynthAudioStreamPlayback::set_meter_release_ms);
+	ClassDB::bind_method(D_METHOD("get_level"), &SynthAudioStreamPlayback::get_level);
+	ClassDB::bind_method(D_METHOD("get_peak"), &SynthAudioStreamPlayback::get_peak);
+	ClassDB::bind_method(D_METHOD("get_band_level", "band"), &SynthAudioStreamPlayback::get_band_level);
 	ClassDB::bind_method(D_METHOD("render_offline", "frames"), &SynthAudioStreamPlayback::render_offline);
 	ClassDB::bind_method(D_METHOD("queue_note", "config", "note", "velocity"), &SynthAudioStreamPlayback::queue_note);
 	ClassDB::bind_method(D_METHOD("queue_note_at", "config", "note", "velocity", "on_frame", "off_frame"), &SynthAudioStreamPlayback::queue_note_at, DEFVAL(-1));
@@ -151,6 +157,20 @@ void SynthAudioStreamPlayback::set_macro_block(const std::shared_ptr<SynthMacroB
 	macros.store(p_block.get(), std::memory_order_release);
 }
 
+void SynthAudioStreamPlayback::set_level_tap(const std::shared_ptr<SynthLevelTap> &p_tap) {
+	if (level_owner == p_tap || !p_tap) {
+		return;
+	}
+	ERR_FAIL_COND_MSG(level_owner != nullptr, "SynthAudioStreamPlayback: the level tap cannot be replaced.");
+	level_owner = p_tap;
+	levels.store(p_tap.get(), std::memory_order_release);
+}
+
+float SynthAudioStreamPlayback::get_band_level(int p_band) const {
+	ERR_FAIL_INDEX_V_MSG(p_band, 3, 0.0f, "SynthAudioStreamPlayback: unknown band.");
+	return meter.get((SynthMeter::Value)(SynthMeter::LOW + p_band));
+}
+
 // Main thread. Builds the same voice/context pair SynthOfflineRenderer does, but
 // feeds it through the event queue so _mix itself plays it.
 Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity) {
@@ -165,6 +185,10 @@ Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note(const Ref<SynthConfig
 	engine->set_sample_rate(sample_rate);
 	// No player sets a macro here: the voice plays the defaults.
 	synth_bind_macros(engine, synth_default_macros(p_config));
+	if (!level_owner) {
+		set_level_tap(std::make_shared<SynthLevelTap>());
+	}
+	synth_bind_levels(engine, level_owner);
 
 	Ref<SynthVoice> voice;
 	voice.instantiate();
@@ -202,6 +226,10 @@ Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note_at(const Ref<SynthCon
 	engine->set_sample_rate(sample_rate);
 	// No player sets a macro here: the voice plays the defaults.
 	synth_bind_macros(engine, synth_default_macros(p_config));
+	if (!level_owner) {
+		set_level_tap(std::make_shared<SynthLevelTap>());
+	}
+	synth_bind_levels(engine, level_owner);
 
 	Ref<SynthVoice> voice;
 	voice.instantiate();
@@ -522,6 +550,7 @@ void SynthAudioStreamPlayback::abandon() {
 		macro_owner->finish_all();
 	}
 	macros.store(nullptr, std::memory_order_release);
+	levels.store(nullptr, std::memory_order_release);
 
 	while (active_voice_count > 0) {
 		const Ref<SynthNoteContext> context = active_voices[active_voice_count - 1]->get_current_context();
@@ -839,7 +868,11 @@ void SynthAudioStreamPlayback::render(AudioFrame *p_buffer, float p_rate_scale, 
 			}
 		}
 		const bool voiced = active_voice_count > 0;
-		mix_chunk(p_buffer + done, frames);
+		mix_chunk(p_buffer + done, frames, position);
+		// After the output stage, silent chunks too, so that the level falls.
+		if (meter.is_enabled()) {
+			meter.feed(p_buffer + done, frames, position, sample_rate);
+		}
 		if (values != nullptr && voiced) {
 			int last = frames - 1;
 			while (last >= 0 && mono_mix[last] == 0.0f && !(mixed_sides && (side_left[last] != 0.0f || side_right[last] != 0.0f))) {
@@ -859,10 +892,17 @@ void SynthAudioStreamPlayback::render(AudioFrame *p_buffer, float p_rate_scale, 
 	}
 }
 
-void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames) {
+void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames, int64_t p_position) {
+	SynthLevelTap *tap = levels.load(std::memory_order_acquire);
+	if (tap != nullptr && tap->is_empty()) {
+		tap = nullptr;
+	}
 	if (active_voice_count == 0 && !master_bus.is_ringing()) {
 		master_bus.idle();
 		master_bypassed.store(false, std::memory_order_relaxed);
+		if (tap != nullptr) {
+			tap->feed(nullptr, nullptr, nullptr, p_frames, p_position, sample_rate);
+		}
 		// Fill with silence
 		for (int i = 0; i < p_frames; i++) {
 			p_buffer[i] = AudioFrame(); // Default constructor creates a silent frame
@@ -896,6 +936,12 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames) {
 
 		if (voice.is_valid()) {
 			voice->follow_pitch(pitch_target, pitch_step);
+			if (tap != nullptr) {
+				SynthNoteContext *note = voice->get_context_ptr();
+				if (note != nullptr && note->level_map.frame < 0) {
+					note->level_map = { p_position, note->get_absolute_time(), sample_rate };
+				}
+			}
 			voice->render(voice_buffer, p_frames, now);
 			// Before the sum: one bad voice must not reach the master chain.
 			bool flush = false;
@@ -933,6 +979,12 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames) {
 	}
 
 	mixed_sides = panned;
+
+	// Before the master chain reads it; a read lags a chunk behind in any case.
+	if (tap != nullptr) {
+		tap->feed(mono_mix, panned ? side_left : nullptr, panned ? side_right : nullptr, p_frames, p_position, sample_rate);
+		master_bus.get_context_ptr()->level_map = { p_position, start, sample_rate };
+	}
 
 	// Master effect chain (or a plain copy to both sides), then the output stage.
 	non_finite += master_bus.process(mono_mix, out_left, out_right, p_frames, start, time_per_frame, voices_playing,
@@ -1039,6 +1091,7 @@ bool SynthAudioStreamPlayback::set_master_effect_chain(const Ref<EffectChain> &p
 	event.chain = SynthMasterBus::prepare_chain(p_source, sample_rate, tail_seconds);
 	event.value = tail_seconds;
 	synth_bind_macros(event.chain, macro_owner);
+	synth_bind_levels(event.chain, level_owner);
 
 	std::unique_lock<std::mutex> lock = lock_producers();
 	if (get_free_ring_slots() - RELEASE_RESERVE < 1) {

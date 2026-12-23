@@ -132,6 +132,17 @@ signal upcoming_notes_changed
 	set(value):
 		if is_finite(value):
 			calibration_offset_ms = clampf(value, -500.0, 500.0)
+## Measures the level of every player of the cue, also of those made later, for [method get_level]
+## and [method get_band_level]. See [member AudioSynthPlayer.meter_enabled].
+@export var meter_enabled: bool = false:
+	set(value):
+		meter_enabled = value
+		_apply_meters()
+## How fast the levels fall. See [member AudioSynthPlayer.meter_release_ms].
+@export_range(0.0, 1000.0, 1.0, "or_greater", "suffix:ms") var meter_release_ms: float = 150.0:
+	set(value):
+		meter_release_ms = value
+		_apply_meters()
 ## Audio bus of the one-shots of [method play_quantized]. Empty: they follow [member bus].
 @export var one_shot_bus: StringName = &"":
 	set(value):
@@ -178,6 +189,7 @@ var _upcoming_void: bool = false
 var _told_by_stop: bool = false          # upcoming_notes_changed went out since the last _process()
 var _clock_player: AudioSynthPlayer      # only for a cue with no sounding instrument
 var _emitters: Dictionary = {}           # instrument -> the node it is heard from
+var _unmetered: Dictionary = {}          # unknown names get_level() has warned about
 
 ## Loads the .cue file at [param path] and creates its players. Returns the diagnostics; the cue is loaded if none of them has severity "error". A cue already loaded is unloaded first.
 func load_cue(path: String) -> Array[Dictionary]:
@@ -254,6 +266,7 @@ func load_source(source: String) -> Array[Dictionary]:
 				p.bus = bus   # after the configuration, so that an explicit "Master" wins too
 			p.polyphony = catalog.polyphony(inst)
 			p.name = "%s_%s" % [g, inst]
+			_apply_meter(p)
 			add_child(p)
 			players[g + "/" + inst] = p
 			_apply_emitter(inst, p)
@@ -336,6 +349,53 @@ func _apply_emitter(instrument: String, player: AudioSynthPlayer) -> void:
 # Other code can free a player, for example by clearing the node's children.
 func _live(of: Array) -> Array:
 	return of.filter(func(player: Variant) -> bool: return is_instance_valid(player))
+
+## The level of the cue's sound, or of one catalog instrument of it in every group: 0..1 linear
+## amplitude (use [method @GlobalScope.linear_to_db] for decibels), the players' powers added.
+## [param instrument] "" is everything, one-shots included. Needs [member meter_enabled]; 0 while
+## off, stopped or paused. It is the level before the players' volume ([member volume_db]) and
+## bus, and of the sound being mixed: it is heard the output latency later.
+func get_level(instrument: String = "") -> float:
+	return _metered(instrument, -1)
+
+## Like [method get_level], for one band: [constant AudioSynthPlayer.BAND_LOW] (below about
+## 200 Hz), [constant AudioSynthPlayer.BAND_MID] or [constant AudioSynthPlayer.BAND_HIGH] (above
+## about 2.5 kHz).
+func get_band_level(band: AudioSynthPlayer.MeterBand, instrument: String = "") -> float:
+	return _metered(instrument, band)
+
+func _metered(instrument: String, band: int) -> float:
+	var power := 0.0
+	var found := instrument == ""
+	for track: String in players:
+		if instrument != "" and track.get_slice("/", 1) != instrument:
+			continue
+		found = true
+		if is_instance_valid(players[track]):
+			power += _power(players[track], band)
+	for name: String in _one_shots.players:
+		if (instrument == "" or name == instrument) and is_instance_valid(_one_shots.players[name]):
+			found = true
+			power += _power(_one_shots.players[name], band)
+	if not found and not _unmetered.has(instrument):
+		# A known instrument that nothing plays is just silent.
+		_ensure_catalog()
+		if not catalog.has_instrument(instrument):
+			_unmetered[instrument] = true
+			push_warning("CuePlayer: unknown instrument '%s'" % instrument)
+	return sqrt(power)
+
+func _power(player: AudioSynthPlayer, band: int) -> float:
+	var level := player.get_level() if band < 0 else player.get_band_level(band as AudioSynthPlayer.MeterBand)
+	return level * level
+
+func _apply_meter(player: AudioSynthPlayer) -> void:
+	player.meter_release_ms = meter_release_ms
+	player.meter_enabled = meter_enabled
+
+func _apply_meters() -> void:
+	for player: AudioSynthPlayer in _live(players.values() + _one_shots.players.values()):
+		_apply_meter(player)
 
 func _apply_bus(player: AudioSynthPlayer) -> void:
 	player.bus = bus if bus != &"" else StringName(player.configuration.output_bus)
@@ -862,6 +922,7 @@ func _one_shot_player(instrument: String) -> AudioSynthPlayer:
 	if player != null and not known:
 		_apply_emitter(instrument, player)
 		_apply_one_shot_mix()
+		_apply_meter(player)
 		if not can_process():
 			player.stream_paused = true
 	return player

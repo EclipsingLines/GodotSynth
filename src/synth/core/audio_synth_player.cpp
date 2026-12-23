@@ -64,6 +64,19 @@ void AudioSynthPlayer::_bind_methods() {
 	BIND_ENUM_CONSTANT(STEAL_OLDEST);
 	BIND_ENUM_CONSTANT(STEAL_DROP_NEW);
 
+	ClassDB::bind_method(D_METHOD("set_meter_enabled", "enabled"), &AudioSynthPlayer::set_meter_enabled);
+	ClassDB::bind_method(D_METHOD("is_meter_enabled"), &AudioSynthPlayer::is_meter_enabled);
+	ClassDB::bind_method(D_METHOD("set_meter_release_ms", "ms"), &AudioSynthPlayer::set_meter_release_ms);
+	ClassDB::bind_method(D_METHOD("get_meter_release_ms"), &AudioSynthPlayer::get_meter_release_ms);
+	ClassDB::bind_method(D_METHOD("get_level"), &AudioSynthPlayer::get_level);
+	ClassDB::bind_method(D_METHOD("get_peak"), &AudioSynthPlayer::get_peak);
+	ClassDB::bind_method(D_METHOD("get_band_level", "band"), &AudioSynthPlayer::get_band_level);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "meter_enabled"), "set_meter_enabled", "is_meter_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "meter_release_ms", PROPERTY_HINT_RANGE, "0,1000,1,or_greater,suffix:ms"), "set_meter_release_ms", "get_meter_release_ms");
+	BIND_ENUM_CONSTANT(BAND_LOW);
+	BIND_ENUM_CONSTANT(BAND_MID);
+	BIND_ENUM_CONSTANT(BAND_HIGH);
+
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "configuration", PROPERTY_HINT_RESOURCE_TYPE, "SynthConfiguration"), "set_configuration", "get_configuration");
 
 	_bind_host_methods();
@@ -179,6 +192,8 @@ void AudioSynthPlayer::follow_play() {
 	abandon_replaced(); // Two play() in a row
 	replaced_playback = playback;
 	replaced_at_msec = Time::get_singleton()->get_ticks_msec();
+	// It goes on feeding and reading the tap it has.
+	level_tap = std::make_shared<SynthLevelTap>();
 	// The one before fades out with its own voices.
 	initialize_voice_pool();
 	acquire_playback();
@@ -191,12 +206,51 @@ void AudioSynthPlayer::acquire_playback() {
 		playback = driver != nullptr ? driver->source : Ref<SynthAudioStreamPlayback>(Object::cast_to<SynthAudioStreamPlayback>(stream_playback.ptr()));
 		if (playback.is_valid()) {
 			playback->set_macro_block(macro_block);
+			playback->set_level_tap(level_tap);
+			sync_meter();
 			// A new playback starts without a master chain or output settings.
 			sync_master_chain();
 			sync_output_stage();
 			sync_host();
 		}
 	}
+}
+
+void AudioSynthPlayer::sync_meter() {
+	if (playback.is_valid()) {
+		playback->set_meter_release_ms(meter_release_ms);
+		playback->set_meter_enabled(meter_enabled);
+	}
+}
+
+void AudioSynthPlayer::set_meter_enabled(bool p_enabled) {
+	meter_enabled = p_enabled;
+	sync_meter();
+}
+
+void AudioSynthPlayer::set_meter_release_ms(float p_ms) {
+	// Written so that NaN lands on 0.
+	meter_release_ms = p_ms > 0.0f ? MIN(p_ms, 60000.0f) : 0.0f;
+	sync_meter();
+}
+
+float AudioSynthPlayer::read_meter(int p_value) const {
+	if (playback.is_null() || playback->is_abandoned() || !is_playing() || get_stream_paused()) {
+		return 0.0f;
+	}
+	switch (p_value) {
+		case SynthMeter::LEVEL:
+			return playback->get_level();
+		case SynthMeter::PEAK:
+			return playback->get_peak();
+		default:
+			return playback->get_band_level(p_value - SynthMeter::LOW);
+	}
+}
+
+float AudioSynthPlayer::get_band_level(MeterBand p_band) const {
+	ERR_FAIL_INDEX_V_MSG((int)p_band, 3, 0.0f, "AudioSynthPlayer: unknown band.");
+	return read_meter(SynthMeter::LOW + (int)p_band);
 }
 
 void AudioSynthPlayer::sync_master_chain() {
@@ -334,6 +388,7 @@ void AudioSynthPlayer::initialize_voice_pool(bool p_read_macros) {
 			if (engine.is_valid()) {
 				engine->set_sample_rate(sample_rate);
 				synth_bind_macros(engine, macro_block);
+				synth_bind_levels(engine, level_tap);
 				voice->set_engine(engine);
 			}
 		}

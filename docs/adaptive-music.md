@@ -426,3 +426,43 @@ func _process(_delta: float) -> void:
 The answer is `{"notes": [{"cycle", "note", "velocity"}], "until_cycle"}`. These are the notes that then sound, random choices included. It holds up to `until_cycle`, which stops at a state switch that is waiting (before an outro has started, where it starts; during it, where the next state enters), and it is void once `upcoming_notes_changed` is emitted (a state request or switch, a stinger, a change of a param that the pattern reads with `game()`, a tempo change, `play` or `stop`), at most once a frame: ask again. Each call queries the pattern, so ask on a signal and not every frame.
 
 A demo of all of this is in `addons/godot_synth/cue/demo/music_clock_demo.tscn`.
+
+## 11. Make things move with the music
+
+Lights, shaders and UI can pulse with the sound, at little cost and without an FFT. Switch the meter on and read it each frame. This script, on a `Node2D`, plays a cue and draws a bar for each band:
+
+```gdscript
+extends Node2D
+
+var music := CuePlayer.new()
+
+func _ready() -> void:
+    music.meter_enabled = true
+    add_child(music)
+    music.load_source("""
+tempo 110
+state loop:
+  s("kick*4")
+  s("hat*8").gain(0.5)
+  n("0 0 3 4").scale("D2:minor").s("bass")
+""")
+    music.play()
+
+func _process(_delta: float) -> void:
+    queue_redraw()
+
+func _draw() -> void:
+    var bands: Array = [AudioSynthPlayer.BAND_LOW, AudioSynthPlayer.BAND_MID, AudioSynthPlayer.BAND_HIGH]
+    for i in bands.size():
+        var height := 600.0 * music.get_band_level(bands[i])
+        draw_rect(Rect2(40 + i * 60, 300 - height, 40, height), Color.ORANGE)
+    # One instrument alone: a circle that jumps with the kick.
+    draw_circle(Vector2(300, 250), 20.0 + 100.0 * music.get_level("kick"), Color.WHITE)
+```
+
+- `get_level()` is the whole cue, `get_level("bass")` one instrument in every group. `get_band_level(band, instrument)` likewise. One synth has `meter_enabled`, `get_level()`, `get_peak()` and `get_band_level()` too.
+- Levels are linear amplitude from 0 to 1, often well under 0.5: scale them to taste, or use `linear_to_db()`.
+- A level rises at once and falls over `meter_release_ms` (150), however often you read it.
+- It is measured before `volume_db` and the bus, so turning the music down does not stop the lights.
+- It is the sound being mixed, which is heard the output latency later (see [Calibration](#calibration)). For flashes on the beat use the signals of the previous section, which follow the heard time.
+

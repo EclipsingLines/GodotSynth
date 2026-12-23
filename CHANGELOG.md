@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Level meters: `AudioSynthPlayer.meter_enabled`, `get_level()`, `get_peak()`, `get_band_level()` (low, mid, high; no FFT) and `meter_release_ms`, and on `CuePlayer` `meter_enabled`, `get_level(instrument)` and `get_band_level(band, instrument)`. Off by default; the sound is the same either way. See [Make things move with the music](docs/adaptive-music.md) (`tests/test_level_meter.gd`).
+- `SynthLevelModSource`: any parameter can follow the loudness of its own synth, such as an auto-wah or a ducking reverb. It sounds the same live, offline and for every block size. See [Following the level](docs/modulation.md).
 - Positional sound: `AudioSynthPlayer.host_path` (or `set_host()`) plays the synth through an `AudioStreamPlayer2D` or `AudioStreamPlayer3D`, with notes, scheduling and the frame clock unchanged. The host's `pitch_scale` and Doppler change the pitch of the voices; the host gets a mono mix. See [Positional Audio](docs/positional-audio.md) (`tests/test_positional.gd`).
 - `CuePlayer.set_track_emitter(instrument, node)` lets one instrument of a cue be heard from a 2D or 3D player, in time with the rest.
 - A demo, `positional/positional_demo.tscn`.

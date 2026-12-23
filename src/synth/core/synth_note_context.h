@@ -63,6 +63,16 @@ protected:
 	static void _bind_methods();
 
 public:
+	// Audio thread: where this context's time stands on the playback's frame
+	// clock, for sources that read what happened at a frame. Set by whatever
+	// renders it; frame -1: nothing has.
+	struct FrameMap {
+		int64_t frame = -1;
+		double time = 0.0; // get_absolute_time() at `frame`
+		float rate = 44100.0f;
+	};
+	FrameMap level_map;
+
 	/**
 	 * @brief Constructor for SynthNoteContext.
 	 *

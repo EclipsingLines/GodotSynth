@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthLevelModSource" inherits="ModulationSource" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Moves a parameter with the loudness of the synth it belongs to.
+	</brief_description>
+	<description>
+		An envelope follower on the synth's own sound, for auto-wah, drive that opens with the level or a reverb that ducks. Give it to a [ModulatedParameter] of an engine, a voice effect or a master effect. It gives [code]min_value + (max_value - min_value) * clamp(level * sensitivity, 0, 1)[/code].
+		The level is that of the mix of all voices of this player (or mixer track), panned as heard, BEFORE the master chain, the headroom, gain ramps and the limiter, so that a crossfade does not change the timbre. Another player is never heard. A voice effect that raises the level it follows is bounded by [code]max_value[/code].
+		It reads the level of about 12 ms earlier (512 to 543 frames), so the sound is the same live, in [SynthOfflineMixer] and for every block size. [SynthOfflineRenderer] follows its one voice. Outside a render, such as in an inspector preview, it reads [code]min_value[/code]. One player holds up to 32 different settings of [code]follow[/code], [code]attack_ms[/code] and [code]release_ms[/code] over its life; past that a source reads [code]min_value[/code].
+		[codeblock]
+		var wah := SynthLevelModSource.new()
+		wah.sensitivity = 4.0
+		filter.cutoff_parameter.source = wah
+		filter.cutoff_parameter.mod_amount = 3000.0
+		[/codeblock]
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="attack_ms" type="float" setter="set_attack_ms" getter="get_attack_ms" default="5.0">
+			Time in which the follower covers about two thirds of a rise. 0 follows at once.
+		</member>
+		<member name="follow" type="int" setter="set_follow" getter="get_follow" enum="SynthLevelModSource.Follow" default="0">
+			What is followed: the RMS level of the louder channel, the peak, or the RMS of the low, mid or high band of the mono sum (edges at about 200 Hz and 2.5 kHz). The level and bands are averaged over about 10 ms before attack and release.
+		</member>
+		<member name="max_value" type="float" setter="set_max_value" getter="get_max_value" default="1.0">
+			What the source gives at full level. Below [code]min_value[/code] the source ducks.
+		</member>
+		<member name="min_value" type="float" setter="set_min_value" getter="get_min_value" default="0.0">
+			What the source gives in silence.
+		</member>
+		<member name="release_ms" type="float" setter="set_release_ms" getter="get_release_ms" default="150.0">
+			Time in which the follower covers about two thirds of a fall.
+		</member>
+		<member name="sensitivity" type="float" setter="set_sensitivity" getter="get_sensitivity" default="2.0">
+			Gain on the level before it is clamped to 0..1. A level is linear amplitude, often 0.1 to 0.5, so 2 to 8 is usual.
+		</member>
+	</members>
+	<constants>
+		<constant name="FOLLOW_LEVEL" value="0" enum="Follow">
+			RMS of the louder channel.
+		</constant>
+		<constant name="FOLLOW_PEAK" value="1" enum="Follow">
+			Largest sample.
+		</constant>
+		<constant name="FOLLOW_LOW" value="2" enum="Follow">
+			Below about 200 Hz.
+		</constant>
+		<constant name="FOLLOW_MID" value="3" enum="Follow">
+			About 200 Hz to 2.5 kHz.
+		</constant>
+		<constant name="FOLLOW_HIGH" value="4" enum="Follow">
+			Above about 2.5 kHz.
+		</constant>
+	</constants>
+</class>
