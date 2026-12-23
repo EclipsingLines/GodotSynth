@@ -13,8 +13,8 @@ namespace godot {
 
 namespace {
 // A positional player computes its volumes on a physics frame only when something
-// has changed since the last mix, or when it starts past position 0. Without them
-// the 3D player cannot start at all, so the host is always started just past 0.
+// has changed since the last mix, or when it starts past position 0. The host is
+// started just past 0 as a precaution, so that they are computed for certain.
 constexpr double HOST_START_SECONDS = 0.001;
 constexpr uint64_t HOST_RETRY_MSEC = 100;
 
@@ -41,6 +41,7 @@ void AudioSynthPlayer::set_host_path(const NodePath &p_path) {
 	host_path = p_path;
 	host_object = 0;
 	host_warned = false;
+	retake_host();
 	update_host();
 	update_configuration_warnings();
 }
@@ -49,8 +50,16 @@ void AudioSynthPlayer::set_host(Node *p_host) {
 	host_path = NodePath();
 	host_object = p_host != nullptr ? (uint64_t)p_host->get_instance_id() : 0;
 	host_warned = false;
+	retake_host();
 	update_host();
 	update_configuration_warnings();
+}
+
+// The host was set again: one that was given another stream is taken back.
+void AudioSynthPlayer::retake_host() {
+	if (speaker.is_null()) {
+		attached_host = 0;
+	}
 }
 
 // The node the setting names, of any type; null while there is none.
@@ -122,18 +131,54 @@ void AudioSynthPlayer::sync_host() {
 		server->lock();
 		speaker->rebind(get_instance_id(), playback);
 		server->unlock();
-		// A new playback starts at the host's pitch, not with a glide up to it.
-		Node *host = Object::cast_to<Node>(ObjectDB::get_instance(attached_host));
-		if (host != nullptr) {
-			playback->set_host_rate(host->call("get_pitch_scale"));
-		}
 		speaker_playback = playback->get_instance_id();
+		// A new playback starts at the host's pitch, not with a glide up to it.
+		host_pitch_seen = 1.0f;
+		host_rate_seen = 1.0f;
+		playback->set_host_rate(1.0f);
+		hand_over_host_pitch();
 	}
 }
 
+void AudioSynthPlayer::hand_over_host_pitch() {
+	if (speaker.is_null() || playback.is_null()) {
+		return;
+	}
+	Node *host = Object::cast_to<Node>(ObjectDB::get_instance(attached_host));
+	if (host == nullptr) {
+		return;
+	}
+	const float pitch = host->call("get_pitch_scale");
+	if (pitch == host_pitch_seen) {
+		host_rate_seen = playback->get_host_rate(); // With Doppler, not pitch_scale alone
+		return;
+	}
+	const float ratio = pitch / host_pitch_seen;
+	AudioServer *server = AudioServer::get_singleton();
+	server->lock();
+	const float rate = playback->get_host_rate();
+	// Unless a mix has reported the new pitch_scale already: what the rate has
+	// moved by besides that is Doppler, which stays.
+	if (Math::abs(rate - host_rate_seen * ratio) >= Math::abs(rate - host_rate_seen)) {
+		playback->set_host_rate(rate * ratio);
+	}
+	host_rate_seen = playback->get_host_rate();
+	server->unlock();
+	host_pitch_seen = pitch;
+}
+
 void AudioSynthPlayer::update_host() {
-	// In the editor a stream put on the host would be saved with the scene.
-	if (Engine::get_singleton()->is_editor_hint() || !is_inside_tree() || !is_node_ready()) {
+	if (!is_inside_tree() || !is_node_ready()) {
+		return;
+	}
+	// In the editor a stream put on the host would be saved with the scene. Only
+	// the warnings follow the host there: renamed, removed or given a stream.
+	if (Engine::get_singleton()->is_editor_hint()) {
+		const String warnings = String("\n").join(_get_configuration_warnings());
+		if (warnings != editor_warnings) {
+			editor_warnings = warnings;
+			update_configuration_warnings();
+		}
 		return;
 	}
 	Node *host = find_host();
@@ -168,8 +213,24 @@ void AudioSynthPlayer::update_host() {
 		speaker.unref();
 		return;
 	}
-	// The host plays while the synth does: again after a stop() on the host.
-	if (is_playing() && !(bool)host->call("is_playing") && !(bool)host->call("get_stream_paused")) {
+	hand_over_host_pitch();
+	if (speaker->has_faded()) {
+		Ref<SynthAudioStreamPlayback> released[SynthSpeakerStream::MAX_SOURCES]; // Freed after the unlock
+		AudioServer *server = AudioServer::get_singleton();
+		server->lock();
+		speaker->release_faded(released);
+		server->unlock();
+	}
+	// The host plays while the synth does: again after a stop() on the host, and
+	// when its playback has given way to one of another node with this stream (a
+	// copy of the host).
+	bool silent = !(bool)host->call("is_playing");
+	if (!silent && (bool)host->call("has_stream_playback")) {
+		const Ref<AudioStreamPlayback> current = host->call("get_stream_playback");
+		const SynthSpeakerPlayback *heard = Object::cast_to<SynthSpeakerPlayback>(current.ptr());
+		silent = heard != nullptr && heard->is_retired();
+	}
+	if (is_playing() && silent && !(bool)host->call("get_stream_paused")) {
 		const uint64_t now = Time::get_singleton()->get_ticks_msec();
 		if (now - host_played_at_msec >= HOST_RETRY_MSEC) {
 			host_played_at_msec = now;
@@ -178,7 +239,9 @@ void AudioSynthPlayer::update_host() {
 	}
 	// The node must be mixed before the host, that is, have started after it.
 	const uint64_t mixed = speaker->mixed.load();
-	if (mixed != ordered_play && mixed == speaker->latest.load() && playback.is_valid() && !playback->is_abandoned() && is_playing() && !get_stream_paused()) {
+	// Only once that node's output has faded to the host, so that the restart is
+	// not heard.
+	if (mixed != ordered_play && playback.is_valid() && playback->is_own_silent() && !playback->is_abandoned() && is_playing() && !get_stream_paused()) {
 		AudioServer *server = AudioServer::get_singleton();
 		server->lock();
 		stream->set_drive(true);
@@ -193,24 +256,43 @@ void AudioSynthPlayer::update_host() {
 
 void AudioSynthPlayer::attach_host(Node *p_host) {
 	Ref<SynthSpeakerStream> shared = speaker_of(p_host);
+	Ref<AudioStream> previous = p_host->call("get_stream");
+	if (shared.is_valid() && shared->host != (uint64_t)p_host->get_instance_id()) {
+		// Made for another node, and copied here by duplicate() or a saved scene.
+		previous = shared->previous;
+		shared.unref();
+	}
 	const bool fresh = shared.is_null();
+	if (!fresh && shared->is_full()) {
+		// Tried again on every frame, so that a place that becomes free is taken.
+		if (!host_warned) {
+			host_warned = true;
+			UtilityFunctions::push_warning("AudioSynthPlayer: the host already plays " + String::num_int64(SynthSpeakerStream::MAX_SOURCES) + " synths, so this one is silent.");
+		}
+		sync_host();
+		return;
+	}
 	if (fresh) {
 		shared.instantiate();
-		shared->previous = p_host->call("get_stream");
+		shared->host = p_host->get_instance_id();
+		shared->previous = previous;
 	}
 	sync_host();
 	AudioServer *server = AudioServer::get_singleton();
 	server->lock();
 	speaker_playback = playback.is_valid() ? (uint64_t)playback->get_instance_id() : 0;
-	const bool attached = shared->attach(get_instance_id(), playback);
+	shared->attach(get_instance_id(), playback);
 	server->unlock();
 	attached_host = p_host->get_instance_id();
 	ordered_play = 0;
-	if (!attached) {
-		UtilityFunctions::push_warning("AudioSynthPlayer: the host already plays " + String::num_int64(SynthSpeakerStream::MAX_SOURCES) + " synths, so this one is silent.");
-		return;
-	}
 	speaker = shared;
+	host_warned = false;
+	host_pitch_seen = 1.0f;
+	host_rate_seen = 1.0f;
+	if (playback.is_valid()) {
+		playback->set_host_rate(1.0f);
+		hand_over_host_pitch();
+	}
 	if (fresh) {
 		p_host->call("set_stream", shared);
 		host_played_at_msec = Time::get_singleton()->get_ticks_msec();

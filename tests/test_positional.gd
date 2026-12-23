@@ -25,7 +25,7 @@ func _initialize() -> void:
 	_run.call_deferred()
 
 func _process(_delta: float) -> bool:
-	if Time.get_ticks_msec() - wall_start > 240000:
+	if Time.get_ticks_msec() - wall_start > 280000:
 		check("test finished in time", false, "timeout")
 		quit(1)
 	return false
@@ -53,7 +53,7 @@ func add_bus(name: String) -> void:
 	var index := AudioServer.bus_count - 1
 	AudioServer.set_bus_name(index, name)
 	var capture := AudioEffectCapture.new()
-	capture.buffer_length = 4.0
+	capture.buffer_length = 8.0
 	AudioServer.add_bus_effect(index, capture)
 	captures[name] = capture
 
@@ -161,6 +161,497 @@ func remove(nodes: Array) -> void:
 		if is_instance_valid(node):
 			(node as Node).free()
 
+# The largest change of slope between neighbouring samples. A held 110 Hz sine
+# gives 0.0001, a fade over one mix block under 0.005; a click 0.03 and more.
+const CLICK := 0.01
+
+func bend(data: PackedVector2Array) -> float:
+	var worst := 0.0
+	for i in range(2, data.size()):
+		var change := data[i] - 2.0 * data[i - 1] + data[i - 2]
+		worst = maxf(worst, maxf(absf(change.x), absf(change.y)))
+	return worst
+
+func until_blocks(p_blocks: int) -> void:
+	var until := reference.get_mixed_frames() + p_blocks * BLOCK
+	while reference.get_mixed_frames() < until:
+		await process_frame
+
+# Runs action while the buses are captured: the largest step on any of them.
+func step_around(action: Callable, p_blocks: int = 20) -> float:
+	AudioServer.lock()
+	clear_captures()
+	AudioServer.unlock()
+	await until_blocks(4)
+	action.call()
+	await wait(p_blocks)
+	var worst := 0.0
+	AudioServer.lock()
+	for name: String in captures:
+		var capture := captures[name] as AudioEffectCapture
+		worst = maxf(worst, bend(capture.get_buffer(capture.get_frames_available())))
+	AudioServer.unlock()
+	return worst
+
+func smooth(name: String, action: Callable) -> void:
+	var step := await step_around(action)
+	check("no click: " + name, step < CLICK, str(step))
+
+func test_steps_when_hosts_change() -> void:
+	var first := host_2d("Host")
+	var second := host_2d("Other")
+	var synth := make_synth("Own")
+	hold(synth, 45)
+	await wait()
+	var steady := await step_around(func() -> void: pass)
+	check("a held note has no steps", steady < 0.001, str(steady))
+	for i in 3:
+		await smooth("attach a host %d" % i, synth.set_host.bind(first))
+		await smooth("swap the host %d" % i, synth.set_host.bind(second))
+		await smooth("clear the host %d" % i, synth.set_host.bind(null))
+	synth.set_host(first)
+	await wait()
+	await smooth("clear and set the host in one frame", func() -> void:
+		synth.set_host(null)
+		synth.set_host(first))
+	var heard := await listen()
+	check("after all the changes it is heard through the host", peak(heard.Host) > 0.02 and peak(heard.Own) == 0.0,
+			"%f %f" % [peak(heard.Host), peak(heard.Own)])
+
+	var joining := make_synth("Own")
+	hold(joining, 52)
+	await wait()
+	await smooth("a second synth joins a running host", joining.set_host.bind(first))
+	await smooth("one of two synths leaves", joining.set_host.bind(null))
+	joining.set_host(first)
+	await wait()
+	await smooth("one leaves and another joins in the same frame", func() -> void:
+		joining.set_host(null)
+		var third := make_synth("Own")
+		third.set_host(first)
+		hold(third, 57)
+		third.name = "Third")
+	await smooth("one of two synths is freed", joining.free)
+	remove([synth, root.get_node_or_null(^"Third"), first, second])
+	await wait()
+
+func test_steps_of_synth_and_host() -> void:
+	var host := host_2d("Host")
+	var synth := make_synth("Own")
+	synth.set_host(host)
+	hold(synth, 45)
+	await wait()
+	for i in 3:
+		await smooth("pause the synth %d" % i, synth.set_stream_paused.bind(true))
+		await smooth("resume the synth %d" % i, synth.set_stream_paused.bind(false))
+		await smooth("play() on the host %d" % i, host.play)
+		await smooth("stop() on the host %d" % i, host.stop)
+		await wait(32)
+		await smooth("restart_stream() %d" % i, synth.restart_stream)
+		hold(synth, 45)
+		await wait()
+		await smooth("stop() the synth %d" % i, synth.stop)
+		await create_timer(0.3).timeout
+		hold(synth, 45)
+		await wait()
+	# A pause of the host is not stopped by the engine's 64 frames of lookahead on resume
+	# (docs/positional-audio.md); only the pause itself is checked.
+	await smooth("pause the host", host.set_stream_paused.bind(true))
+	await smooth("resume the host", host.set_stream_paused.bind(false))
+	await smooth("pause the tree", func() -> void: paused = true)
+	await smooth("unpause the tree", func() -> void: paused = false)
+
+	# play() on the synth while a note sounds: a new playback, which later notes use.
+	for stops: bool in [false, true]:
+		var old := hold(synth, 45)
+		await wait()
+		await smooth("%splay() on the synth" % ("stop() and " if stops else ""), func() -> void:
+			if stops:
+				synth.stop()
+			synth.play())
+		hold(synth, 45)
+		await wait(32)
+		var after := await listen()
+		check("a note after %splay() on the synth sounds" % ("stop() and " if stops else ""),
+				peak(after.Host) > 0.02 and peak(after.Own) == 0.0, "%f %f" % [peak(after.Host), peak(after.Own)])
+		await create_timer(0.3).timeout
+		check("the note from before it reads as finished", old.is_note_finished(), "")
+
+	# play() twice over, as a game that restarts "the sound" every frame would.
+	for i in 6:
+		host.play()
+		await process_frame
+	await wait(32)
+	var heard := await listen()
+	check("after many play() calls on the host it sounds", peak(heard.Host) > 0.02, str(peak(heard.Host)))
+
+	await smooth("the host is given another stream", host.set_stream.bind(AudioStreamWAV.new()))
+	synth.set_host(host)
+	await wait()
+	heard = await listen()
+	check("setting the same host again takes it back", peak(heard.Host) > 0.02, str(peak(heard.Host)))
+
+	# A copy of the host alone plays the synth's stream: the original comes back.
+	var copy := host.duplicate() as AudioStreamPlayer2D
+	copy.bus = "Other"
+	root.add_child(copy)
+	copy.play()
+	await wait(48)
+	copy.free()
+	await wait(32)
+	heard = await listen()
+	check("a copy of the host does not silence the original for good", peak(heard.Host) > 0.02, str(peak(heard.Host)))
+	remove([synth, host])
+	await wait()
+
+	var music := CuePlayer.new()
+	music.catalog = CueCatalog.from_dict({"version": 1, "instruments": {"radio": {"preset": "BassPreset"}}})
+	music.bus = &"Own"
+	root.add_child(music)
+	music.load_source("""tempo 120
+state one:
+  n("0").scale("C:major").s("radio").sustain(1)
+""")
+	var radio := host_2d("Host")
+	music.set_track_emitter("radio", radio)
+	for i in 3:
+		music.play()
+		await wait(64)   # past the preset's attack
+		var step := await step_around(music.stop)
+		check("no click: CuePlayer.stop() with an emitter %d" % i, step < 0.003, str(step))
+	remove([music, radio])
+	await wait()
+
+func test_steps_of_nodes_and_volume() -> void:
+	var bare := make_synth("Own")
+	hold(bare, 45)
+	await wait()
+	bare.play()
+	var note := hold(bare, 45)
+	await wait(32)
+	var sounds := await listen()
+	check("without a host, a note after play() sounds", peak(sounds.Own) > 0.1 and not note.is_note_finished(), str(peak(sounds.Own)))
+	bare.free()
+	await wait()
+
+	var holder := Node2D.new()
+	var other_holder := Node2D.new()
+	root.add_child(holder)
+	root.add_child(other_holder)
+	var host := host_2d("Host")
+	host.reparent(holder)
+	var synth := make_synth("Own")
+	synth.set_host(host)
+	hold(synth, 45)
+	await wait()
+	await smooth("volume_db of the synth down", synth.set_volume_db.bind(-40.0))
+	await smooth("volume_db of the synth up", synth.set_volume_db.bind(0.0))
+	await smooth("volume_db of the synth to silence", synth.set_volume_db.bind(-200.0))
+	await smooth("volume_db of the synth back", synth.set_volume_db.bind(0.0))
+	await smooth("volume_db of the host down", host.set_volume_db.bind(-40.0))
+	await smooth("volume_db of the host up", host.set_volume_db.bind(0.0))
+	await smooth("the host's bus is muted", AudioServer.set_bus_mute.bind(AudioServer.get_bus_index("Host"), true))
+	await smooth("the host's bus is unmuted", AudioServer.set_bus_mute.bind(AudioServer.get_bus_index("Host"), false))
+	await smooth("the host is reparented", host.reparent.bind(other_holder))
+	await wait(32)
+	var heard := await listen()
+	check("after reparenting the host it sounds", peak(heard.Host) > 0.02, str(peak(heard.Host)))
+	# The engine stops a player that leaves the tree, so the note ends with a reparent.
+	await smooth("the synth is reparented", synth.reparent.bind(holder))
+	await wait(32)
+	hold(synth, 45)
+	await wait()
+	heard = await listen()
+	check("after reparenting the synth a note sounds", peak(heard.Host) > 0.02 and peak(heard.Own) == 0.0,
+			"%f %f" % [peak(heard.Host), peak(heard.Own)])
+	# As a scene change does: everything goes at once.
+	await smooth("synth and host are freed with their scene", func() -> void:
+		synth.queue_free()
+		holder.queue_free()
+		other_holder.queue_free())
+	await wait()
+
+# The frequency of each cycle of the left channel from the first sound on.
+func cycles(data: PackedVector2Array) -> Array[float]:
+	var from := 0
+	while from < data.size() and absf(data[from].x) < 0.001:
+		from += 1
+	var out: Array[float] = []
+	var last := -1.0
+	for i in range(from + 1, mini(from + 2000, data.size())):
+		if data[i - 1].x <= 0.0 and data[i].x > 0.0:
+			var at := i - 1 + data[i - 1].x / (data[i - 1].x - data[i].x)
+			if last >= 0.0:
+				out.append(AudioServer.get_mix_rate() / (at - last))
+			last = at
+	return out
+
+func first_cycle(name: String, bus: String, expected: float, action: Callable) -> void:
+	var heard := await listen(8, action)
+	var found := cycles(heard[bus])
+	var measured := found[0] if not found.is_empty() else 0.0
+	check("first cycle at its pitch: " + name, absf(measured - expected) < expected * 0.02, str(measured))
+
+func test_first_cycle() -> void:
+	var host := host_2d("Host")
+	var synth := make_synth("Own")
+	var hush := func() -> void:
+		synth.stop_all_notes()
+		synth.pitch_scale = 1.0
+		host.pitch_scale = 1.0
+		await wait()
+
+	synth.pitch_scale = 2.0
+	await first_cycle("a note after pitch_scale", "Own", 880.0, func(_start: int) -> void: hold(synth))
+	await hush.call()
+	await first_cycle("a note scheduled inside a block", "Own", 880.0, func(_start: int) -> void:
+		synth.pitch_scale = 2.0
+		synth.schedule_note(69, 1.0, synth.get_mixed_frames() + BLOCK + 137, -1))
+	await hush.call()
+	var heard := await listen(8, func(_start: int) -> void:
+		synth.pitch_scale = 2.0
+		var at := synth.get_mixed_frames() + BLOCK
+		synth.schedule_note(69, 1.0, at + 10, -1)
+		synth.schedule_note(69, 1.0, at + 300, -1))
+	var found := cycles(heard.Own)
+	check("first cycle at its pitch: two notes in one block",
+			found.size() > 12 and absf(found[0] - 880.0) < 18.0 and absf(found[10] - 880.0) < 18.0, str(found.slice(0, 12)))
+	await hush.call()
+
+	synth.set_host(host)
+	await wait()
+	await first_cycle("through a host, after its pitch_scale", "Host", 880.0, func(_start: int) -> void:
+		host.pitch_scale = 2.0
+		hold(synth))
+	await hush.call()
+	await first_cycle("through a host, after the synth's pitch_scale", "Host", 880.0, func(_start: int) -> void:
+		synth.pitch_scale = 2.0
+		hold(synth))
+	await hush.call()
+	await first_cycle("through a host, scheduled", "Host", 880.0, func(_start: int) -> void:
+		host.pitch_scale = 2.0
+		synth.schedule_note(69, 1.0, synth.get_mixed_frames() + BLOCK + 137, -1))
+	await hush.call()
+	host.pitch_scale = 2.0
+	await wait()
+	await first_cycle("through a pitched host, after restart_stream()", "Host", 880.0, func(_start: int) -> void:
+		synth.restart_stream()
+		hold(synth))
+	await hush.call()
+
+	# A voice that only rings out in its effects does not make a new note glide.
+	var delayed := make_config()
+	var echo := DelayEffect.new()
+	echo.delay_time = 0.6
+	var chain := EffectChain.new()
+	chain.add_effect(echo)
+	delayed.effect_chain = chain
+	synth.configuration = delayed
+	for player_pitch: bool in [false, true]:
+		var context := hold(synth)
+		await wait(2)
+		synth.play_note_off_context(context)
+		await wait(8)
+		var bus := "Host"
+		await first_cycle("while a voice rings out, %s pitch_scale" % ("the synth's" if player_pitch else "the host's"), bus, 880.0,
+				func(_start: int) -> void:
+					if player_pitch:
+						synth.pitch_scale = 2.0
+					else:
+						host.pitch_scale = 2.0
+					hold(synth))
+		synth.configuration = delayed   # drops the notes of the pool
+		synth.restart_stream()
+		await hush.call()
+	remove([synth, host])
+	await wait()
+
+func test_glide_and_paused_swap() -> void:
+	var synth := make_synth("Own")
+	hold(synth)
+	await wait()
+	var rate := AudioServer.get_mix_rate()
+	var heard := await listen(16, func(_start: int) -> void: synth.pitch_scale = 2.0)
+	var found := cycles(heard.Own)
+	check("a sounding note glides to a new pitch_scale",
+			found.size() > 20 and found[0] < 620.0 and found[found.size() - 1] > 780.0,
+			"%s .. %s at %d Hz" % [found.slice(0, 2), found.slice(-1), rate])
+
+	var first := host_2d("Host")
+	var second := host_2d("Other")
+	synth.set_host(first)
+	await wait(32)
+	synth.stream_paused = true
+	await wait()
+	var frozen := synth.get_mixed_frames()
+	synth.set_host(second)
+	await wait(32)
+	heard = await listen()
+	check("a paused synth that changes hosts stays paused",
+			synth.get_mixed_frames() == frozen and peak(heard.Other) == 0.0 and synth.stream_paused,
+			"%d frames, %f" % [synth.get_mixed_frames() - frozen, peak(heard.Other)])
+	synth.stream_paused = false
+	await wait(32)
+	heard = await listen()
+	check("and sounds through the new host when resumed", peak(heard.Other) > 0.02 and peak(heard.Own) == 0.0,
+			"%f %f" % [peak(heard.Other), peak(heard.Own)])
+	remove([synth, first, second])
+	await wait()
+
+# Amplitude of a Hann-windowed DFT of the left channel at one frequency.
+func partial(data: PackedVector2Array, hertz: float) -> float:
+	var step := TAU * hertz / AudioServer.get_mix_rate()
+	var window := TAU / data.size()
+	var re := 0.0
+	var im := 0.0
+	for i in data.size():
+		var v := data[i].x * (0.5 - 0.5 * cos(window * i))
+		re += v * cos(step * i)
+		im += v * sin(step * i)
+	return 4.0 * sqrt(re * re + im * im) / data.size()
+
+# The engines scripts can reach, besides the VA engine of the other checks. The chord
+# engine has no registered configuration.
+func test_engine_rates() -> void:
+	var host := host_2d("Host")
+	var synth := make_synth("Own")
+	var string := ResonatorSynthConfiguration.new()
+	string.mode = 0
+	synth.configuration = string
+	for hosted: bool in [false, true]:
+		var bus := "Host" if hosted else "Own"
+		synth.set_host(host if hosted else null)
+		synth.pitch_scale = 1.5
+		await wait()
+		var heard := await listen(16, func(_start: int) -> void: hold(synth))
+		var scaled := partial(heard[bus], 660.0)
+		var plain := partial(heard[bus], 440.0)
+		check("resonator engine follows the rate, " + ("hosted" if hosted else "not hosted"),
+				scaled > 0.005 and scaled > 4.0 * plain, "%f at 660 Hz, %f at 440 Hz" % [scaled, plain])
+		synth.stop_all_notes()
+		await wait(32)
+	remove([synth, host])
+	await wait()
+
+func test_duplicate() -> void:
+	var car := Node2D.new()
+	var speaker := AudioStreamPlayer2D.new()
+	speaker.name = "Speaker"
+	speaker.bus = "Host"
+	var synth := AudioSynthPlayer.new()
+	synth.name = "Synth"
+	synth.configuration = make_config()
+	synth.host_path = ^"../Speaker"
+	car.add_child(speaker)
+	car.add_child(synth)
+	root.add_child(car)
+	await wait()
+	hold(synth, 45)
+	await wait()
+	var copy := car.duplicate() as Node2D
+	(copy.get_node(^"Speaker") as AudioStreamPlayer2D).bus = "Other"
+	root.add_child(copy)
+	await wait(32)
+	var heard := await listen()
+	check("duplicate(): the original goes on sounding", peak(heard.Host) > 0.02, str(peak(heard.Host)))
+	check("duplicate(): the copy is not heard without a note", peak(heard.Other) == 0.0, str(peak(heard.Other)))
+	hold(copy.get_node(^"Synth") as AudioSynthPlayer, 57)
+	await wait()
+	heard = await listen(16)
+	check("duplicate(): both sound, each through its own host",
+			absf(frequency(heard.Host) - 110.0) < 2.0 and absf(frequency(heard.Other) - 220.0) < 4.0,
+			"%f %f" % [frequency(heard.Host), frequency(heard.Other)])
+	copy.free()
+	await wait()
+	heard = await listen()
+	check("duplicate(): the original sounds after the copy is freed", peak(heard.Host) > 0.02, str(peak(heard.Host)))
+	car.free()
+	await wait()
+
+func test_packed_while_running() -> void:
+	var own_stream := AudioStreamWAV.new()
+	own_stream.mix_rate = 12345
+	var car := Node2D.new()
+	var speaker := AudioStreamPlayer2D.new()
+	speaker.name = "Speaker"
+	speaker.bus = "Host"
+	speaker.stream = own_stream
+	var synth := AudioSynthPlayer.new()
+	synth.name = "Synth"
+	synth.configuration = make_config()
+	synth.host_path = ^"../Speaker"
+	car.add_child(speaker)
+	car.add_child(synth)
+	root.add_child(car)
+	speaker.owner = car
+	synth.owner = car
+	await wait()
+	var scene := PackedScene.new()
+	scene.pack(car)
+	check("pack() of a running scene", ResourceSaver.save(scene, "user://positional_packed.tscn") == OK, "save")
+	car.free()
+	await wait()
+	var loaded := ResourceLoader.load("user://positional_packed.tscn", "", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
+	var copy := loaded.instantiate()
+	root.add_child(copy)
+	await wait()
+	var copied: AudioSynthPlayer = copy.get_node(^"Synth")
+	var host: AudioStreamPlayer2D = copy.get_node(^"Speaker")
+	hold(copied)
+	await wait()
+	var heard := await listen()
+	check("a scene packed while running sounds", peak(heard.Host) > 0.02, str(peak(heard.Host)))
+	copied.free()
+	await wait()
+	var kept := host.stream as AudioStreamWAV
+	check("a scene packed while running keeps the host's own stream", kept != null and kept.mix_rate == 12345, str(host.stream))
+	copy.free()
+	DirAccess.remove_absolute("user://positional_packed.tscn")
+	await wait()
+
+func test_places() -> void:
+	var host := host_2d("Host")
+	var synths: Array[AudioSynthPlayer] = []
+	print("(expected: one warning that the host already plays 16 synths)")
+	for i in 17:
+		var synth := make_synth("Own")
+		synth.polyphony = 1
+		synth.set_host(host)
+		synths.append(synth)
+	await wait()
+	hold(synths[15], 57)
+	await wait()
+	var heard := await listen()
+	check("the 16th synth of a host is heard", absf(frequency(heard.Host) - 220.0) < 4.0, str(frequency(heard.Host)))
+	synths[15].stop_all_notes()
+	hold(synths[16], 69)
+	await wait()
+	heard = await listen()
+	check("the 17th synth of a host is silent", peak(heard.Host) == 0.0 and peak(heard.Own) == 0.0, str(peak(heard.Host)))
+	synths[0].set_host(null)
+	await wait()
+	heard = await listen()
+	check("the 17th synth gets a place that becomes free", absf(frequency(heard.Host) - 440.0) < 4.0, str(frequency(heard.Host)))
+	for synth: AudioSynthPlayer in synths:
+		synth.free()
+	await wait()
+
+	# A place that has faded out lets go of the synth's playback.
+	var stays := make_synth("Own")
+	stays.set_host(host)
+	await wait(32)
+	var before := int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	var passing := make_synth("Own")
+	passing.set_host(host)
+	hold(passing)
+	await wait(32)
+	passing.free()
+	await wait(32)
+	var after := int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	check("a place left by a freed synth keeps none of its objects", after - before <= 2, "%d -> %d" % [before, after])
+	remove([stays, host])
+	await wait()
+
 # ---------------------------------------------------------------------------
 
 func _run() -> void:
@@ -191,7 +682,23 @@ func _run() -> void:
 	await test_warnings_and_scene()
 	await test_cue_emitter()
 	await test_demo()
+	await test_steps_when_hosts_change()
+	await test_steps_of_synth_and_host()
+	await test_steps_of_nodes_and_volume()
+	await test_first_cycle()
+	await test_glide_and_paused_swap()
+	await test_engine_rates()
+	await test_duplicate()
+	await test_packed_while_running()
+	await test_places()
 	await test_no_leaks()
+
+	# A hosted synth still sounds at quit: no crash, which verify.sh reads from the exit code.
+	var last_host := host_2d("Host")
+	var last := make_synth("Own")
+	last.set_host(last_host)
+	hold(last)
+	await wait()
 
 	reference.stop()
 	await create_timer(0.3).timeout

@@ -110,7 +110,7 @@ void register_core_classes() {
 	GDREGISTER_ABSTRACT_CLASS(SynthConfiguration);
 	GDREGISTER_CLASS(SynthAudioStream);
 	GDREGISTER_CLASS(SynthAudioStreamPlayback);
-	GDREGISTER_INTERNAL_CLASS(SynthSpeakerStream);
+	GDREGISTER_CLASS(SynthSpeakerStream); // Exposed: a scene saved while running holds one
 	GDREGISTER_INTERNAL_CLASS(SynthSpeakerPlayback);
 	GDREGISTER_INTERNAL_CLASS(SynthDriverPlayback);
 	GDREGISTER_CLASS(AudioSynthPlayer);

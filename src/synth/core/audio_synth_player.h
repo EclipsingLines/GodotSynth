@@ -44,6 +44,9 @@ private:
 	// How long a stopped stream keeps its playback before _process() releases it.
 	static constexpr uint64_t STOP_GRACE_MSEC = 100;
 	uint64_t stopped_at_msec = 0;
+	// A playback that play() replaced, kept while Godot fades it out.
+	Ref<SynthAudioStreamPlayback> replaced_playback;
+	uint64_t replaced_at_msec = 0;
 
 	// The host (see synth_speaker.h): a node set by path or directly. All of what
 	// concerns it is in audio_synth_player_host.cpp.
@@ -55,6 +58,11 @@ private:
 	uint64_t ordered_play = 0; // The host playback this node was last restarted for
 	uint64_t host_played_at_msec = 0;
 	bool host_warned = false;
+	// The host's pitch_scale and the rate its playback reported when last looked at
+	// (see hand_over_host_pitch()).
+	float host_pitch_seen = 1.0f;
+	float host_rate_seen = 1.0f;
+	String editor_warnings; // As last shown (editor only)
 
 	bool has_host_setting() const { return !host_path.is_empty() || host_object != 0; }
 	Node *find_host() const;
@@ -64,12 +72,18 @@ private:
 	void update_host();
 	void attach_host(Node *p_host);
 	void detach_host();
+	void retake_host();
 	// The playback or the volume changed.
 	void sync_host();
+	// The host's playback reports the rate scale only after the synth has rendered,
+	// so a new pitch_scale of the host is passed on before a note is queued.
+	void hand_over_host_pitch();
 
 	// Gives up the current playback: the notes it holds are dropped (their
 	// contexts read as finished) and the pool's voices are free again.
 	void release_playback();
+	// play() on a playing player gives it a new playback: takes that one over.
+	void follow_play();
 
 	// Helper methods for voice pool
 	void initialize_voice_pool();

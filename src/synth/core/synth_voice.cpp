@@ -51,6 +51,7 @@ void SynthVoice::start(const Ref<SynthNoteContext> &p_context) {
 	active = true;
 	rung_frames = -1;
 	level = 0.0f;
+	pitch_sounds = false;
 	// First drop what a runaway left in the effects (a healthy voice keeps its
 	// tails), then restart the modulation sources for the new note.
 	clear_bad_state();

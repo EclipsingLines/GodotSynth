@@ -106,6 +106,15 @@ void AudioSynthPlayer::_process(double delta) {
 		playback->collect();
 	}
 
+	follow_play();
+	if (replaced_playback.is_valid() && Time::get_singleton()->get_ticks_msec() - replaced_at_msec >= STOP_GRACE_MSEC) {
+		AudioServer *server = AudioServer::get_singleton();
+		server->lock();
+		replaced_playback->abandon(); // Its notes read as finished
+		server->unlock();
+		replaced_playback.unref();
+	}
+
 	// A stopped stream drops its notes: they read as finished, also when nothing
 	// plays them again. Not at once, so that Godot can fade the playback out.
 	if (playback.is_valid() && !playback->is_abandoned() && !is_playing() && !get_stream_paused()) {
@@ -143,6 +152,23 @@ void AudioSynthPlayer::release_playback() {
 		voice_pool->get_voice(i)->reset();
 	}
 	server->unlock();
+}
+
+void AudioSynthPlayer::follow_play() {
+	if (playback.is_null() || !has_stream_playback()) {
+		return;
+	}
+	const Ref<AudioStreamPlayback> current = get_stream_playback();
+	const SynthDriverPlayback *driver = Object::cast_to<SynthDriverPlayback>(current.ptr());
+	const SynthAudioStreamPlayback *synth = driver != nullptr ? driver->source.ptr() : Object::cast_to<SynthAudioStreamPlayback>(current.ptr());
+	if (synth == nullptr || synth == playback.ptr()) {
+		return;
+	}
+	replaced_playback = playback;
+	replaced_at_msec = Time::get_singleton()->get_ticks_msec();
+	// The one before fades out with its own voices.
+	initialize_voice_pool();
+	acquire_playback();
 }
 
 void AudioSynthPlayer::acquire_playback() {
@@ -311,6 +337,7 @@ bool AudioSynthPlayer::ensure_playback() {
 		playback.unref();
 	}
 
+	follow_play();
 	if (!playback.is_valid() || playback->is_abandoned()) {
 		acquire_playback();
 	}
@@ -322,6 +349,7 @@ Ref<SynthNoteContext> AudioSynthPlayer::prepare_note() {
 	// Every note gets a fresh context. The audio thread attaches it to a voice
 	// (START_NOTE event), so the caller can configure it and call note_on()
 	// right away without racing the mixer.
+	hand_over_host_pitch();
 	Ref<SynthNoteContext> context;
 	context.instantiate();
 
@@ -632,6 +660,7 @@ bool AudioSynthPlayer::queue_context_event(const Ref<SynthNoteContext> &p_contex
 	if (!ensure_playback()) {
 		return false;
 	}
+	hand_over_host_pitch();
 
 	SynthNoteEvent event;
 	event.type = (SynthNoteEvent::Type)p_type;

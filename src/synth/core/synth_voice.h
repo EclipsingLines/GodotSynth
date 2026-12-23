@@ -21,6 +21,9 @@ private:
 	static constexpr double LEVEL_SECONDS = 0.02;
 	float level = 0.0f;
 	uint64_t order = 0;
+	// Audio thread: see follow_pitch().
+	float pitch_offset = 0.0f;
+	bool pitch_sounds = false;
 	// Use PitchHelper's polynomial 2^(x/12) instead of std::pow for note pitch.
 	// Constant per voice so the pitch path never changes between blocks.
 	bool fast = true;
@@ -135,6 +138,26 @@ public:
 	void clear_context() {
 		context.unref();
 	}
+
+	// Audio thread: the pitch offset (semitones) for the block about to be rendered.
+	// A note that sounds moves towards p_target by p_step of the way; one that
+	// starts, and a voice that only rings out in its effects, take it at once.
+	void follow_pitch(float p_target, float p_step) {
+		const bool sounds = context.is_valid() && context->get_note_state() != SynthNoteContext::NOTE_STATE_READY && get_rung_frames() < 0;
+		if (sounds && pitch_sounds) {
+			pitch_offset += (p_target - pitch_offset) * p_step;
+			if (Math::abs(p_target - pitch_offset) < 0.001f) {
+				pitch_offset = p_target;
+			}
+		} else {
+			pitch_offset = p_target;
+		}
+		pitch_sounds = sounds;
+		if (engine.is_valid()) {
+			engine->set_pitch_offset(pitch_offset);
+		}
+	}
+	bool is_gliding(float p_target) const { return pitch_sounds && pitch_offset != p_target; }
 
 	// Audio thread: attach a new note context and make the voice audible. The
 	// engine's note_start() runs here, so live and offline renders share it. A

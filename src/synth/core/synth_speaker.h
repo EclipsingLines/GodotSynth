@@ -33,13 +33,20 @@ public:
 		Ref<SynthAudioStreamPlayback> playback;
 		uint64_t owner = 0; // Instance id of the AudioSynthPlayer
 		uint32_t generation = 0;
-		bool leaving = false; // Fades out over one block, then the slot is free
+		bool leaving = false; // Fades out over one block, then the place is free
+		std::atomic<bool> faded{ false }; // A leaving source that has been mixed
 	};
 	Source sources[MAX_SOURCES];
-	// The host's stream before this one. Main thread.
+	// The instance id of the node this was made for. Not saved, and not carried to
+	// a copy of the node: any other node gets a stream of its own.
+	uint64_t host = 0;
+	// The host's stream before this one. Main thread. Stored, so that a scene packed
+	// or duplicated while a synth is attached does not lose it.
 	Ref<AudioStream> previous;
-	// The playback made last is the one heard; mixed is its number once it runs.
-	mutable std::atomic<uint64_t> latest{ 0 };
+	void set_previous(const Ref<AudioStream> &p_stream) { previous = p_stream; }
+	Ref<AudioStream> get_previous() const { return previous; }
+	// Playbacks are numbered as they are made; the newest that runs is `mixed`.
+	mutable std::atomic<uint64_t> made{ 0 };
 	std::atomic<uint64_t> mixed{ 0 };
 
 	// Main thread, with AudioServer::lock() held. False when every slot is taken.
@@ -47,6 +54,11 @@ public:
 	void detach(uint64_t p_owner);
 	void rebind(uint64_t p_owner, const Ref<SynthAudioStreamPlayback> &p_playback);
 	bool is_unused() const;
+	bool is_full() const;
+	bool has_faded() const;
+	// Lets go of the playbacks of faded places; the references go to r_released,
+	// to be dropped once the lock is.
+	void release_faded(Ref<SynthAudioStreamPlayback> (&r_released)[MAX_SOURCES]);
 
 	virtual Ref<AudioStreamPlayback> _instantiate_playback() const override;
 	virtual String _get_stream_name() const override { return "SynthSpeakerStream"; }
@@ -54,7 +66,7 @@ public:
 	virtual bool _is_monophonic() const override { return false; }
 
 protected:
-	static void _bind_methods() {}
+	static void _bind_methods();
 };
 
 class SynthSpeakerPlayback : public AudioStreamPlayback {
@@ -64,14 +76,19 @@ class SynthSpeakerPlayback : public AudioStreamPlayback {
 		uint32_t generation = 0;
 		uint64_t block = 0; // The last block copied
 		float gain = 0.0f;
+		float last = 0.0f; // The last sample put out
 	};
 	State states[SynthSpeakerStream::MAX_SOURCES];
 	bool active = false;
+	// A newer playback has taken over: this one has faded out and stays silent.
+	std::atomic<bool> retired{ false };
 
 protected:
 	static void _bind_methods() {}
 
 public:
+	bool is_retired() const { return retired.load(); }
+
 	Ref<SynthSpeakerStream> stream;
 	uint64_t number = 0;
 

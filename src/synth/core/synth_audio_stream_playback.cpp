@@ -697,19 +697,24 @@ void SynthAudioStreamPlayback::set_host_state(bool p_hosted, float p_gain) {
 		had_host.store(true, std::memory_order_relaxed);
 	} else {
 		host_rate.store(1.0f, std::memory_order_relaxed);
+		own_silent.store(false);
 	}
 	hosted.store(p_hosted, std::memory_order_release);
 }
 
 // Audio thread. Keeps the block for the host and fades the node's own output.
 void SynthAudioStreamPlayback::follow(AudioFrame *p_buffer, int p_frames) {
-	const bool host = hosted.load(std::memory_order_acquire);
-	const int kept = MIN(p_frames, BLOCK_CAPACITY);
-	for (int i = 0; i < kept; i++) {
-		block_mono[i] = 0.5f * (p_buffer[i].left + p_buffer[i].right);
+	// A block too long to keep, which the AudioServer never asks for, stays on
+	// the node's own output: heard without a position rather than not at all.
+	const bool host = hosted.load(std::memory_order_acquire) && p_frames <= BLOCK_CAPACITY;
+	if (p_frames <= BLOCK_CAPACITY) {
+		block_serial++;
+		for (int i = 0; i < p_frames; i++) {
+			block_mono[block_serial & 1][i] = 0.5f * (p_buffer[i].left + p_buffer[i].right);
+		}
+		block_frames = p_frames;
 	}
-	block_frames = kept;
-	block_serial++;
+	own_silent.store(host);
 
 	const float target = host ? 0.0f : 1.0f;
 	if (own_gain == 1.0f && target == 1.0f) {
@@ -739,11 +744,7 @@ void SynthAudioStreamPlayback::render(AudioFrame *p_buffer, float p_rate_scale, 
 		scale *= (double)host_rate.load(std::memory_order_relaxed);
 	}
 	scale = scale > 0.0 ? CLAMP(scale, 1.0 / 16.0, 16.0) : 1.0; // NaN lands on 1
-	const float pitch_target = scale == 1.0 ? 0.0f : (float)(12.0 * std::log2(scale));
-	if (!pitch_set) {
-		pitch_offset = pitch_target;
-		pitch_set = true;
-	}
+	pitch_target = scale == 1.0 ? 0.0f : (float)(12.0 * std::log2(scale));
 
 	int done = 0;
 	while (done < p_frames) {
@@ -774,11 +775,10 @@ void SynthAudioStreamPlayback::render(AudioFrame *p_buffer, float p_rate_scale, 
 		if (measure_tail) {
 			master_bus.parameters_moved(sample_rate);
 		}
-		if (pitch_offset != pitch_target) {
-			frames = MIN(frames, PITCH_CHUNK);
-			pitch_offset += (pitch_target - pitch_offset) * (float)(1.0 - std::exp(-frames / (PITCH_GLIDE_SECONDS * sample_rate)));
-			if (Math::abs(pitch_target - pitch_offset) < 0.001f) {
-				pitch_offset = pitch_target;
+		for (int i = 0; i < active_voice_count; i++) {
+			if (active_voices[i]->is_gliding(pitch_target)) {
+				frames = MIN(frames, PITCH_CHUNK);
+				break;
 			}
 		}
 		mix_chunk(p_buffer + done, frames);
@@ -815,6 +815,9 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames) {
 	const double now = start + time_per_frame * p_frames;
 	current_time.store(now, std::memory_order_relaxed);
 
+	// How far a gliding note moves towards a new pitch in this chunk.
+	const float pitch_step = (float)(1.0 - std::exp(-p_frames / (PITCH_GLIDE_SECONDS * sample_rate)));
+
 	// Process each voice, removing the ones that are completely finished
 	const bool voices_playing = active_voice_count > 0;
 	int non_finite = 0;
@@ -824,9 +827,7 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames) {
 		const Ref<SynthVoice> &voice = active_voices[i];
 
 		if (voice.is_valid()) {
-			if (voice->get_engine().is_valid()) {
-				voice->get_engine()->set_pitch_offset(pitch_offset);
-			}
+			voice->follow_pitch(pitch_target, pitch_step);
 			voice->render(voice_buffer, p_frames, now);
 			// Before the sum: one bad voice must not reach the master chain.
 			bool flush = false;

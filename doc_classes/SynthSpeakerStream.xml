@@ -8,4 +8,9 @@
 	</description>
 	<tutorials>
 	</tutorials>
+	<members>
+		<member name="previous" type="AudioStream" setter="set_previous" getter="get_previous">
+			The host's own stream, kept while the synth is attached so that a scene saved meanwhile does not lose it.
+		</member>
+	</members>
 </class>
