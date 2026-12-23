@@ -1,0 +1,101 @@
+[gd_resource type="VASynthConfiguration" format=3 uid="uid://c20kqy2la1h6"]
+
+[sub_resource type="ADSR" id="ADSR_o32no"]
+attack = 0.001
+decay = 0.1
+sustain_level = 0.0
+release = 0.2
+decay_type = 2
+release_type = 2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_n00ub"]
+mod_amount = 1.0
+source = SubResource("ADSR_o32no")
+mod_type = 2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_kvjhc"]
+base_value = 0.3
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_8m0wm"]
+base_value = 0.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_sm47p"]
+base_value = 1.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_qlf48"]
+base_value = 0.8
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_jf4gg"]
+base_value = 0.2
+
+[sub_resource type="ClipDistortion" id="ClipDistortion_8mimm"]
+drive = 0.3
+drive_parameter = SubResource("ModulatedParameter_kvjhc")
+mix_parameter = SubResource("ModulatedParameter_sm47p")
+output_gain = 0.8
+output_gain_parameter = SubResource("ModulatedParameter_qlf48")
+threshold = 0.2
+threshold_parameter = SubResource("ModulatedParameter_jf4gg")
+hardness_parameter = SubResource("ModulatedParameter_8m0wm")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_fgx85"]
+base_value = 0.5
+mod_max = 0.9
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_uvlik"]
+base_value = 0.6
+mod_max = 0.9
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_gob08"]
+base_value = 0.3
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_lu5oh"]
+base_value = 0.02
+mod_max = 0.1
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_8wa52"]
+base_value = 0.7
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_qc7l5"]
+base_value = 0.7
+
+[sub_resource type="Reverb" id="Reverb_bx55p"]
+room_size_parameter = SubResource("ModulatedParameter_8wa52")
+damping_parameter = SubResource("ModulatedParameter_fgx85")
+width_parameter = SubResource("ModulatedParameter_qc7l5")
+mix_parameter = SubResource("ModulatedParameter_gob08")
+pre_delay_parameter = SubResource("ModulatedParameter_lu5oh")
+diffusion_parameter = SubResource("ModulatedParameter_uvlik")
+
+[sub_resource type="EffectChain" id="EffectChain_t47p8"]
+effects = Array[SynthAudioEffect]([SubResource("ClipDistortion_8mimm"), SubResource("Reverb_bx55p")])
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_6ogf7"]
+base_value = 0.8
+
+[sub_resource type="NoteDurationModSource" id="NoteDurationModSource_63bbv"]
+max_time = 0.1
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_6v6ng"]
+base_value = -12.0
+mod_amount = -8.0
+mod_min = -24.0
+mod_max = 24.0
+source = SubResource("NoteDurationModSource_63bbv")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_xerqs"]
+base_value = 0.5
+
+[resource]
+bottom_waveform = 7
+middle_waveform = 6
+waveform = 0.8
+waveform_modulation = SubResource("ModulatedParameter_6ogf7")
+amplitude_modulation = SubResource("ModulatedParameter_n00ub")
+pitch = -12.0
+pitch_modulation = SubResource("ModulatedParameter_6v6ng")
+pulse_width_modulation = SubResource("ModulatedParameter_xerqs")
+effect_chain = SubResource("EffectChain_t47p8")
+headroom_db = 1.7
+metadata/synth_note = 60
+metadata/synth_tags = PackedStringArray("sfx", "gun", "noisy")

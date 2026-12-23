@@ -1,0 +1,122 @@
+[gd_resource type="VASynthConfiguration" format=3 uid="uid://cxodv7eb0lf1n"]
+
+[sub_resource type="ADSR" id="ADSR_3ywte"]
+attack = 0.001
+decay = 0.2
+sustain_level = 0.0
+release = 0.1
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_kq6pb"]
+mod_amount = 1.0
+source = SubResource("ADSR_3ywte")
+mod_type = 2
+
+[sub_resource type="NoteDurationModSource" id="NoteDurationModSource_thuj3"]
+attack_time = 0.001
+max_time = 0.1
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_6h33a"]
+base_value = 2000.0
+mod_amount = -1000.0
+mod_min = 20.0
+mod_max = 20000.0
+source = SubResource("NoteDurationModSource_thuj3")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_sg2ty"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_hajj4"]
+base_value = 0.3
+
+[sub_resource type="HighPassFilter" id="HighPassFilter_22ehw"]
+cutoff_base_value = 2000.0
+cutoff_parameter = SubResource("ModulatedParameter_6h33a")
+resonance_base_value = 0.3
+resonance_parameter = SubResource("ModulatedParameter_hajj4")
+gain_parameter = SubResource("ModulatedParameter_sg2ty")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_6ffyn"]
+base_value = 0.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_ejbe2"]
+base_value = 0.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_8n0ij"]
+base_value = 1.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_60m0t"]
+base_value = 0.7
+mod_max = 1.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_hrvpl"]
+base_value = 0.4
+
+[sub_resource type="ClipDistortion" id="ClipDistortion_p60of"]
+drive_parameter = SubResource("ModulatedParameter_6ffyn")
+mix_parameter = SubResource("ModulatedParameter_8n0ij")
+output_gain_parameter = SubResource("ModulatedParameter_60m0t")
+threshold = 0.4
+threshold_parameter = SubResource("ModulatedParameter_hrvpl")
+hardness_parameter = SubResource("ModulatedParameter_ejbe2")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_svb7n"]
+base_value = 0.5
+mod_max = 0.9
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_v3x3w"]
+base_value = 0.6
+mod_max = 0.9
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_dsx27"]
+base_value = 0.2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_85jrv"]
+base_value = 0.02
+mod_max = 0.1
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_gks2g"]
+base_value = 0.3
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_5ca6t"]
+base_value = 0.7
+
+[sub_resource type="Reverb" id="Reverb_634rw"]
+room_size_parameter = SubResource("ModulatedParameter_gks2g")
+damping_parameter = SubResource("ModulatedParameter_svb7n")
+width_parameter = SubResource("ModulatedParameter_5ca6t")
+mix_parameter = SubResource("ModulatedParameter_dsx27")
+pre_delay_parameter = SubResource("ModulatedParameter_85jrv")
+diffusion_parameter = SubResource("ModulatedParameter_v3x3w")
+
+[sub_resource type="EffectChain" id="EffectChain_wwd76"]
+effects = Array[SynthAudioEffect]([SubResource("HighPassFilter_22ehw"), SubResource("ClipDistortion_p60of"), SubResource("Reverb_634rw")])
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_n7rsu"]
+base_value = 0.7
+
+[sub_resource type="NoteDurationModSource" id="NoteDurationModSource_mjvtv"]
+attack_time = 0.001
+max_time = 0.1
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_cypp6"]
+mod_amount = -12.0
+mod_min = -24.0
+mod_max = 24.0
+source = SubResource("NoteDurationModSource_mjvtv")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_b84if"]
+base_value = 0.5
+
+[resource]
+bottom_waveform = 7
+middle_waveform = 1
+waveform = 0.7
+waveform_modulation = SubResource("ModulatedParameter_n7rsu")
+amplitude_modulation = SubResource("ModulatedParameter_kq6pb")
+pitch_modulation = SubResource("ModulatedParameter_cypp6")
+pulse_width_modulation = SubResource("ModulatedParameter_b84if")
+effect_chain = SubResource("EffectChain_wwd76")
+headroom_db = 6.2
+metadata/synth_note = 48
+metadata/synth_tags = PackedStringArray("drums", "snare", "noisy")

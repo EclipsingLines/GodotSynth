@@ -10,6 +10,7 @@ const Notes := preload("audition_notes.gd")
 const Debounce := preload("audition_debounce.gd")
 const Changes := preload("audition_changes.gd")
 const Keys := preload("audition_keys.gd")
+const Thumbnail := preload("../thumbnails/sound_thumbnail.gd")
 
 # Held notes, toggles or the sound itself changed: strips redraw.
 signal state_changed
@@ -73,6 +74,9 @@ func activate(config: SynthConfiguration) -> void:
 		return
 	clear()
 	_config = config
+	# A preset file says which note shows it off.
+	if config != null and config.has_meta("synth_note"):
+		last_note = Thumbnail.note_of(config)
 	_take_snapshot()
 	state_changed.emit()
 

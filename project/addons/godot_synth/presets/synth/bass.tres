@@ -1,0 +1,91 @@
+[gd_resource type="VASynthConfiguration" format=3 uid="uid://bb2lksuex6euh"]
+
+[sub_resource type="ADSR" id="ADSR_uwhwr"]
+attack = 0.05
+sustain_level = 0.8
+release = 0.4
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_gdxgx"]
+mod_amount = 1.0
+source = SubResource("ADSR_uwhwr")
+mod_type = 2
+
+[sub_resource type="ADSR" id="ADSR_puo16"]
+attack = 0.01
+decay = 0.5
+sustain_level = 0.3
+release = 0.3
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_q2q4k"]
+base_value = 300.0
+mod_amount = 500.0
+mod_min = 20.0
+mod_max = 20000.0
+source = SubResource("ADSR_puo16")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_0cxye"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_y5kfq"]
+base_value = 0.4
+
+[sub_resource type="LowPassFilter" id="LowPassFilter_nr24d"]
+cutoff_base_value = 300.0
+cutoff_parameter = SubResource("ModulatedParameter_q2q4k")
+resonance_base_value = 0.4
+resonance_parameter = SubResource("ModulatedParameter_y5kfq")
+gain_parameter = SubResource("ModulatedParameter_0cxye")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_5jcw1"]
+base_value = 0.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_n3grj"]
+base_value = 0.3
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_xya4b"]
+base_value = 0.2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_6c5mx"]
+base_value = 0.21
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_a6jxu"]
+base_value = 0.3
+
+[sub_resource type="OverdriveDistortion" id="OverdriveDistortion_de8po"]
+drive = 0.3
+drive_parameter = SubResource("ModulatedParameter_n3grj")
+mix = 0.2
+mix_parameter = SubResource("ModulatedParameter_xya4b")
+output_gain = 0.21
+output_gain_parameter = SubResource("ModulatedParameter_6c5mx")
+tone = 0.3
+tone_parameter = SubResource("ModulatedParameter_a6jxu")
+character_parameter = SubResource("ModulatedParameter_5jcw1")
+
+[sub_resource type="EffectChain" id="EffectChain_xjrmc"]
+effects = Array[SynthAudioEffect]([SubResource("LowPassFilter_nr24d"), SubResource("OverdriveDistortion_de8po")])
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_xegsr"]
+base_value = 0.3
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_oakxv"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_caxf7"]
+base_value = 0.5
+
+[resource]
+bottom_waveform = 1
+middle_waveform = 0
+top_waveform = 2
+waveform = 0.3
+waveform_modulation = SubResource("ModulatedParameter_xegsr")
+amplitude_modulation = SubResource("ModulatedParameter_gdxgx")
+pitch_modulation = SubResource("ModulatedParameter_oakxv")
+pulse_width_modulation = SubResource("ModulatedParameter_caxf7")
+effect_chain = SubResource("EffectChain_xjrmc")
+headroom_db = 2.8
+metadata/synth_note = 36
+metadata/synth_tags = PackedStringArray("synth", "bass", "sustained")

@@ -1,0 +1,63 @@
+[gd_resource type="ResonatorSynthConfiguration" format=3 uid="uid://blihefkdr5ck8"]
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_6eyia"]
+base_value = 0.55
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_ht61m"]
+base_value = 0.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_3m672"]
+base_value = 0.22
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_0t5d3"]
+base_value = 5.0
+mod_min = 0.01
+mod_max = 30.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_x8d3f"]
+mod_max = 5.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_d3odr"]
+base_value = 0.2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_x5lu3"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_h10xf"]
+base_value = 0.4
+mod_min = 0.005
+mod_max = 2.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_xwych"]
+base_value = 0.4
+mod_max = 0.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_wocel"]
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_8fsi3"]
+base_value = 0.3
+
+[resource]
+amplitude = 0.55
+decay = 5.0
+damping = 0.22
+release = 0.4
+brightness = 0.5
+noise = 0.2
+pick_position = 0.4
+strike_position = 0.3
+pitch_modulation = SubResource("ModulatedParameter_x5lu3")
+amplitude_modulation = SubResource("ModulatedParameter_6eyia")
+decay_modulation = SubResource("ModulatedParameter_0t5d3")
+damping_modulation = SubResource("ModulatedParameter_3m672")
+release_modulation = SubResource("ModulatedParameter_h10xf")
+brightness_modulation = SubResource("ModulatedParameter_ht61m")
+noise_modulation = SubResource("ModulatedParameter_d3odr")
+pick_position_modulation = SubResource("ModulatedParameter_xwych")
+stiffness_modulation = SubResource("ModulatedParameter_wocel")
+material_modulation = SubResource("ModulatedParameter_x8d3f")
+strike_position_modulation = SubResource("ModulatedParameter_8fsi3")
+headroom_db = 4.8
+metadata/synth_note = 60
+metadata/synth_tags = PackedStringArray("struck", "harp", "plucked")

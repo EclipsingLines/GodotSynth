@@ -1,0 +1,64 @@
+[gd_resource type="ResonatorSynthConfiguration" format=3 uid="uid://bovbj2vp0mr1f"]
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_1hf7w"]
+base_value = 0.9
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_nyuyc"]
+base_value = 0.55
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_y5gao"]
+base_value = 0.35
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_wmgpt"]
+base_value = 3.5
+mod_min = 0.01
+mod_max = 30.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_ebvhc"]
+mod_max = 5.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_lu6fp"]
+base_value = 0.6
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_3cweg"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_tu0ll"]
+base_value = 0.15
+mod_min = 0.005
+mod_max = 2.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_tifw4"]
+base_value = 0.18
+mod_max = 0.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_1r83x"]
+base_value = 0.02
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_gqof4"]
+base_value = 0.3
+
+[resource]
+amplitude = 0.9
+decay = 3.5
+damping = 0.35
+brightness = 0.55
+noise = 0.6
+pick_position = 0.18
+stiffness = 0.02
+strike_position = 0.3
+pitch_modulation = SubResource("ModulatedParameter_3cweg")
+amplitude_modulation = SubResource("ModulatedParameter_1hf7w")
+decay_modulation = SubResource("ModulatedParameter_wmgpt")
+damping_modulation = SubResource("ModulatedParameter_y5gao")
+release_modulation = SubResource("ModulatedParameter_tu0ll")
+brightness_modulation = SubResource("ModulatedParameter_nyuyc")
+noise_modulation = SubResource("ModulatedParameter_lu6fp")
+pick_position_modulation = SubResource("ModulatedParameter_tifw4")
+stiffness_modulation = SubResource("ModulatedParameter_1r83x")
+material_modulation = SubResource("ModulatedParameter_ebvhc")
+strike_position_modulation = SubResource("ModulatedParameter_gqof4")
+headroom_db = 9.1
+metadata/synth_note = 52
+metadata/synth_tags = PackedStringArray("struck", "guitar", "plucked")

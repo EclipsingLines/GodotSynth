@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The built-in presets are also files, under `addons/godot_synth/presets/`: drag one onto a player, duplicate and change it, or contribute one without C++ ([Preset Files](docs/presets.md)). Each sounds like its class, turned down with `headroom_db` to a common level, and carries a suggested note and tags as metadata. The classes are unchanged
+- Saved sounds (every `SynthConfiguration`) show the waveform of one note as their thumbnail
+- The inspector's play strip starts at a sound's `synth_note` metadata, if it has one
 - Named layers in cue states: `layer drums when danger > 0.5 fade 2:` with its own lines. A layer plays in phase with its state all the time and fades in and out with a param, with hysteresis (`margin`), also for notes that are already sounding. A state's crossfade and a layer's fade multiply. A silent layer does not play instruments of the role `drums`, and is left out of `note_played` and `get_upcoming_notes()` (`tests/test_cue_layers.gd`).
 - `sync` on a transition: the new state enters in phase with the one it replaces instead of starting over.
 - `bind inst.gain <- param` now changes the volume of the instrument's players, also of sounding notes.

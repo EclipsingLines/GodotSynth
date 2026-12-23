@@ -1,0 +1,93 @@
+[gd_resource type="VASynthConfiguration" format=3 uid="uid://bjjedxserx5if"]
+
+[sub_resource type="ADSR" id="ADSR_rvyqd"]
+attack = 0.01
+decay = 0.15
+sustain_level = 0.6
+release = 0.1
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_bedfp"]
+mod_amount = 0.3
+source = SubResource("ADSR_rvyqd")
+mod_type = 2
+
+[sub_resource type="NoteDurationModSource" id="NoteDurationModSource_rl0ws"]
+attack_time = 0.2
+max_time = 0.2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_idqro"]
+base_value = 4000.0
+mod_amount = -3200.0
+mod_min = 20.0
+mod_max = 20000.0
+source = SubResource("NoteDurationModSource_rl0ws")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_feffg"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_mbkfo"]
+base_value = 0.3
+
+[sub_resource type="BandPassFilter" id="BandPassFilter_5gi6t"]
+cutoff_base_value = 4000.0
+cutoff_parameter = SubResource("ModulatedParameter_idqro")
+resonance_base_value = 0.3
+resonance_parameter = SubResource("ModulatedParameter_mbkfo")
+gain_parameter = SubResource("ModulatedParameter_feffg")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_bb5c8"]
+base_value = 0.4
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_q8a3w"]
+base_value = 0.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_x825k"]
+base_value = 1.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_yannu"]
+base_value = 0.354
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_0sgwf"]
+base_value = 0.5
+
+[sub_resource type="ClipDistortion" id="ClipDistortion_rtcg7"]
+drive = 0.4
+drive_parameter = SubResource("ModulatedParameter_bb5c8")
+mix_parameter = SubResource("ModulatedParameter_x825k")
+output_gain = 0.354
+output_gain_parameter = SubResource("ModulatedParameter_yannu")
+threshold_parameter = SubResource("ModulatedParameter_0sgwf")
+hardness_parameter = SubResource("ModulatedParameter_q8a3w")
+
+[sub_resource type="EffectChain" id="EffectChain_c10px"]
+effects = Array[SynthAudioEffect]([SubResource("BandPassFilter_5gi6t"), SubResource("ClipDistortion_rtcg7")])
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_3ysl4"]
+base_value = 0.2
+
+[sub_resource type="NoteDurationModSource" id="NoteDurationModSource_2u0k2"]
+attack_time = 0.15
+max_time = 0.15
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_8oifv"]
+base_value = 24.0
+mod_amount = -24.0
+mod_min = -48.0
+mod_max = 48.0
+source = SubResource("NoteDurationModSource_2u0k2")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_d30p8"]
+base_value = 0.5
+
+[resource]
+middle_waveform = 1
+waveform = 0.2
+waveform_modulation = SubResource("ModulatedParameter_3ysl4")
+amplitude_modulation = SubResource("ModulatedParameter_bedfp")
+pitch = 24.0
+pitch_modulation = SubResource("ModulatedParameter_8oifv")
+pulse_width_modulation = SubResource("ModulatedParameter_d30p8")
+effect_chain = SubResource("EffectChain_c10px")
+metadata/synth_note = 60
+metadata/synth_tags = PackedStringArray("sfx", "laser")

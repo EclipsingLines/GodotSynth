@@ -1,0 +1,38 @@
+[gd_resource type="VASynthConfiguration" format=3 uid="uid://ig5ov3juvcb1"]
+
+[sub_resource type="ADSR" id="ADSR_f60ml"]
+attack = 0.05
+sustain_level = 0.2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_aui1l"]
+mod_amount = 0.4
+source = SubResource("ADSR_f60ml")
+mod_type = 2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_txx07"]
+base_value = 0.5
+
+[sub_resource type="NoteDurationModSource" id="NoteDurationModSource_2jfs4"]
+attack_time = 0.25
+max_time = 0.25
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_pl07o"]
+mod_amount = -12.0
+mod_min = -24.0
+mod_max = 24.0
+source = SubResource("NoteDurationModSource_2jfs4")
+mod_type = 2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_ar3hn"]
+base_value = 0.5
+
+[resource]
+bottom_waveform = 1
+middle_waveform = 0
+waveform_modulation = SubResource("ModulatedParameter_txx07")
+amplitude_modulation = SubResource("ModulatedParameter_aui1l")
+pitch_modulation = SubResource("ModulatedParameter_pl07o")
+pulse_width_modulation = SubResource("ModulatedParameter_ar3hn")
+headroom_db = 2.0
+metadata/synth_note = 60
+metadata/synth_tags = PackedStringArray("ui", "decline")
