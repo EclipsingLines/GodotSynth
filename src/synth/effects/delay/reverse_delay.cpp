@@ -73,23 +73,23 @@ float ReverseDelay::process_sample(float sample, const Ref<SynthNoteContext> &co
 	float mix = 0.5f; // Default: 50% wet/dry
 	float crossfade = 0.1f; // Default: 10% crossfade
 
-	Ref<ModulatedParameter> delay_param = get_parameter(PARAM_DELAY_TIME);
-	if (delay_param.is_valid()) {
+	ModulatedParameter *delay_param = find_parameter(PARAM_DELAY_TIME);
+	if (delay_param) {
 		delay_time = delay_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> fb_param = get_parameter(PARAM_FEEDBACK);
-	if (fb_param.is_valid()) {
+	ModulatedParameter *fb_param = find_parameter(PARAM_FEEDBACK);
+	if (fb_param) {
 		feedback = fb_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> mix_param = get_parameter(PARAM_MIX);
-	if (mix_param.is_valid()) {
+	ModulatedParameter *mix_param = find_parameter(PARAM_MIX);
+	if (mix_param) {
 		mix = mix_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> crossfade_param = get_parameter(PARAM_CROSSFADE);
-	if (crossfade_param.is_valid()) {
+	ModulatedParameter *crossfade_param = find_parameter(PARAM_CROSSFADE);
+	if (crossfade_param) {
 		crossfade = crossfade_param->get_value(context);
 	}
 
@@ -169,16 +169,16 @@ float ReverseDelay::get_tail_length() const {
 	float feedback = 0.3f;
 	float crossfade = 0.1f;
 
-	Ref<ModulatedParameter> delay_param = get_parameter(PARAM_DELAY_TIME);
-	if (delay_param.is_valid()) {
+	ModulatedParameter *delay_param = find_parameter(PARAM_DELAY_TIME);
+	if (delay_param) {
 		delay_time = delay_param->get_base_value();
 	}
-	Ref<ModulatedParameter> fb_param = get_parameter(PARAM_FEEDBACK);
-	if (fb_param.is_valid()) {
+	ModulatedParameter *fb_param = find_parameter(PARAM_FEEDBACK);
+	if (fb_param) {
 		feedback = fb_param->get_base_value();
 	}
-	Ref<ModulatedParameter> crossfade_param = get_parameter(PARAM_CROSSFADE);
-	if (crossfade_param.is_valid()) {
+	ModulatedParameter *crossfade_param = find_parameter(PARAM_CROSSFADE);
+	if (crossfade_param) {
 		crossfade = crossfade_param->get_base_value();
 	}
 

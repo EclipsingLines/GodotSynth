@@ -22,13 +22,13 @@ float StateVariableFilter::process_sample(float sample, const Ref<SynthNoteConte
 	float cutoff = 1000.0f;
 	float resonance = 0.0f;
 
-	Ref<ModulatedParameter> cutoff_param = get_parameter(PARAM_CUTOFF);
-	if (cutoff_param.is_valid()) {
+	ModulatedParameter *cutoff_param = find_parameter(PARAM_CUTOFF);
+	if (cutoff_param) {
 		cutoff = cutoff_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> res_param = get_parameter(PARAM_RESONANCE);
-	if (res_param.is_valid()) {
+	ModulatedParameter *res_param = find_parameter(PARAM_RESONANCE);
+	if (res_param) {
 		resonance = Math::clamp(res_param->get_value(context), 0.0f, 1.0f);
 	}
 

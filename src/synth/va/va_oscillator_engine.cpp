@@ -107,19 +107,27 @@ float VAOscillatorEngine::get_wave_sample(WaveHelper::WaveType type, float pulse
 	}
 }
 
-float VAOscillatorEngine::get_morphed_sample(float morph_position, float pulse_width) const {
-	float bottom_sample = get_wave_sample(bottom_waveform, pulse_width);
-	float middle_sample = get_wave_sample(middle_waveform, pulse_width);
-	float top_sample = get_wave_sample(top_waveform, pulse_width);
+float VAOscillatorEngine::get_blend_sample(WaveHelper::WaveType type, float pulse_width, bool heard) const {
+	// Noise is drawn also where it is not heard: a draw left out would shift the
+	// random sequence for every noise sample after it.
+	return heard || type == WaveHelper::NOISE ? get_wave_sample(type, pulse_width) : 0.0f;
+}
 
-	// Morph between the waveforms based on position
+float VAOscillatorEngine::get_morphed_sample(float morph_position, float pulse_width) const {
+	// Only the waveforms with a weight in the blend are computed.
 	if (morph_position <= 0.5f) {
 		// Morph between bottom and middle (0.0 to 0.5)
 		float t = morph_position * 2.0f; // Scale to 0-1 range
+		float bottom_sample = get_blend_sample(bottom_waveform, pulse_width, t != 1.0f);
+		float middle_sample = get_blend_sample(middle_waveform, pulse_width, t != 0.0f);
+		get_blend_sample(top_waveform, pulse_width, false);
 		return bottom_sample * (1.0f - t) + middle_sample * t;
 	} else {
 		// Morph between middle and top (0.5 to 1.0)
 		float t = (morph_position - 0.5f) * 2.0f; // Scale to 0-1 range
+		get_blend_sample(bottom_waveform, pulse_width, false);
+		float middle_sample = get_blend_sample(middle_waveform, pulse_width, t != 1.0f);
+		float top_sample = get_blend_sample(top_waveform, pulse_width, t != 0.0f);
 		return middle_sample * (1.0f - t) + top_sample * t;
 	}
 }

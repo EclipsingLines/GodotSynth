@@ -22,13 +22,13 @@ void ModulationEffect::add_range_parameter(const char *p_name, float p_base, flo
 }
 
 float ModulationEffect::param_value(const char *p_name, const Ref<SynthNoteContext> &p_context, float p_fallback) const {
-	const Ref<ModulatedParameter> param = get_parameter(p_name);
-	return param.is_valid() ? param->get_value(p_context) : p_fallback;
+	const ModulatedParameter *param = find_parameter(p_name);
+	return param ? param->get_value(p_context) : p_fallback;
 }
 
 void ModulationEffect::param_range(const char *p_name, float p_fallback, float &r_low, float &r_high) const {
-	const Ref<ModulatedParameter> param = get_parameter(p_name);
-	if (param.is_null()) {
+	const ModulatedParameter *param = find_parameter(p_name);
+	if (!param) {
 		r_low = r_high = p_fallback;
 	} else if (param->get_mod_source().is_valid()) {
 		r_low = param->get_mod_min();

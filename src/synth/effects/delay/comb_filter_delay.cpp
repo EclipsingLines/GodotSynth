@@ -92,28 +92,28 @@ float CombFilterDelay::process_sample(float sample, const Ref<SynthNoteContext> 
 	float resonance = 0.5f; // Default: 50% resonance
 	float polarity = 0.0f; // Default: Positive comb filter
 
-	Ref<ModulatedParameter> delay_param = get_parameter(PARAM_DELAY_TIME);
-	if (delay_param.is_valid()) {
+	ModulatedParameter *delay_param = find_parameter(PARAM_DELAY_TIME);
+	if (delay_param) {
 		delay_time = delay_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> fb_param = get_parameter(PARAM_FEEDBACK);
-	if (fb_param.is_valid()) {
+	ModulatedParameter *fb_param = find_parameter(PARAM_FEEDBACK);
+	if (fb_param) {
 		feedback = fb_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> mix_param = get_parameter(PARAM_MIX);
-	if (mix_param.is_valid()) {
+	ModulatedParameter *mix_param = find_parameter(PARAM_MIX);
+	if (mix_param) {
 		mix = mix_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> resonance_param = get_parameter(PARAM_RESONANCE);
-	if (resonance_param.is_valid()) {
+	ModulatedParameter *resonance_param = find_parameter(PARAM_RESONANCE);
+	if (resonance_param) {
 		resonance = resonance_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> polarity_param = get_parameter(PARAM_POLARITY);
-	if (polarity_param.is_valid()) {
+	ModulatedParameter *polarity_param = find_parameter(PARAM_POLARITY);
+	if (polarity_param) {
 		polarity = polarity_param->get_value(context);
 	}
 

@@ -55,18 +55,18 @@ float ShelfFilter::process_sample(float sample, const Ref<SynthNoteContext> &con
 	float resonance = 0.0f;
 	float gain_db = 0.0f;
 
-	Ref<ModulatedParameter> cutoff_param = get_parameter(PARAM_CUTOFF);
-	if (cutoff_param.is_valid()) {
+	ModulatedParameter *cutoff_param = find_parameter(PARAM_CUTOFF);
+	if (cutoff_param) {
 		cutoff = cutoff_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> resonance_param = get_parameter(PARAM_RESONANCE);
-	if (resonance_param.is_valid()) {
+	ModulatedParameter *resonance_param = find_parameter(PARAM_RESONANCE);
+	if (resonance_param) {
 		resonance = Math::clamp(resonance_param->get_value(context), 0.0f, 1.0f);
 	}
 
-	Ref<ModulatedParameter> gain_param = get_parameter(PARAM_GAIN);
-	if (gain_param.is_valid()) {
+	ModulatedParameter *gain_param = find_parameter(PARAM_GAIN);
+	if (gain_param) {
 		gain_db = gain_param->get_value(context);
 	}
 

@@ -1,6 +1,7 @@
 #ifndef OVERDRIVE_DISTORTION_H
 #define OVERDRIVE_DISTORTION_H
 
+#include "../delay/delay_line.h"
 #include "../synth_audio_effect.h"
 
 namespace godot {
@@ -20,6 +21,8 @@ private:
 	// Filter state for tone control
 	float lp_state = 0.0f;
 	float hp_state = 0.0f;
+	OnePoleCoefficient lp_coefficient;
+	OnePoleCoefficient hp_coefficient;
 
 protected:
 	static void _bind_methods();
