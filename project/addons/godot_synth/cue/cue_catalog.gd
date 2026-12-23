@@ -303,6 +303,12 @@ func config_path(name: String) -> String:
 		return ""
 	return String(_inst[name]["config"])
 
+## The built-in preset class the instrument plays, or "" for a saved patch.
+func preset_name(name: String) -> String:
+	if not _inst.has(name):
+		return ""
+	return String(_inst[name]["preset"])
+
 ## A new configuration for one player of the instrument, or null (see [member last_error]).
 ## Changing it changes neither the saved patch nor another player's configuration.
 func create_configuration(name: String) -> SynthConfiguration:

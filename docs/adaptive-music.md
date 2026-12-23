@@ -59,7 +59,11 @@ With the Godot Synth plugin enabled, double-click a `.cue` file in the FileSyste
 - Text left unsaved when the editor closes or the plugin is disabled (also after **Don't save**) is offered again the next time, with the time it was kept. The Output panel says so. The copy is kept until you save or discard the text.
 - A file that is not plain UTF-8, or that has a lone carriage return, is shown read-only.
 
-There is no code completion or hover help in the editor yet.
+**Completion** opens as you type and on **Ctrl+Space**. It offers what fits the place: statements at the start of a line, functions where an expression starts (a state's layers are indented two spaces), methods after a dot, instruments in `s("...")`, scales and note names in `scale()` and `note()`, the states and params of the file, and after `bind name.` the controls of that instrument, your project catalog and saved patches included. **Enter** or **Tab** takes the marked entry; Tab also replaces the rest of the word the caret is in. A list that opened right after a dot or a quote leaves Enter and Tab alone until you pick with the arrow keys, so they still start a line or indent. No list opens in a comment or for a word that is already complete. While you type inside a call, a hint shows its arguments.
+
+**Hover** over a function, keyword, instrument, scale, note, param, state, stinger or `let` to see what it is, with an example. Over an underlined word the message comes first.
+
+**Errors and warnings** are underlined under the word they are about (red and yellow). A message about the whole file, such as a missing state, has no underline. The lines are hidden while the completion list is open.
 
 ### Playing a cue in the editor
 

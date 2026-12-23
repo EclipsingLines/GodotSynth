@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Code completion in the **Cue** dock, as you type and on Ctrl+Space: statements, functions, methods, instruments (project catalog and saved patches included), scales, notes, the states and params of the file and an instrument's controls, with a hint of the arguments inside a call (`tests/test_cue_completion.gd`)
+- Help on hover in the **Cue** dock, with signatures and examples, and wavy underlines under the words that errors and warnings are about
+- The cue language reference has a table of keywords, and its function table says what each function does.
 - `BabbleVoice` and `BabbleCharacter`: characters that babble their dialogue, one short voiced sound per syllable, with the text revealed in step in a `RichTextLabel` or `Label`. Five ready characters, voices derived from a name, and a demo scene.
 - Cue catalog entries can name a saved patch (`config`: a saved `VASynthConfiguration` or `ResonatorSynthConfiguration`) instead of a built-in `preset`.
 - Project setting `godot_synth/cue/project_catalog`: your own catalog, merged over the default one. Exports with selected scenes or resources include it and its patches.

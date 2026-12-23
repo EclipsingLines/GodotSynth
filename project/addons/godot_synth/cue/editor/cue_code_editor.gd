@@ -1,7 +1,8 @@
 @tool
 extends VBoxContainer
-## A text editor for one cue: CodeEdit with cue highlighting, comment toggling,
-## find, and the diagnostics of CueChecker while typing. It does not use
+## A text editor for one cue: cue_code_edit.gd (highlighting, completion, help
+## on hover, underlined errors) with comment toggling, find, and the diagnostics
+## of CueChecker while typing. It does not use
 ## EditorInterface, so the tests can run it headless. Colours and icons come from
 ## the panel's style.
 ##
@@ -19,12 +20,13 @@ signal save_requested
 const HighlighterScript = preload("res://addons/godot_synth/cue/editor/cue_highlighter.gd")
 const RunnerScript = preload("res://addons/godot_synth/cue/editor/cue_check_runner.gd")
 const CatalogScript = preload("res://addons/godot_synth/cue/cue_catalog.gd")
+const CodeEditScript = preload("res://addons/godot_synth/cue/editor/cue_code_edit.gd")
 
 ## Seconds without typing before the text is checked.
 const CHECK_DELAY: float = 0.3
 const MARK_GUTTER: int = 0
 
-var code: CodeEdit
+var code: CodeEditScript
 var messages: ItemList
 var status: Label
 var find_bar: HBoxContainer
@@ -52,7 +54,7 @@ func _init() -> void:
 	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_child(split)
 
-	code = CodeEdit.new()
+	code = CodeEditScript.new(catalog)
 	code.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	code.size_flags_stretch_ratio = 4.0
 	code.custom_minimum_size.y = 60.0
@@ -123,6 +125,7 @@ func reload_catalog() -> void:
 	var catalog := CatalogScript.load_project()
 	_runner.set_catalog(catalog.validator_catalog())
 	_highlighter.set_instruments(catalog.instrument_names())
+	code.set_catalog(catalog)
 	_checked = false
 	check_now()
 
@@ -130,6 +133,7 @@ func reload_catalog() -> void:
 ## Loads a text as the unmodified one, with an empty undo history.
 func set_text(text: String) -> void:
 	code.text = text
+	code.cancel_code_completion()
 	code.clear_undo_history()
 	_baseline = code.text
 	_update_modified()
@@ -149,6 +153,7 @@ func replace_text(text: String) -> void:
 	var scroll := code.scroll_vertical
 	var editable := code.editable
 	code.editable = true
+	code.cancel_code_completion()
 	code.remove_secondary_carets()
 	code.begin_complex_operation()
 	code.select_all()
@@ -357,6 +362,7 @@ func _show_diagnostics() -> void:
 		status.text = "No problems"
 	else:
 		status.text = "%d error%s, %d warning%s" % [errors, "" if errors == 1 else "s", warnings, "" if warnings == 1 else "s"]
+	code.underlines.set_diagnostics(diagnostics)
 
 
 func _on_message_selected(index: int) -> void:
@@ -368,7 +374,7 @@ func _on_code_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
 	if key == null or not key.pressed:
 		return
-	if key.keycode == KEY_ESCAPE and find_bar.visible:
+	if key.keycode == KEY_ESCAPE and find_bar.visible and not code.is_completing():
 		close_find()
 	elif not key.is_command_or_control_pressed() or key.alt_pressed or key.shift_pressed:
 		return
