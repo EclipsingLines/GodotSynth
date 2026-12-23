@@ -321,6 +321,8 @@ func _add_upcoming(out: Array[Dictionary], transport: SynthTransport, catalog: C
 
 # {instrument, note, velocity} of a scheduler entry, or {} for one that is not a note to report.
 func _note_of(catalog: CueCatalog, entry: Dictionary) -> Dictionary:
+	if entry.get("muted", false):
+		return {} # a layer that is off: the player of the game does not hear it
 	var value: Variant = (entry["hap"] as CueHap).value
 	if not value is Dictionary:
 		return {}

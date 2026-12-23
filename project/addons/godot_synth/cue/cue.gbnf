@@ -8,14 +8,17 @@ tempo       ::= "tempo" sp1 number (sp1 int "/" int)?
 seed        ::= "seed" sp1 int
 let         ::= "let" sp1 ident sp "=" sp expr
 param       ::= "param" sp1 ident (sp1 range)? sp "=" sp number
-transition  ::= "transition" sp1 (ident | "*") sp "->" sp ident (sp1 "on" sp1 quant)? (sp1 "fade" sp1 number)? (sp1 "fill" sp1 expr)?
+transition  ::= "transition" sp1 (ident | "*") sp "->" sp ident (sp1 "on" sp1 quant)? (sp1 "fade" sp1 number)? (sp1 "sync")? (sp1 "fill" sp1 expr)?
 stinger     ::= "stinger" sp1 ident (sp1 "on" sp1 quant)? (sp1 "len" sp1 number)? sp ":" sp expr
 bind        ::= "bind" sp1 ident "." ident sp "<-" sp ident (sp1 range)?
 range       ::= number ".." number
 quant       ::= "now" | "beat" | "bar" | int sp1 ("bars" | "beats")
 
-state-block ::= "state" sp1 ident sp ":" sp comment? nl layer (layer | blank)*
+state-block ::= "state" sp1 ident sp ":" sp comment? nl entry (entry | blank)*
+entry       ::= layer | group
 layer       ::= "  " expr sp comment? nl
+group       ::= "  layer" sp1 ident sp1 "when" sp1 ident sp ("<" | ">") sp number (sp1 "margin" sp1 number)? (sp1 "fade" sp1 number)? sp ":" sp comment? nl member (member | blank)*
+member      ::= "    " expr sp comment? nl
 
 expr        ::= primary link*
 link        ::= cont? "." ident "(" args? ")"

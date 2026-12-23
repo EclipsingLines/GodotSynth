@@ -10,6 +10,10 @@ var controls: Dictionary = {}         # passed to every pattern query, e.g. {"pa
 ## Called as (entries, to_c) with each window process_window() has handed to the sink: the entries
 ## of collect(), which the caller may keep. For [CueMusicClock].
 var on_window: Callable = Callable()
+## Groups of layers that are off: {group: cycle}. A note of such a group that starts at or after
+## the cycle is muted: its entry says "muted", and it goes to [method CueSink.muted_note], or
+## nowhere if its instrument has the role "drums".
+var audible_until: Dictionary = {}
 
 var _sources: Array[Dictionary] = []
 var _warned: Dictionary = {}
@@ -54,7 +58,7 @@ func get_sources() -> Array[Dictionary]:
 	return out
 
 ## The onsets of every source in [from_c, to_c), in the order they are emitted: {on: cycle, si, hi,
-## hap, src}. It changes nothing: the same sources and controls give the same entries again.
+## hap, src, muted}. It changes nothing: the same sources and controls give the same entries again.
 func collect(from_c: float, to_c: float) -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
 	for si in _sources.size():
@@ -65,9 +69,11 @@ func collect(from_c: float, to_c: float) -> Array[Dictionary]:
 			continue
 		var pattern: CuePattern = src["pattern"]
 		var haps := pattern.onsets_in(CueFrac.from_float(b - float(src["t0"])), CueFrac.from_float(e - float(src["t0"])), controls)
+		var until: float = audible_until.get(src["group"], INF)
 		for hi in haps.size():
 			var hap: CueHap = haps[hi]
-			entries.append({"on": float(src["t0"]) + hap.whole.begin.to_float(), "si": si, "hi": hi, "hap": hap, "src": src})
+			var on: float = float(src["t0"]) + hap.whole.begin.to_float()
+			entries.append({"on": on, "si": si, "hi": hi, "hap": hap, "src": src, "muted": on >= until})
 	entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		if a["on"] != b["on"]:
 			return a["on"] < b["on"]
@@ -105,7 +111,16 @@ func process_window(from_c: float, to_c: float) -> void:
 		if off_frame <= on_frame:
 			off_frame = on_frame + 1
 		var src: Dictionary = entry["src"]
-		sink.note(String(src["group"]) + "/" + s, pitch, velocity, on_frame, off_frame, catalog.map_controls(s, value))
+		var track := String(src["group"]) + "/" + s
+		if entry["muted"]:
+			# A drum hit is over long before anyone could miss it: it is not played, which is
+			# what makes a silent drum layer cost next to nothing. Anything that may sustain is,
+			# so that it is there when the layer fades in.
+			if catalog.role(s) == "drums":
+				continue
+			sink.muted_note(track, pitch, velocity, on_frame, off_frame, catalog.map_controls(s, value))
+		else:
+			sink.note(track, pitch, velocity, on_frame, off_frame, catalog.map_controls(s, value))
 
 	if on_window.is_valid():
 		on_window.call(entries, to_c)

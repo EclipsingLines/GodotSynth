@@ -205,12 +205,24 @@ func _initialize() -> void:
 	run(cond7, 1.5, 4.0)
 	var a7 := ramps(sink7, "a")
 	var b7 := ramps(sink7, "b")
-	check("group a: 4 old segments + step + 16 new", a7.size() == 21, str(a7.size()))
+	check("group a: 4 old segments + 16 new", a7.size() == 20, str(a7.size()))
 	check("group b: step + 4 old segments + 16 new", b7.size() == 21, str(b7.size()))
 	check("old segments were cut after 4", a7[0]["frame"] == 48000 and a7[0]["ramp_frames"] == 12000 and a7[3]["frame"] == 48000 + 3 * 12000, str(a7[3]))
-	check("stale segments never emitted: first event at the re-entry is the step", a7[4]["gain"] == 0.0 and a7[4]["frame"] == 96000 and a7[4]["ramp_frames"] == 0, str(a7[4]))
-	check("re-entered group fades up", fade_ok(a7, 5, 96000, 3000, true), "")
-	check("b fades down over the new fade", fade_ok(b7, 5, 96000, 3000, false), "")
+	# a had faded a quarter of the way down, b a quarter of the way up: both go on from there.
+	var a_gain := cos(PI / 8.0)
+	var b_gain := sin(PI / 8.0)
+	var a_angle := asin(a_gain)
+	var up_ok := true
+	var down_ok := true
+	for i in range(1, 17):
+		var x := float(i) / 16.0
+		var up: Dictionary = a7[3 + i]
+		var down: Dictionary = b7[4 + i]
+		up_ok = up_ok and up["frame"] == 96000 + (i - 1) * 3000 and up["ramp_frames"] == 3000 \
+				and near(up["gain"], sin(a_angle + (PI / 2.0 - a_angle) * x))
+		down_ok = down_ok and down["frame"] == 96000 + (i - 1) * 3000 and near(down["gain"], b_gain * cos(x * PI / 2.0))
+	check("re-entered group fades up from the gain it has", up_ok, str(a7[4]))
+	check("b fades down from the gain it has", down_ok, str(b7[5]))
 	check("old instance of a is cut at the re-entry, new instance plays", note_frames(sink7, "a/kick") == [0, 48000, 96000, 144000], str(note_frames(sink7, "a/kick")))
 	check("b ends one fade after the re-entry", note_frames(sink7, "b/hat") == [48000, 96000], str(note_frames(sink7, "b/hat")))
 
