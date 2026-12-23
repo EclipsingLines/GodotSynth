@@ -136,7 +136,6 @@ void AudioSynthPlayer::sync_host() {
 		host_pitch_seen = 1.0f;
 		host_rate_seen = 1.0f;
 		playback->set_host_rate(1.0f);
-		hand_over_host_pitch();
 	}
 }
 
@@ -291,7 +290,6 @@ void AudioSynthPlayer::attach_host(Node *p_host) {
 	host_rate_seen = 1.0f;
 	if (playback.is_valid()) {
 		playback->set_host_rate(1.0f);
-		hand_over_host_pitch();
 	}
 	if (fresh) {
 		p_host->call("set_stream", shared);

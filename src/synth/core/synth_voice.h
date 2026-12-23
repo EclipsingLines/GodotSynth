@@ -141,9 +141,9 @@ public:
 
 	// Audio thread: the pitch offset (semitones) for the block about to be rendered.
 	// A note that sounds moves towards p_target by p_step of the way; one that
-	// starts, and a voice that only rings out in its effects, take it at once.
+	// starts takes it at once, whatever the other voices do.
 	void follow_pitch(float p_target, float p_step) {
-		const bool sounds = context.is_valid() && context->get_note_state() != SynthNoteContext::NOTE_STATE_READY && get_rung_frames() < 0;
+		const bool sounds = context.is_valid() && context->get_note_state() != SynthNoteContext::NOTE_STATE_READY;
 		if (sounds && pitch_sounds) {
 			pitch_offset += (p_target - pitch_offset) * p_step;
 			if (Math::abs(p_target - pitch_offset) < 0.001f) {
