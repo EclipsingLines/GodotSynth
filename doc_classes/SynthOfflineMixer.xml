@@ -43,6 +43,12 @@
 				Number of bad samples silenced over all tracks, counted like [method AudioSynthPlayer.get_non_finite_sample_count].
 			</description>
 		</method>
+		<method name="get_ramp_overflow_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Ramps that found their track's table full and jumped to their value, over all tracks. See [method AudioSynthPlayer.get_ramp_overflow_count].
+			</description>
+		</method>
 		<method name="get_stolen_note_count" qualifiers="const">
 			<return type="int" />
 			<description>
@@ -98,7 +104,18 @@
 			<param index="2" name="value" type="float" />
 			<param index="3" name="frame" type="int" />
 			<description>
-				Schedules a parameter change on every voice of [param track]. Returns [code]false[/code] if no voice has a parameter called [param name].
+				Schedules a parameter change on every voice of [param track], or for a [code]master.fx&lt;i&gt;.&lt;param&gt;[/code] name on its master chain. Returns [code]false[/code] if the track has no parameter called [param name].
+			</description>
+		</method>
+		<method name="schedule_parameter_ramp">
+			<return type="bool" />
+			<param index="0" name="track" type="int" />
+			<param index="1" name="name" type="String" />
+			<param index="2" name="value" type="float" />
+			<param index="3" name="frame" type="int" />
+			<param index="4" name="ramp_frames" type="int" />
+			<description>
+				Schedules a glide of a parameter on [param track] to [param value] over [param ramp_frames] frames from [param frame] on. It behaves as [method AudioSynthPlayer.schedule_parameter_ramp] does, so a schedule sounds alike live and offline. Returns [code]false[/code] if the track has no parameter called [param name] or an argument is invalid.
 			</description>
 		</method>
 	</methods>

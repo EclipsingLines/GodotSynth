@@ -68,6 +68,9 @@ public:
 	// The longest a sound can stay inside the chain before it next comes out
 	// (SynthAudioEffect::get_echo_gap()). Audio thread.
 	float get_echo_gap() const;
+	// The effects' gaps added up, and in r_muting whether the gap is the longer of
+	// that and the tail length (for a caller that already knows the tail).
+	float get_echo_sum(bool &r_muting) const;
 
 	// Create a duplicate of this effect chain with new effect instances
 	Ref<EffectChain> duplicate() const;
@@ -95,6 +98,10 @@ public:
 	// Audio thread: SynthAudioEffect::note_start() on every effect in the chain.
 	// For per-voice chains; the master chain has no note starts.
 	void note_start();
+
+	// The copy that processes the right channel of effect p_index (an index into
+	// get_effects() of a chain without empty entries), or null.
+	Ref<SynthAudioEffect> get_right_copy(int p_index) const;
 
 	// Main thread: gets the chain ready for process_stereo() (creates the
 	// right-channel copies, which allocates). Call after set_sample_rate().

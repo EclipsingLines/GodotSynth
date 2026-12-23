@@ -609,9 +609,9 @@ func test_full_queue() -> void:
 		player.schedule_gain_ramp(1.0, FAR, 0)
 	before = player.get_late_event_count()
 	player.schedule_gain_ramp(1.0, FAR, 0)
-	player.schedule_parameter("pulse_width", 0.5, FAR)
+	player.schedule_parameter("pulse_width", 0.5, FAR) # One event for all 8 voices
 	var refused_context := player.get_context()
-	check("late events: refused ramps, parameters and contexts count too", refused_context == null and player.get_late_event_count() - before == 1 + 8 + 1, str(player.get_late_event_count() - before))
+	check("late events: refused ramps, parameters and contexts count too", refused_context == null and player.get_late_event_count() - before == 1 + 1 + 1, str(player.get_late_event_count() - before))
 	before = player.get_late_event_count()
 	player.play_note_off_context(held)
 	check("full: a note-off still gets through", player.get_late_event_count() == before, str(player.get_late_event_count() - before))

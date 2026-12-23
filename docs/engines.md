@@ -69,7 +69,7 @@ context.note_on_deferred(57, 0.8)  # no note-off needed: it rings out and ends
 
 ### Parameters
 
-Each parameter has a base value (`decay`) and a `ModulatedParameter` (`decay_modulation`), and can be changed with `set_parameter()`, `schedule_parameter()` and note controls. A `ModulatedParameter` you make yourself has a range of 0..1 until you set `mod_min` and `mod_max`.
+Each parameter has a base value (`decay`) and a `ModulatedParameter` (`decay_modulation`), and can be changed with `set_parameter()`, `schedule_parameter()`, `schedule_parameter_ramp()` and note controls. A `ModulatedParameter` you make yourself has a range of 0..1 until you set `mod_min` and `mod_max`.
 
 | Parameter | Range | Meaning |
 |---|---|---|

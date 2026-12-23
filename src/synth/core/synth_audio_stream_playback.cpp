@@ -26,6 +26,7 @@ void SynthAudioStreamPlayback::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_mixed_frames"), &SynthAudioStreamPlayback::get_mixed_frames);
 	ClassDB::bind_method(D_METHOD("get_late_event_count"), &SynthAudioStreamPlayback::get_late_event_count);
 	ClassDB::bind_method(D_METHOD("get_stolen_note_count"), &SynthAudioStreamPlayback::get_stolen_note_count);
+	ClassDB::bind_method(D_METHOD("get_ramp_overflow_count"), &SynthAudioStreamPlayback::get_ramp_overflow_count);
 	ClassDB::bind_method(D_METHOD("get_pending_event_count"), &SynthAudioStreamPlayback::get_pending_event_count);
 	ClassDB::bind_method(D_METHOD("get_clipped_sample_count"), &SynthAudioStreamPlayback::get_clipped_sample_count);
 	ClassDB::bind_method(D_METHOD("get_non_finite_sample_count"), &SynthAudioStreamPlayback::get_non_finite_sample_count);
@@ -82,6 +83,10 @@ int64_t SynthAudioStreamPlayback::get_mixed_frames() const {
 
 int64_t SynthAudioStreamPlayback::get_late_event_count() const {
 	return late_events.load(std::memory_order_relaxed);
+}
+
+int64_t SynthAudioStreamPlayback::get_ramp_overflow_count() const {
+	return ramp_overflows.load(std::memory_order_relaxed);
 }
 
 int64_t SynthAudioStreamPlayback::get_stolen_note_count() const {
@@ -296,7 +301,7 @@ void SynthAudioStreamPlayback::push_events_locked(const SynthNoteEvent *p_events
 	}
 	outstanding_events.fetch_add(waiting, std::memory_order_relaxed);
 	event_write_index.store(write + p_count, std::memory_order_release);
-	if (kept_contexts.size() + kept_voices.size() >= collect_at) {
+	if (kept_contexts.size() + kept_voices.size() + kept_sets.size() >= collect_at) {
 		collect_locked();
 	}
 }
@@ -309,6 +314,9 @@ void SynthAudioStreamPlayback::keep_locked(const SynthNoteEvent &p_event) {
 	if (p_event.voice.is_valid() && p_event.voice->kept_by != serial) {
 		p_event.voice->kept_by = serial;
 		kept_voices.push_back(p_event.voice);
+	}
+	if (p_event.targets && std::find(kept_sets.rbegin(), kept_sets.rend(), p_event.targets) == kept_sets.rend()) {
+		kept_sets.push_back(p_event.targets);
 	}
 	// Newest last, and nearly always the one asked for.
 	if (p_event.pool.is_valid() && std::find(kept_pools.rbegin(), kept_pools.rend(), p_event.pool) == kept_pools.rend()) {
@@ -342,13 +350,18 @@ void SynthAudioStreamPlayback::collect_locked() {
 		return voice->get_reference_count() == 1;
 	}),
 			kept_voices.end());
+	// After the pools, which cache their sets.
+	kept_sets.erase(std::remove_if(kept_sets.begin(), kept_sets.end(), [](const std::shared_ptr<SynthParameterSet> &set) {
+		return set.use_count() == 1;
+	}),
+			kept_sets.end());
 	// After the voices, which hold the context of their last note.
 	kept_contexts.erase(std::remove_if(kept_contexts.begin(), kept_contexts.end(), [](const Ref<SynthNoteContext> &context) {
 		return context->get_reference_count() == 1;
 	}),
 			kept_contexts.end());
 	// Twice what is left, so that the work per event stays constant.
-	collect_at = MAX((size_t)64, 2 * (kept_contexts.size() + kept_voices.size()));
+	collect_at = MAX((size_t)64, 2 * (kept_contexts.size() + kept_voices.size() + kept_sets.size()));
 }
 
 void SynthAudioStreamPlayback::count_refused(int p_count) {
@@ -370,7 +383,8 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 			if (p_event.pool.is_valid() && !OutputStage::is_non_finite(p_event.value)) {
 				ModulatedParameter *parameter = p_event.pool->get_note_parameter(p_event.slot, p_event.context.ptr());
 				if (parameter != nullptr) {
-					parameter->set_base_value(p_event.value);
+					parameter->set_base_value_realtime(p_event.value);
+					parameter_ramps.note_control(p_event.pool->get_id(), parameter);
 				}
 			}
 			break;
@@ -396,12 +410,27 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 			}
 			break;
 		case SynthNoteEvent::SET_PARAMETER:
+		case SynthNoteEvent::RAMP_PARAMETER: {
 			// The entry points report and reject non-finite values; this covers
-			// events pushed directly.
-			if (p_event.parameter.is_valid() && !OutputStage::is_non_finite(p_event.value)) {
-				p_event.parameter->set_base_value(p_event.value);
+			// events pushed directly. A change for a master chain that has been
+			// replaced is dropped with it.
+			const SynthParameterSet *set = p_event.targets.get();
+			if (set == nullptr || OutputStage::is_non_finite(p_event.value) || (set->pool == 0 && set->chain != master_chain_number)) {
+				break;
 			}
-			break;
+			// The tail is measured once, after all the events of this frame, and
+			// once before them for what running ramps had reached.
+			if (set->pool == 0 && !master_changed) {
+				if (!parameter_ramps.is_empty()) {
+					master_bus.parameters_moved(sample_rate);
+				}
+				master_changed = true;
+			}
+			const int32_t length = p_event.type == SynthNoteEvent::RAMP_PARAMETER ? p_event.ramp_frames : 0;
+			if (!parameter_ramps.start(p_event.targets, p_event.value, p_event.frame, length)) {
+				ramp_overflows.fetch_add(1, std::memory_order_relaxed);
+			}
+		} break;
 		case SynthNoteEvent::SET_MASTER_CHAIN:
 			// Applied in process_events and never queued as pending.
 			break;
@@ -426,7 +455,7 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 void SynthAudioStreamPlayback::clear_event(SynthNoteEvent &p_event) {
 	p_event.voice.unref();
 	p_event.context.unref();
-	p_event.parameter.unref();
+	p_event.targets.reset();
 	p_event.pool.unref();
 	p_event.chain.unref();
 }
@@ -456,6 +485,8 @@ void SynthAudioStreamPlayback::abandon() {
 	pending_count = 0;
 	pending_count_published.store(0, std::memory_order_release);
 	outstanding_events.store(0, std::memory_order_release);
+	// Changes under way arrive: the voices and their values are used again.
+	parameter_ramps.finish_all();
 
 	while (active_voice_count > 0) {
 		const Ref<SynthNoteContext> context = active_voices[active_voice_count - 1]->get_current_context();
@@ -484,9 +515,11 @@ void SynthAudioStreamPlayback::process_events(int64_t p_block_start) {
 			// Leaves the previous chain in event.chain (see SynthNoteEvent::chain),
 			// so it is released by the next push into this slot, not on this thread.
 			master_bus.swap_chain(event.chain, event.value, sample_rate);
+			master_chain_number = event.chain_number;
+			parameter_ramps.drop_master();
 			event.voice.unref();
 			event.context.unref();
-			event.parameter.unref();
+			event.targets.reset();
 			event.pool.unref();
 			read++;
 			event_read_index.store(read, std::memory_order_release);
@@ -500,6 +533,10 @@ void SynthAudioStreamPlayback::process_events(int64_t p_block_start) {
 		}
 		if (frame < p_block_start) {
 			frame = p_block_start;
+		}
+		// A late ramp still ends on its frame: the ramp after it starts from there.
+		if (late && event.type == SynthNoteEvent::RAMP_PARAMETER) {
+			event.ramp_frames = (int32_t)MAX((int64_t)0, event.ramp_frames - (p_block_start - event.frame));
 		}
 
 		if (pending_count >= PENDING_EVENT_CAPACITY) { // Not reachable: see outstanding_events.
@@ -555,6 +592,12 @@ void SynthAudioStreamPlayback::apply_pending_until(int64_t p_frame) {
 	outstanding_events.fetch_sub(n, std::memory_order_release);
 }
 
+void SynthAudioStreamPlayback::apply_due_events() {
+	const int64_t position = mixed_frames.load(std::memory_order_relaxed);
+	process_events(position);
+	apply_pending_until(position);
+}
+
 // The voice is chosen here, on the frame the note starts, from what every voice is
 // doing at that frame: mix_chunk() ends a block there.
 void SynthAudioStreamPlayback::start_note(const SynthNoteEvent &p_event) {
@@ -571,6 +614,7 @@ void SynthAudioStreamPlayback::start_note(const SynthNoteEvent &p_event) {
 	if (stolen) {
 		stolen_notes.fetch_add(1, std::memory_order_relaxed);
 	}
+	parameter_ramps.note_started(p_event.pool->get_id(), (int)(voice - &p_event.pool->get_voice(0)));
 	start_voice(*voice, p_event.context);
 }
 
@@ -640,6 +684,23 @@ int SynthAudioStreamPlayback::_mix(AudioFrame *p_buffer, float p_rate_scale, int
 			if (until_next < frames) {
 				frames = (int)until_next;
 			}
+		}
+		// Ramps: new values for this block, and no further than they hold.
+		bool measure_tail = master_changed;
+		master_changed = false;
+		if (!parameter_ramps.is_empty()) {
+			const SynthParameterRamps::Master master = parameter_ramps.update(position);
+			// The tail length is a search in some effects, too slow to ask for on every
+			// step: at the start and end of a ramp, every TAIL_FRAMES in between, and on
+			// every step once the tail is about to run out, so that it cannot end early.
+			measure_tail = measure_tail || master == SynthParameterRamps::MASTER_ENDED ||
+					(master == SynthParameterRamps::MASTER_MOVING && (parameter_ramps.is_tail_point(position) || master_bus.is_tail_running_out(2 * SynthParameterRamps::BLOCK)));
+			if (!parameter_ramps.is_empty()) {
+				frames = (int)MIN((int64_t)frames, parameter_ramps.frames_until_change(position));
+			}
+		}
+		if (measure_tail) {
+			master_bus.parameters_moved(sample_rate);
 		}
 		mix_chunk(p_buffer + done, frames);
 		done += frames;
@@ -810,7 +871,51 @@ bool SynthAudioStreamPlayback::set_master_effect_chain(const Ref<EffectChain> &p
 	float tail_seconds = 0.0f;
 	event.chain = SynthMasterBus::prepare_chain(p_source, sample_rate, tail_seconds);
 	event.value = tail_seconds;
-	return push_event(event);
+
+	std::unique_lock<std::mutex> lock = lock_producers();
+	if (get_free_ring_slots() - RELEASE_RESERVE < 1) {
+		count_refused(1);
+		return false;
+	}
+	event.chain_number = queued_chain_number + 1;
+	push_events_locked(&event, 1);
+	queued_chain = event.chain;
+	queued_chain_number = event.chain_number;
+	master_sets.clear();
+	return true;
+}
+
+std::shared_ptr<SynthParameterSet> SynthAudioStreamPlayback::master_parameter_set(const String &p_name) {
+	std::unique_lock<std::mutex> lock = lock_producers();
+	for (const auto &entry : master_sets) {
+		if (entry.first == p_name) {
+			return entry.second;
+		}
+	}
+	int index = 0;
+	String param_name;
+	if (queued_chain.is_null() || !AudioStreamGeneratorEngine::parse_effect_name(p_name, index, param_name)) {
+		return nullptr;
+	}
+	const TypedArray<SynthAudioEffect> effects = queued_chain->get_effects();
+	if (index >= effects.size()) {
+		return nullptr;
+	}
+	const Ref<SynthAudioEffect> effect = effects[index];
+	const Ref<ModulatedParameter> left = effect.is_valid() ? effect->get_parameter(param_name) : Ref<ModulatedParameter>();
+	if (left.is_null()) {
+		return nullptr;
+	}
+	std::shared_ptr<SynthParameterSet> set = std::make_shared<SynthParameterSet>();
+	set->chain = queued_chain_number;
+	set->geometric = param_name == "cutoff";
+	set->parameters.push_back(left);
+	const Ref<SynthAudioEffect> right = queued_chain->get_right_copy(index);
+	if (right.is_valid()) {
+		set->parameters.push_back(right->get_parameter(param_name));
+	}
+	master_sets.emplace_back(p_name, set);
+	return set;
 }
 
 int SynthAudioStreamPlayback::get_active_voice_count() const {
