@@ -689,11 +689,12 @@ void AudioSynthPlayer::set_parameter(const String &p_name, float p_value) {
 		AudioServer *server = AudioServer::get_singleton();
 		server->lock();
 		if (playback.is_valid()) {
-			playback->cancel_ramp(*targets);
-		}
-		for (const Ref<ModulatedParameter> &target : targets->parameters) {
-			if (target.is_valid()) {
-				target->set_base_value(p_value);
+			playback->set_parameter_now(*targets, p_value);
+		} else {
+			for (const Ref<ModulatedParameter> &target : targets->parameters) {
+				if (target.is_valid()) {
+					target->set_base_value(p_value);
+				}
 			}
 		}
 		server->unlock();

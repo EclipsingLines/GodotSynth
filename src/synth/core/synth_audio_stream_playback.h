@@ -286,9 +286,14 @@ public:
 	// Main thread: the left and right parameters p_name ("fx<i>.<param>") of the
 	// master chain last queued, or null.
 	std::shared_ptr<SynthParameterSet> master_parameter_set(const String &p_name);
-	// Ends the ramp of p_targets. Only while the audio thread is not mixing
-	// (AudioServer::lock() held).
-	void cancel_ramp(const SynthParameterSet &p_targets) { parameter_ramps.cancel(p_targets); }
+	// Sets p_targets at once, ending their ramp. Only while the audio thread is not
+	// mixing (AudioServer::lock() held).
+	void set_parameter_now(const SynthParameterSet &p_targets, float p_value) {
+		parameter_ramps.step(p_targets, p_value);
+		if (p_targets.pool == 0) {
+			master_bus.parameters_moved(sample_rate);
+		}
+	}
 
 	// Main thread: queues a new master effect chain (a private copy of
 	// p_source; null or empty removes it). Returns false if the queue is full.
