@@ -199,6 +199,14 @@ bool AudioStreamGeneratorEngine::parse_effect_name(const String &p_name, int &r_
 	return true;
 }
 
+bool AudioStreamGeneratorEngine::parse_master_name(const String &p_name, String &r_effect_name) {
+	if (!p_name.begins_with("master.")) {
+		return false;
+	}
+	r_effect_name = p_name.substr(7);
+	return true;
+}
+
 Ref<AudioStreamGeneratorEngine> AudioStreamGeneratorEngine::duplicate() const {
 	// Base implementation - to be overridden by derived classes
 	return nullptr;
@@ -208,8 +216,9 @@ float AudioStreamGeneratorEngine::get_tail_length() const {
 	return effect_chain.is_valid() ? effect_chain->get_tail_length() : 0.0f;
 }
 
-float AudioStreamGeneratorEngine::get_echo_gap() const {
-	return effect_chain.is_valid() ? effect_chain->get_echo_gap() : 0.0f;
+float AudioStreamGeneratorEngine::get_echo_sum(bool &r_muting) const {
+	r_muting = false;
+	return effect_chain.is_valid() ? effect_chain->get_echo_sum(r_muting) : 0.0f;
 }
 
 Dictionary AudioStreamGeneratorEngine::get_parameters() const {

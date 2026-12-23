@@ -3,6 +3,39 @@
 
 namespace godot {
 
+namespace {
+std::atomic<uint64_t> next_pool_id{ 1 };
+} // namespace
+
+SynthVoicePool::SynthVoicePool() :
+		id(next_pool_id.fetch_add(1)) {}
+
+std::shared_ptr<SynthParameterSet> SynthVoicePool::parameter_set(const String &p_name) {
+	const std::lock_guard<std::mutex> lock(sets_mutex);
+	for (const auto &entry : sets) {
+		if (entry.first == p_name) {
+			return entry.second;
+		}
+	}
+	std::shared_ptr<SynthParameterSet> set = std::make_shared<SynthParameterSet>();
+	set->pool = id;
+	bool found = false;
+	for (const Ref<SynthVoice> &voice : voices) {
+		Ref<ModulatedParameter> parameter;
+		if (voice->get_engine().is_valid()) {
+			parameter = voice->get_engine()->resolve_parameter(p_name);
+		}
+		found = found || parameter.is_valid();
+		set->parameters.push_back(parameter);
+	}
+	if (!found) {
+		return nullptr;
+	}
+	set->geometric = p_name.get_slice(".", p_name.get_slice_count(".") - 1) == "cutoff";
+	sets.emplace_back(p_name, set);
+	return set;
+}
+
 int SynthVoicePool::resolve_control(const String &p_name) {
 	for (int i = 0; i < control_count; i++) {
 		if (control_names[i] == p_name) {

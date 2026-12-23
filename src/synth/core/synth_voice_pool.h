@@ -3,10 +3,14 @@
 
 #include "modulated_parameter.h"
 #include "synth_note_context.h"
+#include "synth_parameter_ramps.h"
 #include "synth_voice.h"
 #include <atomic>
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/variant/string.hpp>
+#include <memory>
+#include <mutex>
+#include <utility>
 #include <vector>
 
 namespace godot {
@@ -49,10 +53,22 @@ private:
 	std::vector<Ref<ModulatedParameter>> controls[MAX_CONTROLS];
 	int control_count = 0; // Main thread
 
+	// The parameter sets asked for so far, by name. Locked: set_parameter() may be
+	// called from any thread but the audio thread, which never comes here.
+	std::mutex sets_mutex;
+	std::vector<std::pair<String, std::shared_ptr<SynthParameterSet>>> sets;
+	const uint64_t id; // Unique, never 0
+
 protected:
 	static void _bind_methods() {}
 
 public:
+	SynthVoicePool();
+	uint64_t get_id() const { return id; }
+
+	// Main thread: the parameter p_name of every voice, or null when no voice has it.
+	std::shared_ptr<SynthParameterSet> parameter_set(const String &p_name);
+
 	// Main thread, before the pool is used.
 	void add_voice(const Ref<SynthVoice> &p_voice) { voices.push_back(p_voice); }
 

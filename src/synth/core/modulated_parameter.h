@@ -33,7 +33,10 @@ public:
 	ModulatedParameter();
 	~ModulatedParameter();
 
+	// Main thread: emits `changed`.
 	void set_base_value(float p_value);
+	// Audio thread: the same without the signal. Emits and allocates nothing.
+	void set_base_value_realtime(float p_value) { base_value = p_value; }
 	float get_base_value() const;
 
 	void set_mod_amount(float p_amount);

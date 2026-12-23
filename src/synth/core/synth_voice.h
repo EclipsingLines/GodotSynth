@@ -53,6 +53,9 @@ private:
 	int64_t silent_frames = 0; // Since the last audible sample
 	// The longest ring-out limit asked for since the note ended, in seconds.
 	double ring_limit = 0.0;
+	// The tail length as last asked for in this ring-out. Some effects search for
+	// it, so not on every block: a ramp cuts blocks to 16 frames.
+	float tail_seconds = 0.0f;
 
 	void follow_tail(float *out, int frames);
 	void leave();

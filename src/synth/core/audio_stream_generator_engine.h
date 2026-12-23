@@ -79,6 +79,9 @@ public:
 	// "fx" + 1..3 ASCII digits + "." + a non-empty parameter name. No other form matches
 	// ("fx.cutoff", "fx0", "fx0.", "fxa.x", "fx1234.x", "FX0.cutoff" all return false).
 	static bool parse_effect_name(const String &p_name, int &r_index, String &r_param);
+	// "master.fx<i>.<param>": returns true and fills r_effect_name with "fx<i>.<param>",
+	// the parameter of effect i of the master chain.
+	static bool parse_master_name(const String &p_name, String &r_effect_name);
 	// get_parameter(p_name), and when that finds nothing and p_name is "fx<i>.<param>", the
 	// effect parameter of this engine's own effect chain. THE lookup for controls and
 	// schedule_parameter; do not call get_parameter(name) directly for user-supplied names.
@@ -92,8 +95,8 @@ public:
 
 	// Get the maximum tail length from all effects
 	float get_tail_length() const;
-	// EffectChain::get_echo_gap() of the voice effects, 0 without any.
-	float get_echo_gap() const;
+	// EffectChain::get_echo_sum() of the voice effects, 0 without any.
+	float get_echo_sum(bool &r_muting) const;
 
 	// Effect chain management
 	void set_effect_chain(const Ref<EffectChain> &p_chain);

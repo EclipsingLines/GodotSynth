@@ -2,7 +2,7 @@ class_name CueRecordingSink
 extends CueSink
 ## Records every event in call order.
 ## note:      {type: "note", track, note, velocity, on_frame, off_frame, controls}
-## param:     {type: "param", track, name, value, frame}
+## param:     {type: "param", track, name, value, frame}, plus ramp_frames for a glide
 ## gain_ramp: {type: "gain_ramp", group, gain, frame, ramp_frames}
 var events: Array[Dictionary] = []
 
@@ -35,6 +35,10 @@ func param(track: String, name: String, value: float, frame: int) -> void:
 		"value": value,
 		"frame": frame,
 	})
+
+func param_ramp(track: String, name: String, value: float, frame: int, ramp_frames: int) -> void:
+	param(track, name, value, frame)
+	events.back()["ramp_frames"] = ramp_frames
 
 func gain_ramp(group: String, gain: float, frame: int, ramp_frames: int) -> void:
 	events.append({

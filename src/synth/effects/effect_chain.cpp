@@ -98,13 +98,19 @@ float EffectChain::get_tail_length() const {
 	return tail_length;
 }
 
-float EffectChain::get_echo_gap() const {
+float EffectChain::get_echo_sum(bool &r_muting) const {
 	float gap = 0.0f;
-	bool muting = false;
+	r_muting = false;
 	for (SynthAudioEffect *effect : effect_ptrs) {
 		gap += MAX(0.0f, effect->get_echo_gap());
-		muting = muting || effect->can_mute_output();
+		r_muting = r_muting || effect->can_mute_output();
 	}
+	return gap;
+}
+
+float EffectChain::get_echo_gap() const {
+	bool muting = false;
+	const float gap = get_echo_sum(muting);
 	// An echo that comes out while a level is closed is not heard, and the next
 	// one may be: silence says nothing until the tails are over.
 	return muting ? MAX(gap, get_tail_length()) : gap;
@@ -201,6 +207,10 @@ void EffectChain::prepare_stereo() {
 			right_copies[i] = copy;
 		}
 	}
+}
+
+Ref<SynthAudioEffect> EffectChain::get_right_copy(int p_index) const {
+	return p_index >= 0 && p_index < (int)right_copies.size() ? right_copies[p_index] : Ref<SynthAudioEffect>();
 }
 
 void EffectChain::process_stereo(float &left, float &right, const Ref<SynthNoteContext> &context) {
