@@ -32,14 +32,16 @@ signal state_changed(from_state: String, to_state: String)
 @export var bus: StringName = &"":
 	set(value):
 		bus = value
-		for key: Variant in players:
-			_apply_bus(players[key])
+		for player: AudioSynthPlayer in _live(players.values()):
+			_apply_bus(player)
+		_apply_one_shot_mix()
 ## Volume of every player of the cue, on top of the cue's own gains and fades.
 @export_range(-80.0, 24.0, 0.1, "suffix:dB") var volume_db: float = 0.0:
 	set(value):
 		volume_db = value
-		for key: Variant in players:
-			(players[key] as AudioSynthPlayer).volume_db = value
+		for player: AudioSynthPlayer in _live(players.values()):
+			player.volume_db = value
+		_apply_one_shot_mix()
 ## Keep the music running while the SceneTree is paused. Sets process_mode to ALWAYS, and puts the
 ## previous mode back when turned off. Off: the cue freezes with the tree and resumes where it was.
 @export var keep_playing_when_paused: bool = false:
@@ -56,6 +58,26 @@ signal state_changed(from_state: String, to_state: String)
 ## duplicate() and a saved scene keep it: declared after keep_playing_when_paused, it is applied
 ## after that setter, which on a copy only sees the ALWAYS that was copied first.
 @export_storage var _process_mode_before: int = -1
+## The key of the game's sound effects, in the form the cue language's scale() takes:
+## "root[octave]:mode", such as "D:minor" or "Bb4:majPent". Empty: no key. It does not change the
+## cue, and can change while it plays. A value that is not a scale is refused with a warning and
+## the previous one is kept. See [method snap_note] and [method scale_note].
+@export var key: String = "":
+	set(value):
+		if value == "":
+			_scale = {}
+		else:
+			var parsed := CueTheory.parse_scale(value)
+			if not bool(parsed["ok"]):
+				push_warning("CuePlayer: '%s' is not a key (%s); keeping '%s'" % [value, parsed["error"], key])
+				return
+			_scale = parsed
+		key = value
+## Audio bus of the one-shots of [method play_quantized]. Empty: they follow [member bus].
+@export var one_shot_bus: StringName = &"":
+	set(value):
+		one_shot_bus = value
+		_apply_one_shot_mix()
 
 ## The instrument catalog used to check and play the cue. Set it before loading to use your own, alone; otherwise the default one is loaded, with the project's catalog over it ([method CueCatalog.load_project]).
 var catalog: CueCatalog
@@ -70,6 +92,8 @@ var pairs: Dictionary = {}            # CueScan result: {group: PackedStringArra
 ## Errors and warnings of the last load, each with "code", "message", "line", "col" and "severity".
 var diagnostics: Array[Dictionary] = []   # of the last load (errors and warnings)
 
+## For [method scale_note]: the octave written in [member key], 3 if it has none.
+const KEY_OCTAVE := -1000
 ## The most prebuffer() schedules ahead. A dense cue gets less: see prebuffer().
 const MAX_PREBUFFER_SEC := 10.0
 ## The highest tempo set_tempo() accepts, in beats per minute.
@@ -85,6 +109,8 @@ var _max_cps: float = INF              # past it the loaded cue costs more than 
 var _state_preset: String = ""        # "state" written while stopped
 var _param_presets: Dictionary = {}   # "params/<name>" written while stopped
 var _announce: Array[Dictionary] = []    # {cycle, from, to}: switches the clock has not passed yet
+var _scale: Dictionary = {}              # CueTheory.parse_scale(key), empty without a key
+var _one_shots := CueOneShots.new()
 
 ## Loads the .cue file at [param path] and creates its players. Returns the diagnostics; the cue is loaded if none of them has severity "error". A cue already loaded is unloaded first.
 func load_cue(path: String) -> Array[Dictionary]:
@@ -109,8 +135,7 @@ func load_assigned() -> Array[Dictionary]:
 ## Like [method load_cue], with the cue's source text.
 func load_source(source: String) -> Array[Dictionary]:
 	_unload()
-	if catalog == null:
-		catalog = CueCatalog.load_project()
+	_ensure_catalog()
 	if not catalog.errors.is_empty():
 		var cat_diag: Dictionary = {"code": "E_CATALOG", "message": String(catalog.errors[0]), "line": 0, "col": 0, "severity": "error"}
 		diagnostics = [cat_diag]
@@ -181,6 +206,15 @@ func load_source(source: String) -> Array[Dictionary]:
 	notify_property_list_changed()
 	return diagnostics
 
+# The catalog set on the node, else the default one, loaded once.
+func _ensure_catalog() -> void:
+	if catalog == null:
+		catalog = CueCatalog.load_project()
+
+# Other code can free a player, for example by clearing the node's children.
+func _live(of: Array) -> Array:
+	return of.filter(func(player: Variant) -> bool: return is_instance_valid(player))
+
 func _apply_bus(player: AudioSynthPlayer) -> void:
 	player.bus = bus if bus != &"" else StringName(player.configuration.output_bus)
 
@@ -194,12 +228,14 @@ func is_playing() -> bool:
 
 ## Starts the loaded cue from the beginning. Returns false if nothing is loaded or the node is not in the tree.
 func play() -> bool:
-	if not _loaded or transport == null or conductor == null:
+	if not _loaded or not is_instance_valid(transport) or conductor == null:
 		push_warning("CuePlayer: play() before load")
 		return false
 	if not is_inside_tree():
 		push_warning("CuePlayer: play() requires the node in the scene tree")
 		return false
+	if _playing:
+		_one_shots.stop()   # what waits for the beat belongs to the run that ends here
 	transport.start()
 	if not can_process():
 		_set_players_paused(true)   # started under a paused tree: restart_stream() made them run
@@ -215,19 +251,22 @@ func play() -> bool:
 	_param_presets.clear()
 	_log_seen = 0
 	_announce.clear()
+	_one_shots.dropped = 0
 	_playing = true
 	return true
 
 ## Stops the cue and its players.
 func stop() -> void:
-	var was_running := _playing or (transport != null and transport.running)
+	var was_running := _playing or (is_instance_valid(transport) and transport.running)
 	_playing = false
-	if transport != null:
+	if is_instance_valid(transport):
 		transport.stop()
 	if _sink != null:
 		_sink.clear_held()
-	if was_running:
+	_one_shots.stop()
+	if was_running or _one_shots.dirty:
 		_wait_for_reaped_playbacks()
+		_one_shots.dirty = false
 
 ## Asks for a switch to the state [param name]; the cue decides on which beat or bar it happens. Returns false before [method play] or for an unknown state.
 func set_state(name: String) -> bool:
@@ -273,7 +312,7 @@ func get_param(name: String) -> float:
 ## Refuses values that are not above 0 and at most MAX_TEMPO_BPM, and tempos at which the loaded
 ## cue would pass CueValidator.MAX_WORK_PER_SECOND.
 func set_tempo(bpm: float) -> bool:
-	if not _loaded or transport == null or conductor == null:
+	if not _loaded or not is_instance_valid(transport) or conductor == null:
 		push_warning("CuePlayer: set_tempo before load")
 		return false
 	if not (bpm > 0.0 and bpm <= MAX_TEMPO_BPM):   # also false for NaN
@@ -289,13 +328,13 @@ func set_tempo(bpm: float) -> bool:
 
 ## The tempo last set, by the cue or set_tempo(), in beats per minute. 0 with nothing loaded.
 func get_tempo() -> float:
-	if transport == null or conductor == null:
+	if not is_instance_valid(transport) or conductor == null:
 		return 0.0
 	return transport.get_cps() * 60.0 * float(conductor.beats_per_bar)
 
 ## Position of the audio clock in cycles (bars) of the cue.
 func get_current_cycle() -> float:
-	if transport != null:
+	if is_instance_valid(transport):
 		return transport.get_current_cycle()
 	return 0.0
 
@@ -345,8 +384,8 @@ func get_skipped_note_count() -> int:
 ## not events and are counted by get_skipped_note_count().
 func get_late_event_count() -> int:
 	var total := 0
-	for key: Variant in players:
-		total += (players[key] as AudioSynthPlayer).get_late_event_count()
+	for player: AudioSynthPlayer in _live(players.values()):
+		total += player.get_late_event_count()
 	return total
 
 ## Schedules the cue up to `seconds` ahead (at most MAX_PREBUFFER_SEC), once. Call it right before
@@ -361,6 +400,8 @@ func get_late_event_count() -> int:
 func prebuffer(seconds: float) -> float:
 	if not _playing:
 		push_warning("CuePlayer: prebuffer before play")
+		return 0.0
+	if not is_instance_valid(transport):
 		return 0.0
 	if not is_finite(seconds):
 		push_warning("CuePlayer: prebuffer needs a finite number of seconds, got %f" % seconds)
@@ -378,13 +419,172 @@ func prebuffer(seconds: float) -> float:
 
 ## How far ahead of the audio clock every player has its events, in seconds. 0 while stopped.
 func get_scheduled_ahead() -> float:
-	if not _playing:
+	if not _playing or not is_instance_valid(transport):
 		return 0.0
 	var frame := transport.cycle_to_absolute_frame(conductor.get_scheduled_to())
 	var held := _sink.get_first_held_frame()
 	if held >= 0:
 		frame = mini(frame, held)
 	return maxf(0.0, float(frame - transport.now_frame())) / float(transport.sample_rate)
+
+## The note of [member key] nearest to the MIDI note [param midi]; a note exactly between two goes
+## to the lower one. Without a key, [param midi] unchanged.
+func snap_note(midi: int) -> int:
+	if _scale.is_empty():
+		return midi
+	var from := clampi(midi, 0, 127)
+	for distance in 12:
+		for candidate: int in [from - distance, from + distance]:
+			if candidate >= 0 and candidate <= 127 \
+					and posmod(candidate - int(_scale["root_midi"]), 12) in _scale["steps"]:
+				return candidate
+	return from
+
+## The MIDI note of a degree of [member key], counted from 0 as n() with scale() does: in "C:major"
+## degree 0 is C, 2 is E, 7 the C above and -1 the B below. [param octave] is the octave of degree
+## 0 (4 puts C4 at MIDI 60); by default the key's own. Returns -1 without a key, or if the note
+## would be outside 0..127.
+func scale_note(degree: int, octave: int = KEY_OCTAVE) -> int:
+	if _scale.is_empty():
+		return -1
+	var at: Dictionary = _scale
+	if octave != KEY_OCTAVE:
+		at = _scale.duplicate()
+		# Shifted from the written octave, so that Cb and B# stay where their name puts them.
+		at["root_midi"] = int(_scale["root_midi"]) + 12 * (octave - _octave_of_key())
+	var note := CueTheory.degree_to_midi(degree, at)
+	return note if note >= 0 and note <= 127 else -1
+
+# The octave number written in the key (DEFAULT_OCTAVE without one).
+func _octave_of_key() -> int:
+	var root := key.substr(0, key.find(":"))
+	var digits := root.length()
+	while digits > 0 and (root[digits - 1] >= "0" and root[digits - 1] <= "9" or root[digits - 1] == "-"):
+		digits -= 1
+	return root.substr(digits).to_int() if digits < root.length() else CueTheory.DEFAULT_OCTAVE
+
+## Makes the players [method play_quantized] needs for these catalog instruments, so that their
+## first note costs no frame time: call it while loading. They stay until the node is freed or
+## [member catalog] is replaced. False if the node is not in the tree or a name is unknown.
+func prepare_one_shots(instruments: PackedStringArray) -> bool:
+	if not is_inside_tree():
+		push_warning("CuePlayer: prepare_one_shots() requires the node in the scene tree")
+		return false
+	var all_made := true
+	for instrument: String in instruments:
+		all_made = _one_shot_player(instrument) != null and all_made
+	return all_made
+
+## Plays one note of the catalog instrument [param instrument], whether or not the cue uses it,
+## on the next point of a grid of the music.
+##
+## [param note] is a MIDI note (60 = C4). [param quant] is "now", "beat", "bar", or "beat/N" for N
+## equal parts of a beat (N from 1 to 64): "beat/2" eighths, "beat/4" sixteenths, "beat/3"
+## triplets, where the beat is the one counted in the cue's tempo line. The grid is counted from
+## the start of the cue, like its patterns.
+##
+## [param options] may hold any of:
+## [br]- "velocity": 0..1 (0.8).
+## [br]- "duration": seconds until note-off, above 0 (0.15, at most 30).
+## [br]- "max_wait": if the grid point is more than this many seconds away, it is not waited for
+## (INF).
+## [br]- "play_if_later": play at once when the grid point is too far, or when there is no music to
+## take a grid from, instead of not at all (false).
+## [br]- "snap": move the note into [member key] (true). Pass false for drums or a fixed pitch.
+##
+## "now" also plays while the cue is stopped or with none loaded; the other words then only play
+## with "play_if_later". Nothing plays while the node is paused. At most as many notes of an
+## instrument as it has voices can wait for their grid point, and asking again for a note that
+## already waits on the same frame does not double it.
+##
+## The first call in the frame of [method play] schedules the start of the cue, so that the note
+## and the music stay together through a long frame. What is called later in that frame applies
+## from after that start: [method set_param] about a quarter of a second in, [method set_state],
+## [method stinger] and [method set_tempo] at their next quant point or bar line. To have them
+## from the first note, call them before this.
+##
+## Returns a Dictionary: "scheduled" (bool), "delay" (seconds until the note starts in the mix,
+## -1.0 if not scheduled; the output latency comes on top, as for the music), "note" (after
+## snapping), "on_grid" (false when it plays at once), "frame" (its frame on [member transport]'s
+## clock, -1 while stopped) and "reason": "" or "merged" when scheduled, else "not_in_tree",
+## "bad_argument", "bad_quant", "unknown_instrument", "paused", "not_playing", "too_late", "full"
+## or "failed".
+func play_quantized(instrument: String, note: int, quant: String = "beat/4", options: Dictionary = {}) -> Dictionary:
+	var result: Dictionary = {"scheduled": false, "delay": -1.0, "note": note, "on_grid": false, "frame": -1, "reason": ""}
+	if not is_inside_tree():
+		return _refused(result, "not_in_tree")
+	if note < 0 or note > 127:
+		if note == -1:
+			_one_shots.warn_once("play_quantized() got the note -1, which scale_note() returns while no key is set (set key first) or for a note outside 0..127")
+		else:
+			_one_shots.warn_once("play_quantized() needs a note of 0..127, got %d" % note)
+		return _refused(result, "bad_argument")
+	var opts := _one_shots.read_options(options)
+	if opts.is_empty():
+		return _refused(result, "bad_argument")
+	var beats := conductor.beats_per_bar if conductor != null else 4
+	var steps := CueOneShots.steps_per_bar(quant, beats)
+	if steps < 0:
+		_one_shots.warn_once("'%s' is not a quant: use \"now\", \"beat\", \"bar\" or \"beat/N\"" % quant)
+		return _refused(result, "bad_quant")
+	if bool(opts["snap"]):
+		note = snap_note(note)
+		result["note"] = note
+	if _one_shot_player(instrument) == null:
+		return _refused(result, "failed" if catalog.has_instrument(instrument) else "unknown_instrument")
+	if not can_process():
+		return _refused(result, "paused")
+	var running := _playing and is_instance_valid(transport) and transport.has_players()
+	if steps > 0 and not running:
+		if not bool(opts["play_if_later"]):
+			return _refused(result, "not_playing")
+		steps = 0
+	if steps > 0 and conductor.get_scheduled_to() <= 0.0:
+		# The first window, before the grid is used: once the music's first notes are queued, a long
+		# frame can no longer move cycle 0 away from under this note. Past start_delay_sec, so that
+		# cycle 0 is inside the window whatever the lookahead.
+		_pump(transport.start_delay_sec + lookahead)
+
+	var out := _one_shots.play(transport if running else null, instrument, note, steps, opts)
+	var reason: String = out["reason"]
+	if reason != "" and reason != "merged":
+		return _refused(result, reason)
+	result["scheduled"] = true
+	result["reason"] = reason
+	result["delay"] = float(out["delay"]) / float(out["rate"])
+	result["on_grid"] = out["on_grid"]
+	result["frame"] = out["frame"]
+	return result
+
+## Calls of [method play_quantized] since [method play] that made no sound because too many notes
+## of the instrument were already waiting ("full").
+func get_dropped_one_shot_count() -> int:
+	return _one_shots.dropped
+
+func _refused(result: Dictionary, reason: String) -> Dictionary:
+	result["reason"] = reason
+	return result
+
+func _one_shot_player(instrument: String) -> AudioSynthPlayer:
+	_ensure_catalog()
+	_one_shots.drop_freed() # a freed one is made again, and needs the mix settings again
+	var known := _one_shots.players.has(instrument) and _one_shots.catalog == catalog
+	var player := _one_shots.ensure_player(self, catalog, instrument)
+	if player != null and not known:
+		_apply_one_shot_mix()
+		if not can_process():
+			player.stream_paused = true
+	return player
+
+func _apply_one_shot_mix() -> void:
+	_one_shots.drop_freed()
+	for name: String in _one_shots.players:
+		var player: AudioSynthPlayer = _one_shots.players[name]
+		player.volume_db = volume_db
+		if one_shot_bus != &"":
+			player.bus = one_shot_bus
+		else:
+			_apply_bus(player)
 
 # Retries held events until they are all sent (true) or the deadline passes (false). The mixer
 # makes room by taking events off the queue; events still waiting for their frame do not move.
@@ -399,11 +599,11 @@ func _send_held(deadline_msec: int) -> bool:
 	return false
 
 ## Sends what was held back, then schedules everything up to the lookahead horizon.
-func _pump() -> void:
+func _pump(at_least_sec: float = 0.0) -> void:
 	if transport.reanchor_if_unscheduled():
 		_sink.origin_frame = transport.origin_frame
 	_sink.flush()
-	_schedule_window()
+	_schedule_window(at_least_sec)
 
 ## Schedules up to the lookahead horizon, or `at_least_sec` ahead if that is further.
 func _schedule_window(at_least_sec: float = 0.0) -> void:
@@ -420,7 +620,7 @@ func _schedule_window(at_least_sec: float = 0.0) -> void:
 		_log_seen = dropped + log.size()
 
 func _process(_delta: float) -> void:
-	if not _playing:
+	if not _playing or not is_instance_valid(transport): # other code may have freed the children
 		return
 	_pump()
 	var now := transport.get_current_cycle()
@@ -498,12 +698,16 @@ func _notification(what: int) -> void:
 		_set_players_paused(false)
 
 func _set_players_paused(paused: bool) -> void:
-	if players.is_empty():
+	var all := _live(players.values() + _one_shots.players.values())
+	if all.is_empty():
 		return
 	AudioServer.lock()
-	for key: Variant in players:
-		(players[key] as AudioSynthPlayer).stream_paused = paused
+	_pause_locked(all, paused)
 	AudioServer.unlock()
+
+func _pause_locked(all: Array, paused: bool) -> void:
+	for player: AudioSynthPlayer in all:
+		player.stream_paused = paused
 
 func _ready() -> void:
 	if autoplay and (cue != null or cue_path != ""):
@@ -518,7 +722,7 @@ func _exit_tree() -> void:
 
 func _unload() -> void:
 	stop()
-	for child: Node in get_children():
+	for child: Node in get_children(): # the one-shot players are internal: they stay
 		var in_tree := child.is_inside_tree()
 		remove_child(child)
 		if in_tree:
@@ -555,15 +759,21 @@ func _wait_for_reaped_playbacks() -> void:
 
 func _mixed_frames() -> Array[int]:
 	var out: Array[int] = []
-	if transport != null:
-		for p: AudioSynthPlayer in transport.players:
-			out.append(p.get_mixed_frames())
+	for p: AudioSynthPlayer in _playback_owners():
+		out.append(p.get_mixed_frames())
 	return out
 
+# The players whose playbacks a stop() ends.
+func _playback_owners() -> Array:
+	var out: Array = []
+	if is_instance_valid(transport):
+		out.append_array(transport.players)
+	out.append_array(_one_shots.players.values())
+	return _live(out)
+
 func _mixed_after(p_frames: Array[int]) -> bool:
-	if transport == null:
-		return true
+	var owners := _playback_owners()
 	for i in p_frames.size():
-		if transport.players[i].get_mixed_frames() > p_frames[i]:
+		if (owners[i] as AudioSynthPlayer).get_mixed_frames() > p_frames[i]:
 			return true
 	return p_frames.is_empty()

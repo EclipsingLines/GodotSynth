@@ -1,0 +1,124 @@
+@tool
+extends EditorDock
+## The bottom dock "Cue": cue_editor_panel.gd, connected to the Godot editor.
+## synth_plugin.gd adds it and passes the plugin's virtual calls on.
+
+const PanelScript = preload("res://addons/godot_synth/cue/editor/cue_editor_panel.gd")
+
+const COLOR_SETTINGS: Dictionary = {
+	"text": "text_color", "symbol": "symbol_color", "keyword": "keyword_color",
+	"function": "function_color", "instrument": "engine_type_color", "scale": "user_type_color",
+	"number": "number_color", "comment": "comment_color", "string": "string_color",
+	"rest": "comment_color", "bracket": "symbol_color", "repeat": "control_flow_keyword_color",
+	"alternation": "keyword_color", "probability": "number_color",
+}
+
+var panel: PanelScript
+var _connected: bool = false
+var _cue_check: RefCounted   # cue_editor_check.gd, shared with the plugin
+
+
+func _init(cue_check: RefCounted = null) -> void:
+	_cue_check = cue_check
+	title = "Cue"
+	layout_key = "GodotSynthCue"
+	default_slot = EditorDock.DOCK_SLOT_BOTTOM
+	available_layouts = EditorDock.DOCK_LAYOUT_ALL
+	panel = PanelScript.new()
+	panel.file_saved.connect(_on_file_saved)
+	add_child(panel)
+
+
+## Connects to the editor. Call it once the dock is added.
+func connect_editor() -> void:
+	var files := EditorInterface.get_file_system_dock()
+	files.files_moved.connect(panel.move_file)
+	files.folder_moved.connect(panel.move_folder)
+	files.file_removed.connect(_on_removed)
+	files.folder_removed.connect(_on_removed)
+	var fs := EditorInterface.get_resource_filesystem()
+	fs.filesystem_changed.connect(panel.check_disk)
+	fs.sources_changed.connect(_on_sources_changed)
+	fs.resources_reload.connect(_on_resources_reload)
+	EditorInterface.get_editor_settings().settings_changed.connect(_apply_editor_style)
+	_connected = true
+	_apply_editor_style()
+
+
+## Disconnects and stops the panel, keeping unsaved text for the next session.
+func disconnect_editor() -> void:
+	var files := EditorInterface.get_file_system_dock()
+	files.files_moved.disconnect(panel.move_file)
+	files.folder_moved.disconnect(panel.move_folder)
+	files.file_removed.disconnect(_on_removed)
+	files.folder_removed.disconnect(_on_removed)
+	var fs := EditorInterface.get_resource_filesystem()
+	fs.filesystem_changed.disconnect(panel.check_disk)
+	fs.sources_changed.disconnect(_on_sources_changed)
+	fs.resources_reload.disconnect(_on_resources_reload)
+	EditorInterface.get_editor_settings().settings_changed.disconnect(_apply_editor_style)
+	_connected = false
+	panel.shutdown()
+
+
+# The editor rewrites its text colours when the theme is rebuilt, which is after
+# settings_changed.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_THEME_CHANGED and _connected:
+		_apply_editor_style.call_deferred()
+
+
+func edit(path: String) -> void:
+	if panel.open_file(path):
+		make_visible()
+
+
+func unsaved_message() -> String:
+	var paths := panel.unsaved_paths()
+	if paths.is_empty():
+		return ""
+	return "Save changes in these cue files before closing?\n" + "\n".join(paths)
+
+
+func _on_file_saved(path: String) -> void:
+	if not path.begins_with("res://"):
+		return
+	# The panel shows this file's errors, so the check on save keeps quiet.
+	if _cue_check != null:
+		_cue_check.mark_checked(path)
+	EditorInterface.get_resource_filesystem().update_file(path)
+
+
+# Deferred: the editor reports a removal while the file may still be there.
+func _on_removed(_path: String) -> void:
+	panel.check_disk.call_deferred()
+
+
+func _on_sources_changed(_exist: bool) -> void:
+	panel.check_disk()
+
+
+func _on_resources_reload(_paths: PackedStringArray) -> void:
+	panel.check_disk()
+
+
+func _apply_editor_style() -> void:
+	var settings := EditorInterface.get_editor_settings()
+	var colors: Dictionary = {}
+	for kind: String in COLOR_SETTINGS:
+		var key: String = "text_editor/theme/highlighting/" + COLOR_SETTINGS[kind]
+		if settings.has_setting(key):
+			colors[kind] = settings.get_setting(key)
+	var theme := EditorInterface.get_editor_theme()
+	var style: Dictionary = {
+		"error_icon": theme.get_icon("StatusError", "EditorIcons"),
+		"warning_icon": theme.get_icon("StatusWarning", "EditorIcons"),
+		"font": theme.get_font("source", "EditorFonts"),
+		"font_size": theme.get_font_size("source_size", "EditorFonts"),
+	}
+	var background := "text_editor/theme/highlighting/background_color"
+	# Only with a full set of colours, so that text never meets a wrong background.
+	if colors.size() == COLOR_SETTINGS.size() and settings.has_setting(background):
+		style["colors"] = colors
+		style["background"] = settings.get_setting(background)
+	panel.apply_style(style)

@@ -24,9 +24,7 @@ static func error_lines(source: String, path: String, catalog: Dictionary) -> Pa
 func check_paths(paths: PackedStringArray) -> PackedStringArray:
 	var out := PackedStringArray()
 	var catalog: Dictionary = {}
-	var catalog_path: String = CatalogScript.project_catalog_path()
-	var catalog_text := "" if catalog_path.is_empty() else FileAccess.get_file_as_string(catalog_path)
-	var catalog_hash := (catalog_path + "\n" + catalog_text).hash()
+	var current_catalog := catalog_hash()
 	for path: String in paths:
 		var file := FileAccess.open(path, FileAccess.READ)
 		if file == null:
@@ -34,7 +32,7 @@ func check_paths(paths: PackedStringArray) -> PackedStringArray:
 			continue
 		var source := file.get_as_text()
 		file.close()
-		var stamp := "%d:%d:%d" % [FileAccess.get_modified_time(path), source.hash(), catalog_hash]
+		var stamp := _stamp(path, source, current_catalog)
 		if _seen.get(path, "") == stamp:
 			continue
 		if catalog.is_empty():
@@ -42,6 +40,22 @@ func check_paths(paths: PackedStringArray) -> PackedStringArray:
 		_seen[path] = stamp
 		out.append_array(error_lines(source, path, catalog))
 	return out
+
+static func _stamp(path: String, source: String, of_catalog: int) -> String:
+	return "%d:%d:%d" % [FileAccess.get_modified_time(path), source.hash(), of_catalog]
+
+## Changes with the project catalog's path and content.
+static func catalog_hash() -> int:
+	var path: String = CatalogScript.project_catalog_path()
+	var text := "" if path.is_empty() else FileAccess.get_file_as_string(path)
+	return (path + "\n" + text).hash()
+
+## Records a file as checked, so that it is not reported until it changes again.
+## For the cue editor, which shows the errors of what it saves itself.
+func mark_checked(path: String) -> void:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file != null:
+		_seen[path] = _stamp(path, file.get_as_text(), catalog_hash())
 
 ## Checks every .cue file the editor lists and pushes the warnings.
 func check_project(fs: EditorFileSystem) -> void:

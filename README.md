@@ -50,7 +50,7 @@ On Linux, MIDI needs an ALSA sound device (`/dev/snd`).
 
 ## Adaptive Music
 
-`CuePlayer` plays a text cue whose states, stingers and parameters your game changes while it runs. Start with the [Adaptive Music Quickstart](docs/adaptive-music.md).
+`CuePlayer` plays a text cue whose states, stingers and parameters your game changes while it runs. Start with the [Adaptive Music Quickstart](docs/adaptive-music.md). With the plugin enabled, double-click a `.cue` file to [edit it in Godot](docs/adaptive-music.md#editing-cues-in-godot), with highlighting and errors shown while you type.
 
 ## Core Components
 
