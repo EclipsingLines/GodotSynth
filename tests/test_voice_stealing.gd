@@ -493,6 +493,29 @@ func _process(delta: float) -> bool:
 				next_step()
 		14:
 			if wall > 0.3:
+				player = live_player(patch(), 1)
+				# No clearing up from the node, so that only the mix could free anything.
+				player.set_process(false)
+				next_step()
+		15:
+			if player.get_mixed_frames() > 0:
+				watched = weakref(player.schedule_note(57, 1.0, 0, -1))
+				contexts = [player.schedule_note(64, 1.0, player.get_mixed_frames() + 2048, -1)]
+				next_step()
+		16:
+			if wall > 0.4:
+				check("the mix does not free the note it replaces", contexts[0].is_note_on() and watched.get_ref() != null, contexts[0].get_note_state_name())
+				player.set_process(true)
+				next_step()
+		17:
+			if wall > 1.5:
+				check("the node frees it", watched.get_ref() == null, "still alive")
+				player.stop()
+				player.free()
+				player = null
+				next_step()
+		18:
+			if wall > 0.3:
 				return finish()
 	return false
 
