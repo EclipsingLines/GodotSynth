@@ -89,25 +89,10 @@ float ADSR::get_value(const Ref<SynthNoteContext> &context) const {
 	const double abs_time = context->get_note_time();
 	const bool is_note_on = context->get_is_note_on();
 
-	// A time that changed under the running stage: the stage keeps the part it
-	// has covered, so the level does not jump, and goes on at the new speed.
-	if (current_stage == ADSR::ATTACK || current_stage == ADSR::DECAY || current_stage == ADSR::RELEASE) {
-		const float duration = duration_of(current_stage);
-		if (duration != stage_duration) {
-			const double done = CLAMP((abs_time - stage_start_time) / stage_duration, 0.0, 1.0);
-			stage_start_time = abs_time - done * duration;
-			stage_duration = duration;
-		}
-	}
-	// The sustain level glides to a new value.
-	if (used_sustain != sustain_level.value) {
-		const float step = (float)std::max(abs_time - last_time, 0.0) / SUSTAIN_GLIDE_SECONDS;
-		used_sustain = used_sustain < sustain_level.value ? std::min(used_sustain + step, sustain_level.value) : std::max(used_sustain - step, sustain_level.value);
+	if (unlikely(used_sustain != sustain_level.value)) {
+		glide_sustain(abs_time);
 	}
 	last_time = abs_time;
-
-	// A ringing note plays attack and decay out after its release.
-	const bool gate = is_note_on || ring.value > 0.0f;
 
 	// State machine transitions
 	switch (current_stage) {
@@ -119,7 +104,11 @@ float ADSR::get_value(const Ref<SynthNoteContext> &context) const {
 			break;
 
 		case ADSR::ATTACK:
-			if (!gate) {
+			if (unlikely(stage_duration != attack.value)) {
+				retime(attack.value, abs_time);
+			}
+			// A ringing note plays attack and decay out after its release.
+			if (!is_note_on && !(ring.value > 0.0f)) {
 				release_start_level = current_level; // Store the level at the start of release
 				enter(ADSR::RELEASE, abs_time);
 			} else if (abs_time - stage_start_time >= attack.value) {
@@ -128,7 +117,10 @@ float ADSR::get_value(const Ref<SynthNoteContext> &context) const {
 			break;
 
 		case ADSR::DECAY:
-			if (!gate) {
+			if (unlikely(stage_duration != decay.value)) {
+				retime(decay.value, abs_time);
+			}
+			if (!is_note_on && !(ring.value > 0.0f)) {
 				release_start_level = current_level; // Store the level at the start of release
 				enter(ADSR::RELEASE, abs_time);
 			} else if (abs_time - stage_start_time >= decay.value) {
@@ -144,6 +136,9 @@ float ADSR::get_value(const Ref<SynthNoteContext> &context) const {
 			break;
 
 		case ADSR::RELEASE:
+			if (unlikely(stage_duration != release.value)) {
+				retime(release.value, abs_time);
+			}
 			if (is_note_on) {
 				// Retrigger
 				enter(ADSR::ATTACK, abs_time);
@@ -236,7 +231,18 @@ void ADSR::reset() {
 void ADSR::enter(Stage p_stage, double p_time) const {
 	current_stage = p_stage;
 	stage_start_time = p_time;
-	stage_duration = duration_of(p_stage);
+	stage_duration = p_stage == ATTACK ? attack.value : (p_stage == DECAY ? decay.value : release.value);
+}
+
+void ADSR::retime(float p_duration, double p_time) const {
+	const double done = CLAMP((p_time - stage_start_time) / stage_duration, 0.0, 1.0);
+	stage_start_time = p_time - done * p_duration;
+	stage_duration = p_duration;
+}
+
+void ADSR::glide_sustain(double p_time) const {
+	const float step = (float)std::max(p_time - last_time, 0.0) / SUSTAIN_GLIDE_SECONDS;
+	used_sustain = used_sustain < sustain_level.value ? std::min(used_sustain + step, sustain_level.value) : std::max(used_sustain - step, sustain_level.value);
 }
 
 void ADSR::end_note_values() {

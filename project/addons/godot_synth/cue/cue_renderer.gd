@@ -307,24 +307,27 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog) ->
 # The frame by which the notes are over whose release or ringing decay the cue has lengthened, so
 # that the default tail does not cut them. 0 when the cue sets neither.
 static func _envelope_end(events: Array[Dictionary], sample_rate: int) -> int:
-	var end := 0
-	var last_off: Dictionary = {}  # track -> frame
+	# The longest release and ringing decay a bind gave each track.
+	var bound: Dictionary = {}  # track -> {target: seconds}
 	for event: Dictionary in events:
-		match String(event["type"]):
-			"note":
-				last_off[event["track"]] = maxi(int(last_off.get(event["track"], 0)), int(event["off_frame"]))
-				var controls: Dictionary = event["controls"]
-				for target: String in controls:
-					var seconds := float(controls[target])
-					if target.ends_with(".source.release") or target == "release.note":
-						end = maxi(end, int(event["off_frame"]) + ceili(seconds * sample_rate))
-					elif target.ends_with(".source.ring"):
-						end = maxi(end, int(event["on_frame"]) + ceili(seconds * sample_rate))
-			"param":
-				var target := String(event["name"])
-				if target.ends_with(".source.release") or target == "release.note" or target.ends_with(".source.ring"):
-					end = maxi(end, int(last_off.get(event["track"], 0)) + ceili(float(event["value"]) * sample_rate))
+		if String(event["type"]) == "param" and _lengthens(String(event["name"])):
+			var of_track: Dictionary = bound.get_or_add(event["track"], {})
+			of_track[event["name"]] = maxf(float(of_track.get(event["name"], 0.0)), float(event["value"]))
+	var end := 0
+	for event: Dictionary in events:
+		if String(event["type"]) != "note":
+			continue
+		var lengths: Dictionary = (bound.get(event["track"], {}) as Dictionary).duplicate()
+		lengths.merge(event["controls"], true)
+		for target: String in lengths:
+			if not _lengthens(target):
+				continue
+			var from: int = event["on_frame"] if target.ends_with(".source.ring") else event["off_frame"]
+			end = maxi(end, from + ceili(float(lengths[target]) * sample_rate))
 	return end
+
+static func _lengthens(target: String) -> bool:
+	return target.ends_with(".source.release") or target == "release.note" or target.ends_with(".source.ring")
 
 ## 16-bit stereo AudioStreamWAV from the frames: per channel clampi(roundi(v * 32767.0), -32768, 32767)
 ## (NaN gives 0), little-endian via PackedByteArray.encode_s16, mix_rate = sample_rate.

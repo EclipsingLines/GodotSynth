@@ -1,7 +1,7 @@
 #pragma once
 #include "modulation_source.h"
-#include "synth_note_value.h"
 #include "synth_note_context.h"
+#include "synth_note_value.h"
 #include <godot_cpp/classes/resource.hpp>
 #include <godot_cpp/variant/variant.hpp>
 

@@ -1,8 +1,8 @@
 #include "note_duration_mod_source.h"
 #include "../../core/synth_note_context.h"
+#include <algorithm>
 #include <cfloat>
 #include <godot_cpp/core/class_db.hpp>
-#include <algorithm>
 #include <godot_cpp/variant/utility_functions.hpp>
 
 namespace godot {

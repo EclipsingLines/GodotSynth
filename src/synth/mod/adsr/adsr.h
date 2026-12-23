@@ -86,8 +86,13 @@ private:
 	mutable float used_sustain = 0.0f; // Follows sustain_level without a step
 	mutable double last_time = 0.0;
 
-	// The time the running stage takes, as set now.
-	float duration_of(Stage p_stage) const { return p_stage == ATTACK ? attack.value : (p_stage == DECAY ? decay.value : release.value); }
+	// A time that changed under the running stage: the stage keeps the part it
+	// has covered, so the level does not jump, and goes on at the new speed.
+	// These two are out of line: they run only when something changed, and
+	// get_value() runs on every sample of a modulated effect.
+	_NO_INLINE_ void retime(float p_duration, double p_time) const;
+	// The sustain level glides to a new value.
+	_NO_INLINE_ void glide_sustain(double p_time) const;
 	void enter(Stage p_stage, double p_time) const;
 
 protected:

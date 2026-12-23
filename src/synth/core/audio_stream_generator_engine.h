@@ -2,9 +2,9 @@
 #include "../effects/effect_chain.h"
 #include "synth_target.h"
 #include <atomic>
+#include <functional>
 #include <godot_cpp/classes/resource.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
-#include <functional>
 #include <godot_cpp/variant/packed_float32_array.hpp>
 #include <vector>
 

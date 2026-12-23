@@ -191,7 +191,8 @@ func test_no_steps() -> void:
 	var sound := probe(lfo, 0.6, 0, 1.0)
 	sound.amplitude_modulation.base_value = 0.5
 	sound.amplitude_modulation.mod_amount = 0.4
-	s = changed(sound, "amplitude.source.rate", 7.0, 0.6, -1.0, 2.0)
+	# Not at a time where both speeds happen to meet.
+	s = changed(sound, "amplitude.source.rate", 7.0, 0.63, -1.0, 2.0)
 	check("LFO rate changed under the note: no step", largest_step(s) < 0.002, "largest %f" % largest_step(s))
 	var peaks := _peaks(s, 0.7)
 	check("LFO rate changed: the new speed", peaks.size() >= 3 and near(peaks[2] - peaks[1], 1.0 / 7.0), str(peaks))
@@ -568,6 +569,9 @@ func test_cues() -> void:
 			"%d and %d" % [short["frames"].size(), long["frames"].size()])
 	var given: Dictionary = render.call("s(\"pad\").release(4)", {"tail_sec": 1.0})
 	check("a tail that is asked for is kept", given["frames"].size() == short["frames"].size() - SR, "%d" % given["frames"].size())
+	var tail: Dictionary = RendererScript.render("tempo 120\nparam p 0..1 = 1\nstate a:\n  s(\"pad\")\nbind pad.release <- p 0.01..4\n",
+			{"duration_cycles": 1.0, "sample_rate": SR}, catalog)
+	check("a render is as long as a release that a bind lengthened", tail["ok"] and tail["frames"].size() == long["frames"].size(), "%d" % tail["frames"].size())
 	var bound := "tempo 120\nparam p 0..1 = %s\nstate a:\n  s(\"pad\")\nbind pad.attack <- p 0.005..2\n"
 	var fast: Dictionary = RendererScript.render(bound % "0", {"duration_cycles": 0.5, "sample_rate": SR}, catalog)
 	var slow: Dictionary = RendererScript.render(bound % "1", {"duration_cycles": 0.5, "sample_rate": SR}, catalog)

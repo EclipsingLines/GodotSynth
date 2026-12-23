@@ -57,7 +57,7 @@ The white bar in the visualizer indicates the base value, the blue area represen
 | Keyboard tracking | `note_range`, `min_value`, `max_value` | At once |
 | Velocity, articulation | `min_value`, `max_value` | At once |
 
-An `amount` and a base value change at once. Under a sounding note a large step of the amplitude can click: use `schedule_parameter_ramp`. An envelope release longer than 5 seconds is cut at 5.
+An `amount` and a base value change at once. Under a sounding note a large step of the amplitude can click: use `schedule_parameter_ramp`. Without voice effects, a release longer than 5 seconds is cut at 5.
 
 **Whose value it is.** A note's control with `.amount`, `.source.<field>`, `.note` or the name `pan` lasts for that note: the next note on the voice has the shared value again, also when the voice is taken from a note that still sounds. A change for all voices (`set_parameter`, `schedule_parameter` or the start of a ramp) takes over from a note's own value. A control with a plain parameter name keeps what it always did: it stays on the voice until it is set again. None of these changes the configuration, except `set_parameter`, which keeps the value there as it does a base value (not `pan`, which the configuration has no place for).
 

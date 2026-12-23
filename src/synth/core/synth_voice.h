@@ -1,7 +1,7 @@
 #pragma once
 #include "audio_stream_generator_engine.h"
-#include "synth_pan.h"
 #include "synth_note_context.h" // Include the full definition instead of forward declaration
+#include "synth_pan.h"
 #include <atomic>
 #include <godot_cpp/classes/resource.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>

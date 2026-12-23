@@ -52,20 +52,26 @@ float LFO::get_value(const Ref<SynthNoteContext> &context) const {
 	}
 
 	double time = context->get_note_time();
-	if (used_rate != rate.value) {
-		if (used_rate >= 0.0f) {
-			phase_shift += time * ((double)used_rate - (double)rate.value);
-		}
-		used_rate = rate.value;
+	if (unlikely(used_rate != rate.value)) {
+		follow_rate(time);
 	}
 	double calculated_phase = fmod(time * rate.value + phase_offset.value, 1.0);
-	if (phase_shift != 0.0) {
-		calculated_phase = fmod(time * rate.value + phase_offset.value + phase_shift, 1.0);
-		if (calculated_phase < 0.0) {
-			calculated_phase += 1.0;
-		}
+	if (unlikely(phase_shift != 0.0)) {
+		calculated_phase = shifted_phase(time);
 	}
 	return amplitude.value * wave_value(static_cast<float>(calculated_phase));
+}
+
+void LFO::follow_rate(double p_time) const {
+	if (used_rate >= 0.0f) {
+		phase_shift += p_time * ((double)used_rate - (double)rate.value);
+	}
+	used_rate = rate.value;
+}
+
+double LFO::shifted_phase(double p_time) const {
+	const double shifted = fmod(p_time * rate.value + phase_offset.value + phase_shift, 1.0);
+	return shifted < 0.0 ? shifted + 1.0 : shifted;
 }
 
 float LFO::process(float time) {
