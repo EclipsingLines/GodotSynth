@@ -1,0 +1,94 @@
+[gd_resource type="Resource" script_class="SynthSfxRecipe" format=3]
+
+[ext_resource type="Script" path="res://addons/godot_synth/sfx/synth_sfx_recipe.gd" id="1_smul1"]
+[ext_resource type="Script" path="res://addons/godot_synth/sfx/synth_sfx_variation.gd" id="2_h2r1u"]
+
+[sub_resource type="ADSR" id="ADSR_vx3uv"]
+attack = 0.002
+decay = 0.2
+sustain_level = 0.0
+release = 0.03
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_1facr"]
+mod_amount = 1.0
+source = SubResource("ADSR_vx3uv")
+mod_type = 2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_h1gyh"]
+base_value = 1800.0
+mod_min = 20.0
+mod_max = 20000.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_m83rf"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_ec2ha"]
+base_value = 0.1
+
+[sub_resource type="LowPassFilter" id="LowPassFilter_xajsk"]
+cutoff_base_value = 1800.0
+cutoff_parameter = SubResource("ModulatedParameter_h1gyh")
+resonance_base_value = 0.1
+resonance_parameter = SubResource("ModulatedParameter_ec2ha")
+gain_parameter = SubResource("ModulatedParameter_m83rf")
+
+[sub_resource type="EffectChain" id="EffectChain_pex01"]
+effects = Array[SynthAudioEffect]([SubResource("LowPassFilter_xajsk")])
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_bcewn"]
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_xxbvu"]
+base_value = 0.5
+
+[sub_resource type="NoteDurationModSource" id="NoteDurationModSource_n5t5g"]
+attack_time = 0.14
+max_time = 0.14
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_60vq6"]
+mod_amount = -6.0
+mod_min = -48.0
+mod_max = 48.0
+source = SubResource("NoteDurationModSource_n5t5g")
+mod_type = 3
+
+[sub_resource type="VASynthConfiguration" id="VASynthConfiguration_8050f"]
+bottom_waveform = 1
+middle_waveform = 1
+top_waveform = 1
+waveform = 0.0
+waveform_modulation = SubResource("ModulatedParameter_bcewn")
+amplitude_modulation = SubResource("ModulatedParameter_1facr")
+pitch_modulation = SubResource("ModulatedParameter_60vq6")
+pulse_width_modulation = SubResource("ModulatedParameter_xxbvu")
+effect_chain = SubResource("EffectChain_pex01")
+reset_phase_on_note = true
+parameters = {
+"amplitude": SubResource("ModulatedParameter_1facr"),
+"pitch": SubResource("ModulatedParameter_60vq6"),
+"pulse_width": SubResource("ModulatedParameter_xxbvu"),
+"waveform": SubResource("ModulatedParameter_bcewn")
+}
+
+[sub_resource type="Resource" id="Resource_3o7pj"]
+script = ExtResource("2_h2r1u")
+low = -0.2
+high = 0.2
+spread = 1
+
+[sub_resource type="Resource" id="Resource_ma22j"]
+script = ExtResource("2_h2r1u")
+parameter = "volume_db"
+high = 0.5
+spread = 1
+
+[resource]
+resource_name = "menu_cancel"
+script = ExtResource("1_smul1")
+configuration = SubResource("VASynthConfiguration_8050f")
+note = 67.0
+length = 0.22
+volume_db = -14.5
+variations = Array[ExtResource("2_h2r1u")]([SubResource("Resource_3o7pj"), SubResource("Resource_ma22j")])
+max_shots = 2
+min_interval = 0.05
