@@ -49,6 +49,8 @@ static func build(render_result: Dictionary, roles: Dictionary, cue_name: String
 			"onsets_per_cycle": density.get("groups", {}),
 			"onsets_per_cycle_total": float(density.get("total", 0.0)),
 		})
+		if source.has("part"):
+			sections.back()["part"] = String(source["part"])
 
 	var report := {
 		"version": VERSION,
@@ -76,7 +78,7 @@ static func summary(report: Dictionary) -> Array:
 
 	var sections: Array = report.get("sections", [])
 	for section: Dictionary in sections:
-		var state := String(section.get("state", ""))
+		var state := _label(section)
 		lines.append("section %s: %.1f LUFS, peak %.1f dBFS, %d clipped, %.1f onsets/cycle" % [
 			state,
 			float(section.get("lufs", AudioAnalysisScript.LUFS_FLOOR)),
@@ -128,5 +130,10 @@ static func summary(report: Dictionary) -> Array:
 		lines.append("warning: %d samples clipped" % clipped)
 	for section: Dictionary in sections:
 		if float(section.get("onsets_per_cycle_total", 0.0)) == 0.0:
-			lines.append("warning: section %s has no note onsets" % String(section.get("state", "")))
+			lines.append("warning: section %s has no note onsets" % _label(section))
 	return lines
+
+# "combat", or "combat (intro)" in a cue with intros or outros.
+static func _label(section: Dictionary) -> String:
+	var state := String(section.get("state", ""))
+	return "%s (%s)" % [state, section["part"]] if section.has("part") else state

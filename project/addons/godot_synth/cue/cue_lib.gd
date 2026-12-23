@@ -153,6 +153,22 @@ static func layer_is_on(above: bool, threshold: float, margin: float, value: flo
 	var slack := 1.0e-6 * maxf(absf(threshold), margin)
 	return was_on and (value > threshold - margin + slack if above else value < threshold + margin - slack)
 
+## The transition rule for a change from state [param from] to [param to], among nodes or compiled
+## entries with "from" and "to": the one written for the pair, else the one from "*", else {}.
+static func find_rule(transitions: Array, from: String, to: String) -> Dictionary:
+	var fallback: Dictionary = {}
+	for entry: Variant in transitions:
+		if not (entry is Dictionary):
+			continue
+		var rule: Dictionary = entry
+		if String(rule["to"]) != to:
+			continue
+		if String(rule["from"]) == from:
+			return rule
+		if fallback.is_empty() and String(rule["from"]) == "*":
+			fallback = rule
+	return fallback
+
 static func has_function(name: String) -> bool:
 	return FUNCTIONS.has(name)
 
@@ -168,6 +184,7 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 	var lets: Dictionary = {}
 	var states: Dictionary = {}
 	var named: Dictionary = {}   # state -> Array of its named layers
+	var sections: Dictionary = {}   # state -> {"intro"/"outro": {bars, pattern}}
 	var stingers: Dictionary = {}
 	var transitions: Array = []
 	var params: Dictionary = {}
@@ -215,6 +232,14 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 					})
 				if not blocks.is_empty():
 					named[name] = blocks
+				# After the layers, so that adding one changes no random choice of the state's lines.
+				for section: Dictionary in node.get("sections", []):
+					if not sections.has(name):
+						sections[name] = {}
+					sections[name][String(section["kind"])] = {
+						"bars": int(section["bars"]),
+						"pattern": _layer_stack(section["lines"], ctx),
+					}
 			"stinger":
 				var name := String(node.get("name", ""))
 				var pattern := _eval(node.get("expr", {}), ctx)
@@ -242,6 +267,7 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 					"quant": _quant(node.get("quant"), "bar", 1),
 					"fade": _num(node.get("fade"), 0.0),
 					"sync": bool(node.get("sync", false)),
+					"skip_outro": bool(node.get("skip_outro", false)),
 					"fill": fill,
 				})
 			"bind":
@@ -264,6 +290,7 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 		"lets": lets,
 		"states": states,
 		"layers": named,
+		"sections": sections,
 		"stingers": stingers,
 		"transitions": transitions,
 		"params": params,

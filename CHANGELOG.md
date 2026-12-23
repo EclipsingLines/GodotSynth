@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Positional sound: `AudioSynthPlayer.host_path` (or `set_host()`) plays the synth through an `AudioStreamPlayer2D` or `AudioStreamPlayer3D`, with notes, scheduling and the frame clock unchanged. The host's `pitch_scale` and Doppler change the pitch of the voices; the host gets a mono mix. See [Positional Audio](docs/positional-audio.md) (`tests/test_positional.gd`).
 - `CuePlayer.set_track_emitter(instrument, node)` lets one instrument of a cue be heard from a 2D or 3D player, in time with the rest.
 - A demo, `positional/positional_demo.tscn`.
+- Intros and outros of cue states: `intro 2:` plays once when the state is entered, before its lines and layers, and `outro 1:` when it is left, before the next state comes in. `skip outro` on a transition leaves at once. An outro that has begun is finished, then the state asked for last is entered, which may be the one just left. `sync` entry skips the intro (`tests/test_cue_sections.gd`, `tests/test_cue_sections_model.gd`).
+- `CuePlayer.get_section()` and the signal `section_changed(state, section)`: which part is playing, `"intro"`, `"body"` or `"outro"`.
+- The cue demo's `combat` state has an intro and an outro.
 - Named layers in cue states: `layer drums when danger > 0.5 fade 2:` with its own lines. A layer plays in phase with its state all the time and fades in and out with a param, with hysteresis (`margin`), also for notes that are already sounding. A state's crossfade and a layer's fade multiply. A silent layer does not play instruments of the role `drums`, and is left out of `note_played` and `get_upcoming_notes()` (`tests/test_cue_layers.gd`).
 - `sync` on a transition: the new state enters in phase with the one it replaces instead of starting over.
 - `bind inst.gain <- param` now changes the volume of the instrument's players, also of sounding notes.

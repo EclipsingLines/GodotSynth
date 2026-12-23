@@ -1,6 +1,7 @@
 class_name CueConductor
 extends RefCounted
-## The cue state machine: initial state, quantized switches, crossfades, fills and layers.
+## The cue state machine: initial state, quantized switches, crossfades, fills, layers, intros and
+## outros.
 ## Clock-agnostic.
 ##
 ## It drives a CueScheduler and a CueSink, so the live CuePlayer and the offline cue_render share
@@ -22,18 +23,27 @@ var catalog: CueCatalog
 var sink: CueSink
 var cycle_to_frame: Callable
 
+## How close to a beat a position of a cue with sections is taken to be on it, in cycles. Far above
+## the rounding of a position after days of play, far below a frame.
+const ON_BEAT := 1.0e-9
+
+var _sectioned: bool = false           # the cue has intros or outros
 var _pairs: Dictionary                 # {group: PackedStringArray} from CueScan; used by binds
 var _stinger_src: Dictionary = {}      # name -> id of the last instance
 var _bind_last: Dictionary = {}        # "<inst>.<control>" -> last emitted mapped value
 var _current: String = ""
 var _current_srcs: PackedStringArray = []  # the state's own source and one per layer
 var _origin: float = 0.0               # the cycle the current state's patterns count from
+var _intro_from: float = 0.0           # where its intro began; _origin without one
+var _body_due: bool = false            # its intro is followed by a body not yet recorded
+var _outro: bool = false               # the current state's outro has begun
+var _outro_from: float = 0.0           # where it began
 var _envelopes: Dictionary = {}        # state -> Array of {start, end, from, to}: its crossfade gain
 var _latch: Dictionary = {}            # layer group -> bool: is the layer on
 var _layer_env: Dictionary = {}        # layer group -> {start, end, from, to}: its gain, in cycles
 var _moving: Dictionary = {}           # layer groups whose gain has still to be sent
 var _layers_started: bool = false
-var _pending: Dictionary = {}          # {to, t_sw, rule} or empty
+var _pending: Dictionary = {}          # {to, t_sw, rule} or empty; t_sw moves to the outro's end once it begins
 var _scheduled_to: float = 0.0
 var _live: Array[Dictionary] = []      # {id, state} for old instances that may still be fading
 var _ramps: Array[Dictionary] = []     # queued gain entries {group, gain, start, end}
@@ -50,6 +60,7 @@ func _init(p_compiled: Dictionary, p_catalog: CueCatalog, p_sink: CueSink, p_cyc
 	cycle_to_frame = p_cycle_to_frame
 	_pairs = p_pairs
 	beats_per_bar = maxi(1, int(compiled["tempo"]["beats"]))
+	_sectioned = not (compiled.get("sections", {}) as Dictionary).is_empty()
 	_make_scheduler()
 
 ## Resets all runtime state and starts `initial` (empty or unknown: the first state) at cycle 0.
@@ -57,6 +68,10 @@ func start(initial: String = "") -> void:
 	_current = ""
 	_current_srcs = PackedStringArray()
 	_origin = 0.0
+	_intro_from = 0.0
+	_body_due = false
+	_outro = false
+	_outro_from = 0.0
 	_envelopes = {}
 	_latch = {}
 	_layer_env = {}
@@ -78,7 +93,8 @@ func start(initial: String = "") -> void:
 		push_error("CueConductor: no states to start")
 		return
 	_current = initial if states.has(initial) else String(states.keys()[0])
-	_add_state(_current, 0.0, 0.0)
+	_add_state(_current, 0.0, false)
+	_record_section(0.0, "intro" if _body_due else "body")
 	_started = true
 
 func is_started() -> bool:
@@ -93,13 +109,18 @@ func set_state(name: String) -> bool:
 	if not states.has(name):
 		push_warning("CueConductor: unknown state '%s'" % name)
 		return false
-	if name == _current:
+	# An outro that has begun is finished: a request then only changes where it leads, which may
+	# be back into the same state. Its boundary is the outro's end, so the rule's quant is moot.
+	if _outro:
+		if name == _pending["to"]:
+			return true
+	elif name == _current:
 		if not _pending.is_empty():
 			_pending = {}
 			_record({"type": "request", "cycle": _scheduled_to, "from": _current, "to": name, "cancelled": true})
 		return true
 	var rule := _find_rule(_current, name)
-	var t_sw := CueScheduler.next_boundary(_scheduled_to, rule["quant"], beats_per_bar)
+	var t_sw: float = _pending["t_sw"] if _outro else _on_beat(CueScheduler.next_boundary(_scheduled_to, rule["quant"], beats_per_bar))
 	_pending = {"to": name, "t_sw": t_sw, "rule": rule}
 	_record({
 		"type": "request",
@@ -115,7 +136,8 @@ func set_state(name: String) -> bool:
 	})
 	return true
 
-## The state that is playing now (the old one until a pending switch is applied).
+## The state that is playing now (the old one until a pending switch is applied, so also during
+## its outro).
 func get_state() -> String:
 	return _current
 
@@ -124,7 +146,16 @@ func get_pending_state() -> String:
 		return ""
 	return String(_pending["to"])
 
-## Switch point of the pending request, -1.0 when none.
+## Which part of the current state is scheduled: "intro", "body" or "outro". "" before start.
+func get_section() -> String:
+	if not _started:
+		return ""
+	if _outro:
+		return "outro"
+	return "intro" if _intro_from < _origin and _scheduled_to <= _origin else "body"
+
+## Where the pending request next changes the music, -1.0 when none: where the current state's
+## outro begins if it has one to play, and once that has begun, where the new state enters.
 func get_pending_cycle() -> float:
 	if _pending.is_empty():
 		return -1.0
@@ -135,6 +166,8 @@ func get_scheduled_to() -> float:
 	return _scheduled_to
 
 func process_window(from_c: float, to_c: float) -> void:
+	from_c = _on_beat(from_c)
+	to_c = _on_beat(to_c)
 	if to_c <= from_c:
 		return
 	var live: Array[Dictionary] = []
@@ -144,8 +177,13 @@ func process_window(from_c: float, to_c: float) -> void:
 	_live = live
 	# Before the switch: what enters in this window is still to come, and is set, not faded.
 	_update_layers(from_c, to_c)
+	_reach_body(to_c)
+	if not _outro and not _pending.is_empty() and float(_pending["t_sw"]) < to_c and _outro_bars() > 0:
+		_start_outro()
+	# A long window can hold the outro, the switch at its end and the intro after it.
 	if not _pending.is_empty() and float(_pending["t_sw"]) < to_c:
 		_apply_switch()
+		_reach_body(to_c)
 	_emit_ramps(to_c)
 	_emit_layers(from_c, to_c)
 	_emit_binds(from_c, to_c)
@@ -178,13 +216,13 @@ func stinger(name: String) -> bool:
 		push_warning("CueConductor: unknown stinger '%s'" % name)
 		return false
 	var st: Dictionary = compiled["stingers"][name]
-	var t0 := CueScheduler.next_boundary(_scheduled_to, st["quant"], beats_per_bar)
+	var t0 := _on_beat(CueScheduler.next_boundary(_scheduled_to, st["quant"], beats_per_bar))
 	var id := _new_id("stinger", name)
 	if _stinger_src.has(name):
 		var prev: Dictionary = scheduler.get_source(_stinger_src[name])
 		if not prev.is_empty() and float(prev["end"]) > t0:
 			scheduler.set_source_end(_stinger_src[name], t0)
-	scheduler.add_source(id, "stingers", st["pattern"], t0, t0, t0 + float(st["len"]))
+	scheduler.add_source(id, "stingers", st["pattern"], t0, t0, _on_beat(t0 + float(st["len"])))
 	_stinger_src[name] = id
 	_record({"type": "stinger", "cycle": t0, "name": name, "requested": _scheduled_to})
 	return true
@@ -218,6 +256,17 @@ func _make_scheduler() -> void:
 	for name: String in params:
 		defaults[name] = float(params[name]["default"])
 	scheduler.controls = {"params": defaults, "read": {}}
+	scheduler.skip_empty_spans = _sectioned
+
+# A position worked out in one way can differ in the last bit from the same one worked out another
+# way: in 3/4, 2/3 + 1 is not 5/3. A cue with sections takes every position that lies on a beat as
+# the same number, window edges too, so that they compare as equal. A cue without sections is left
+# as it is, and its events with it.
+func _on_beat(c: float) -> float:
+	if not _sectioned:
+		return c
+	var beat := roundf(c * beats_per_bar) / beats_per_bar
+	return beat if absf(c - beat) < ON_BEAT else c
 
 func _new_id(prefix: String, name: String) -> String:
 	var id := "%s:%s:%d" % [prefix, name, _counter]
@@ -225,32 +274,76 @@ func _new_id(prefix: String, name: String) -> String:
 	return id
 
 func _find_rule(from: String, to: String) -> Dictionary:
-	var fallback: Dictionary = {}
-	var transitions: Array = compiled["transitions"]
-	for entry: Variant in transitions:
-		if not (entry is Dictionary):
-			continue
-		var rule: Dictionary = entry
-		if String(rule["to"]) != to:
-			continue
-		if String(rule["from"]) == from:
-			return rule
-		if fallback.is_empty() and String(rule["from"]) == "*":
-			fallback = rule
-	if not fallback.is_empty():
-		return fallback
+	var rule := CueLib.find_rule(compiled["transitions"], from, to)
+	if not rule.is_empty():
+		return rule
 	return {"quant": {"kind": "bar", "count": 1}, "fade": 0.0, "fill": null}
+
+# {bars, pattern} of a state's "intro" or "outro", or {}.
+func _section(state: String, kind: String) -> Dictionary:
+	return (compiled.get("sections", {}) as Dictionary).get(state, {}).get(kind, {})
+
+# How long the outro is that the pending request plays first.
+func _outro_bars() -> int:
+	if (_pending["rule"] as Dictionary).get("skip_outro", false):
+		return 0
+	return int(_section(_current, "outro").get("bars", 0))
+
+# The log names sections only for a cue that has them.
+func _record_section(cycle: float, section: String) -> void:
+	if not (compiled.get("sections", {}) as Dictionary).is_empty():
+		_record({"type": "section", "cycle": cycle, "state": _current, "section": section})
+
+# Records the start of the body after an intro, unless the state is left before it.
+func _reach_body(to_c: float) -> void:
+	if not _body_due or _outro or _origin >= to_c \
+			or not _pending.is_empty() and float(_pending["t_sw"]) <= _origin:
+		return
+	_body_due = false
+	_record_section(_origin, "body")
+
+# The body and its layers stop where the switch would have been, the outro plays, and the switch
+# waits for its end. Gains are left as they are.
+func _start_outro() -> void:
+	var t := float(_pending["t_sw"])
+	var outro := _section(_current, "outro")
+	for id: String in _current_srcs:
+		scheduler.limit_source(id, t)
+		_live.append({"id": id, "state": _current})
+	var bars := int(outro["bars"])
+	_current_srcs = PackedStringArray([_new_id("outro", _current)])
+	var end := _on_beat(t + bars)
+	scheduler.add_source(_current_srcs[0], _current, outro["pattern"], t, t, end)
+	_outro = true
+	_outro_from = t
+	_pending["t_sw"] = end
+	_record_section(t, "outro")
 
 func _layers_of(state: String) -> Array:
 	return (compiled.get("layers", {}) as Dictionary).get(state, [])
 
-# The state's own pattern and one source per layer, all counting from `origin`.
-func _add_state(state: String, origin: float, start: float) -> void:
-	_current_srcs = PackedStringArray([_new_id("state", state)])
-	scheduler.add_source(_current_srcs[0], state, compiled["states"][state], origin, start)
+# Enters `state` at `at`. Its intro plays first, counting from `at`, then its own pattern and one
+# source per layer, counting from the intro's end. A synced state has no intro: all count from
+# `origin`.
+func _add_state(state: String, at: float, sync: bool, origin: float = 0.0) -> void:
+	var intro := {} if sync else _section(state, "intro")
+	_origin = origin if sync else at
+	_intro_from = _origin
+	_body_due = not intro.is_empty()
+	_current_srcs = PackedStringArray()
+	var start := at
+	if _body_due:
+		start = _on_beat(at + int(intro["bars"]))
+		_origin = start
+		_intro_from = at
+		_current_srcs.append(_new_id("intro", state))
+		scheduler.add_source(_current_srcs[0], state, intro["pattern"], at, at, start)
+	var id := _new_id("state", state)
+	scheduler.add_source(id, state, compiled["states"][state], _origin, start)
+	_current_srcs.append(id)
 	for layer: Dictionary in _layers_of(state):
-		var id := _new_id("layer", layer["group"])
-		scheduler.add_source(id, layer["group"], layer["pattern"], origin, start)
+		id = _new_id("layer", layer["group"])
+		scheduler.add_source(id, layer["group"], layer["pattern"], _origin, start)
 		_current_srcs.append(id)
 
 func _is_sounding(state: String) -> bool:
@@ -265,10 +358,16 @@ func _update_layers(from_c: float, to_c: float) -> void:
 	if all.is_empty():
 		return
 	var params: Dictionary = scheduler.controls["params"]
+	# Where the pending switch is, past the outro that is still to begin.
+	var entry := INF
+	if not _pending.is_empty():
+		entry = float(_pending["t_sw"])
+		if not _outro:
+			entry = _on_beat(entry + _outro_bars())
 	for state: String in all:
 		# For a state that enters in this window, what counts is how things are at the switch.
-		var entering: bool = not _pending.is_empty() and _pending["to"] == state and float(_pending["t_sw"]) < to_c
-		var look := float(_pending["t_sw"]) if entering else from_c
+		var entering: bool = entry < to_c and _pending["to"] == state
+		var look := entry if entering else from_c
 		var heard := _is_heard(state, look)
 		for layer: Dictionary in all[state]:
 			var group: String = layer["group"]
@@ -279,6 +378,17 @@ func _update_layers(from_c: float, to_c: float) -> void:
 			if not _layers_started:
 				_set_layer(layer, from_c)
 				continue
+			# During an intro the layers have not begun to sound: they begin with the body as the
+			# param stands then, without a fade of their own. The ramp is over before the body
+			# where it can be, for notes of the last visit that may still ring.
+			if state == _current and not _outro and _intro_from < _origin and from_c < _origin:
+				if on != was:
+					if int(cycle_to_frame.call(_origin)) - int(cycle_to_frame.call(from_c)) >= DECLICK_FRAMES:
+						_fade_layer(layer, from_c, 0.0)
+					else:
+						_set_layer(layer, _origin)
+					_record({"type": "layer", "cycle": from_c, "state": state, "name": layer["name"], "on": on})
+				continue
 			if heard:
 				if on != was:
 					_fade_layer(layer, from_c, float(layer["fade"]))
@@ -287,14 +397,18 @@ func _update_layers(from_c: float, to_c: float) -> void:
 			var env: Dictionary = _layer_env[group]
 			if on == was and not (entering and (env["to"] != (1.0 if on else 0.0) or float(env["end"]) > look)):
 				continue
-			# Where the state's own gain is 0, or nothing of it has played yet, a step cannot be
-			# heard, and a first hit on the switch keeps its attack. Where notes of the last visit
-			# may still ring (it was left without a fade), it is a short ramp.
-			if not _envelopes.has(state) or _state_gain(state, look) <= 1.0e-6:
-				_set_layer(layer, look)
-			else:
-				_fade_layer(layer, from_c, 0.0)
+			_settle_layer(layer, state, look, from_c)
 	_layers_started = true
+
+# The layer of a state that enters at `at` where its param stands, without a fade of its own. Where
+# the state's gain is 0, or nothing of it has played yet, a step cannot be heard, and a first hit on
+# the switch keeps its attack. Where notes of the last visit may still ring (it was left without a
+# fade), it is a short ramp from `ramp_from`.
+func _settle_layer(layer: Dictionary, state: String, at: float, ramp_from: float) -> void:
+	if not _envelopes.has(state) or _state_gain(state, at) <= 1.0e-6:
+		_set_layer(layer, at)
+	else:
+		_fade_layer(layer, ramp_from, 0.0)
 
 # Whether the state's patterns are still playing at `at`.
 func _is_heard(state: String, at: float) -> bool:
@@ -327,6 +441,8 @@ func _fade_layer(layer: Dictionary, at: float, rate: float) -> void:
 func _emit_layers(from_c: float, to_c: float) -> void:
 	for group: String in _moving.keys():
 		var env: Dictionary = _layer_env[group]
+		if float(env["start"]) >= to_c:
+			continue # set for where an intro ends
 		var at := maxf(from_c, float(env["start"]))
 		var stop := maxf(at, minf(to_c, float(env["end"])))
 		while true:
@@ -378,8 +494,13 @@ func _apply_switch() -> void:
 	var old := _current
 	var old_end := t + fade if fade > 0.0 else t
 	var to_sounding := _is_sounding(to)
+	# A synced state takes over the count of the one it replaces. One that was left during its
+	# intro had not begun to count its body: the count is then where the intro began.
+	var left_at := _outro_from if _outro else t
+	var count := _origin if left_at > _origin else _intro_from
+	_outro = false
 	for id: String in _current_srcs:
-		scheduler.set_source_end(id, old_end)
+		scheduler.limit_source(id, old_end)
 		_live.append({"id": id, "state": old})
 	for entry in _live:
 		if String(entry["state"]) != to:
@@ -387,6 +508,25 @@ func _apply_switch() -> void:
 		var s := scheduler.get_source(String(entry["id"]))
 		if not s.is_empty() and float(s["end"]) > t:
 			scheduler.set_source_end(String(entry["id"]), t)
+	# Back into the same state, after its outro: it is entered anew, and there is nothing to
+	# crossfade.
+	if to != old:
+		_crossfade(old, to, t, fade, to_sounding)
+	_current = to
+	_add_state(to, t, sync, count)
+	# Layers begin with the lines as their params stand, so no fade of the last visit runs on into
+	# them: not one through an intro, nor, without one, in a state that is entered anew.
+	if _body_due or to == old:
+		for layer: Dictionary in _layers_of(to):
+			if float(_layer_env[layer["group"]]["end"]) > _origin:
+				_settle_layer(layer, to, t, t)
+	if rule["fill"] != null:
+		scheduler.add_source(_new_id("fill", to), "transitions", rule["fill"], t, t, t + maxf(1.0, fade))
+	_record({"type": "switch", "cycle": t, "from": old, "to": to, "fade": fade, "fill": rule["fill"] != null, "sync": sync})
+	_record_section(t, "intro" if _body_due else "body")
+
+# The gain ramps of a switch at `t`.
+func _crossfade(old: String, to: String, t: float, fade: float, to_sounding: bool) -> void:
 	# Where the two states' gains are now, before their queued ramps are dropped.
 	var in_gain := _state_gain(to, t)
 	var out_gain := _state_gain(old, t)
@@ -401,10 +541,6 @@ func _apply_switch() -> void:
 	_ramps = kept
 	_cut_envelope(old, t)
 	_cut_envelope(to, t)
-	_current = to
-	# A synced state takes over the count of the one it replaces.
-	_origin = _origin if sync else t
-	_add_state(to, _origin, t)
 	if fade > 0.0:
 		# A state that is still fading goes on up from where it is; any other starts at 0.
 		var angle := asin(minf(in_gain, 1.0)) if in_partial else 0.0
@@ -431,9 +567,6 @@ func _apply_switch() -> void:
 		_ramp(to, in_gain, 1.0, t, t + float(DECLICK_FRAMES) / float(per_cycle))
 	else:
 		_ramp(to, 1.0, 1.0, t, t)
-	if rule["fill"] != null:
-		scheduler.add_source(_new_id("fill", to), "transitions", rule["fill"], t, t, t + maxf(1.0, fade))
-	_record({"type": "switch", "cycle": t, "from": old, "to": to, "fade": fade, "fill": rule["fill"] != null, "sync": sync})
 
 ## A bound control glides to its new value over the window, so that sweeping a param makes no
 ## steps. Its first value after start() is set at once: there is nothing to glide from.

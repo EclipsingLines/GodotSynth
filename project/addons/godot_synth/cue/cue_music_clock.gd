@@ -372,7 +372,10 @@ func dispatch(player: CuePlayer) -> void:
 			_done_frame = maxi(_done_frame, before)
 		if switch_at <= at + _EPS:
 			var a: Dictionary = player._announce.pop_front()
-			player.state_changed.emit(a["from"], a["to"])
+			if a.has("section"):
+				player.section_changed.emit(a["state"], a["section"])
+			else:
+				player.state_changed.emit(a["from"], a["to"])
 		elif beat_at <= at + _EPS:
 			var bar_index := _next_beat / beats
 			var beat_in_bar := _next_beat % beats

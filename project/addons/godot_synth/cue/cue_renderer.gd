@@ -186,7 +186,8 @@ static func validate_scenario(scenario: Dictionary, compiled: Dictionary) -> Dic
 ##   frames: PackedVector2Array   empty on failure
 ##   events: Array             the CueRecordingSink events (frames relative to cycle 0)
 ##   log: Array                the conductor log (get_log())
-##   sections: Array           [{state, start_cycle, end_cycle, start_frame, end_frame}]
+##   sections: Array           [{state, start_cycle, end_cycle, start_frame, end_frame}]; for a cue
+##                             with intros or outros also divided at them, each with "part"
 static func render(source: String, scenario: Dictionary, catalog: CueCatalog) -> Dictionary:
 	var parsed: Dictionary = ParserScript.parse(source)
 	if not bool(parsed.get("ok", false)):
@@ -443,30 +444,32 @@ static func _build_sections(compiled: Dictionary, log: Array[Dictionary], durati
 	var states: Dictionary = compiled["states"]
 	if states.is_empty():
 		return sections
-	var current_state := String(states.keys()[0])
+	var current := {"state": String(states.keys()[0])}
 	var current_start := 0.0
+	# A cue with intros or outros is divided at them too, and each entry says which "part" it is.
+	var parted: bool = not (compiled["sections"] as Dictionary).is_empty()
 	for entry: Dictionary in log:
-		if String(entry.get("type", "")) != "switch":
+		if String(entry.get("type", "")) != ("section" if parted else "switch"):
 			continue
 		var cycle := float(entry["cycle"])
 		if cycle > current_start:
-			sections.append({
-				"state": current_state,
-				"start_cycle": current_start,
-				"end_cycle": cycle,
-				"start_frame": transport.cycle_to_frame(current_start),
-				"end_frame": transport.cycle_to_frame(cycle),
-			})
-		current_state = String(entry["to"])
+			sections.append(_span(current, current_start, cycle, transport.cycle_to_frame(cycle), transport))
+		current = {"state": String(entry["state" if parted else "to"])}
+		if parted:
+			current["part"] = String(entry["section"])
 		current_start = cycle
-	sections.append({
-		"state": current_state,
-		"start_cycle": current_start,
-		"end_cycle": duration,
-		"start_frame": transport.cycle_to_frame(current_start),
-		"end_frame": total_frames,
-	})
+	sections.append(_span(current, current_start, duration, total_frames, transport))
 	return sections
+
+static func _span(what: Dictionary, start: float, end: float, end_frame: int, transport: SynthTransport) -> Dictionary:
+	var span := what.duplicate()
+	span.merge({
+		"start_cycle": start,
+		"end_cycle": end,
+		"start_frame": transport.cycle_to_frame(start),
+		"end_frame": end_frame,
+	})
+	return span
 
 static func _failure(diagnostics: Array) -> Dictionary:
 	return {

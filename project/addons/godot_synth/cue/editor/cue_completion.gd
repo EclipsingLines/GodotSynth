@@ -10,6 +10,12 @@ const ContextScript = preload("res://addons/godot_synth/cue/editor/cue_context.g
 ## The octaves note names are offered with.
 const OCTAVES: PackedStringArray = ["", "2", "3", "4", "5"]
 const WRAP: int = 72
+## The words of a section and of the clause that skips one, which are no reserved names.
+const SECTION_HELP: Dictionary = {
+	"intro": ["intro bars:", "Played once when the state is entered, before its lines and layers. Its lines are indented by four spaces. A synced entry skips it.", "intro 2:"],
+	"outro": ["outro bars:", "Played when the state is left, before the next one comes in. Its lines are indented by four spaces.", "outro 1:"],
+	"skip": ["skip outro", "Leaves a state without playing its outro.", "transition fight -> menu on beat skip outro"],
+}
 
 var context := ContextScript.new()
 var catalog: CueCatalog
@@ -70,6 +76,9 @@ func _all(source: TextEdit, line: int, column: int, at: Dictionary) -> Array:
 					out.append(_entry(word, CodeEdit.KIND_PLAIN_TEXT, word + " "))
 		"word":
 			for word: String in at["words"]:
+				if word == "skip":
+					out.append(_entry(word, CodeEdit.KIND_PLAIN_TEXT, "skip outro ", 0, "skip outro"))
+					continue
 				out.append(_entry(word, CodeEdit.KIND_PLAIN_TEXT, word + ("" if word in ["now", "beat", "bar", "bars", "beats"] else " ")))
 		"state":
 			var declared: Dictionary = context.declarations(source)
@@ -97,6 +106,9 @@ func _all(source: TextEdit, line: int, column: int, at: Dictionary) -> Array:
 			_string_entries(out, source, at)
 		"expression":
 			_expression_entries(out, source, line, at, called)
+			if at.get("header", false):
+				for word: String in ["intro", "outro"]:
+					out.append(_entry(word, CodeEdit.KIND_PLAIN_TEXT, word + " ", 0, word))
 	return out
 
 
@@ -213,6 +225,11 @@ func help(source: TextEdit, line: int, column: int) -> String:
 	var first := "" if text.begins_with(" ") or text.begins_with("\t") else String(tokens[0][1])
 	var declared: Dictionary = context.declarations(source)
 	var clause := first in ["transition", "stinger"]
+	var section := index == 0 and first == "" and text.begins_with("  " + word) and (next == ":" or next.is_valid_int())
+	if section and word in ["intro", "outro"]:
+		return section_help(word)
+	if first == "transition" and (word == "skip" and next == "outro" or word == "outro" and previous == "skip"):
+		return section_help("skip")
 	if CueReference.KEYWORDS.has(word) and (index == 0 and first == word or clause and index > 0 and word != first
 			and not CueReference.KEYWORDS[word]["statement"]):
 		return keyword_help(word)
@@ -287,6 +304,11 @@ static func function_help(name: String) -> String:
 	return _join([CueReference.signature(name, function), function["help"], "Example: " + function["example"]])
 
 
+static func section_help(word: String) -> String:
+	var help_of: Array = SECTION_HELP[word]
+	return _join([help_of[0], help_of[1], "Example: " + help_of[2]])
+
+
 static func keyword_help(word: String) -> String:
 	var keyword: Dictionary = CueReference.KEYWORDS[word]
 	return _join([keyword["form"], keyword["help"], "Example: " + keyword["example"]])
@@ -345,6 +367,7 @@ func state_help(source: TextEdit, name: String, declared: Dictionary) -> String:
 		return ""
 	var line: int = declared["states"][name]["line"]
 	var layers := 0
+	var sections := PackedStringArray()
 	var previous: Array = []
 	for i: int in range(line + 1, source.get_line_count()):
 		var row := source.get_line(i)
@@ -354,11 +377,15 @@ func state_help(source: TextEdit, name: String, declared: Dictionary) -> String:
 		# A line indented by two is a layer, unless the one above goes on into it.
 		if row.begins_with("  ") and row.length() > 2 and row[2] != " " and row[2] != "." \
 				and not ContextScript.continues(previous):
-			layers += 1
+			if tokens.size() > 2 and tokens[0][1] in ["intro", "outro"] and tokens[1][0] == ContextScript.Tok.NUMBER:
+				sections.append("%s of %s bar%s" % [tokens[0][1], tokens[1][1], "" if tokens[1][1] == "1" else "s"])
+			else:
+				layers += 1
 		elif not row.begins_with(" ") and not ContextScript.continues(previous):
 			break
 		previous = tokens
-	return _join(["state " + name, "Declared on line %d, %d layer%s." % [line + 1, layers, "" if layers == 1 else "s"],
+	var has := "" if sections.is_empty() else " Has an %s." % " and an ".join(sections)
+	return _join(["state " + name, "Declared on line %d, %d layer%s.%s" % [line + 1, layers, "" if layers == 1 else "s", has],
 			"Example: transition * -> %s on bar" % name])
 
 
