@@ -38,13 +38,13 @@ jobs:
           - identifier: macos
             platform: macos
             name: 🍎 macOS
-            runner: macos-latest
+            runner: macos-15
             flags: arch=universal
 
           - identifier: ios
             platform: ios
             name: 🍏 iOS
-            runner: macos-latest
+            runner: macos-14
             flags: arch=universal
 
           - identifier: android-arm32
@@ -78,7 +78,7 @@ jobs:
       - name: Setup Build Cache
         uses: ./.github/actions/build-cache
         with:
-          cache-name: ${{ matrix.identifier }}-${{ matrix.target }}
+          cache-name: ${{ matrix.identifier }}-${{ matrix.target }}${{ startsWith(matrix.runner, 'macos') && format('-{0}', matrix.runner) || '' }}
         continue-on-error: true
 
       - name: Build Godot Synth
