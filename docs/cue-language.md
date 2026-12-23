@@ -232,7 +232,7 @@ Every diagnostic is `{code, message, line, col, severity}` with 1-based line and
 
 ## 8. Instruments
 
-Instruments come from the catalog: the built-in ones below, plus those of your [project catalog](#project-catalog). The table columns are `name | role | tags | controls | description`. The controls `gain velocity legato` work on every instrument. `lpf hpf lpq` exist only where the preset has that filter, and `detune` (in cents, -100 to 100) on the pitched instruments `arp bass lead pad`. No built-in instrument has `attack decay sustain release pan`: envelope times are not parameters a note can set, and the engines have no pan.
+Instruments come from the catalog: the built-in ones below, plus those of your [project catalog](#project-catalog). The table columns are `name | role | tags | controls | description`. The controls `gain velocity legato` work on every instrument. `marker` makes no sound: its notes are events for the game. `lpf hpf lpq` exist only where the preset has that filter, and `detune` (in cents, -100 to 100) on the pitched instruments `arp bass lead pad`. No built-in instrument has `attack decay sustain release pan`: envelope times are not parameters a note can set, and the engines have no pan.
 
 A `bind` to a control the instrument does not have is an `E_UNKNOWN_CONTROL` that lists the ones it has. A pattern that sets such a control is not reported, and the setting does nothing on that instrument. A control set on a note stays on the voice that played it until a later note sets it again, so when some notes of an instrument use a control, set it on the others too (`detune(0)`).
 
@@ -245,6 +245,7 @@ bass | bass | low, warm | gain, velocity, legato, lpf, lpq, detune | Low bass: s
 hat | drums | bright, noisy, short | gain, velocity, legato, hpf | Closed hi-hat: noise and square layers, high-pass filter, bitcrush.
 kick | drums | punchy, low | gain, velocity, legato, lpf, lpq | Kick drum: sine and square body with a noise click, fast pitch drop, low-pass filter, clip distortion.
 lead | lead | bright, sustained | gain, velocity, legato, detune | Bright lead: pulse, sine and triangle layers, band-pass filter, vibrato, ping-pong delay.
+marker | marker | silent, gameplay | gain, velocity, legato | Silent marker: no sound, the game gets each one as CuePlayer.note_played.
 pad | pad | soft, slow, ambient | gain, velocity, legato, lpf, lpq, detune | Slow pad: 1.5 s attack, 2 s release, sine and triangle layers, low-pass filter, reverb.
 snare | drums | punchy, noisy | gain, velocity, legato, hpf | Snare drum: noise and square layers, high-pass filter, clip distortion, short reverb.
 ```
@@ -281,8 +282,9 @@ The file holds `version` (1) and `instruments`. An instrument's name starts with
 
 | Key | Default | Meaning |
 |---|---|---|
-| `preset` | | A built-in `VASynthPreset` class, such as `"PadSynthPreset"`. An entry has either `preset` or `config`. |
+| `preset` | | A built-in `VASynthPreset` class, such as `"PadSynthPreset"`. An entry has one of `preset`, `config` or `silent`. |
 | `config` | | A `res://` or `uid://` path of a saved `SynthConfiguration` (virtual analog or resonator), in a file of its own: a resource saved inside a scene is not supported. Every player loads its own copy from the file, so a cue changes neither the file nor your own nodes. |
+| `silent` | `false` | `true` makes a marker: no sound and no player, only [`CuePlayer.note_played`](adaptive-music.html) and `get_upcoming_notes`. No `preset`, `config` or `controls`. |
 | `role` | `""` | What the instrument is for, such as `bass` or `drums`. |
 | `tags` | `[]` | Words that describe the sound. |
 | `description` | `""` | One sentence, shown in the prompt table. |

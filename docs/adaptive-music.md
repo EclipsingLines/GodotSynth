@@ -69,7 +69,7 @@ music.stinger("found")     # a one-off phrase on the next beat
 music.state_changed.connect(func(from: String, to: String) -> void: print(from, " -> ", to))
 ```
 
-`state_changed` fires when the music reaches the switch, not when you ask for it.
+`state_changed` fires when the switch is heard, not when you ask for it.
 
 ## 3. Play your own patches
 
@@ -201,3 +201,100 @@ An unknown option or a value of the wrong type is warned about once and plays no
 - **Mix.** One-shots follow `bus` and `volume_db`. Set `one_shot_bus` to give them their own bus.
 
 **When not to quantize.** A grid adds delay. Feedback that answers the player's hand, such as a button press, a footstep, a hit or a shot, has to feel instant: use `"now"` (still in key), or a `max_wait` of a few tens of milliseconds with `play_if_later`. Quantize rewards and ambience that may arrive a moment later: pickups, level-ups, combo counters.
+
+## 9. The music's time in your game
+
+A light that flashes on the beat, an enemy that spawns on a note, a button press judged against the beat: these follow one clock, the music **as it is heard**. It is the audio clock corrected by the output latency and your player's calibration, it moves smoothly between audio blocks, it never runs backwards while the music plays, and it stands still while the node is paused. Positions are in cycles (one cycle is one bar), counted from the start of the cue.
+
+### Signals: beats, bars and notes
+
+```gdscript
+func _ready() -> void:
+    music.beat.connect(func(bar_index: int, beat_in_bar: int) -> void:
+        $Light.flash(beat_in_bar == 0))      # both count from 0
+    music.bar.connect(func(bar_index: int) -> void:
+        $Counter.text = str(bar_index + 1))
+    music.note_played.connect(func(instrument: String, note: int, velocity: float) -> void:
+        if instrument == "kick":
+            $Camera.shake(velocity))
+```
+
+`bar`, `beat`, `note_played` and `state_changed` are emitted from `_process`, when the thing is heard and not when it is queued. At the same moment the order is state, bar, beat, notes. **After a long frame every one that was missed is emitted, each once and in order**, including notes the audio skipped, so that no gameplay event is lost. A handler that only wants the latest can compare with `get_heard_cycle()`. Handlers may stop, restart or reload the music, and free the node with `queue_free()`.
+
+`note_played` reports the notes of the cue's patterns (not those of `play_quantized`), with the velocity the pattern wrote; a note of velocity 0, such as `gain(0)`, is not reported. It costs nothing while nothing is connected, and you can connect at any time.
+
+### Silent markers: gameplay written as a pattern
+
+The `marker` instrument makes no sound. A composer writes events with it, and the game gets them as `note_played`:
+
+```cue
+state fight:
+  s("kick*4")
+  s("marker(3,8)")              // spawn an enemy
+  note("<72 76>").s("marker")   // the note number can carry what to do
+```
+
+```gdscript
+music.note_played.connect(func(instrument: String, note: int, _velocity: float) -> void:
+    if instrument == "marker":
+        spawn_enemy(note))        # 60 where the pattern gives none
+```
+
+`gain(game("spawns"))` switches markers off from the game. For more kinds with their own names, add `"spawn": {"silent": true}` to your [project catalog](cue-language.html#project-catalog).
+
+### Judging a press
+
+```gdscript
+func _input(event: InputEvent) -> void:
+    if event.is_action_pressed("hit"):
+        var off_ms: float = music.judge("beat/2", Time.get_ticks_usec())
+        if absf(off_ms) <= 50.0:
+            print("good")
+        elif off_ms < 0.0:
+            print("early")
+        else:
+            print("late")        # also INF: stopped or paused
+```
+
+`judge(quant, time_usec)` returns the milliseconds from the nearest grid point (`"beat"`, `"bar"` or `"beat/N"`): below 0 early, above 0 late.
+
+**What Godot cannot tell you.** Input events carry no time of their own. The time you take in `_input` is when the game got the event, which is up to a frame (16 ms at 60 fps) after the press; the controller and the screen add their own delay. Take these out with a calibration screen: play a steady beat, have the player press along, and set
+
+```gdscript
+music.calibration_offset_ms += average_of_judge_results   # -500..500
+```
+
+Above 0 means the sound arrives later than the driver reports. The offset moves every signal and query. Raising it while the music plays holds the position until the music has caught up. A negative offset larger than `lookahead` delays signals instead of making them earlier.
+
+### Where the music is
+
+```gdscript
+$Ring.scale = Vector2.ONE * (1.2 - 0.2 * music.get_beat_phase())  # 0 on the beat, up to 1
+$Bar.value = music.get_bar_phase()
+var seconds: float = music.get_time_to_next("bar")              # "beat", "bar", "beat/N"
+```
+
+`get_heard_cycle()` is the position itself. For visuals only: to start a sound on the grid use `play_quantized`, which counts on the clock that is mixed, ahead of the heard one.
+
+### Notes before they sound
+
+```gdscript
+var upcoming: Array = []
+
+func _ready() -> void:
+    music.upcoming_notes_changed.connect(_refresh)
+    music.bar.connect(func(_i: int) -> void: _refresh())
+
+func _refresh() -> void:
+    upcoming = music.get_upcoming_notes("marker", 2.0)["notes"]   # the next 2 bars
+
+func _process(_delta: float) -> void:
+    var now: float = music.get_heard_cycle()
+    for note: Dictionary in upcoming:
+        var away: float = note.cycle - now     # in bars; 0 as it sounds
+        # draw it away * pixels_per_bar above the line, while away >= 0
+```
+
+The answer is `{"notes": [{"cycle", "note", "velocity"}], "until_cycle"}`. These are the notes that then sound, random choices included. It holds up to `until_cycle`, which stops at a state switch that is waiting, and it is void once `upcoming_notes_changed` is emitted (a state request or switch, a stinger, a changed param, a tempo change, `play` or `stop`): ask again. Each call queries the pattern, so ask on a signal and not every frame.
+
+A demo of all of this is in `addons/godot_synth/cue/demo/music_clock_demo.tscn`.

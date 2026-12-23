@@ -103,6 +103,8 @@ func _initialize() -> void:
 	var catalog = CatalogScript.load_default()
 	check("catalog loads", catalog.errors.is_empty(), str(catalog.errors))
 	for inst: String in catalog.instrument_names():
+		if catalog.is_silent(inst):
+			continue # a marker has no sound to level
 		var percussive := PERCUSSIVE.has(inst)
 		check(inst + "/has a level class", percussive or SUSTAINED.has(inst), "add it to SUSTAINED or PERCUSSIVE")
 		var note: int = catalog.default_note(inst)
