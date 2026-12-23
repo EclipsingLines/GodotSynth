@@ -1,0 +1,2 @@
+# Tests compare files byte for byte, and git on Windows would otherwise check out CRLF.
+* text=auto eol=lf
