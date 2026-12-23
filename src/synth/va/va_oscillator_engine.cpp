@@ -260,7 +260,8 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 		float sample = get_morphed_sample(cached_morph_position, cached_pulse_width);
 		// Apply amplitude (including ADSR envelope)
 		last_gain = cached_amplitude * velocity * gain;
-		float output_sample = sample * last_gain + next_fade_sample();
+		// Multiplied in this order: the rounding of the sound stays what it was.
+		float output_sample = sample * cached_amplitude * velocity * gain + next_fade_sample();
 		if (chain) {
 			output_sample = chain->process_sample(output_sample, context);
 		}
