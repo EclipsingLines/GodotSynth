@@ -90,6 +90,7 @@ func _initialize() -> void:
 	test_round_trip()
 	test_edits()
 	test_broken_and_outside()
+	test_encodings()
 	var cfg := VASynthConfiguration.new()
 	cfg.set_preset(BassPreset.new())
 	var master := EffectChain.new()
@@ -201,6 +202,52 @@ func test_broken_and_outside() -> void:
 	var next := Model.new()
 	next.open(HAND)
 	check("pending edits come back", next.restore_pending(stored) and next.entry("zed")["role"] == "pad" and next.is_dirty() and not next.conflict)
+
+func write_bytes(path: String, bytes: PackedByteArray) -> void:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_buffer(bytes)
+	file.close()
+
+func test_encodings() -> void:
+	var text := "{\"version\": 1, \"instruments\": {\"a\": {\"silent\": true, \"description\": \"café crème\"}, \"b\": {\"silent\": true}}}\n"
+	# The same as Latin-1: one byte for each accented letter.
+	var latin := PackedByteArray()
+	for i in text.length():
+		latin.append(text.unicode_at(i))
+	var model := Model.new()
+	write_bytes(HAND, latin)
+	model.open(HAND)
+	model.set_field("b", "role", "pad")
+	check("a Latin-1 file is refused", model.problem == "not UTF-8 text" and not model.is_editable() and model.add("x", {"silent": true}) == "", model.problem)
+	check("and keeps its bytes", model.save() != "" and model.create(HAND) == "" and FileAccess.get_file_as_bytes(HAND) == latin)
+
+	for bom: bool in [false, true]:
+		var mark := PackedByteArray([0xEF, 0xBB, 0xBF]) if bom else PackedByteArray()
+		var label := "with a BOM" if bom else "with accents"
+		write_bytes(HAND, mark + text.to_utf8_buffer())
+		model.open(HAND)
+		check(label + ": opens", model.is_editable() and model.entry("a").get("description") == "café crème" and model.check_disk() == "same", model.problem)
+		model.set_field("b", "role", "pad")
+		var error := model.save()
+		check(label + ": saves right", error == "" and FileAccess.get_file_as_bytes(HAND) == mark + model.text().to_utf8_buffer()
+				and "café crème" in model.text() and model.check_disk() == "same", error)
+
+	# Read again after an outside change, without and with edits.
+	write_bytes(HAND, text.to_utf8_buffer())
+	model.open(HAND)
+	write_bytes(HAND, latin)
+	check("read again: refused", model.check_disk() == "reloaded" and model.problem == "not UTF-8 text" and model.save() != "" and FileAccess.get_file_as_bytes(HAND) == latin, model.problem)
+	write_bytes(HAND, text.to_utf8_buffer())
+	model.open(HAND)
+	model.set_field("b", "role", "pad")
+	var stored := model.pending()
+	write_bytes(HAND, latin)
+	check("changed to Latin-1 with edits: not written", model.save() != "" and model.conflict and FileAccess.get_file_as_bytes(HAND) == latin)
+	model.keep_mine()
+	check("also not after keeping the edits", "not UTF-8" in model.save() and FileAccess.get_file_as_bytes(HAND) == latin)
+	var next := Model.new()
+	next.open(HAND)
+	check("restored edits: not written", not next.restore_pending(stored) and next.save() != "" and FileAccess.get_file_as_bytes(HAND) == latin)
 
 func test_targets() -> void:
 	for path: String in [PATCH, RESONATOR]:
@@ -339,6 +386,15 @@ func test_typing(panel: Panel_) -> void:
 	var shown := Vector2((panel.fields["control/lpf/out_lo"] as SpinBox).value, (panel.fields["control/lpf/out_hi"] as SpinBox).value)
 	var real := Vector2(catalog.map_control_value("choir", "lpf", 200.0), catalog.map_control_value("choir", "lpf", 2000.0))
 	check("editing lo and hi leaves the output range, and the form shows it", shown == Vector2(20, 20000) and real == shown, "%s shown, %s real" % [shown, real])
+	panel.save()
+
+	# Suggestions come from the sound as saved, not from the one a slider has moved.
+	panel.try_control("detune", 100.0)
+	panel.model.remove_control("choir", "detune")
+	panel.suggest_controls()
+	var suggested: Dictionary = panel.model.entry("choir")["controls"].get("detune", {})
+	check("suggestions ignore what a slider moved", suggested.get("out_lo") == -1 and suggested.get("out_hi") == 1, str(suggested))
+	await process_frame
 	panel.save()
 
 	# The file changes while something is typed.

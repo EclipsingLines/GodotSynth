@@ -10,6 +10,7 @@ const JsonScript = preload("rack_json.gd")
 
 const DEFAULT_PROJECT_PATH := "res://cue_instruments.json"
 const UNDO_LIMIT := 100
+const NOT_UTF8 := "not UTF-8 text"
 ## Values a key has when the entry does not name it. Such a value is not added to an entry.
 const DEFAULTS := {"role": "", "tags": [], "description": "", "polyphony": 4, "default_note": 60,
 		"trim_db": 0, "silent": false}
@@ -28,6 +29,7 @@ var _saved_state: String = var_to_str(_data)
 var _undo: Array[Dictionary] = []
 var _redo: Array[Dictionary] = []
 var _merge: String = ""
+var _bom: bool = false
 
 
 ## Reads [param p_path] and forgets all edits and the undo history.
@@ -41,13 +43,19 @@ func open(p_path: String) -> void:
 	_data = {"version": 1, "instruments": {}}
 	_json = JsonScript.new()
 	_disk_text = ""
+	_bom = false
 	if not path.is_empty():
 		if not FileAccess.file_exists(path):
 			problem = "the file does not exist"
 		else:
-			_disk_text = FileAccess.get_file_as_string(path)
-			var parsed: Variant = _json.parse(_disk_text)
-			if parsed == null:
+			var file := _read(path)
+			_disk_text = file["text"]
+			_bom = file["bom"]
+			# Godot puts U+FFFD where it cannot read a byte, and a save would keep that.
+			var parsed: Variant = _json.parse(_disk_text) if file["utf8"] else null
+			if not file["utf8"]:
+				problem = NOT_UTF8
+			elif parsed == null:
 				problem = _json.error
 			elif not (parsed.get("version") is int or parsed.get("version") is float) or int(parsed["version"]) != 1:
 				problem = "version must be 1"
@@ -85,13 +93,18 @@ func text() -> String:
 func save() -> String:
 	if not is_editable():
 		return "%s: %s" % [path, problem if not problem.is_empty() else "no catalog"]
-	if FileAccess.file_exists(path) and FileAccess.get_file_as_string(path) != _disk_text:
-		check_disk()
+	if FileAccess.file_exists(path):
+		var now := _read(path)
+		if now["text"] != _disk_text:
+			check_disk()
+		# Also after "keep my edits": such a file is never written.
+		if not now["utf8"]:
+			return "%s: %s" % [path, NOT_UTF8]
 	# Also without a new change: edits restored from a session before wait for the same answer.
 	if conflict:
 		return path + " was changed outside: reload it, or keep your edits, first"
 	var out := text()
-	var error := _write_file(path, out)
+	var error := _write_file(path, out, _bom)
 	if error.is_empty():
 		_disk_text = out
 		_saved_state = var_to_str(_data)
@@ -106,7 +119,7 @@ func changed_outside() -> bool:
 		return false
 	if not FileAccess.file_exists(path):
 		return problem != "the file does not exist"
-	return FileAccess.get_file_as_string(path) != _disk_text
+	return _read(path)["text"] != _disk_text
 
 
 ## Looks for a change made by someone else. Without unsaved edits the file is read again.
@@ -115,7 +128,7 @@ func check_disk() -> String:
 	if path.is_empty():
 		return "same"
 	var exists := FileAccess.file_exists(path)
-	var now := FileAccess.get_file_as_string(path) if exists else ""
+	var now: String = _read(path)["text"] if exists else ""
 	if now == _disk_text and (exists or problem == "the file does not exist" or is_dirty()):
 		return "conflict" if conflict else "same"
 	if is_dirty():
@@ -128,7 +141,7 @@ func check_disk() -> String:
 
 ## After a conflict: the edits stay, and the next save writes over the outside change.
 func keep_mine() -> void:
-	_disk_text = FileAccess.get_file_as_string(path)
+	_disk_text = _read(path)["text"]
 	conflict = false
 
 
@@ -257,7 +270,7 @@ func set_control(name: String, control: String, spec: Dictionary) -> void:
 	# An out_lo or out_hi that was left out follows lo or hi: pin it before they move.
 	for pair: Array in [["lo", "out_lo"], ["hi", "out_hi"]]:
 		if spec.has(pair[0]) and old.has(pair[0]) and not old.has(pair[1]) and not spec.has(pair[1]) \
-				and old[pair[0]] != spec[pair[0]]:
+				and (old[pair[0]] is int or old[pair[0]] is float) and old[pair[0]] != spec[pair[0]]:
 			merged[pair[1]] = old[pair[0]]
 	for key: String in spec:
 		var value: Variant = _tidy(spec[key])
@@ -335,10 +348,22 @@ static func _tidy(value: Variant) -> Variant:
 	return value
 
 
-static func _write_file(to: String, out: String) -> String:
+# {text, bom, utf8}: the text without a byte order mark, and whether it holds every byte.
+static func _read(from: String) -> Dictionary:
+	var bytes := FileAccess.get_file_as_bytes(from)
+	var bom := bytes.size() >= 3 and bytes[0] == 0xEF and bytes[1] == 0xBB and bytes[2] == 0xBF
+	if bom:
+		bytes = bytes.slice(3)
+	var decoded := bytes.get_string_from_utf8()
+	return {"text": decoded, "bom": bom, "utf8": decoded.to_utf8_buffer() == bytes}
+
+
+static func _write_file(to: String, out: String, bom: bool = false) -> String:
 	var file := FileAccess.open(to, FileAccess.WRITE)
 	if file == null:
 		return "%s cannot be written: %s" % [to, error_string(FileAccess.get_open_error())]
+	if bom:
+		file.store_buffer(PackedByteArray([0xEF, 0xBB, 0xBF]))
 	file.store_string(out)
 	file.close()
 	return ""
