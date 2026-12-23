@@ -1,6 +1,7 @@
 #pragma once
 #include "audio_stream_generator_engine.h"
 #include "synth_note_context.h" // Include the full definition instead of forward declaration
+#include "synth_pan.h"
 #include <atomic>
 #include <godot_cpp/classes/resource.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
@@ -29,6 +30,8 @@ private:
 	bool fast = true;
 	Ref<AudioStreamGeneratorEngine> engine;
 	Ref<SynthNoteContext> context;
+	// Where the voice is in the stereo field.
+	SynthPan pan;
 
 	// Audio thread only (see screen()). A muted voice still runs, so its note
 	// ends and it is freed as usual; its output is silence until the next note.
@@ -91,6 +94,10 @@ public:
 
 	void set_engine(const Ref<AudioStreamGeneratorEngine> &p_engine);
 	Ref<AudioStreamGeneratorEngine> get_engine() const;
+	// Main thread: AudioStreamGeneratorEngine::resolve_target(), and "pan".
+	SynthTarget resolve_target(const String &p_name) const;
+	// Audio thread.
+	SynthPan &get_pan() { return pan; }
 	bool is_active() const;
 	bool is_finished() const;
 

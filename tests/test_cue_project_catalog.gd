@@ -166,7 +166,7 @@ func _run() -> void:
 			and cat.validate_presets().is_empty(), str(cat.errors) + str(cat.validate_presets()))
 	check("new names are added", cat.has_instrument("mine") and cat.has_instrument("bell") and cat.has_instrument("bass"), str(cat.instrument_names()))
 	check("a replaced name is replaced as a whole", cat.config_path("lead") == PATCH and cat.role("lead") == ""
-			and cat.control_names("lead").is_empty() and cat.polyphony("lead") == 4 and cat.default_note("lead") == 60
+			and cat.control_names("lead") == PackedStringArray(["pan", "attack", "decay", "sustain", "release"]) and cat.polyphony("lead") == 4 and cat.default_note("lead") == 60
 			and cat.trim_db("lead") == 0.0, str(cat.control_names("lead")))
 	check("an untouched default stays", cat.control_names("bass") == plain.control_names("bass") and cat.trim_db("bass") == plain.trim_db("bass"))
 	check("load_default ignores the project", not CatalogScript.load_default().has_instrument("mine"))
@@ -325,9 +325,9 @@ func _written(text: String) -> String:
 
 func _controls(cat: CueCatalog, plain: CueCatalog) -> void:
 	# The message names what the instrument does have.
-	var result: Dictionary = CheckerScript.check_source("param p = 0\nstate a:\n  s(\"bass\")\nbind bass.pan <- p\n", "x.cue", plain.validator_catalog())
+	var result: Dictionary = CheckerScript.check_source("param p = 0\nstate a:\n  s(\"bass\")\nbind bass.hpf <- p\n", "x.cue", plain.validator_catalog())
 	var message := String(result["diagnostics"][0]["message"])
-	check("a missing control is explained", message == "instrument 'bass' has no 'pan' control; it has: gain, velocity, legato, lpf, lpq, detune", message)
+	check("a missing control is explained", message == "instrument 'bass' has no 'hpf' control; it has: gain, velocity, legato, lpf, lpq, detune, attack, decay, sustain, release, pan", message)
 
 	# detune is in cents on every pitched built-in, and moves the pitch both ways while notes play.
 	for name: String in ["bass", "lead", "pad", "arp"]:
@@ -426,7 +426,7 @@ func _unknown_keys() -> void:
 			"x.legato: every instrument has 'legato'"]:
 		check("warned: " + expected, expected in text, text)
 	check("the entry stays usable", cat.errors.is_empty() and cat.has_instrument("x") and cat.warnings.size() == 5
-			and Array(cat.control_names("x")) == ["cutoff", "lpf"], str(cat.errors) + str(cat.control_names("x")))
+			and Array(cat.control_names("x")) == ["cutoff", "lpf", "pan"], str(cat.errors) + str(cat.control_names("x")))
 	var player = PlayerScript.new()
 	player.catalog = cat
 	var diagnostics: Array = player.load_source("param p = 0\nstate a:\n  s(\"x\")\nbind x.cutoff <- p\n")

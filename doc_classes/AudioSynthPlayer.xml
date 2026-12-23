@@ -73,7 +73,7 @@
 			<return type="bool" />
 			<param index="0" name="name" type="String" />
 			<description>
-				Returns [code]true[/code] if [param name] is a parameter that [method set_parameter] can address: an engine parameter ([code]waveform[/code], [code]amplitude[/code], [code]pitch[/code], [code]pulse_width[/code] for [VASynthConfiguration]; see [ResonatorSynthConfiguration] for its names) or [code]fx&lt;i&gt;.&lt;param&gt;[/code] for a parameter of effect [code]i[/code] (0-based) in the voice effect chain, for example [code]fx0.cutoff[/code], or [code]master.fx&lt;i&gt;.&lt;param&gt;[/code] for one of the master effect chain. Returns [code]false[/code] with no configuration.
+				Returns [code]true[/code] if [param name] is a parameter that [method set_parameter] can address: an engine parameter ([code]waveform[/code], [code]amplitude[/code], [code]pitch[/code], [code]pulse_width[/code] for [VASynthConfiguration]; see [ResonatorSynthConfiguration] for its names) or [code]fx&lt;i&gt;.&lt;param&gt;[/code] for a parameter of effect [code]i[/code] (0-based) in the voice effect chain, for example [code]fx0.cutoff[/code], or [code]master.fx&lt;i&gt;.&lt;param&gt;[/code] for one of the master effect chain. A name can reach inside a parameter's modulation: [code]&lt;param&gt;.amount[/code] for [member ModulatedParameter.mod_amount] (of a parameter with a source), [code]&lt;param&gt;.source.&lt;field&gt;[/code] for a field of the source, such as [code]amplitude.source.release[/code] ([ADSR]: attack, decay, sustain, release, ring; [LFO]: rate, amplitude, phase_offset, pulse_width; other sources: their value and time properties), and [code]&lt;param&gt;.note[/code] for a base value that, as a note's control, lasts for that note. [code]pan[/code] is a voice's place: 0 left, 0.5 centre, 1 right. Returns [code]false[/code] with no configuration.
 			</description>
 		</method>
 		<method name="is_master_chain_bypassed" qualifiers="const">
@@ -122,7 +122,7 @@
 			<param index="3" name="off_frame" type="int" />
 			<param index="4" name="controls" type="Dictionary" default="{}" />
 			<description>
-				Queues a note, whole or not at all, that starts at [param on_frame] and is released at [param off_frame], both counted like [method get_mixed_frames]. Pass -1 as [param off_frame] to hold the note. [param controls] maps parameter names (see [method has_parameter]) to numbers that are set on the voice this note gets, at [param on_frame]. A [code]master.[/code] name sets the master chain, which all notes share, on that frame. A control stays on that voice for later notes until it is set again, so send every control with every note. A frame that has already passed takes effect at the next block. Returns the note's context, or [code]null[/code] on error or when the events do not fit in the queue.
+				Queues a note, whole or not at all, that starts at [param on_frame] and is released at [param off_frame], both counted like [method get_mixed_frames]. Pass -1 as [param off_frame] to hold the note. [param controls] maps parameter names (see [method has_parameter]) to numbers that are set on the voice this note gets, at [param on_frame]. A [code]master.[/code] name sets the master chain, which all notes share, on that frame. A control with a plain parameter name stays on that voice for later notes until it is set again, so send such a control with every note. One that reaches inside a modulation, ends in [code].note[/code] or is [code]pan[/code] lasts for this note only. A frame that has already passed takes effect at the next block. Returns the note's context, or [code]null[/code] on error or when the events do not fit in the queue.
 			</description>
 		</method>
 		<method name="schedule_parameter">
@@ -131,7 +131,7 @@
 			<param index="1" name="value" type="float" />
 			<param index="2" name="frame" type="int" />
 			<description>
-				Queues a change of parameter [param name] to [param value] on every voice, or on the master chain, at [param frame]. Unlike [method set_parameter] it does not change the value stored in [member configuration]. It takes one place in the queue, and reaches every voice or, when the queue has no room, none. It ends a ramp of the parameter (see [method schedule_parameter_ramp]). NaN and infinity are refused.
+				Queues a change of parameter [param name] to [param value] on every voice, or on the master chain, at [param frame]. Unlike [method set_parameter] it does not change the value stored in [member configuration]. It takes one place in the queue, and reaches every voice or, when the queue has no room, none. It ends a ramp of the parameter (see [method schedule_parameter_ramp]). NaN, infinity and names that no voice has are refused with a warning.
 			</description>
 		</method>
 		<method name="schedule_parameter_ramp">

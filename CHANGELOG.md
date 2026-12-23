@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Saved sounds (every `SynthConfiguration`) show the waveform of one note as their thumbnail
 - The inspector's play strip starts at a sound's `synth_note` metadata, if it has one
 - An **Instruments** dock for the project's cue catalog: add a saved patch by dragging it in, name it, hear it, pick which of its settings cues may move, set its level with **Measure** and save. No JSON by hand; a file written by hand keeps everything that is not changed in the panel (`tests/test_instrument_rack.gd`).
+- The cue controls `attack`, `decay`, `sustain` and `release` work on every built-in instrument where they make sense, in seconds (sustain 0 to 1), and `pan` (0 left, 0.5 centre, 1 right) on every instrument that makes a sound. A longer `decay` opens the hi-hat. Saved patches with an ADSR, and resonator patches, have them without any mapping. A cue that already wrote one of these controls on a built-in instrument now sounds different: before, it did nothing.
+- Parameter names that reach inside a modulation, in `set_parameter`, `schedule_parameter`, `schedule_parameter_ramp`, `has_parameter`, note controls and catalog targets: `<param>.amount`, `<param>.source.<field>` and `<param>.note`, such as `amplitude.source.decay` or `fx0.cutoff.source.rate`. A note's own value lasts for that note (`tests/test_envelope_controls.gd`).
+- `pan` as a parameter of `AudioSynthPlayer` and `SynthOfflineMixer`: equal power per voice.
+- The warning `W_UNKNOWN_CONTROL` when a cue pattern sets a control that its instrument does not have.
 - Named layers in cue states: `layer drums when danger > 0.5 fade 2:` with its own lines. A layer plays in phase with its state all the time and fades in and out with a param, with hysteresis (`margin`), also for notes that are already sounding. A state's crossfade and a layer's fade multiply. A silent layer does not play instruments of the role `drums`, and is left out of `note_played` and `get_upcoming_notes()` (`tests/test_cue_layers.gd`).
 - `sync` on a transition: the new state enters in phase with the one it replaces instead of starting over.
 - `bind inst.gain <- param` now changes the volume of the instrument's players, also of sounding notes.
@@ -48,6 +52,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `pitch_scale` on `AudioSynthPlayer` (including a `CuePlayer`'s players) now changes the pitch of the voices; before, it was ignored.
+- `schedule_parameter` and `schedule_parameter_ramp` warn about a name no voice has, instead of doing nothing silently.
+- `CueRenderer`, without a `tail_sec` of its own, renders on for as long as a cue lengthens a release or a ringing decay.
+- `LFO`: a `rate` that changes while the source runs keeps the wave where it is instead of jumping. So `get_value()`, called from a script after `rate` was set, goes on from the phase it had instead of giving the value of the new rate.
 - A cue with `bind x.gain <- p`, which loaded but did nothing, now changes that instrument's volume.
 - `bind` on `velocity` or `legato`, which did nothing, is refused (`E_BIND_CONTROL`).
 - A gain ramp (`schedule_gain_ramp`) that arrives late, after a long frame, still ends on its frame, over 256 frames at least, instead of taking its whole length from then on.

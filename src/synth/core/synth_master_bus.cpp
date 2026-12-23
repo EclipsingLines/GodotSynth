@@ -78,17 +78,24 @@ void SynthMasterBus::idle() {
 	clean_seconds = 0.0;
 }
 
-int SynthMasterBus::copy_dry(const float *p_mono, float *r_left, float *r_right, int p_frames) const {
+int SynthMasterBus::copy_dry(const float *p_mono, float *r_left, float *r_right, int p_frames, const float *p_side_left, const float *p_side_right) const {
 	for (int i = 0; i < p_frames; i++) {
 		r_left[i] = p_mono[i];
 		r_right[i] = p_mono[i];
 	}
+	if (p_side_left != nullptr) {
+		for (int i = 0; i < p_frames; i++) {
+			r_left[i] += p_side_left[i];
+			r_right[i] += p_side_right[i];
+		}
+	}
 	return OutputStage::silence_non_finite(r_left, p_frames) + OutputStage::silence_non_finite(r_right, p_frames);
 }
 
-int SynthMasterBus::process(const float *p_mono, float *r_left, float *r_right, int p_frames, double p_start_time, double p_seconds_per_frame, bool p_voices_playing) {
+int SynthMasterBus::process(const float *p_mono, float *r_left, float *r_right, int p_frames, double p_start_time, double p_seconds_per_frame, bool p_voices_playing,
+		const float *p_side_left, const float *p_side_right) {
 	if (chain.is_null() || bypassed) {
-		return copy_dry(p_mono, r_left, r_right, p_frames);
+		return copy_dry(p_mono, r_left, r_right, p_frames, p_side_left, p_side_right);
 	}
 
 	EffectChain *fx = chain.ptr();
@@ -98,6 +105,10 @@ int SynthMasterBus::process(const float *p_mono, float *r_left, float *r_right, 
 		ctx->update_time(time);
 		float left = p_mono[i];
 		float right = p_mono[i];
+		if (p_side_left != nullptr) {
+			left += p_side_left[i];
+			right += p_side_right[i];
+		}
 		fx->process_stereo(left, right, context);
 		r_left[i] = left;
 		r_right[i] = right;
@@ -130,7 +141,7 @@ int SynthMasterBus::process(const float *p_mono, float *r_left, float *r_right, 
 	if (levels.runaway || bad_frames >= BAD_FRAMES_TO_BYPASS) {
 		bypassed = true;
 		tail_frames_left = 0;
-		copy_dry(p_mono, r_left, r_right, p_frames);
+		copy_dry(p_mono, r_left, r_right, p_frames, p_side_left, p_side_right);
 		return 2 * p_frames;
 	}
 	if (bad == 0) {
