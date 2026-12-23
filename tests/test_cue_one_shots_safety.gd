@@ -54,6 +54,8 @@ func _run() -> void:
 	await _test_no_music()
 	await _test_lock_is_rare()
 	await _test_freed_players()
+	await _test_children_cleared()
+	await _test_play_again()
 	await _test_mix_and_counter()
 	await _test_add_refused()
 	await _test_note_length()
@@ -378,6 +380,38 @@ func _test_freed_players() -> void:
 		elif what == "play":
 			check("music player freed, then play: the others run", kept.playing and cp.transport.now_frame() > 0)
 		await _remove(cp)
+
+# All children freed by other code, the transport too.
+func _test_children_cleared() -> void:
+	var cp := _new_player()
+	cp.play()
+	await _audio(2000)
+	for child: Node in cp.get_children():
+		child.free()
+	var before := warnings.seen.size()
+	await _audio(8000)
+	cp.prebuffer(0.2)
+	cp.get_scheduled_ahead()
+	cp.get_current_cycle()
+	cp.play_quantized("lead", 60, "beat")
+	check("children cleared: no errors", warnings.seen.size() == before, str(warnings.seen.slice(before)))
+	cp.load_source(CUE)
+	check("children cleared, then loaded: it plays", cp.play() and await _audio(8000) and cp.transport.now_frame() > 0)
+	await _remove(cp)
+
+# play() while playing starts the music over: a note that waits for the old grid must not sound.
+func _test_play_again() -> void:
+	var cp := _new_player()
+	cp.play()
+	await _bar_position(cp, 0.1, 0.5)
+	var old: Dictionary = cp.play_quantized("lead", 60, "bar")
+	check("play again: a note waited", old["scheduled"] and old["on_grid"] and not cp._one_shots._waiting["lead"].is_empty(), str(old))
+	cp.play()
+	check("play again: it waits no more", not _one_shot(cp, "lead").playing and cp._one_shots._waiting["lead"].is_empty())
+	var fresh: Dictionary = cp.play_quantized("lead", 62, "bar")
+	check("play again: a new note is on the new grid", fresh["scheduled"] and fresh["frame"] == cp.transport.origin_frame
+			and _queued_right(cp, "lead", fresh), str(fresh))
+	await _remove(cp)
 
 func _test_mix_and_counter() -> void:
 	for bus_name: String in ["SafetyMusic", "SafetyFx"]:

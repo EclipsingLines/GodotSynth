@@ -228,12 +228,14 @@ func is_playing() -> bool:
 
 ## Starts the loaded cue from the beginning. Returns false if nothing is loaded or the node is not in the tree.
 func play() -> bool:
-	if not _loaded or transport == null or conductor == null:
+	if not _loaded or not is_instance_valid(transport) or conductor == null:
 		push_warning("CuePlayer: play() before load")
 		return false
 	if not is_inside_tree():
 		push_warning("CuePlayer: play() requires the node in the scene tree")
 		return false
+	if _playing:
+		_one_shots.stop()   # what waits for the beat belongs to the run that ends here
 	transport.start()
 	if not can_process():
 		_set_players_paused(true)   # started under a paused tree: restart_stream() made them run
@@ -396,7 +398,7 @@ func get_late_event_count() -> int:
 ## that far costs: a small part of the time scheduled for most cues, up to about a third of it
 ## for the heaviest cues the limits accept. The 0.1 s limit inside is only on waiting for room in the players.
 func prebuffer(seconds: float) -> float:
-	if not _playing:
+	if not _playing or not is_instance_valid(transport):
 		push_warning("CuePlayer: prebuffer before play")
 		return 0.0
 	if not is_finite(seconds):
@@ -415,7 +417,7 @@ func prebuffer(seconds: float) -> float:
 
 ## How far ahead of the audio clock every player has its events, in seconds. 0 while stopped.
 func get_scheduled_ahead() -> float:
-	if not _playing:
+	if not _playing or not is_instance_valid(transport):
 		return 0.0
 	var frame := transport.cycle_to_absolute_frame(conductor.get_scheduled_to())
 	var held := _sink.get_first_held_frame()
@@ -494,8 +496,10 @@ func prepare_one_shots(instruments: PackedStringArray) -> bool:
 ## already waits on the same frame does not double it.
 ##
 ## The first call in the frame of [method play] schedules the start of the cue, so that the note
-## and the music stay together through a long frame: a [method set_state] or [method set_param]
-## later in that frame applies from after that start, about a quarter of a second in.
+## and the music stay together through a long frame. What is called later in that frame applies
+## from after that start: [method set_param] about a quarter of a second in, [method set_state],
+## [method stinger] and [method set_tempo] at their next quant point or bar line. To have them
+## from the first note, call them before this.
 ##
 ## Returns a Dictionary: "scheduled" (bool), "delay" (seconds until the note starts in the mix,
 ## -1.0 if not scheduled; the output latency comes on top, as for the music), "note" (after
@@ -614,7 +618,7 @@ func _schedule_window(at_least_sec: float = 0.0) -> void:
 		_log_seen = dropped + log.size()
 
 func _process(_delta: float) -> void:
-	if not _playing:
+	if not _playing or not is_instance_valid(transport): # other code may have freed the children
 		return
 	_pump()
 	var now := transport.get_current_cycle()
