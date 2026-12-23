@@ -153,6 +153,9 @@ func ensure_player(owner: Node, from: CueCatalog, instrument: String) -> AudioSy
 	if not catalog.has_instrument(instrument):
 		warn_once("unknown instrument '%s'" % instrument)
 		return null
+	if catalog.is_silent(instrument):
+		warn_once("'%s' is a silent instrument: there is no sound to play" % instrument)
+		return null
 	var cfg := catalog.create_configuration(instrument)
 	if cfg == null:
 		warn_once("cannot create configuration for '%s'" % instrument)

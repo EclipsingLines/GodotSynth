@@ -31,10 +31,14 @@ var sample_rate: int = 44100
 var origin_frame: int = 0
 ## Returns the current audio clock in frames (int). Default: players[0].get_mixed_frames().
 var frame_source: Callable = Callable()
+## The earliest frame (relative to the origin) still being converted to cycles, for a reader that
+## follows behind the clock: the tempo of that frame is not forgotten.
+var hold_frame: int = 9223372036854775807
 ## True between [method start] and [method stop].
 var running: bool = false
 
 var _segments: Array[Dictionary] = []
+var _passed: Array[Dictionary] = []   # pruned segments that hold_frame has not passed yet
 var _scheduled_to: float = 0.0
 var _drift_warned: bool = false
 var _reanchored: bool = false
@@ -47,6 +51,7 @@ func _init() -> void:
 func reset_tempo(p_cps: float) -> void:
 	assert(p_cps > 0.0)
 	_segments.clear()
+	_passed.clear()
 	_segments.append({"start_frame": 0, "start_cycle": 0.0, "cps": p_cps})
 	_scheduled_to = 0.0
 
@@ -56,12 +61,12 @@ func get_cps() -> float:
 
 ## Frame of [param c], relative to the origin, on the segment containing it.
 func cycle_to_frame(c: float) -> int:
-	var s := _segments[_segment_for_cycle(c)]
+	var s := _segment_for_cycle(c)
 	return int(s["start_frame"]) + roundi((c - float(s["start_cycle"])) / float(s["cps"]) * float(sample_rate))
 
 ## Cycle of [param f], relative to the origin, on the segment containing it.
 func frame_to_cycle(f: int) -> float:
-	var s := _segments[_segment_for_frame(f)]
+	var s := _segment_for_frame(f)
 	return float(s["start_cycle"]) + float(f - int(s["start_frame"])) * float(s["cps"]) / float(sample_rate)
 
 ## Player-clock frame of cycle [param c]: [member origin_frame] plus the relative frame.
@@ -120,7 +125,10 @@ func reanchor_if_unscheduled() -> bool:
 ## start of the next one, so no later conversion needs them.
 func _prune_segments(now: int) -> void:
 	while _segments.size() > 1 and int(_segments[1]["start_frame"]) <= now and float(_segments[1]["start_cycle"]) <= _scheduled_to:
-		_segments.pop_front()
+		_passed.append(_segments.pop_front())
+	# One that is over for a reader behind the clock too is forgotten.
+	while not _passed.is_empty() and int((_passed[1] if _passed.size() > 1 else _segments[0])["start_frame"]) <= hold_frame:
+		_passed.pop_front()
 
 ## Restarts every player under [method AudioServer.lock] so their clocks start together,
 ## then places cycle 0 [member start_delay_sec] in the future.
@@ -128,6 +136,7 @@ func start() -> void:
 	if frame_source.is_null():
 		sample_rate = roundi(AudioServer.get_mix_rate())
 	reset_tempo(get_cps())
+	hold_frame = 9223372036854775807
 	_drop_freed_players()
 	if players.is_empty():
 		origin_frame = _now_frame() + roundi(start_delay_sec * float(sample_rate))
@@ -218,14 +227,20 @@ func _now_frame() -> int:
 		return 0
 	return players[0].get_mixed_frames()
 
-func _segment_for_cycle(c: float) -> int:
+func _segment_for_cycle(c: float) -> Dictionary:
 	for i in range(_segments.size() - 1, -1, -1):
 		if float(_segments[i]["start_cycle"]) <= c:
-			return i
-	return 0
+			return _segments[i]
+	for i in range(_passed.size() - 1, -1, -1):
+		if float(_passed[i]["start_cycle"]) <= c:
+			return _passed[i]
+	return _segments[0] if _passed.is_empty() else _passed[0]
 
-func _segment_for_frame(f: int) -> int:
+func _segment_for_frame(f: int) -> Dictionary:
 	for i in range(_segments.size() - 1, -1, -1):
 		if int(_segments[i]["start_frame"]) <= f:
-			return i
-	return 0
+			return _segments[i]
+	for i in range(_passed.size() - 1, -1, -1):
+		if int(_passed[i]["start_frame"]) <= f:
+			return _passed[i]
+	return _segments[0] if _passed.is_empty() else _passed[0]
