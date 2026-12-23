@@ -6,6 +6,7 @@
 #include "modulation_source.h"
 #include "output_stage.h"
 #include "synth_note_context.h"
+#include <cmath>
 #include <cstring>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -29,25 +30,26 @@ void SynthVoice::_bind_methods() {
 }
 
 SynthVoice::SynthVoice() {
-	context.instantiate();
 }
 
 SynthVoice::~SynthVoice() {
 }
 
 void SynthVoice::start(const Ref<SynthNoteContext> &p_context) {
-	// If the voice was stolen, its previous note is cut off: mark it
+	// Before anything of the engine is reset: what it still plays. Not for a
+	// voice that is about to be reset for having gone bad (clear_bad_state()).
+	if (active && !muted && bad_frames == 0 && !steep && engine.is_valid()) {
+		engine->fade_out_note();
+	}
+	// If the voice was taken, its previous note is cut off: mark it
 	// finished so callers waiting on is_note_finished() are not stuck.
 	if (context.is_valid() && context != p_context) {
-		context->set_note_state(SynthNoteContext::NOTE_STATE_FINISHED);
+		context->drop();
 	}
 	context = p_context;
 	active = true;
-	rung_frames.store(-1, std::memory_order_relaxed);
-	// After rung_frames: the allocator reads them in the other order.
-	if (pending_starts.load(std::memory_order_relaxed) > 0) {
-		pending_starts.fetch_sub(1, std::memory_order_release);
-	}
+	rung_frames = -1;
+	level = 0.0f;
 	// First drop what a runaway left in the effects (a healthy voice keeps its
 	// tails), then restart the modulation sources for the new note.
 	clear_bad_state();
@@ -122,7 +124,8 @@ void SynthVoice::render(float *out, int frames, double p_time) {
 void SynthVoice::follow_tail(float *out, int frames) {
 	const bool over = context->get_note_state() >= SynthNoteContext::NOTE_STATE_RELEASED;
 	if (!engine->has_effects()) {
-		if (over) {
+		// Not while the sound of a note it was taken from is still fading.
+		if (over && !engine->is_fading()) {
 			leave();
 		}
 		return;
@@ -136,7 +139,7 @@ void SynthVoice::follow_tail(float *out, int frames) {
 	silent_frames = last < 0 ? silent_frames + frames : frames - 1 - last;
 	if (!over) {
 		// Also reached when note_on() on the same context starts over.
-		rung_frames.store(-1, std::memory_order_relaxed);
+		rung_frames = -1;
 		ring_limit = 0.0;
 		return;
 	}
@@ -148,7 +151,7 @@ void SynthVoice::follow_tail(float *out, int frames) {
 	const double rate = engine->get_sample_rate();
 	// Counted in samples from the note's end, so that block sizes do not matter.
 	const int64_t since_end = (int64_t)Math::round((context->get_absolute_time() - context->get_end_time()) * rate);
-	rung_frames.store((int32_t)CLAMP(since_end, (int64_t)0, (int64_t)INT32_MAX), std::memory_order_relaxed);
+	rung_frames = (int32_t)CLAMP(since_end, (int64_t)0, (int64_t)INT32_MAX);
 	const int64_t quiet = MIN(silent_frames, since_end);
 	const int64_t hold = (int64_t)((engine->get_echo_gap() + SILENCE_MARGIN) * rate);
 	if (quiet >= hold) {
@@ -179,7 +182,7 @@ void SynthVoice::follow_tail(float *out, int frames) {
 void SynthVoice::leave() {
 	context->set_has_active_tail(false);
 	context->set_note_state(SynthNoteContext::NOTE_STATE_FINISHED);
-	rung_frames.store(-1, std::memory_order_relaxed);
+	rung_frames = -1;
 	active = false;
 }
 
@@ -232,6 +235,15 @@ int SynthVoice::screen(float *out, int frames, bool &r_flush_master) {
 		std::memset(out, 0, sizeof(float) * frames);
 		last_peak = 0.0f;
 	}
+
+	// Sample by sample, so that block sizes do not matter.
+	const float keep = engine.is_valid() ? (float)std::exp(-1.0 / (LEVEL_SECONDS * engine->get_sample_rate())) : 0.0f;
+	float loudness = level;
+	for (int i = 0; i < frames; i++) {
+		loudness = MAX(Math::abs(out[i]), loudness * keep);
+	}
+	// Flushed, to stay clear of denormals where no guard does.
+	level = loudness > 1.0e-9f ? loudness : 0.0f;
 	return bad;
 }
 

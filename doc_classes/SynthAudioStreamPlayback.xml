@@ -41,6 +41,12 @@
 			<description>
 			</description>
 		</method>
+		<method name="get_stolen_note_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Internal: see [method AudioSynthPlayer.get_stolen_note_count].
+			</description>
+		</method>
 		<method name="is_master_chain_bypassed" qualifiers="const">
 			<return type="bool" />
 			<description>

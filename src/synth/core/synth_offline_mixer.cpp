@@ -2,20 +2,19 @@
 #include "audio_stream_generator_engine.h"
 #include "engine_factory.h"
 #include "modulated_parameter.h"
-#include "note_ending.h"
 #include "output_stage_report.h"
 #include "synth_configuration.h"
 #include "synth_voice.h"
+#include <algorithm>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/core/math.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
-#include <algorithm>
 
 namespace godot {
 
 void SynthOfflineMixer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("init", "sample_rate"), &SynthOfflineMixer::init);
-	ClassDB::bind_method(D_METHOD("add_track", "config", "polyphony"), &SynthOfflineMixer::add_track, DEFVAL(16));
+	ClassDB::bind_method(D_METHOD("add_track", "config", "polyphony", "steal_policy"), &SynthOfflineMixer::add_track, DEFVAL(16), DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("schedule_note", "track", "note", "velocity", "on_frame", "off_frame", "controls"), &SynthOfflineMixer::schedule_note, DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("schedule_parameter", "track", "name", "value", "frame"), &SynthOfflineMixer::schedule_parameter);
 	ClassDB::bind_method(D_METHOD("schedule_gain_ramp", "track", "gain", "frame", "ramp_frames"), &SynthOfflineMixer::schedule_gain_ramp);
@@ -23,6 +22,7 @@ void SynthOfflineMixer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_mixed_frames"), &SynthOfflineMixer::get_mixed_frames);
 	ClassDB::bind_method(D_METHOD("get_track_count"), &SynthOfflineMixer::get_track_count);
 	ClassDB::bind_method(D_METHOD("get_late_event_count"), &SynthOfflineMixer::get_late_event_count);
+	ClassDB::bind_method(D_METHOD("get_stolen_note_count"), &SynthOfflineMixer::get_stolen_note_count);
 	ClassDB::bind_method(D_METHOD("get_clipped_sample_count"), &SynthOfflineMixer::get_clipped_sample_count);
 	ClassDB::bind_method(D_METHOD("get_non_finite_sample_count"), &SynthOfflineMixer::get_non_finite_sample_count);
 }
@@ -37,18 +37,20 @@ bool SynthOfflineMixer::init(int p_sample_rate) {
 	return true;
 }
 
-int SynthOfflineMixer::add_track(const Ref<SynthConfiguration> &p_config, int p_polyphony) {
+int SynthOfflineMixer::add_track(const Ref<SynthConfiguration> &p_config, int p_polyphony, int p_steal_policy) {
 	ERR_FAIL_COND_V_MSG(sample_rate <= 0, -1, "SynthOfflineMixer: init() must be called before add_track().");
 	ERR_FAIL_COND_V_MSG(p_config.is_null(), -1, "SynthOfflineMixer: config is null.");
 	ERR_FAIL_COND_V_MSG(mixed_frames != 0, -1, "SynthOfflineMixer: tracks cannot be added after rendering has started.");
+	ERR_FAIL_INDEX_V_MSG(p_steal_policy, 3, -1, "SynthOfflineMixer: unknown steal_policy.");
 
 	const int polyphony = Math::clamp(p_polyphony, 1, 32);
 
 	Track track;
-	track.config = p_config;
 	track.playback.instantiate();
 	track.playback->set_sample_rate((float)sample_rate);
 	track.playback->set_output_stage(p_config->get_soft_clip(), p_config->get_headroom_db());
+	track.pool.instantiate();
+	track.pool->set_steal_policy(p_steal_policy);
 
 	for (int i = 0; i < polyphony; i++) {
 		Ref<AudioStreamGeneratorEngine> engine = EngineFactory::create_engine_from_config(p_config);
@@ -60,60 +62,12 @@ int SynthOfflineMixer::add_track(const Ref<SynthConfiguration> &p_config, int p_
 		Ref<SynthVoice> voice;
 		voice.instantiate();
 		voice->set_engine(engine);
-		track.voices.push_back(voice);
-		track.busy_until.push_back(0);
-		track.amplitudes.push_back(engine->get_parameter("amplitude"));
-		track.levels.emplace_back();
-		track.rest_frame.push_back(-1);
-		track.off_frame.push_back(-1);
-		track.ends_at.push_back(0);
-		track.taken.push_back(0);
-	}
-
-	// As NoteEnding will find out while rendering: a held note at sustain 0
-	// frees its voice.
-	const Ref<ModulatedParameter> amplitude = track.amplitudes[0];
-	if (amplitude.is_valid() && amplitude->get_mod_source_ptr()) {
-		track.probe = amplitude->duplicate();
-		track.configured_level = amplitude->get_base_value();
-		const float seconds = amplitude->get_mod_source_ptr()->get_time_to_rest_at_zero();
-		if (seconds >= 0.0f) {
-			track.held_frames = (int64_t)(seconds * (float)sample_rate);
-		}
-		track.release_frames = (int64_t)(amplitude->get_mod_source_ptr()->get_release_time() * (float)sample_rate);
+		track.pool->add_voice(voice);
 	}
 
 	track.playback->set_master_effect_chain(p_config->get_master_effect_chain());
 	tracks.push_back(track);
 	return (int)tracks.size() - 1;
-}
-
-bool SynthOfflineMixer::is_silent_at_rest(Track &r_track, int p_voice, int64_t p_frame) {
-	float level = r_track.configured_level;
-	int64_t since = -1;
-	for (const std::pair<int64_t, float> &change : r_track.levels[p_voice]) {
-		if (change.first <= p_frame && change.first >= since) {
-			since = change.first;
-			level = change.second;
-		}
-	}
-	r_track.probe->set_base_value(level);
-	return Math::abs(r_track.probe->get_value_for(0.0f)) < NoteEnding::SILENT_AMPLITUDE;
-}
-
-void SynthOfflineMixer::apply_rest(Track &r_track, int p_voice) {
-	const int64_t rest = r_track.rest_frame[p_voice];
-	if (rest < 0) {
-		return;
-	}
-	const bool ends = is_silent_at_rest(r_track, p_voice, rest);
-	const int64_t off = r_track.off_frame[p_voice];
-	if (off >= 0) {
-		r_track.busy_until[p_voice] = off;
-		r_track.ends_at[p_voice] = ends ? rest : off + r_track.release_frames;
-	} else {
-		r_track.busy_until[p_voice] = r_track.ends_at[p_voice] = ends ? rest : INT64_MAX;
-	}
 }
 
 bool SynthOfflineMixer::schedule_note(int p_track, float p_note, float p_velocity, int64_t p_on_frame, int64_t p_off_frame, const Dictionary &p_controls) {
@@ -126,45 +80,15 @@ bool SynthOfflineMixer::schedule_note(int p_track, float p_note, float p_velocit
 
 	Track &track = tracks[p_track];
 
-	// Release allowance: a voice is only free once its last note has had time to release.
-	const int64_t guard = sample_rate / 2;
-	int voice_index = -1;
-	for (int i = 0; i < (int)track.voices.size(); i++) {
-		if (track.busy_until[i] <= p_on_frame - guard && track.ends_at[i] <= p_on_frame) {
-			voice_index = i;
-			break;
-		}
-	}
-	if (voice_index < 0) {
-		// All voices are busy. As in AudioSynthPlayer, a voice whose note is over
-		// goes first, the one that has been over longest.
-		for (int i = 0; i < (int)track.voices.size(); i++) {
-			if (track.ends_at[i] <= p_on_frame && (voice_index < 0 || std::make_pair(track.ends_at[i], track.taken[i]) < std::make_pair(track.ends_at[voice_index], track.taken[voice_index]))) {
-				voice_index = i;
-			}
-		}
-	}
-	if (voice_index < 0) {
-		// Every voice still sounds: steal the one free earliest, and of held
-		// notes and other ties the one taken longest ago, as AudioSynthPlayer does.
-		voice_index = 0;
-		for (int i = 1; i < (int)track.voices.size(); i++) {
-			if (std::make_pair(track.busy_until[i], track.taken[i]) < std::make_pair(track.busy_until[voice_index], track.taken[voice_index])) {
-				voice_index = i;
-			}
-		}
-	}
-
-	const Ref<SynthVoice> &voice = track.voices[voice_index];
 	Ref<SynthNoteContext> context;
 	context.instantiate();
-	track.taken[voice_index] = next_voice_id;
 	context->set_voice_id(next_voice_id++);
 
+	// The same events AudioSynthPlayer::schedule_note queues.
 	SynthNoteEvent event;
-	event.type = SynthNoteEvent::START_VOICE;
+	event.type = SynthNoteEvent::START_NOTE;
 	event.frame = p_on_frame;
-	event.voice = voice;
+	event.pool = track.pool;
 	event.context = context;
 	track.queue.push_back(event);
 
@@ -186,20 +110,18 @@ bool SynthOfflineMixer::schedule_note(int p_track, float p_note, float p_velocit
 		if (OutputStage::reject_non_finite((float)value, name)) {
 			continue;
 		}
-		Ref<ModulatedParameter> parameter = voice->get_engine()->resolve_parameter(name);
-		if (parameter.is_null()) {
+		const int slot = track.pool->resolve_control(name);
+		if (slot < 0) {
 			UtilityFunctions::push_warning("SynthOfflineMixer: unknown control '" + name + "'");
 			continue;
 		}
 
-		if (parameter == track.amplitudes[voice_index]) {
-			track.levels[voice_index].emplace_back(p_on_frame, (float)value);
-		}
-
 		SynthNoteEvent parameter_event;
-		parameter_event.type = SynthNoteEvent::SET_PARAMETER;
+		parameter_event.type = SynthNoteEvent::SET_NOTE_PARAMETER;
 		parameter_event.frame = p_on_frame;
-		parameter_event.parameter = parameter;
+		parameter_event.pool = track.pool;
+		parameter_event.context = context;
+		parameter_event.slot = slot;
 		parameter_event.value = (float)value;
 		track.queue.push_back(parameter_event);
 	}
@@ -220,30 +142,6 @@ bool SynthOfflineMixer::schedule_note(int p_track, float p_note, float p_velocit
 		track.queue.push_back(note_off);
 	}
 
-	// When the voice is free again, now that the note's controls are in.
-	int64_t busy_until = INT64_MAX;
-	int64_t ends_at = INT64_MAX;
-	if (p_off_frame >= 0) {
-		busy_until = p_off_frame;
-		ends_at = p_off_frame + track.release_frames;
-		if (!(p_velocity > 0.0f)) {
-			ends_at = p_off_frame; // Silent, so over at note-off
-		}
-	} else if (!(p_velocity > 0.0f)) {
-		busy_until = ends_at = p_on_frame;
-	}
-	track.busy_until[voice_index] = busy_until;
-	track.ends_at[voice_index] = ends_at;
-	// A sustain-0 note also ends once its envelope is at rest, if the amplitude
-	// is silent there; schedule_parameter() can still change that.
-	int64_t rest = -1;
-	if (track.held_frames >= 0 && p_velocity > 0.0f && (p_off_frame < 0 || p_on_frame + track.held_frames < p_off_frame)) {
-		rest = p_on_frame + track.held_frames;
-	}
-	track.rest_frame[voice_index] = rest;
-	track.off_frame[voice_index] = p_off_frame;
-	apply_rest(track, voice_index);
-
 	return true;
 }
 
@@ -256,12 +154,8 @@ bool SynthOfflineMixer::schedule_parameter(int p_track, const String &p_name, fl
 
 	Track &track = tracks[p_track];
 	bool found = false;
-	for (int i = 0; i < (int)track.voices.size(); i++) {
-		const Ref<SynthVoice> &voice = track.voices[i];
-		if (voice.is_null() || voice->get_engine().is_null()) {
-			continue;
-		}
-
+	for (int i = 0; i < track.pool->get_voice_count(); i++) {
+		const Ref<SynthVoice> &voice = track.pool->get_voice(i);
 		Ref<ModulatedParameter> parameter = voice->get_engine()->resolve_parameter(p_name);
 		if (parameter.is_null()) {
 			continue;
@@ -271,18 +165,10 @@ bool SynthOfflineMixer::schedule_parameter(int p_track, const String &p_name, fl
 		event.type = SynthNoteEvent::SET_PARAMETER;
 		event.frame = p_frame;
 		event.parameter = parameter;
+		event.pool = track.pool;
 		event.value = p_value;
 		track.queue.push_back(event);
 		found = true;
-
-		if (parameter == track.amplitudes[i]) {
-			track.levels[i].emplace_back(p_frame, p_value);
-			// Whether a sustain-0 note ends by itself depends on the amplitude
-			// when its envelope comes to rest.
-			if (p_frame <= track.rest_frame[i]) {
-				apply_rest(track, i);
-			}
-		}
 	}
 
 	if (!found) {
@@ -310,9 +196,13 @@ bool SynthOfflineMixer::schedule_gain_ramp(int p_track, float p_gain, int64_t p_
 
 void SynthOfflineMixer::push_due_events(Track &r_track, int64_t p_until_frame) {
 	while (r_track.queue_head < r_track.queue.size() && r_track.queue[r_track.queue_head].frame < p_until_frame) {
-		// Retried on the next slice, so a refusal here is not a lost event.
 		if (!r_track.playback->push_events(&r_track.queue[r_track.queue_head], 1, false)) {
-			break;
+			// The ring holds fewer events than the playback can have waiting.
+			r_track.playback->take_queued_events();
+			// Retried on the next slice, so a refusal here is not a lost event.
+			if (!r_track.playback->push_events(&r_track.queue[r_track.queue_head], 1, false)) {
+				break;
+			}
 		}
 		r_track.queue_head++;
 	}
@@ -382,6 +272,14 @@ int64_t SynthOfflineMixer::get_late_event_count() const {
 		}
 	}
 	return late;
+}
+
+int64_t SynthOfflineMixer::get_stolen_note_count() const {
+	int64_t count = 0;
+	for (const Track &track : tracks) {
+		count += track.playback->get_stolen_note_count();
+	}
+	return count;
 }
 
 int64_t SynthOfflineMixer::get_clipped_sample_count() const {

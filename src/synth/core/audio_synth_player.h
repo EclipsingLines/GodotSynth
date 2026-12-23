@@ -2,16 +2,24 @@
 #include "synth_audio_stream.h"
 #include "synth_audio_stream_playback.h" // Add this include
 #include "synth_note_context.h"
+#include "synth_voice_pool.h"
 #include <godot_cpp/classes/audio_stream_player.hpp>
 
 namespace godot {
 
 class SynthConfiguration;
-class SynthVoice;
 class SynthPreset;
 
 class AudioSynthPlayer : public AudioStreamPlayer {
 	GDCLASS(AudioSynthPlayer, AudioStreamPlayer);
+
+public:
+	// The values of SynthVoicePool::StealPolicy.
+	enum StealPolicy {
+		STEAL_QUIETEST = SynthVoicePool::STEAL_QUIETEST,
+		STEAL_OLDEST = SynthVoicePool::STEAL_OLDEST,
+		STEAL_DROP_NEW = SynthVoicePool::STEAL_DROP_NEW,
+	};
 
 private:
 	Ref<SynthConfiguration> configuration;
@@ -25,12 +33,12 @@ private:
 	// does not exist, so this is the only trace of a bus that is set before it is added.
 	StringName requested_bus;
 
-	// Voice pool management
+	// Voice pool management. The audio thread picks the voice of each note.
 	int polyphony = 8; // Default polyphony
-	Vector<Ref<SynthVoice>> voice_pool;
-	int next_voice_index = 0; // Where the search for a free voice goes on
-	int64_t last_taken = 0; // Counts the voices handed out
+	StealPolicy steal_policy = STEAL_QUIETEST;
+	Ref<SynthVoicePool> voice_pool;
 	int64_t next_voice_id = 1; // Unique, monotonically increasing note/voice id
+	uint64_t collected_at_msec = 0;
 
 	// How long a stopped stream keeps its playback before _process() releases it.
 	static constexpr uint64_t STOP_GRACE_MSEC = 100;
@@ -42,7 +50,8 @@ private:
 
 	// Helper methods for voice pool
 	void initialize_voice_pool();
-	Ref<SynthVoice> allocate_voice();
+	// The pool with voices that can play, built if need be; false without an engine.
+	bool ensure_voice_pool();
 	bool ensure_playback();
 	// Sends the configuration's master effect chain (or none) to the playback.
 	// Called whenever the playback or the configuration changes.
@@ -54,9 +63,8 @@ private:
 	void on_configuration_changed();
 	// Takes a new playback from the stream after (re)starting it.
 	void acquire_playback();
-	// Allocates a voice and builds a context for a note (everything get_context()
-	// did before queueing the START_VOICE event). Needs a configuration and a playback.
-	Ref<SynthNoteContext> prepare_note(Ref<SynthVoice> &r_voice);
+	// Builds the context for a note. Needs a playback.
+	Ref<SynthNoteContext> prepare_note();
 	bool queue_context_event(const Ref<SynthNoteContext> &p_context, int p_type, float p_note, float p_velocity);
 
 protected:
@@ -77,6 +85,8 @@ public:
 	// Polyphony management
 	void set_polyphony(int p_polyphony);
 	int get_polyphony() const;
+	void set_steal_policy(StealPolicy p_policy);
+	StealPolicy get_steal_policy() const { return steal_policy; }
 
 	Ref<SynthNoteContext> get_context();
 
@@ -86,6 +96,9 @@ public:
 	// waiting (a refused note counts all of its events). restart_stream() makes a new playback,
 	// so it counts from 0 again.
 	int64_t get_late_event_count() const;
+	// Notes of the current playback that were cut off, or with STEAL_DROP_NEW not
+	// played, because every voice was busy. Counted when the new note starts.
+	int64_t get_stolen_note_count() const;
 	// Counters of the current playback (0 until it exists): output samples the
 	// clip stage had to limit, and NaN/inf samples silenced.
 	int64_t get_clipped_sample_count() const;
@@ -99,13 +112,12 @@ public:
 	// Events that can be queued now. A note takes 2 (3 with an off_frame) plus one per control,
 	// schedule_parameter() one per voice at most, a gain ramp one.
 	int get_free_event_slots() const;
-	// Allocates a voice now (round robin / stealing at schedule time) and queues, in this order:
-	// START_VOICE at p_on_frame, one SET_PARAMETER at p_on_frame per entry of p_controls,
-	// NOTE_ON at p_on_frame, and NOTE_OFF at p_off_frame when p_off_frame >= 0.
+	// Queues a note: START_NOTE at p_on_frame, one SET_NOTE_PARAMETER at p_on_frame per entry of
+	// p_controls, NOTE_ON at p_on_frame, and NOTE_OFF at p_off_frame when p_off_frame >= 0.
 	// p_controls maps parameter name (String) to value (int or float). Returns null on error.
-	// All or nothing: when the events do not all fit, none is queued and no voice is taken.
-	// The voice is reserved from this call until the note ends, and a per-note control stays on
-	// that voice for later notes until it is overwritten: send a control with every note.
+	// All or nothing: when the events do not all fit, none is queued.
+	// The voice is chosen on the audio thread at p_on_frame. A per-note control stays on that
+	// voice for later notes until it is overwritten: send a control with every note.
 	Ref<SynthNoteContext> schedule_note(int p_note, float p_velocity, int64_t p_on_frame, int64_t p_off_frame, const Dictionary &p_controls = Dictionary());
 	// Queues a SET_PARAMETER at p_frame for the parameter p_name on every pooled voice engine.
 	// Unlike set_parameter() it does not change the configuration's base value.
@@ -131,3 +143,5 @@ public:
 };
 
 } // namespace godot
+
+VARIANT_ENUM_CAST(AudioSynthPlayer::StealPolicy);

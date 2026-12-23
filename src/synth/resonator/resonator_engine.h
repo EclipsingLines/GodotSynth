@@ -161,6 +161,8 @@ public:
 	virtual void reset_realtime() override;
 	virtual void forget_output() override;
 	virtual void note_start() override;
+	// A restarted voice lets its last sample die away (see `declick`).
+	virtual bool is_fading() const override { return declick > 1.0e-4f || declick < -1.0e-4f; }
 	virtual Ref<AudioStreamGeneratorEngine> duplicate() const override;
 };
 

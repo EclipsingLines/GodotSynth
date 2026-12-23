@@ -5,10 +5,10 @@
 #include "output_stage.h"
 #include "output_stage_report.h"
 #include "synth_configuration.h"
+#include <algorithm>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
-#include <algorithm>
 #include <vector>
 
 namespace godot {
@@ -17,6 +17,7 @@ namespace {
 // Every playback that exists. Playbacks are created and freed off the audio thread.
 std::mutex live_playbacks_mutex;
 std::vector<SynthAudioStreamPlayback *> live_playbacks;
+std::atomic<uint64_t> next_serial{ 1 };
 } // namespace
 
 void SynthAudioStreamPlayback::_bind_methods() {
@@ -24,6 +25,7 @@ void SynthAudioStreamPlayback::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_sample_rate"), &SynthAudioStreamPlayback::get_sample_rate);
 	ClassDB::bind_method(D_METHOD("get_mixed_frames"), &SynthAudioStreamPlayback::get_mixed_frames);
 	ClassDB::bind_method(D_METHOD("get_late_event_count"), &SynthAudioStreamPlayback::get_late_event_count);
+	ClassDB::bind_method(D_METHOD("get_stolen_note_count"), &SynthAudioStreamPlayback::get_stolen_note_count);
 	ClassDB::bind_method(D_METHOD("get_pending_event_count"), &SynthAudioStreamPlayback::get_pending_event_count);
 	ClassDB::bind_method(D_METHOD("get_clipped_sample_count"), &SynthAudioStreamPlayback::get_clipped_sample_count);
 	ClassDB::bind_method(D_METHOD("get_non_finite_sample_count"), &SynthAudioStreamPlayback::get_non_finite_sample_count);
@@ -38,7 +40,8 @@ void SynthAudioStreamPlayback::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "sample_rate"), "set_sample_rate", "get_sample_rate");
 }
 
-SynthAudioStreamPlayback::SynthAudioStreamPlayback() {
+SynthAudioStreamPlayback::SynthAudioStreamPlayback() :
+		serial(next_serial.fetch_add(1)) {
 	std::lock_guard<std::mutex> lock(live_playbacks_mutex);
 	live_playbacks.push_back(this);
 }
@@ -51,6 +54,8 @@ SynthAudioStreamPlayback::~SynthAudioStreamPlayback() {
 void SynthAudioStreamPlayback::keep_remaining_alive() {
 	std::lock_guard<std::mutex> lock(live_playbacks_mutex);
 	for (SynthAudioStreamPlayback *playback : live_playbacks) {
+		// What no voice or event holds any more need not leak with it.
+		playback->collect();
 		// Two references: Godot calls into the extension again when the count drops to one.
 		playback->reference();
 		playback->reference();
@@ -77,6 +82,10 @@ int64_t SynthAudioStreamPlayback::get_mixed_frames() const {
 
 int64_t SynthAudioStreamPlayback::get_late_event_count() const {
 	return late_events.load(std::memory_order_relaxed);
+}
+
+int64_t SynthAudioStreamPlayback::get_stolen_note_count() const {
+	return stolen_notes.load(std::memory_order_relaxed);
 }
 
 int SynthAudioStreamPlayback::get_pending_event_count() const {
@@ -143,7 +152,6 @@ Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note(const Ref<SynthConfig
 	Ref<SynthVoice> voice;
 	voice.instantiate();
 	voice->set_engine(engine);
-	voice->reserve();
 
 	Ref<SynthNoteContext> context;
 	context.instantiate();
@@ -179,7 +187,6 @@ Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note_at(const Ref<SynthCon
 	Ref<SynthVoice> voice;
 	voice.instantiate();
 	voice->set_engine(engine);
-	voice->reserve();
 
 	Ref<SynthNoteContext> context;
 	context.instantiate();
@@ -283,11 +290,65 @@ void SynthAudioStreamPlayback::push_events_locked(const SynthNoteEvent *p_events
 	const uint32_t write = event_write_index.load(std::memory_order_relaxed);
 	int waiting = 0;
 	for (int i = 0; i < p_count; i++) {
+		keep_locked(p_events[i]);
 		event_queue[(write + i) & (EVENT_QUEUE_SIZE - 1)] = p_events[i];
 		waiting += takes_pending_slot(p_events[i]) ? 1 : 0;
 	}
 	outstanding_events.fetch_add(waiting, std::memory_order_relaxed);
 	event_write_index.store(write + p_count, std::memory_order_release);
+	if (kept_contexts.size() + kept_voices.size() >= collect_at) {
+		collect_locked();
+	}
+}
+
+void SynthAudioStreamPlayback::keep_locked(const SynthNoteEvent &p_event) {
+	if (p_event.context.is_valid() && p_event.context->kept_by != serial) {
+		p_event.context->kept_by = serial;
+		kept_contexts.push_back(p_event.context);
+	}
+	if (p_event.voice.is_valid() && p_event.voice->kept_by != serial) {
+		p_event.voice->kept_by = serial;
+		kept_voices.push_back(p_event.voice);
+	}
+	// Newest last, and nearly always the one asked for.
+	if (p_event.pool.is_valid() && std::find(kept_pools.rbegin(), kept_pools.rend(), p_event.pool) == kept_pools.rend()) {
+		collect_locked(); // A new pool: the one before it may be done with.
+		kept_pools.push_back(p_event.pool);
+	}
+}
+
+void SynthAudioStreamPlayback::collect() {
+	std::unique_lock<std::mutex> lock = lock_producers();
+	collect_locked();
+}
+
+// An object with one reference is held by this list alone: the audio thread cannot
+// get hold of it again.
+void SynthAudioStreamPlayback::collect_locked() {
+	// A pool takes its voices with it, so it stays while the mix holds one.
+	kept_pools.erase(std::remove_if(kept_pools.begin(), kept_pools.end(), [](const Ref<SynthVoicePool> &pool) {
+		if (pool->get_reference_count() > 1) {
+			return false;
+		}
+		for (int i = 0; i < pool->get_voice_count(); i++) {
+			if (pool->get_voice(i)->get_reference_count() > 1) {
+				return false;
+			}
+		}
+		return true;
+	}),
+			kept_pools.end());
+	kept_voices.erase(std::remove_if(kept_voices.begin(), kept_voices.end(), [](const Ref<SynthVoice> &voice) {
+		return voice->get_reference_count() == 1;
+	}),
+			kept_voices.end());
+	// After the voices, which hold the context of their last note.
+	kept_contexts.erase(std::remove_if(kept_contexts.begin(), kept_contexts.end(), [](const Ref<SynthNoteContext> &context) {
+		return context->get_reference_count() == 1;
+	}),
+			kept_contexts.end());
+	// Twice what is left, so that the work per event stays constant.
+	collect_at = MAX((size_t)64, 2 * (kept_contexts.size() + kept_voices.size()));
 }
 
 void SynthAudioStreamPlayback::count_refused(int p_count) {
@@ -301,6 +362,17 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 	switch (p_event.type) {
 		case SynthNoteEvent::START_VOICE:
 			start_voice(p_event.voice, p_event.context);
+			break;
+		case SynthNoteEvent::START_NOTE:
+			start_note(p_event);
+			break;
+		case SynthNoteEvent::SET_NOTE_PARAMETER:
+			if (p_event.pool.is_valid() && !OutputStage::is_non_finite(p_event.value)) {
+				ModulatedParameter *parameter = p_event.pool->get_note_parameter(p_event.slot, p_event.context.ptr());
+				if (parameter != nullptr) {
+					parameter->set_base_value(p_event.value);
+				}
+			}
 			break;
 		case SynthNoteEvent::NOTE_ON:
 			if (p_event.context.is_valid()) {
@@ -355,15 +427,16 @@ void SynthAudioStreamPlayback::clear_event(SynthNoteEvent &p_event) {
 	p_event.voice.unref();
 	p_event.context.unref();
 	p_event.parameter.unref();
+	p_event.pool.unref();
 	p_event.chain.unref();
 }
 
 void SynthAudioStreamPlayback::abandon() {
 	std::unique_lock<std::mutex> lock = lock_producers();
 	// Every note that has not left the mix is in an active voice or has a
-	// START_VOICE event waiting.
+	// START_NOTE or START_VOICE event waiting.
 	const auto drop = [](SynthNoteEvent &p_event) {
-		if (p_event.type == SynthNoteEvent::START_VOICE && p_event.context.is_valid()) {
+		if ((p_event.type == SynthNoteEvent::START_VOICE || p_event.type == SynthNoteEvent::START_NOTE) && p_event.context.is_valid()) {
 			p_event.context->drop();
 		}
 		clear_event(p_event);
@@ -414,6 +487,7 @@ void SynthAudioStreamPlayback::process_events(int64_t p_block_start) {
 			event.voice.unref();
 			event.context.unref();
 			event.parameter.unref();
+			event.pool.unref();
 			read++;
 			event_read_index.store(read, std::memory_order_release);
 			continue;
@@ -481,6 +555,25 @@ void SynthAudioStreamPlayback::apply_pending_until(int64_t p_frame) {
 	outstanding_events.fetch_sub(n, std::memory_order_release);
 }
 
+// The voice is chosen here, on the frame the note starts, from what every voice is
+// doing at that frame: mix_chunk() ends a block there.
+void SynthAudioStreamPlayback::start_note(const SynthNoteEvent &p_event) {
+	if (p_event.pool.is_null() || p_event.context.is_null()) {
+		return;
+	}
+	bool stolen = false;
+	const Ref<SynthVoice> *voice = p_event.pool->choose(stolen);
+	if (voice == nullptr) {
+		p_event.context->drop();
+		stolen_notes.fetch_add(1, std::memory_order_relaxed);
+		return;
+	}
+	if (stolen) {
+		stolen_notes.fetch_add(1, std::memory_order_relaxed);
+	}
+	start_voice(*voice, p_event.context);
+}
+
 void SynthAudioStreamPlayback::start_voice(const Ref<SynthVoice> &p_voice, const Ref<SynthNoteContext> &p_context) {
 	if (!p_voice.is_valid()) {
 		return;
@@ -509,7 +602,12 @@ void SynthAudioStreamPlayback::start_voice(const Ref<SynthVoice> &p_voice, const
 	}
 
 	if (active_voice_count >= MAX_ACTIVE_VOICES) {
-		// Out of mix slots: drop the oldest voice.
+		// Out of mix slots (several pools at once): drop the oldest voice.
+		const Ref<SynthNoteContext> context = active_voices[0]->get_current_context();
+		if (context.is_valid()) {
+			context->drop();
+		}
+		active_voices[0]->reset();
 		remove_active_voice_at(0);
 	}
 
