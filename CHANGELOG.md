@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+
 - `BabbleVoice` and `BabbleCharacter`: characters that babble their dialogue, one short voiced sound per syllable, with the text revealed in step in a `RichTextLabel` or `Label`. Five ready characters, voices derived from a name, and a demo scene.
 - Cue catalog entries can name a saved patch (`config`: a saved `VASynthConfiguration` or `ResonatorSynthConfiguration`) instead of a built-in `preset`.
 - Project setting `godot_synth/cue/project_catalog`: your own catalog, merged over the default one. Exports with selected scenes or resources include it and its patches.
@@ -18,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A cue editor in the **Cue** bottom dock: double-click a `.cue` file to edit it with highlighting, comment toggling and find. Errors and warnings from the same check as `cue_check` mark their lines while you type and are listed below the text. It handles several open files, files changed, moved or deleted by other programs, and read-only files; text left unsaved is offered again the next time (`tests/test_cue_editor.gd`)
 - The **Cue** dock plays the open cue, saved or not, without running a scene: play and stop (Alt+Enter, Alt+Period), buttons for states and stingers, sliders for params, volume, tempo and bar:beat position, and **Update** to hear an edit from the same state and param values (`tests/test_cue_audition.gd`)
 - Without the native library the editor now shows a **Cue** dock that says so.
+- `steal_policy` on `AudioSynthPlayer` (quietest released note, oldest note, or drop the new one) and as a third argument of `SynthOfflineMixer.add_track`.
+- `get_stolen_note_count()` on `AudioSynthPlayer` and `SynthOfflineMixer`.
 
 ### Changed
 
@@ -26,11 +29,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A catalog reports unknown keys and control names. A control named `gain`, `velocity` or `legato` is left out.
 - A control whose target the sound does not have is reported once when a cue loads (`W_CATALOG`) and then ignored.
 - The cue language reference gives the include filter for exports of selected scenes or resources, which "selected scenes" mode cannot do without.
+- A note gets its voice on the frame it starts instead of when it is scheduled, so a full pool cuts fewer notes: released notes, the quietest first, before any held one.
+- `SynthOfflineMixer` chooses voices exactly as `AudioSynthPlayer` does. It now takes free voices in turn rather than the lowest, so renders can differ from earlier versions in oscillator phase.
 
 ### Fixed
 
 - Loading a cue whose saved patch cannot be loaded no longer leaks an `AudioSynthPlayer`.
 - A player freed by other code no longer leaves the audio locked, and so silent, when `CuePlayer` or `SynthTransport` stops.
+- A note taken from its voice fades out over 3 ms instead of stopping from one sample to the next, which clicked.
 
 Planned:
 

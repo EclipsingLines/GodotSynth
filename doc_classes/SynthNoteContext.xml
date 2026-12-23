@@ -95,7 +95,7 @@
 			<param index="0" name="note" type="float" />
 			<param index="1" name="velocity" type="float" />
 			<description>
-				Starts the note immediately and resets its clock to 0. Prefer [method note_on_deferred] while a player is playing, because this changes state the audio thread is reading. [param note] is a MIDI note number, [param velocity] is 0 to 1. Calling it again on a playing context retriggers that note; a sustaining envelope stays in sustain. A held note that has ended by itself (sustain 0) does not sound again: take a new context.
+				Starts the note immediately and resets its clock to 0. Prefer [method note_on_deferred] while a player is playing, because this changes state the audio thread is reading. [param note] is a MIDI note number, [param velocity] is 0 to 1. Calling it again on a playing context retriggers that note; a sustaining envelope stays in sustain. A held note that has ended by itself (sustain 0) does not sound again: take a new context. Does nothing on a note whose voice was taken or that was dropped.
 			</description>
 		</method>
 		<method name="note_on_deferred">

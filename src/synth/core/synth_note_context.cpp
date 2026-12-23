@@ -1,7 +1,7 @@
 #include "synth_note_context.h"
 #include "audio_synth_player.h"
-#include <godot_cpp/core/object.hpp>
 #include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/core/object.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
 namespace godot {
@@ -173,6 +173,9 @@ double SynthNoteContext::get_note_off_time() const {
 }
 
 void SynthNoteContext::note_on(float p_note, float p_velocity) {
+	if (dropped) {
+		return;
+	}
 	reset();
 	note = p_note;
 	velocity = p_velocity;
@@ -289,6 +292,7 @@ void SynthNoteContext::drop() {
 	is_note_triggered = false;
 	has_active_tail = false;
 	set_note_state(NOTE_STATE_FINISHED);
+	dropped = true;
 }
 
 // New release state methods

@@ -107,11 +107,11 @@ synth.schedule_note(60, 0.8, now + int(0.1 * rate), now + int(0.2 * rate), {"pul
 synth.schedule_parameter("pulse_width", 0.5, now + int(0.15 * rate))
 ```
 
-`schedule_note(note, velocity, on_frame, off_frame, controls)` allocates a voice when you call it and queues note-on at `on_frame`, an optional note-off at `off_frame` (pass -1 for none), and each entry of `controls` on that voice at `on_frame`. `schedule_parameter(name, value, frame)` changes the parameter on every pooled voice without changing the configuration's base value.
+`schedule_note(note, velocity, on_frame, off_frame, controls)` queues note-on at `on_frame`, an optional note-off at `off_frame` (pass -1 for none), and each entry of `controls`, which is set on the note's voice at `on_frame`. `schedule_parameter(name, value, frame)` changes the parameter on every pooled voice without changing the configuration's base value.
 
 Both calls also take `fx<i>.<param>` names, which address parameter `<param>` of effect `<i>` (0-based, in chain order) in each voice's effect chain: `synth.schedule_parameter("fx0.cutoff", 800.0, frame)` moves the first effect's filter cutoff, and `{"fx0.cutoff": 800.0}` does the same for one note's controls. `AudioSynthPlayer.has_parameter(name)` reports whether a name resolves. Master-chain effects are not addressable, only the per-voice chain.
 
-Because a voice is reserved when you schedule the note (round robin; when all are busy it takes a voice that only rings out its effects, or else steals the next in turn), a note scheduled far ahead holds its voice from that call until it ends. A control in `controls` is written to that voice's engine, so it stays on the voice for later notes until it is overwritten: send a control with every note that needs it.
+A note gets its voice on the frame it starts, not when you schedule it: a free voice, else one that is only ringing out its effects, else a released note (the quietest first), else the oldest held one. `steal_policy` changes the last two steps (`STEAL_OLDEST`, or `STEAL_DROP_NEW` to drop the new note instead), and `get_stolen_note_count()` counts the notes that lost. A stolen note fades out over 3 ms (the resonator engine lets its last sample die away) while the new one starts on time. A control in `controls` is written to the voice's engine, so it stays on that voice for later notes until it is overwritten: send a control with every note that needs it.
 
 `restart_stream()` stops and restarts the player and re-acquires its new playback. Call it for several players inside one `AudioServer.lock()`/`AudioServer.unlock()` pair so their clocks start together:
 
