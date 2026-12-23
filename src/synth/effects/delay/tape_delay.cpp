@@ -146,8 +146,8 @@ float TapeDelay::process_sample(float sample, const Ref<SynthNoteContext> &conte
 	last_delay_time = delay_time;
 
 	// Calculate filter coefficients
-	float lp_coeff = std::exp(-2.0f * Math::PI * (1000.0f + 7000.0f * (1.0f - filtering)) / sample_rate);
-	float hp_coeff = std::exp(-2.0f * Math::PI * (20.0f + 300.0f * filtering) / sample_rate);
+	const float lp_coeff = lp_coefficient.get(1000.0f + 7000.0f * (1.0f - filtering), sample_rate);
+	const float hp_coeff = hp_coefficient.get(20.0f + 300.0f * filtering, sample_rate);
 
 	// Update wow and flutter
 	wow_phase += 2.0f * Math::PI * 0.5f / sample_rate; // 0.5 Hz LFO

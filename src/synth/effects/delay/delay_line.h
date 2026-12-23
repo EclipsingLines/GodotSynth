@@ -112,6 +112,25 @@ private:
 	}
 };
 
+// The coefficient exp(-2 pi frequency / sample_rate) of a one pole low-pass,
+// computed again only when the frequency or the sample rate changes. It depends
+// on nothing else, so reset() and duplicate() have nothing to do for it.
+class OnePoleCoefficient {
+	float frequency = 0.0f;
+	float sample_rate = 0.0f; // 0: nothing computed yet
+	float value = 0.0f;
+
+public:
+	float get(float p_frequency, float p_sample_rate) {
+		if (p_frequency != frequency || p_sample_rate != sample_rate) {
+			frequency = p_frequency;
+			sample_rate = p_sample_rate;
+			value = std::exp(-2.0f * 3.14159265358979323846 * p_frequency / p_sample_rate);
+		}
+		return value;
+	}
+};
+
 // Turns a delay in samples into a read position: whole samples while the delay
 // time holds still, moving smoothly while it is swept.
 //
