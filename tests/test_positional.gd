@@ -258,6 +258,11 @@ func test_steps_of_synth_and_host() -> void:
 	# (docs/positional-audio.md); only the pause itself is checked.
 	await smooth("pause the host", host.set_stream_paused.bind(true))
 	await smooth("resume the host", host.set_stream_paused.bind(false))
+	# Paused for different lengths, so that the wave comes back at different places.
+	for i in 4:
+		host.stream_paused = true
+		await wait(3 + i)
+		await smooth("resume the host again %d" % i, host.set_stream_paused.bind(false))
 	await smooth("pause the tree", func() -> void: paused = true)
 	await smooth("unpause the tree", func() -> void: paused = false)
 
@@ -395,6 +400,9 @@ func first_cycle(name: String, bus: String, expected: float, action: Callable) -
 func test_first_cycle() -> void:
 	var host := host_2d("Host")
 	var synth := make_synth("Own")
+	# So that only the calls that queue a note can have passed a pitch on: _process()
+	# would too, or not, as the frames and the mix happen to fall.
+	synth.set_process(false)
 	var hush := func() -> void:
 		synth.stop_all_notes()
 		synth.pitch_scale = 1.0
@@ -418,11 +426,19 @@ func test_first_cycle() -> void:
 			found.size() > 12 and absf(found[0] - 880.0) < 18.0 and absf(found[10] - 880.0) < 18.0, str(found.slice(0, 12)))
 	await hush.call()
 
+	synth.set_process(true)
 	synth.set_host(host)
 	await wait()
+	synth.set_process(false)
 	await first_cycle("through a host, after its pitch_scale", "Host", 880.0, func(_start: int) -> void:
 		host.pitch_scale = 2.0
 		hold(synth))
+	await hush.call()
+	var early := synth.get_context()
+	await wait()
+	await first_cycle("through a host, a context from before with play_note_on_context()", "Host", 880.0, func(_start: int) -> void:
+		host.pitch_scale = 2.0
+		synth.play_note_on_context(early, 69, 1.0))
 	await hush.call()
 	await first_cycle("through a host, after the synth's pitch_scale", "Host", 880.0, func(_start: int) -> void:
 		synth.pitch_scale = 2.0
