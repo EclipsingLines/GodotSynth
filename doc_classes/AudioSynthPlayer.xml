@@ -30,7 +30,7 @@
 		<method name="get_free_event_slots" qualifiers="const">
 			<return type="int" />
 			<description>
-				Number of events that can still be queued for notes. A note takes 2 (3 with an off frame) plus one per control, [method schedule_parameter] up to one per voice and [method schedule_gain_ramp] one. Note-offs may also use 128 further places that are not counted here.
+				Number of events that can still be queued for notes. A note takes 2 (3 with an off frame) plus one per control, [method schedule_parameter], [method schedule_parameter_ramp] and [method schedule_gain_ramp] one each. Note-offs may also use 128 further places that are not counted here.
 			</description>
 		</method>
 		<method name="get_late_event_count" qualifiers="const">
@@ -51,6 +51,12 @@
 				Number of bad samples silenced: NaN, infinity and, in a voice, anything above 100,000,000, which means an effect has run away. A bad voice sample counts once, a bad master chain sample once per channel. Starts at 0 with each new stream playback.
 			</description>
 		</method>
+		<method name="get_ramp_overflow_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Number of ramps that found 64 already running and so jumped to their value. Starts at 0 with each new stream playback.
+			</description>
+		</method>
 		<method name="get_stolen_note_count" qualifiers="const">
 			<return type="int" />
 			<description>
@@ -61,7 +67,7 @@
 			<return type="bool" />
 			<param index="0" name="name" type="String" />
 			<description>
-				Returns [code]true[/code] if [param name] is a parameter that [method set_parameter] can address: an engine parameter ([code]waveform[/code], [code]amplitude[/code], [code]pitch[/code], [code]pulse_width[/code] for [VASynthConfiguration]; see [ResonatorSynthConfiguration] for its names) or [code]fx&lt;i&gt;.&lt;param&gt;[/code] for a parameter of effect [code]i[/code] (0-based) in the voice effect chain, for example [code]fx0.cutoff[/code]. Returns [code]false[/code] with no configuration.
+				Returns [code]true[/code] if [param name] is a parameter that [method set_parameter] can address: an engine parameter ([code]waveform[/code], [code]amplitude[/code], [code]pitch[/code], [code]pulse_width[/code] for [VASynthConfiguration]; see [ResonatorSynthConfiguration] for its names) or [code]fx&lt;i&gt;.&lt;param&gt;[/code] for a parameter of effect [code]i[/code] (0-based) in the voice effect chain, for example [code]fx0.cutoff[/code], or [code]master.fx&lt;i&gt;.&lt;param&gt;[/code] for one of the master effect chain. Returns [code]false[/code] with no configuration.
 			</description>
 		</method>
 		<method name="is_master_chain_bypassed" qualifiers="const">
@@ -109,7 +115,7 @@
 			<param index="3" name="off_frame" type="int" />
 			<param index="4" name="controls" type="Dictionary" default="{}" />
 			<description>
-				Queues a note, whole or not at all, that starts at [param on_frame] and is released at [param off_frame], both counted like [method get_mixed_frames]. Pass -1 as [param off_frame] to hold the note. [param controls] maps parameter names (see [method has_parameter]) to numbers that are set on the voice this note gets, at [param on_frame]. A control stays on that voice for later notes until it is set again, so send every control with every note. A frame that has already passed takes effect at the next block. Returns the note's context, or [code]null[/code] on error or when the events do not fit in the queue.
+				Queues a note, whole or not at all, that starts at [param on_frame] and is released at [param off_frame], both counted like [method get_mixed_frames]. Pass -1 as [param off_frame] to hold the note. [param controls] maps parameter names (see [method has_parameter]) to numbers that are set on the voice this note gets, at [param on_frame]. A [code]master.[/code] name sets the master chain, which all notes share, on that frame. A control stays on that voice for later notes until it is set again, so send every control with every note. A frame that has already passed takes effect at the next block. Returns the note's context, or [code]null[/code] on error or when the events do not fit in the queue.
 			</description>
 		</method>
 		<method name="schedule_parameter">
@@ -118,7 +124,19 @@
 			<param index="1" name="value" type="float" />
 			<param index="2" name="frame" type="int" />
 			<description>
-				Queues a change of parameter [param name] to [param value] on every voice at [param frame]. Unlike [method set_parameter] it does not change the value stored in [member configuration]. It reaches every voice or, when the queue has no room, none. NaN and infinity are refused.
+				Queues a change of parameter [param name] to [param value] on every voice, or on the master chain, at [param frame]. Unlike [method set_parameter] it does not change the value stored in [member configuration]. It takes one place in the queue, and reaches every voice or, when the queue has no room, none. It ends a ramp of the parameter (see [method schedule_parameter_ramp]). NaN and infinity are refused.
+			</description>
+		</method>
+		<method name="schedule_parameter_ramp">
+			<return type="void" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="value" type="float" />
+			<param index="2" name="frame" type="int" />
+			<param index="3" name="ramp_frames" type="int" />
+			<description>
+				Queues a glide of parameter [param name] on every voice to [param value], over [param ramp_frames] frames from [param frame] on (counted like [method get_mixed_frames]). It starts from the value the parameter has on that frame and moves in a straight line; a parameter called [code]cutoff[/code] moves in equal ratios instead, so that every octave takes the same time. The value changes every 16 frames and is exactly [param value] from [code]frame + ramp_frames[/code] on. 0 frames is a step, like [method schedule_parameter]. The configuration keeps its value, and NaN and infinity are refused.
+				A later ramp, step or [method set_parameter] on the same parameter takes over from where the ramp is; of two on the same frame, the later call wins. A note that starts while the ramp runs follows it. A note with a control for this parameter keeps the control, until the next note on its voice or the next change for all voices. A ramp that arrives late still ends on [code]frame + ramp_frames[/code].
+				Stopping or restarting the stream sets a running ramp to [param value] and drops the ones still waiting; pausing holds them. A ramp stays with the voices it was queued for, so voices made by assigning [member configuration] or [member polyphony] start from the configuration's value. A change for the master chain is dropped when that chain is replaced. A player runs 64 ramps at once; one more jumps to its value and is counted by [method get_ramp_overflow_count].
 			</description>
 		</method>
 		<method name="set_parameter">
@@ -126,7 +144,7 @@
 			<param index="0" name="name" type="String" />
 			<param index="1" name="value" type="float" />
 			<description>
-				Sets the base value of parameter [param name] (see [method has_parameter]) in the configuration and on every voice. Safe while notes play. The value is clamped by the parameter's [member ModulatedParameter.mod_min] and [member ModulatedParameter.mod_max] when it is read. Unknown names are ignored, NaN and infinity are refused. Master chain parameters cannot be addressed.
+				Sets the base value of parameter [param name] (see [method has_parameter]) in the configuration and on every voice or master effect. Safe while notes play. It ends a ramp of the parameter. The value is clamped by the parameter's [member ModulatedParameter.mod_min] and [member ModulatedParameter.mod_max] when it is read. Unknown names are ignored, NaN and infinity are refused.
 			</description>
 		</method>
 		<method name="stop_all_notes">
