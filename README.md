@@ -46,6 +46,7 @@ On Linux, MIDI needs an ALSA sound device (`/dev/snd`).
 - **Fully Scriptable**: Complete control from GDScript
 - **Polyphonic Playback**: Support for multiple simultaneous voices
 - **Preset System**: Create and save your own sound presets
+- **Babbling Characters**: `BabbleVoice` gives dialogue cheerful gibberish, one sound per syllable, while the text appears. See [Babbling Characters](docs/babble-voices.md)
 
 ## Adaptive Music
 
