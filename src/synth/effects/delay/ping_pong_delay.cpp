@@ -81,28 +81,28 @@ PingPongDelay::~PingPongDelay() {
 PingPongDelay::Settings PingPongDelay::read_settings(const Ref<SynthNoteContext> &context) const {
     Settings s;
 
-    Ref<ModulatedParameter> delay_param = get_parameter(PARAM_DELAY_TIME);
-    if (delay_param.is_valid()) {
+    ModulatedParameter *delay_param = find_parameter(PARAM_DELAY_TIME);
+    if (delay_param) {
         s.delay_time = delay_param->get_value(context);
     }
 
-    Ref<ModulatedParameter> fb_param = get_parameter(PARAM_FEEDBACK);
-    if (fb_param.is_valid()) {
+    ModulatedParameter *fb_param = find_parameter(PARAM_FEEDBACK);
+    if (fb_param) {
         s.feedback = fb_param->get_value(context);
     }
 
-    Ref<ModulatedParameter> mix_param = get_parameter(PARAM_MIX);
-    if (mix_param.is_valid()) {
+    ModulatedParameter *mix_param = find_parameter(PARAM_MIX);
+    if (mix_param) {
         s.mix = mix_param->get_value(context);
     }
 
-    Ref<ModulatedParameter> cross_fb_param = get_parameter(PARAM_CROSS_FEEDBACK);
-    if (cross_fb_param.is_valid()) {
+    ModulatedParameter *cross_fb_param = find_parameter(PARAM_CROSS_FEEDBACK);
+    if (cross_fb_param) {
         s.cross_feedback = cross_fb_param->get_value(context);
     }
 
-    Ref<ModulatedParameter> offset_param = get_parameter(PARAM_OFFSET);
-    if (offset_param.is_valid()) {
+    ModulatedParameter *offset_param = find_parameter(PARAM_OFFSET);
+    if (offset_param) {
         s.offset = offset_param->get_value(context);
     }
 
@@ -184,18 +184,18 @@ float PingPongDelay::get_tail_length() const {
     float feedback = 0.4f;    // Default: 40%
     float offset = 0.5f;      // Default: 50% offset
     
-    Ref<ModulatedParameter> delay_param = get_parameter(PARAM_DELAY_TIME);
-    if (delay_param.is_valid()) {
+    ModulatedParameter *delay_param = find_parameter(PARAM_DELAY_TIME);
+    if (delay_param) {
         delay_time = get_parameter_reach(PARAM_DELAY_TIME, delay_time);
     }
     
-    Ref<ModulatedParameter> fb_param = get_parameter(PARAM_FEEDBACK);
-    if (fb_param.is_valid()) {
+    ModulatedParameter *fb_param = find_parameter(PARAM_FEEDBACK);
+    if (fb_param) {
         feedback = get_parameter_reach(PARAM_FEEDBACK, feedback);
     }
     
-    Ref<ModulatedParameter> offset_param = get_parameter(PARAM_OFFSET);
-    if (offset_param.is_valid()) {
+    ModulatedParameter *offset_param = find_parameter(PARAM_OFFSET);
+    if (offset_param) {
         offset = get_parameter_reach(PARAM_OFFSET, offset);
     }
     

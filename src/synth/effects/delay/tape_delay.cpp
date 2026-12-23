@@ -111,33 +111,33 @@ float TapeDelay::process_sample(float sample, const Ref<SynthNoteContext> &conte
 	float wow_amount = 0.1f; // Default: 10% wow and flutter
 	float filtering = 0.3f; // Default: 30% filtering
 
-	Ref<ModulatedParameter> delay_param = get_parameter(PARAM_DELAY_TIME);
-	if (delay_param.is_valid()) {
+	ModulatedParameter *delay_param = find_parameter(PARAM_DELAY_TIME);
+	if (delay_param) {
 		delay_time = delay_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> fb_param = get_parameter(PARAM_FEEDBACK);
-	if (fb_param.is_valid()) {
+	ModulatedParameter *fb_param = find_parameter(PARAM_FEEDBACK);
+	if (fb_param) {
 		feedback = fb_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> mix_param = get_parameter(PARAM_MIX);
-	if (mix_param.is_valid()) {
+	ModulatedParameter *mix_param = find_parameter(PARAM_MIX);
+	if (mix_param) {
 		mix = mix_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> sat_param = get_parameter(PARAM_SATURATION);
-	if (sat_param.is_valid()) {
+	ModulatedParameter *sat_param = find_parameter(PARAM_SATURATION);
+	if (sat_param) {
 		saturation = sat_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> wow_param = get_parameter(PARAM_WOW_AMOUNT);
-	if (wow_param.is_valid()) {
+	ModulatedParameter *wow_param = find_parameter(PARAM_WOW_AMOUNT);
+	if (wow_param) {
 		wow_amount = wow_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> filter_param = get_parameter(PARAM_FILTERING);
-	if (filter_param.is_valid()) {
+	ModulatedParameter *filter_param = find_parameter(PARAM_FILTERING);
+	if (filter_param) {
 		filtering = filter_param->get_value(context);
 	}
 
@@ -223,19 +223,19 @@ float TapeDelay::get_tail_length() const {
 	float delay_time = 0.5f; // Default: 500ms
 	float feedback = 0.3f; // Default: 30%
 
-	Ref<ModulatedParameter> delay_param = get_parameter(PARAM_DELAY_TIME);
-	if (delay_param.is_valid()) {
+	ModulatedParameter *delay_param = find_parameter(PARAM_DELAY_TIME);
+	if (delay_param) {
 		delay_time = get_parameter_reach(PARAM_DELAY_TIME, delay_time);
 	}
 
-	Ref<ModulatedParameter> fb_param = get_parameter(PARAM_FEEDBACK);
-	if (fb_param.is_valid()) {
+	ModulatedParameter *fb_param = find_parameter(PARAM_FEEDBACK);
+	if (fb_param) {
 		feedback = get_parameter_reach(PARAM_FEEDBACK, feedback);
 	}
 
 	// Wow and flutter stretch the delay by up to 0.5% of its amount
-	Ref<ModulatedParameter> wow_param = get_parameter(PARAM_WOW_AMOUNT);
-	if (wow_param.is_valid()) {
+	ModulatedParameter *wow_param = find_parameter(PARAM_WOW_AMOUNT);
+	if (wow_param) {
 		delay_time *= 1.0f + wow_param->get_base_value() * 0.005f;
 	}
 

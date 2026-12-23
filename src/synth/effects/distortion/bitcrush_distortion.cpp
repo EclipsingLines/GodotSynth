@@ -121,28 +121,28 @@ float BitcrushDistortion::process_sample(float sample, const Ref<SynthNoteContex
 	float bit_depth = 0.5f; // Default: 8 bits
 	float rate_amount = 0.5f; // Default: 6 kHz (PARAM_SAMPLE_RATE, 0-1)
 
-	Ref<ModulatedParameter> drive_param = get_parameter(PARAM_DRIVE);
-	if (drive_param.is_valid()) {
+	ModulatedParameter *drive_param = find_parameter(PARAM_DRIVE);
+	if (drive_param) {
 		drive = drive_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> mix_param = get_parameter(PARAM_MIX);
-	if (mix_param.is_valid()) {
+	ModulatedParameter *mix_param = find_parameter(PARAM_MIX);
+	if (mix_param) {
 		mix = mix_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> output_gain_param = get_parameter(PARAM_OUTPUT_GAIN);
-	if (output_gain_param.is_valid()) {
+	ModulatedParameter *output_gain_param = find_parameter(PARAM_OUTPUT_GAIN);
+	if (output_gain_param) {
 		output_gain = output_gain_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> bit_depth_param = get_parameter(PARAM_BIT_DEPTH);
-	if (bit_depth_param.is_valid()) {
+	ModulatedParameter *bit_depth_param = find_parameter(PARAM_BIT_DEPTH);
+	if (bit_depth_param) {
 		bit_depth = bit_depth_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> sample_rate_param = get_parameter(PARAM_SAMPLE_RATE);
-	if (sample_rate_param.is_valid()) {
+	ModulatedParameter *sample_rate_param = find_parameter(PARAM_SAMPLE_RATE);
+	if (sample_rate_param) {
 		rate_amount = sample_rate_param->get_value(context);
 	}
 

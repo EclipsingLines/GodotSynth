@@ -164,35 +164,35 @@ float MultiTapDelay::process_sample(float sample, const Ref<SynthNoteContext> &c
 	int num_taps = 4; // Default: 4 taps
 	float decay = 0.7f; // Default: 70% decay
 
-	Ref<ModulatedParameter> base_delay_param = get_parameter(PARAM_BASE_DELAY);
-	if (base_delay_param.is_valid()) {
+	ModulatedParameter *base_delay_param = find_parameter(PARAM_BASE_DELAY);
+	if (base_delay_param) {
 		base_delay = base_delay_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> fb_param = get_parameter(PARAM_FEEDBACK);
-	if (fb_param.is_valid()) {
+	ModulatedParameter *fb_param = find_parameter(PARAM_FEEDBACK);
+	if (fb_param) {
 		feedback = fb_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> mix_param = get_parameter(PARAM_MIX);
-	if (mix_param.is_valid()) {
+	ModulatedParameter *mix_param = find_parameter(PARAM_MIX);
+	if (mix_param) {
 		mix = mix_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> spread_param = get_parameter(PARAM_SPREAD);
-	if (spread_param.is_valid()) {
+	ModulatedParameter *spread_param = find_parameter(PARAM_SPREAD);
+	if (spread_param) {
 		spread = spread_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> taps_param = get_parameter(PARAM_TAPS);
-	if (taps_param.is_valid()) {
+	ModulatedParameter *taps_param = find_parameter(PARAM_TAPS);
+	if (taps_param) {
 		num_taps = static_cast<int>(taps_param->get_value(context));
 		// Ensure we have at least 2 taps, and no more than there is room for
 		num_taps = CLAMP(num_taps, 2, static_cast<int>(tap_bias.size()));
 	}
 
-	Ref<ModulatedParameter> decay_param = get_parameter(PARAM_DECAY);
-	if (decay_param.is_valid()) {
+	ModulatedParameter *decay_param = find_parameter(PARAM_DECAY);
+	if (decay_param) {
 		decay = decay_param->get_value(context);
 	}
 
@@ -260,29 +260,29 @@ float MultiTapDelay::get_tail_length() const {
 	int num_taps = 4; // Default: 4 taps
 	float decay = 0.7f; // Default: 70% decay
 
-	Ref<ModulatedParameter> base_delay_param = get_parameter(PARAM_BASE_DELAY);
-	if (base_delay_param.is_valid()) {
+	ModulatedParameter *base_delay_param = find_parameter(PARAM_BASE_DELAY);
+	if (base_delay_param) {
 		base_delay = get_parameter_reach(PARAM_BASE_DELAY, base_delay);
 	}
 
-	Ref<ModulatedParameter> fb_param = get_parameter(PARAM_FEEDBACK);
-	if (fb_param.is_valid()) {
+	ModulatedParameter *fb_param = find_parameter(PARAM_FEEDBACK);
+	if (fb_param) {
 		feedback = get_parameter_reach(PARAM_FEEDBACK, feedback);
 	}
 
-	Ref<ModulatedParameter> spread_param = get_parameter(PARAM_SPREAD);
-	if (spread_param.is_valid()) {
+	ModulatedParameter *spread_param = find_parameter(PARAM_SPREAD);
+	if (spread_param) {
 		spread = get_parameter_reach(PARAM_SPREAD, spread);
 	}
 
-	Ref<ModulatedParameter> taps_param = get_parameter(PARAM_TAPS);
-	if (taps_param.is_valid()) {
+	ModulatedParameter *taps_param = find_parameter(PARAM_TAPS);
+	if (taps_param) {
 		num_taps = static_cast<int>(get_parameter_reach(PARAM_TAPS, num_taps));
 		num_taps = std::max(2, num_taps);
 	}
 
-	Ref<ModulatedParameter> decay_param = get_parameter(PARAM_DECAY);
-	if (decay_param.is_valid()) {
+	ModulatedParameter *decay_param = find_parameter(PARAM_DECAY);
+	if (decay_param) {
 		decay = decay_param->get_base_value();
 	}
 	num_taps = MIN(num_taps, static_cast<int>(tap_bias.size()));
