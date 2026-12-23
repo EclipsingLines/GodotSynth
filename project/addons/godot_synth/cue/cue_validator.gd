@@ -26,6 +26,8 @@ const MIN_CHARGED_CPS: float = 1.0
 const WINDOWS_PER_SECOND: int = 60
 ## AudioSynthPlayer nodes a loaded cue creates.
 const MAX_PLAYERS: int = 128
+## Named layers in one state.
+const MAX_LAYERS: int = 16
 const MAX_PATTERN_SIZE: int = 20000
 const MAX_TIME_RESOLUTION: int = 32000000
 ## The parts a cycle may be cut into when a signal or game() value is also used
@@ -155,6 +157,7 @@ class _Run:
 					var layers: Array = node.get("layers", [])
 					for layer: Variant in layers:
 						_check_playing_expr(layer, playing)
+					_check_blocks(node.get("blocks", []), playing)
 				"transition":
 					_check_transition(node, playing)
 				"stinger":
@@ -235,6 +238,50 @@ class _Run:
 		if fill is Dictionary:
 			_check_playing_expr(fill, playing)
 
+	func _check_blocks(blocks: Array, playing: Array[Dictionary]) -> void:
+		var seen: Dictionary = {}
+		for i: int in range(blocks.size()):
+			var block: Dictionary = blocks[i]
+			var line := _node_line(block)
+			if i == MAX_LAYERS:
+				_err("E_LIMIT_LAYERS", "a state has at most %d layers" % MAX_LAYERS, line, _node_col(block))
+			var name := String(block.get("name", ""))
+			var name_col := int(block.get("name_col", 1))
+			if not _valid_user_name(name):
+				_err("E_RESERVED", "'%s' is reserved and cannot be a user name" % name, line, name_col)
+			elif seen.has(name):
+				_err("E_DUPLICATE", "layer '%s' is declared more than once in this state" % name, line, name_col)
+			seen[name] = true
+			_check_condition(block)
+			for expr: Variant in block.get("lines", []):
+				_check_playing_expr(expr, playing)
+
+	func _check_condition(block: Dictionary) -> void:
+		var line := _node_line(block)
+		var margin: Variant = block.get("margin")
+		if margin != null and float(margin) < 0.0:
+			_err("E_RANGE", "a layer's margin cannot be negative", line, int(block.get("margin_col", 1)))
+		if block.get("fade") != null and float(block["fade"]) < 0.0:
+			_err("E_RANGE", "a layer's fade cannot be negative", line, int(block.get("fade_col", 1)))
+		var name := String(block.get("param", ""))
+		if not params.has(name):
+			_err("E_UNKNOWN_PARAM", "unknown param '%s'" % name, line, int(block.get("param_col", 1)))
+			return
+		var declared: Dictionary = params[name]
+		var lo := float(declared.get("lo", 0.0))
+		var hi := float(declared.get("hi", 1.0))
+		if lo >= hi:
+			return # reported at the param
+		var above := bool(block.get("above", true))
+		var threshold := float(block.get("threshold", 0.0))
+		var back := float(margin) if margin != null else CueLib.default_margin(lo, hi, threshold, above)
+		var col := int(block.get("threshold_col", 1))
+		if threshold >= hi if above else threshold <= lo:
+			_warn("W_LAYER_NEVER", "this layer is never on: '%s' stays within %s..%s" % [name, lo, hi], line, col)
+		elif CueLib.layer_is_on(above, threshold, back, lo if above else hi, true):
+			_warn("W_LAYER_STAYS", "once on, this layer never goes off: '%s' cannot get %s back past %s" % [
+					name, back, threshold], line, col)
+
 	func _check_bind(node: Dictionary) -> void:
 		var inst := String(node.get("inst", ""))
 		var control := String(node.get("control", ""))
@@ -253,6 +300,9 @@ class _Run:
 				var has := ", ".join(PackedStringArray(controls as Array)) if controls is Array else ""
 				_err("E_UNKNOWN_CONTROL", "instrument '%s' has no '%s' control; it has: %s" % [inst, control, has],
 					line, int(node.get("control_col", _node_col(node))))
+			elif control == "velocity" or control == "legato":
+				_err("E_BIND_CONTROL", "bind cannot drive '%s', which is set when a note starts: write .%s(game(\"%s\")) on the pattern" % [
+						control, control, param], line, int(node.get("control_col", _node_col(node))))
 		if not params.has(param):
 			_err("E_UNKNOWN_PARAM", "unknown param '%s'" % param, line,
 				int(node.get("param_col", _node_col(node))))
@@ -289,7 +339,8 @@ class _Run:
 			_err("E_ARITY", "'%s' needs arguments" % name,
 				_node_line(node), _node_col(node))
 			return "unknown"
-		_err("E_UNKNOWN_IDENT", "unknown name '%s'" % name,
+		var hint := " (a layer is written: layer NAME when PARAM > 0.5 fade 2:)" if name == "layer" else ""
+		_err("E_UNKNOWN_IDENT", "unknown name '%s'%s" % [name, hint],
 			_node_line(node), _node_col(node))
 		return "unknown"
 

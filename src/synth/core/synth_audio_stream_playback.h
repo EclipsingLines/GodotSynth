@@ -33,8 +33,9 @@ class SynthConfiguration;
  * event takes effect. An event stamped mid-block is applied exactly on that
  * frame; -1 means "at the start of the next block".
  *
- * GAIN_RAMP ramps the playback's output gain to `value` over `ramp_frames`
- * frames starting at `frame` (0 = a step).
+ * GAIN_RAMP ramps one of the playback's output gains to `value` over
+ * `ramp_frames` frames starting at `frame` (0 = a step). One that arrives late
+ * still ends on `frame + ramp_frames` (see LATE_GAIN_RAMP_FRAMES).
  */
 struct SynthNoteEvent {
 	enum Type {
@@ -47,7 +48,7 @@ struct SynthNoteEvent {
 		SET_PARAMETER, ///< Set every parameter of `targets` to `value`, ending their ramp.
 		RAMP_PARAMETER, ///< Ramp the parameters of `targets` to `value` over `ramp_frames` frames, starting at `frame`.
 		SET_MASTER_CHAIN, ///< Install `chain` as the master chain (`value` = its tail in seconds).
-		GAIN_RAMP, ///< Ramp the output gain to `value` over `ramp_frames` frames, starting at `frame`.
+		GAIN_RAMP, ///< Ramp the output gain of stage `gain_stage` to `value` over `ramp_frames` frames, starting at `frame`.
 	};
 
 	Type type = START_VOICE;
@@ -65,6 +66,7 @@ struct SynthNoteEvent {
 	float velocity = 0.0f;
 	float value = 0.0f;
 	uint32_t chain_number = 0; // SET_MASTER_CHAIN
+	uint8_t gain_stage = 0; // GAIN_RAMP
 	union {
 		int32_t ramp_frames = 0; // GAIN_RAMP, RAMP_PARAMETER
 		int32_t slot; // SET_NOTE_PARAMETER
@@ -83,6 +85,11 @@ public:
 	// _mix renders in chunks of at most this many frames into fixed buffers,
 	// so it never allocates whatever block size the mixer asks for.
 	static const int MIX_CHUNK = 512;
+	// Output gains that ramp independently and multiply. The first is the one a
+	// plain gain ramp sets; cues use the others for layers and bound gains.
+	static const int GAIN_STAGES = 3;
+	// A gain ramp that arrives late is shortened to end on time, but not below this.
+	static const int LATE_GAIN_RAMP_FRAMES = 256;
 
 private:
 	Ref<AudioStreamGenerator> generator;
@@ -162,13 +169,37 @@ private:
 	std::atomic<int64_t> ramp_overflows{ 0 };
 	bool master_changed = false; // An event touched the master chain: measure its tail
 
-	// Output gain (audio thread only; GAIN_RAMP events). `gain_current` is the
+	// Output gains (audio thread only; GAIN_RAMP events). `current` is the
 	// gain at the start of the next chunk's first sample.
-	float gain_current = 1.0f;
-	float gain_start = 1.0f;
-	float gain_target = 1.0f;
-	int32_t ramp_total = 0; // 0 = no ramp running
-	int32_t ramp_pos = 0; // frames of the ramp already played
+	struct GainStage {
+		float current = 1.0f;
+		float start = 1.0f;
+		float target = 1.0f;
+		int32_t ramp_total = 0; // 0 = no ramp running
+		int32_t ramp_pos = 0; // frames of the ramp already played
+
+		float at(int p_offset) const {
+			if (ramp_total == 0) {
+				return current;
+			}
+			const int pos = ramp_pos + p_offset;
+			return pos >= ramp_total ? target : (float)((double)start + ((double)target - (double)start) * (double)pos / (double)ramp_total);
+		}
+
+		void advance(int p_frames) {
+			if (ramp_total == 0) {
+				return;
+			}
+			ramp_pos += p_frames;
+			if (ramp_pos >= ramp_total) {
+				ramp_total = 0;
+				current = target;
+			} else {
+				current = (float)((double)start + ((double)target - (double)start) * (double)ramp_pos / (double)ramp_total);
+			}
+		}
+	};
+	GainStage gain_stages[GAIN_STAGES];
 
 	// Rate scale of the voices' pitch: that of the node which plays the synth, times
 	// the host's while there is one. Followed over PITCH_GLIDE_SECONDS, in chunks of
@@ -197,8 +228,8 @@ private:
 	// Renders one chunk (frames <= MIX_CHUNK) into p_buffer.
 	void mix_chunk(AudioFrame *p_buffer, int p_frames);
 
-	// Applies headroom, output gain and the limit (in that order) to a chunk,
-	// advancing a running ramp.
+	// Applies headroom, output gains and the limit (in that order) to a chunk,
+	// advancing the running ramps.
 	void apply_output_stage(AudioFrame *p_buffer, int p_frames, bool p_silent);
 
 	// Audio thread helpers
@@ -291,7 +322,7 @@ public:
 	bool queue_note_off(const Ref<SynthNoteContext> &p_context);
 	// Queues a GAIN_RAMP at p_frame (absolute mixed_frames; < 0 means next block).
 	// Returns false when the queue is full.
-	bool queue_gain_ramp(float p_gain, int64_t p_frame, int p_ramp_frames);
+	bool queue_gain_ramp(float p_gain, int64_t p_frame, int p_ramp_frames, int p_stage = 0);
 
 	// AudioStreamPlayback implementation
 	virtual void _start(double p_from_pos = 0.0) override;

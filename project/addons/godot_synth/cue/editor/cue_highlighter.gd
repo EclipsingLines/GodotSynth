@@ -65,6 +65,8 @@ func scan(line: String) -> Array:
 	var length := line.length()
 	var i := 0
 	var in_bind := false
+	# Words that are keywords only where the language reads them.
+	var words := _words_here(line)
 	while i < length:
 		var c := line.unicode_at(i)
 		var start := i
@@ -85,7 +87,7 @@ func scan(line: String) -> Array:
 				i += 1
 			var word := line.substr(start, i - start)
 			var kind := "text"
-			if _keywords.has(word):
+			if _keywords.has(word) or words.has(word):
 				kind = "keyword"
 				in_bind = in_bind or word == "bind"
 			elif in_bind and _instruments.has(word) and i < length and line[i] == ".":
@@ -100,6 +102,17 @@ func scan(line: String) -> Array:
 			spans.append([i, "text" if c == 32 or c == 9 else "symbol"])
 			i += 1
 	return spans
+
+
+static func _words_here(line: String) -> PackedStringArray:
+	if line.begins_with("transition "):
+		return ["sync"]
+	if not line.begins_with("  layer"):
+		return []
+	var after := line.substr(7)
+	var name := after.strip_edges(true, false)
+	return ["layer", "when", "margin"] if name.length() < after.length() and name != "" \
+			and _is_word_start(name.unicode_at(0)) else []
 
 
 # The mini-notation between two quotes: columns from..to-1.

@@ -19,7 +19,7 @@ void SynthOfflineMixer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("schedule_parameter", "track", "name", "value", "frame"), &SynthOfflineMixer::schedule_parameter);
 	ClassDB::bind_method(D_METHOD("schedule_parameter_ramp", "track", "name", "value", "frame", "ramp_frames"), &SynthOfflineMixer::schedule_parameter_ramp);
 	ClassDB::bind_method(D_METHOD("get_ramp_overflow_count"), &SynthOfflineMixer::get_ramp_overflow_count);
-	ClassDB::bind_method(D_METHOD("schedule_gain_ramp", "track", "gain", "frame", "ramp_frames"), &SynthOfflineMixer::schedule_gain_ramp);
+	ClassDB::bind_method(D_METHOD("schedule_gain_ramp", "track", "gain", "frame", "ramp_frames", "stage"), &SynthOfflineMixer::schedule_gain_ramp, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("render", "frames"), &SynthOfflineMixer::render);
 	ClassDB::bind_method(D_METHOD("get_mixed_frames"), &SynthOfflineMixer::get_mixed_frames);
 	ClassDB::bind_method(D_METHOD("get_track_count"), &SynthOfflineMixer::get_track_count);
@@ -194,9 +194,10 @@ bool SynthOfflineMixer::schedule_parameter_ramp(int p_track, const String &p_nam
 	return queue_parameter(SynthNoteEvent::RAMP_PARAMETER, p_track, p_name, p_value, p_frame, p_ramp_frames);
 }
 
-bool SynthOfflineMixer::schedule_gain_ramp(int p_track, float p_gain, int64_t p_frame, int p_ramp_frames) {
+bool SynthOfflineMixer::schedule_gain_ramp(int p_track, float p_gain, int64_t p_frame, int p_ramp_frames, int p_stage) {
 	ERR_FAIL_INDEX_V_MSG(p_track, (int)tracks.size(), false, "SynthOfflineMixer: invalid track index.");
 	ERR_FAIL_COND_V_MSG(p_frame < 0, false, "SynthOfflineMixer: frame must be >= 0.");
+	ERR_FAIL_INDEX_V_MSG(p_stage, SynthAudioStreamPlayback::GAIN_STAGES, false, "SynthOfflineMixer: invalid gain stage.");
 
 	if (OutputStage::reject_non_finite(p_gain, "gain")) {
 		return false;
@@ -207,6 +208,7 @@ bool SynthOfflineMixer::schedule_gain_ramp(int p_track, float p_gain, int64_t p_
 	event.frame = p_frame;
 	event.value = p_gain;
 	event.ramp_frames = MAX(0, p_ramp_frames);
+	event.gain_stage = (uint8_t)p_stage;
 	tracks[p_track].queue.push_back(event);
 	return true;
 }

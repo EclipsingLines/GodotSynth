@@ -81,6 +81,7 @@
 			<param index="1" name="gain" type="float" />
 			<param index="2" name="frame" type="int" />
 			<param index="3" name="ramp_frames" type="int" />
+			<param index="4" name="stage" type="int" default="0" />
 			<description>
 				Like [method AudioSynthPlayer.schedule_gain_ramp], for one track.
 			</description>
