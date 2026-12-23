@@ -285,6 +285,8 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog) ->
 		conductor.process_window(from_c, to_c)
 
 	var total_frames: int = transport.cycle_to_frame(duration) + roundi(tail_sec * float(sample_rate))
+	if not scenario.has("tail_sec"):
+		total_frames = mini(MAX_FRAMES, maxi(total_frames, _envelope_end(recording.events, sample_rate)))
 	var frames: PackedVector2Array = mixer.render(total_frames)
 	var log: Array[Dictionary] = conductor.get_log()
 	var sections: Array = _build_sections(compiled, log, duration, total_frames, transport)
@@ -301,6 +303,28 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog) ->
 		"log": log,
 		"sections": sections,
 	}
+
+# The frame by which the notes are over whose release or ringing decay the cue has lengthened, so
+# that the default tail does not cut them. 0 when the cue sets neither.
+static func _envelope_end(events: Array[Dictionary], sample_rate: int) -> int:
+	var end := 0
+	var last_off: Dictionary = {}  # track -> frame
+	for event: Dictionary in events:
+		match String(event["type"]):
+			"note":
+				last_off[event["track"]] = maxi(int(last_off.get(event["track"], 0)), int(event["off_frame"]))
+				var controls: Dictionary = event["controls"]
+				for target: String in controls:
+					var seconds := float(controls[target])
+					if target.ends_with(".source.release") or target == "release.note":
+						end = maxi(end, int(event["off_frame"]) + ceili(seconds * sample_rate))
+					elif target.ends_with(".source.ring"):
+						end = maxi(end, int(event["on_frame"]) + ceili(seconds * sample_rate))
+			"param":
+				var target := String(event["name"])
+				if target.ends_with(".source.release") or target == "release.note" or target.ends_with(".source.ring"):
+					end = maxi(end, int(last_off.get(event["track"], 0)) + ceili(float(event["value"]) * sample_rate))
+	return end
 
 ## 16-bit stereo AudioStreamWAV from the frames: per channel clampi(roundi(v * 32767.0), -32768, 32767)
 ## (NaN gives 0), little-endian via PackedByteArray.encode_s16, mix_rate = sample_rate.

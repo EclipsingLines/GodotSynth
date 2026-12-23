@@ -35,6 +35,34 @@ Expanding the modulated parameter allows for control of the modulation source an
 
 The white bar in the visualizer indicates the base value, the blue area represents the modulated region.
 
+## Changing a Modulation While It Plays
+
+`set_parameter`, `schedule_parameter`, `schedule_parameter_ramp`, `has_parameter` and the controls of `schedule_note` (on a player and on `SynthOfflineMixer`) take names that reach inside a parameter:
+
+| Name | What it sets | Example |
+|---|---|---|
+| `<parameter>` | The base value | `pulse_width`, `fx0.cutoff` |
+| `<parameter>.amount` | `mod_amount`, how far the source moves it | `pitch.amount` |
+| `<parameter>.source.<field>` | A field of its modulation source | `amplitude.source.release`, `fx0.cutoff.source.rate` |
+| `<parameter>.note` | The base value, for one note only when it is a note's control | `decay.note` |
+| `pan` | Where the voice is: 0 left, 0.5 centre, 1 right | `pan` |
+
+`master.fx<i>.<param>` takes `.amount` and `.source.<field>` too.
+
+| Source | Fields | When a change is heard |
+|---|---|---|
+| `ADSR` | `attack`, `decay`, `release` (seconds), `sustain` (0 to 1), `ring` (seconds) | At once. A running stage keeps the part it has covered and takes the new time for the rest, so the level does not jump. The sustain level moves over 5 ms. `ring` is the decay time of a note that finishes attack and decay even if it is released before. |
+| `LFO` | `rate` (Hz), `amplitude`, `phase_offset`, `pulse_width` | At once. A new rate keeps the wave where it is. The others move the wave's value at once, so use a ramp to glide. |
+| Note duration | `attack_time`, `max_time` (seconds), `min_value`, `max_value` | The times at the next note, the values at once. Not the times on the master chain, which starts no notes. |
+| Keyboard tracking | `note_range`, `min_value`, `max_value` | At once |
+| Velocity, articulation | `min_value`, `max_value` | At once |
+
+An `amount` and a base value change at once. Under a sounding note a large step of the amplitude can click: use `schedule_parameter_ramp`. An envelope release longer than 5 seconds is cut at 5.
+
+**Whose value it is.** A note's control with `.amount`, `.source.<field>`, `.note` or the name `pan` lasts for that note: the next note on the voice has the shared value again, also when the voice is taken from a note that still sounds. A change for all voices (`set_parameter`, `schedule_parameter` or the start of a ramp) takes over from a note's own value. A control with a plain parameter name keeps what it always did: it stays on the voice until it is set again. None of these changes the configuration, except `set_parameter`, which keeps the value there as it does a base value (not `pan`, which the configuration has no place for).
+
+An unknown name is refused with a warning that says what is missing.
+
 ## Note Starts
 
 Every note starts its envelopes from the attack stage, including a note that takes over a voice still playing or releasing another one. LFOs and note duration modulation follow the note's own time, so they also begin again with each note. Effect buffers are not cleared, so delay tails keep ringing.

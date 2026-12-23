@@ -719,10 +719,13 @@ void ResonatorEngine::render(float *out, int frames, const Ref<SynthNoteContext>
 				}
 
 				// An envelope that has decayed to nothing leaves nothing to hear.
+				// One whose times changed under it is asked where it is.
 				if (enveloped && params[RESONATOR_AMPLITUDE]->get_mod_type() == MODULATION_ABSOLUTE &&
-						!params[RESONATOR_AMPLITUDE]->get_invert_mod() && amplitude_envelope->get_sustain() <= 0.0f &&
-						params[RESONATOR_AMPLITUDE]->get_mod_min() <= 0.0f &&
-						ctx->get_note_time() > amplitude_envelope->get_attack() + amplitude_envelope->get_decay() + 0.02f) {
+						!params[RESONATOR_AMPLITUDE]->get_invert_mod() && params[RESONATOR_AMPLITUDE]->get_mod_min() <= 0.0f &&
+						(amplitude_envelope->is_changed()
+										? amplitude_envelope->is_resting_at_zero()
+										: amplitude_envelope->get_sustain() <= 0.0f &&
+												ctx->get_note_time() > amplitude_envelope->get_attack() + amplitude_envelope->get_decay() + 0.02f)) {
 					finish_note(ctx);
 				}
 			}

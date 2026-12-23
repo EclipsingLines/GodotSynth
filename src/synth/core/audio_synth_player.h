@@ -2,6 +2,7 @@
 #include "synth_audio_stream.h"
 #include "synth_audio_stream_playback.h" // Add this include
 #include "synth_note_context.h"
+#include "synth_target.h"
 #include "synth_voice_pool.h"
 #include <godot_cpp/classes/audio_stream_player.hpp>
 
@@ -70,6 +71,9 @@ private:
 	std::shared_ptr<SynthParameterSet> resolve_targets(const String &p_name);
 	// The configuration's own parameter for "fx<i>.<param>" of its master chain.
 	Ref<ModulatedParameter> resolve_master_parameter(const String &p_effect_name) const;
+	Ref<ModulatedParameter> resolve_configuration_parameter(const String &p_name) const;
+	SynthTarget resolve_master_target(const String &p_effect_name) const;
+	static void write_configuration(const SynthTarget &p_target, float p_value);
 	// Queues one SET_PARAMETER or RAMP_PARAMETER for p_name; does nothing for an unknown name.
 	void queue_parameter(int p_type, const String &p_name, float p_value, int64_t p_frame, int64_t p_ramp_frames, const char *p_what);
 	bool queue_context_event(const Ref<SynthNoteContext> &p_context, int p_type, float p_note, float p_velocity);

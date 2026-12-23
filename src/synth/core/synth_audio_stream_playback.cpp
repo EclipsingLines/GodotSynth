@@ -381,10 +381,12 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 			break;
 		case SynthNoteEvent::SET_NOTE_PARAMETER:
 			if (p_event.pool.is_valid() && !OutputStage::is_non_finite(p_event.value)) {
-				ModulatedParameter *parameter = p_event.pool->get_note_parameter(p_event.slot, p_event.context.ptr());
+				const SynthTarget *parameter = p_event.pool->get_note_parameter(p_event.slot, p_event.context.ptr());
 				if (parameter != nullptr) {
-					parameter->set_base_value_realtime(p_event.value);
-					parameter_ramps.note_control(p_event.pool->get_id(), parameter);
+					parameter->set_for_note(p_event.value);
+					if (!parameter->note_scoped) {
+						parameter_ramps.note_control(p_event.pool->get_id(), parameter->value);
+					}
 				}
 			}
 			break;
@@ -738,6 +740,7 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames) {
 	const bool voices_playing = active_voice_count > 0;
 	int non_finite = 0;
 	bool flush_master = false;
+	bool panned = false;
 	int i = 0;
 	while (i < active_voice_count) {
 		const Ref<SynthVoice> &voice = active_voices[i];
@@ -748,8 +751,20 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames) {
 			bool flush = false;
 			non_finite += voice->screen(voice_buffer, p_frames, flush);
 			flush_master = flush_master || flush;
-			for (int j = 0; j < p_frames; j++) {
-				mono_mix[j] += voice_buffer[j];
+			SynthPan &pan = voice->get_pan();
+			if (pan.is_centred(sample_rate)) {
+				for (int j = 0; j < p_frames; j++) {
+					mono_mix[j] += voice_buffer[j];
+				}
+			} else {
+				if (!panned) {
+					panned = true;
+					for (int j = 0; j < p_frames; j++) {
+						side_left[j] = 0.0f;
+						side_right[j] = 0.0f;
+					}
+				}
+				pan.mix(voice_buffer, side_left, side_right, p_frames);
 			}
 
 			// Keep the voice while it is playing or ringing out
@@ -768,7 +783,8 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames) {
 	}
 
 	// Master effect chain (or a plain copy to both sides), then the output stage.
-	non_finite += master_bus.process(mono_mix, out_left, out_right, p_frames, start, time_per_frame, voices_playing);
+	non_finite += master_bus.process(mono_mix, out_left, out_right, p_frames, start, time_per_frame, voices_playing,
+			panned ? side_left : nullptr, panned ? side_right : nullptr);
 	master_bypassed.store(master_bus.is_bypassed(), std::memory_order_relaxed);
 	if (non_finite > 0) {
 		non_finite_samples.fetch_add(non_finite, std::memory_order_relaxed);
@@ -902,8 +918,18 @@ std::shared_ptr<SynthParameterSet> SynthAudioStreamPlayback::master_parameter_se
 		return nullptr;
 	}
 	const Ref<SynthAudioEffect> effect = effects[index];
-	const Ref<ModulatedParameter> left = effect.is_valid() ? effect->get_parameter(param_name) : Ref<ModulatedParameter>();
-	if (left.is_null()) {
+	// A master chain plays no notes: nothing for ".note" or for a value that
+	// is read when a note starts.
+	const auto target_in = [&param_name](const Ref<SynthAudioEffect> &p_effect) {
+		if (p_effect.is_null() || param_name.ends_with(".note")) {
+			return SynthTarget();
+		}
+		const SynthTarget target = AudioStreamGeneratorEngine::resolve_target_in(
+				[&p_effect](const String &p_param) { return p_effect->get_parameter(p_param); }, param_name);
+		return target.next_note_only ? SynthTarget() : target;
+	};
+	const SynthTarget left = target_in(effect);
+	if (!left.is_valid()) {
 		return nullptr;
 	}
 	std::shared_ptr<SynthParameterSet> set = std::make_shared<SynthParameterSet>();
@@ -912,7 +938,7 @@ std::shared_ptr<SynthParameterSet> SynthAudioStreamPlayback::master_parameter_se
 	set->parameters.push_back(left);
 	const Ref<SynthAudioEffect> right = queued_chain->get_right_copy(index);
 	if (right.is_valid()) {
-		set->parameters.push_back(right->get_parameter(param_name));
+		set->parameters.push_back(target_in(right));
 	}
 	master_sets.emplace_back(p_name, set);
 	return set;

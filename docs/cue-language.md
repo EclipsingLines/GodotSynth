@@ -140,9 +140,9 @@ Patterned arguments: every numeric argument of a method accepts a number, a mini
 | `add` | method | `add(numeric)` | Adds to the numbers: scale degrees before scale(), semitones after it. |
 | `almostAlways` | method | `almostAlways(transform)` | Applies the transform to about 90 % of the events. |
 | `almostNever` | method | `almostNever(transform)` | Applies the transform to about 10 % of the events. |
-| `attack` | method | `attack(numeric)` | Envelope attack. No built-in instrument has it: "choir" stands for one of your catalog that does. |
+| `attack` | method | `attack(numeric)` | Seconds the note takes to reach full level. Instruments with an envelope have it. |
 | `cat` | constructor | `cat(pattern...)` | Plays one pattern per cycle, in turn. |
-| `decay` | method | `decay(numeric)` | Envelope decay. No built-in instrument has it: "choir" stands for one of your catalog that does. |
+| `decay` | method | `decay(numeric)` | Seconds from full level down to the sustain level. On drums and arp it is how long the hit rings, however short the note: a longer one opens a hi-hat. |
 | `degrade` | method | `degrade()` | Drops about half the events, seeded. |
 | `degradeBy` | method | `degradeBy(numeric)` | Drops events with this probability, seeded. |
 | `detune` | method | `detune(numeric)` | Pitch offset in cents, on instruments that have it. |
@@ -166,13 +166,13 @@ Patterned arguments: every numeric argument of a method accepts a number, a mini
 | `off` | method | `off(numeric, transform)` | Layers a transformed copy, shifted late, over the pattern. |
 | `often` | method | `often(transform)` | Applies the transform to about 75 % of the events. |
 | `palindrome` | method | `palindrome()` | Plays forwards and backwards in turn. |
-| `pan` | method | `pan(numeric)` | Stereo position. No built-in instrument has it: "choir" stands for one of your catalog that does. |
+| `pan` | method | `pan(numeric)` | Place from left to right: 0 left, 0.5 centre (the default), 1 right. Every instrument that makes a sound has it. |
 | `perlin` | signal | `perlin` | Smooth seeded noise from 0 to 1. |
 | `ply` | method | `ply(numeric)` | Repeats every event inside its own time. |
 | `rand` | signal | `rand` | A seeded random value from 0 to 1. |
 | `range` | method | `range(numeric, numeric)` | Maps a 0..1 signal onto the range from low to high. |
 | `rarely` | method | `rarely(transform)` | Applies the transform to about 25 % of the events. |
-| `release` | method | `release(numeric)` | Envelope release. No built-in instrument has it: "choir" stands for one of your catalog that does. |
+| `release` | method | `release(numeric)` | Seconds the note takes to fade out after it ends. |
 | `rev` | method | `rev()` | Plays each cycle backwards. |
 | `run` | constructor | `run(numeric)` | The numbers 0 to the count minus one, in one cycle. |
 | `s` | constructor, method | `s(string)` | Plays instruments of the catalog by name. |
@@ -191,7 +191,7 @@ Patterned arguments: every numeric argument of a method accepts a number, a mini
 | `stack` | constructor | `stack(pattern...)` | Plays the patterns at the same time. |
 | `struct` | method | `struct(numeric)` | Takes the rhythm from another pattern: its events that are not 0. |
 | `superimpose` | method | `superimpose(transform)` | Layers a transformed copy over the pattern. |
-| `sustain` | method | `sustain(numeric)` | Envelope sustain level. No built-in instrument has it: "choir" stands for one of your catalog that does. |
+| `sustain` | method | `sustain(numeric)` | Level a held note stays at after the decay, 0 to 1 of the full level. |
 | `transpose` | method | `transpose(numeric)` | Moves the notes by semitones. |
 | `tri` | signal | `tri` | A triangle wave from 0 to 1, one period per cycle. |
 | `velocity` | method | `velocity(numeric)` | How hard the notes are played, 0 to 1 (default 0.8). |
@@ -236,7 +236,7 @@ Every diagnostic is `{code, message, line, col, severity}` with 1-based line and
 | `E_UNKNOWN_IDENT` | A name is not a let and not a known function. |
 | `E_UNKNOWN_FUNCTION` | A call names a function the library does not have. |
 | `E_UNKNOWN_INSTRUMENT` | `s()` names an instrument that is not in the catalog. |
-| `E_UNKNOWN_CONTROL` | A control is not available on that instrument. |
+| `E_UNKNOWN_CONTROL` | A bind names a control that its instrument does not have. |
 | `E_UNKNOWN_STATE` | A transition or `set_state` names a state that is not declared. |
 | `E_UNKNOWN_PARAM` | `game()` or a bind names a param that is not declared. |
 | `E_UNKNOWN_SCALE` | A `scale()` string names an unknown scale. |
@@ -252,28 +252,60 @@ Every diagnostic is `{code, message, line, col, severity}` with 1-based line and
 | `E_LIMIT_SOURCE` `E_LIMIT_DEPTH` `E_LIMIT_REPEAT` `E_LIMIT_NUMBER` `E_LIMIT_DENSITY` `E_LIMIT_COMPLEXITY` `E_LIMIT_RESOLUTION` `E_LIMIT_PLAYERS` `E_LIMIT_TEMPO` | The cue is past a safety limit (section 10). |
 | `W_N_WITHOUT_SCALE` | `n()` is used without `scale()`. |
 | `W_UNUSED_LET` | A let is never used. |
+| `W_UNKNOWN_CONTROL` | A pattern sets a control that an instrument it plays does not have, so it does nothing there. The message lists the controls the instrument has. |
 | `W_CATALOG` | Given when a cue is loaded or rendered, not by `cue_check`: a control of an instrument it plays has a `target` the sound does not have, or a catalog of your own given as `CuePlayer.catalog` or `--catalog` has an unknown key or control name. |
 
 `tools/cue_check.gd` prints one JSON line per file, and `tools/cue_render.gd` renders a cue plus a scenario to WAV.
 
 ## 8. Instruments
 
-Instruments come from the catalog: the built-in ones below, plus those of your [project catalog](#project-catalog). The table columns are `name | role | tags | controls | description`. The controls `gain velocity legato` work on every instrument. `marker` makes no sound: its notes are events for the game. `lpf hpf lpq` exist only where the preset has that filter, and `detune` (in cents, -100 to 100) on the pitched instruments `arp bass lead pad`. No built-in instrument has `attack decay sustain release pan`: envelope times are not parameters a note can set, and the engines have no pan.
+Instruments come from the catalog: the built-in ones below, plus those of your [project catalog](#project-catalog). The table columns are `name | role | tags | controls | description`. The controls `gain velocity legato` work on every instrument, and `pan` on every instrument that makes a sound. `marker` makes no sound: its notes are events for the game. `lpf hpf lpq` exist only where the preset has that filter, and `detune` (in cents, -100 to 100) on the pitched instruments `arp bass lead pad`.
 
-A `bind` to a control the instrument does not have is an `E_UNKNOWN_CONTROL` that lists the ones it has. A pattern that sets such a control is not reported, and the setting does nothing on that instrument. A control set on a note stays on the voice that played it until a later note sets it again, so when some notes of an instrument use a control, set it on the others too (`detune(0)`).
+A `bind` to a control the instrument does not have is an `E_UNKNOWN_CONTROL` that lists the ones it has. A pattern that sets such a control is reported as `W_UNKNOWN_CONTROL`, and the setting does nothing on that instrument.
+
+### Envelope and pan
+
+| Control | Unit | Meaning | Example |
+|---|---|---|---|
+| `attack` | seconds | From silence to full level. | `s("pad").attack(0.05)` |
+| `decay` | seconds | From full level down to the sustain level. | `s("bass").decay(0.1).sustain(0.3)` |
+| `sustain` | 0 to 1 | The level a held note stays at, as a share of full level. Not on drums. | `s("lead").sustain(0.4)` |
+| `release` | seconds | From the end of the note to silence. | `s("pad").release(0.3)` |
+| `pan` | 0 to 1 | 0 left, 0.5 centre, 1 right. | `s("hat*4").pan("0.3 0.7")` |
+
+The ranges, outside which a number is clamped:
+
+| Instruments | `attack` | `decay` | `release` |
+|---|---|---|---|
+| `bass`, `lead` | 0.001 to 2 | 0.01 to 3 | 0.005 to 3 |
+| `pad` | 0.005 to 4 | 0.01 to 4 | 0.01 to 4 |
+| `arp` | 0.001 to 0.5 | 0.01 to 2 (rings) | 0.005 to 3 |
+| `kick` | 0.001 to 0.1 | 0.03 to 2 (rings) | 0.005 to 1 |
+| `snare` | 0.001 to 0.1 | 0.02 to 2 (rings) | 0.005 to 1 |
+| `hat` | 0.001 to 0.1 | 0.01 to 1.5 (rings) | 0.005 to 1 |
+
+A decay marked "rings" is heard in full however short the note is, so the step length does not cut it: `s("hat*8").decay("0.05 0.05 0.05 0.4")` opens every fourth hi-hat. On the other instruments the release starts when the note ends, whatever stage the envelope is in.
+
+A control belongs to the note it is written on: the next note on the same voice starts from the instrument's own sound again, unless a bind has set the control. This holds for `attack decay sustain release pan`. The older controls (`lpf hpf lpq detune`) stay on the voice until a later note sets them again, so when some notes of an instrument use one, set it on the others too (`detune(0)`).
+
+A bind on these glides like any other, without clicks: an envelope time that changes while its stage is running changes the speed of what is left of the stage, not the level, a sustain level moves over 5 ms, and a voice that is heard moves to its new place over 3 ms.
+
+Pan is equal power, with the centre at the level of a note without `pan`. At the hard sides the one channel is therefore 3 dB louder than each channel of a centred note, which can reach the limiter on a loud mix. A voice is mono, effects of its own included, and is placed where it joins the mix, so its delay sits at the same place; a master effect chain keeps the two sides apart where its effects do (a reverb spreads them).
+
+`CueRenderer` adds 2 seconds of tail after the last cycle, or more when a cue lengthens a release or a ringing decay beyond that. A `tail_sec` given in the scenario is used as it is.
 
 Catalog instruments are level matched with an optional `trim_db` (0 or negative) in `catalog/instruments.json`, which becomes the configuration's `headroom_db`: sustained instruments sit at -19 LUFS on a held note, percussive ones peak at -10 dBFS. The hi-hat has no trim while its preset is silent.
 
 <!-- BEGIN GENERATED: instruments -->
 ```text
-arp | arp | plucky, bright | gain, velocity, legato, detune | Plucky arpeggio voice: pulse, triangle and sine layers, band-pass filter, ping-pong delay.
-bass | bass | low, warm | gain, velocity, legato, lpf, lpq, detune | Low bass: square, sine and triangle layers, low-pass filter, light overdrive.
-hat | drums | bright, noisy, short | gain, velocity, legato, hpf | Closed hi-hat: noise and square layers, high-pass filter, bitcrush.
-kick | drums | punchy, low | gain, velocity, legato, lpf, lpq | Kick drum: sine and square body with a noise click, fast pitch drop, low-pass filter, clip distortion.
-lead | lead | bright, sustained | gain, velocity, legato, detune | Bright lead: pulse, sine and triangle layers, band-pass filter, vibrato, ping-pong delay.
+arp | arp | plucky, bright | gain, velocity, legato, detune, attack, decay, sustain, release, pan | Plucky arpeggio voice: pulse, triangle and sine layers, band-pass filter, ping-pong delay.
+bass | bass | low, warm | gain, velocity, legato, lpf, lpq, detune, attack, decay, sustain, release, pan | Low bass: square, sine and triangle layers, low-pass filter, light overdrive.
+hat | drums | bright, noisy, short | gain, velocity, legato, hpf, attack, decay, release, pan | Hi-hat: noise and square layers, high-pass filter, bitcrush. Closed as it is; decay(0.4) opens it.
+kick | drums | punchy, low | gain, velocity, legato, lpf, lpq, attack, decay, release, pan | Kick drum: sine and square body with a noise click, fast pitch drop, low-pass filter, clip distortion.
+lead | lead | bright, sustained | gain, velocity, legato, detune, attack, decay, sustain, release, pan | Bright lead: pulse, sine and triangle layers, band-pass filter, vibrato, ping-pong delay.
 marker | marker | silent, gameplay | gain, velocity, legato | Silent marker: no sound, the game gets each one as CuePlayer.note_played.
-pad | pad | soft, slow, ambient | gain, velocity, legato, lpf, lpq, detune | Slow pad: 1.5 s attack, 2 s release, sine and triangle layers, low-pass filter, reverb.
-snare | drums | punchy, noisy | gain, velocity, legato, hpf | Snare drum: noise and square layers, high-pass filter, clip distortion, short reverb.
+pad | pad | soft, slow, ambient | gain, velocity, legato, lpf, lpq, detune, attack, decay, sustain, release, pan | Slow pad: 1.5 s attack, 2 s release, sine and triangle layers, low-pass filter, reverb.
+snare | drums | punchy, noisy | gain, velocity, legato, hpf, attack, decay, release, pan | Snare drum: noise and square layers, high-pass filter, clip distortion, short reverb.
 ```
 <!-- END GENERATED: instruments -->
 
@@ -317,7 +349,7 @@ The file holds `version` (1) and `instruments`. An instrument's name starts with
 | `polyphony` | 4 | Voices per player, 1 to 32. |
 | `default_note` | 60 | The MIDI note of an event without `n` or `note`. |
 | `trim_db` | 0 | Level trim, -24 to 0 dB. It adds to the configuration's `headroom_db` (at most 24 dB together). |
-| `controls` | `{}` | The controls beyond `gain velocity legato`, by name: `lpf`, `hpf`, `lpq`, `attack`, `decay`, `sustain`, `release`, `pan` or `detune`. |
+| `controls` | `{}` | The controls beyond `gain velocity legato`, by name: `lpf`, `hpf`, `lpq`, `attack`, `decay`, `sustain`, `release`, `pan` or `detune`. `pan` and, for a saved patch, the envelope controls are there without being named. |
 
 A control is an object:
 
@@ -328,7 +360,9 @@ A control is an object:
 | `curve` | `"linear"` | `"linear"` or `"log"` (with `lo` above 0). |
 | `out_lo`, `out_hi` | `lo`, `hi` | The parameter values that `lo` and `hi` give. |
 
-A control sets the parameter's base value, so it replaces what the patch saved there, and the parameter's modulation still applies on top.
+A `target` can also reach inside a parameter's modulation: `<parameter>.amount`, `<parameter>.source.<field>` or `<parameter>.note`, as in `amplitude.source.release`, `fx0.cutoff.source.rate` or `decay.note` (see [the names](modulation.html#changing-a-modulation-while-it-plays)). A control with such a target belongs to its note. A control with a plain parameter as its target sets the base value, so it replaces what the patch saved there, the parameter's modulation still applies on top, and it stays on the voice until a later note sets it.
+
+A saved patch needs no mapping for its envelope. When its `amplitude` is modulated by an `ADSR`, it has `attack` (0.001 to 5 s), `decay` (0.01 to 5 s), `sustain` (0 to 1) and `release` (0.005 to 4 s); with a sustain of 0 its decay rings out, as on the drums. A resonator has `decay` (0.01 to 30 s) and `release` (0.005 to 2 s), the time the string or object takes to fall by 60 dB while the note is held and after it. A control the entry names itself is used as written.
 
 A control whose `target` the sound does not have is left out of patterns and binds, and loading a cue that plays the instrument says so once (`W_CATALOG`). Unknown keys of an entry are ignored with a warning. So is a control named `gain`, `velocity` or `legato`. A control with a name the language does not have is warned about too: no pattern can set it, though a `bind` can.
 

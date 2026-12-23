@@ -8,8 +8,8 @@ class ArticulationModSource : public ModulationSource {
 	GDCLASS(ArticulationModSource, ModulationSource);
 
 private:
-	float min_value;
-	float max_value;
+	SynthNoteValue min_value;
+	SynthNoteValue max_value;
 	bool bipolar;
 
 public:
@@ -21,6 +21,9 @@ public:
 	// Reset is not needed for velocity (it's stateless)
 	virtual void reset() override;
 	// Create a duplicate of this modulation source
+	bool find_field(const String &p_name, SynthSourceField &r_field) override;
+	String get_field_names() const override { return "min_value, max_value"; }
+	void end_note_values() override;
 	virtual Ref<ModulationSource> duplicate() const override;
 
 	// Setters and getters

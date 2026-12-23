@@ -60,7 +60,7 @@ func _initialize() -> void:
 	check("syntax error is reported", not cp.is_loaded() and "E_SYNTAX" in codes(d2), str(codes(d2)))
 	var d3: Array = cp.load_source("")
 	check("a cue without a state is refused", not cp.is_loaded() and "E_NO_STATE" in codes(d3), str(codes(d3)))
-	var d4: Array = cp.load_source("param p = 0\nstate a:\n  s(\"bass\")\nbind bass.attack <- p\n")
+	var d4: Array = cp.load_source("param p = 0\nstate a:\n  s(\"kick\")\nbind kick.sustain <- p\n")
 	check("unknown control refuses to load", not cp.is_loaded() and "E_UNKNOWN_CONTROL" in codes(d4), str(codes(d4)))
 	var d5: Array = cp.load_cue("res://does/not/exist.cue")
 	check("missing file is E_IO", not cp.is_loaded() and "E_IO" in codes(d5), str(codes(d5)))

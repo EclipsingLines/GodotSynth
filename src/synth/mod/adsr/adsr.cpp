@@ -5,6 +5,10 @@
 using namespace godot;
 
 constexpr float MIN_TIME = 0.00001f;
+// The longest time a control can ask for.
+constexpr float MAX_TIME = 60.0f;
+// A sustain level that changes under a note moves at this rate.
+constexpr float SUSTAIN_GLIDE_SECONDS = 0.005f;
 
 void ADSR::_bind_methods() {
 	// Bind processing and note control methods.
@@ -85,52 +89,65 @@ float ADSR::get_value(const Ref<SynthNoteContext> &context) const {
 	const double abs_time = context->get_note_time();
 	const bool is_note_on = context->get_is_note_on();
 
-	//UtilityFunctions::print("ADSR note time: " + String::num(abs_time));
+	// A time that changed under the running stage: the stage keeps the part it
+	// has covered, so the level does not jump, and goes on at the new speed.
+	if (current_stage == ADSR::ATTACK || current_stage == ADSR::DECAY || current_stage == ADSR::RELEASE) {
+		const float duration = duration_of(current_stage);
+		if (duration != stage_duration) {
+			const double done = CLAMP((abs_time - stage_start_time) / stage_duration, 0.0, 1.0);
+			stage_start_time = abs_time - done * duration;
+			stage_duration = duration;
+		}
+	}
+	// The sustain level glides to a new value.
+	if (used_sustain != sustain_level.value) {
+		const float step = (float)std::max(abs_time - last_time, 0.0) / SUSTAIN_GLIDE_SECONDS;
+		used_sustain = used_sustain < sustain_level.value ? std::min(used_sustain + step, sustain_level.value) : std::max(used_sustain - step, sustain_level.value);
+	}
+	last_time = abs_time;
+
+	// A ringing note plays attack and decay out after its release.
+	const bool gate = is_note_on || ring.value > 0.0f;
 
 	// State machine transitions
 	switch (current_stage) {
 		case ADSR::OFF:
 			if (is_note_on) {
-				current_stage = ADSR::ATTACK;
-				stage_start_time = abs_time;
+				used_sustain = sustain_level.value;
+				enter(ADSR::ATTACK, abs_time);
 			}
 			break;
 
 		case ADSR::ATTACK:
-			if (!is_note_on) {
-				current_stage = ADSR::RELEASE;
-				stage_start_time = abs_time;
+			if (!gate) {
 				release_start_level = current_level; // Store the level at the start of release
-			} else if (abs_time - stage_start_time >= attack) {
-				current_stage = ADSR::DECAY;
-				stage_start_time = abs_time;
+				enter(ADSR::RELEASE, abs_time);
+			} else if (abs_time - stage_start_time >= attack.value) {
+				enter(ADSR::DECAY, abs_time);
 			}
 			break;
 
 		case ADSR::DECAY:
-			if (!is_note_on) {
-				current_stage = ADSR::RELEASE;
-				stage_start_time = abs_time;
+			if (!gate) {
 				release_start_level = current_level; // Store the level at the start of release
-			} else if (abs_time - stage_start_time >= decay) {
+				enter(ADSR::RELEASE, abs_time);
+			} else if (abs_time - stage_start_time >= decay.value) {
 				current_stage = ADSR::SUSTAIN;
 			}
 			break;
 
 		case ADSR::SUSTAIN:
 			if (!is_note_on) {
-				current_stage = ADSR::RELEASE;
-				stage_start_time = abs_time;
 				release_start_level = current_level; // Store the level at the start of release
+				enter(ADSR::RELEASE, abs_time);
 			}
 			break;
 
 		case ADSR::RELEASE:
 			if (is_note_on) {
 				// Retrigger
-				current_stage = ADSR::ATTACK;
-				stage_start_time = abs_time;
-			} else if (abs_time - stage_start_time >= release) {
+				enter(ADSR::ATTACK, abs_time);
+			} else if (abs_time - stage_start_time >= release.value) {
 				current_stage = ADSR::OFF;
 			}
 			break;
@@ -140,7 +157,7 @@ float ADSR::get_value(const Ref<SynthNoteContext> &context) const {
 
 	switch (current_stage) {
 		case ADSR::ATTACK: {
-			float t = CLAMP((abs_time - stage_start_time) / attack, 0.0f, 1.0f);
+			float t = CLAMP((abs_time - stage_start_time) / attack.value, 0.0f, 1.0f);
 
 			// Apply the selected curve type for attack
 			switch (attack_type) {
@@ -157,7 +174,7 @@ float ADSR::get_value(const Ref<SynthNoteContext> &context) const {
 			break;
 		}
 		case ADSR::DECAY: {
-			float t = CLAMP((abs_time - stage_start_time) / decay, 0.0f, 1.0f);
+			float t = CLAMP((abs_time - stage_start_time) / decay.value, 0.0f, 1.0f);
 
 			// Apply the selected curve type for decay
 			float decay_curve;
@@ -173,14 +190,14 @@ float ADSR::get_value(const Ref<SynthNoteContext> &context) const {
 					break;
 			}
 
-			current_level = Math::lerp(1.0f, sustain_level, decay_curve);
+			current_level = Math::lerp(1.0f, used_sustain, decay_curve);
 			break;
 		}
 		case ADSR::SUSTAIN:
-			current_level = sustain_level;
+			current_level = used_sustain;
 			break;
 		case ADSR::RELEASE: {
-			float t = CLAMP((abs_time - stage_start_time) / release, 0.0f, 1.0f);
+			float t = CLAMP((abs_time - stage_start_time) / release.value, 0.0f, 1.0f);
 
 			// Apply the selected curve type for release
 			float release_curve;
@@ -213,38 +230,75 @@ void ADSR::reset() {
 	current_level = 0.0f;
 	current_stage = OFF;
 	stage_start_time = 0.0;
+	end_note_values();
+}
+
+void ADSR::enter(Stage p_stage, double p_time) const {
+	current_stage = p_stage;
+	stage_start_time = p_time;
+	stage_duration = duration_of(p_stage);
+}
+
+void ADSR::end_note_values() {
+	attack.end_note();
+	decay.end_note();
+	sustain_level.end_note();
+	release.end_note();
+	ring.end_note();
+}
+
+bool ADSR::find_field(const String &p_name, SynthSourceField &r_field) {
+	r_field = SynthSourceField();
+	r_field.lo = MIN_TIME;
+	r_field.hi = MAX_TIME;
+	if (p_name == "attack") {
+		r_field.value = &attack;
+	} else if (p_name == "decay") {
+		r_field.value = &decay;
+	} else if (p_name == "release") {
+		r_field.value = &release;
+	} else if (p_name == "sustain") {
+		r_field.value = &sustain_level;
+		r_field.lo = 0.0f;
+		r_field.hi = 1.0f;
+	} else if (p_name == "ring") {
+		// The decay time, of a note that is not cut short by its release.
+		r_field.value = &decay;
+		r_field.mark = &ring;
+	}
+	return r_field.value != nullptr;
 }
 
 void ADSR::set_attack(float p_attack) {
-	attack = std::max(p_attack, MIN_TIME);
+	attack.set(std::max(p_attack, MIN_TIME));
 }
 
 float ADSR::get_attack() const {
-	return attack;
+	return attack.shared;
 }
 
 void ADSR::set_decay(float p_decay) {
-	decay = std::max(p_decay, MIN_TIME);
+	decay.set(std::max(p_decay, MIN_TIME));
 }
 
 float ADSR::get_decay() const {
-	return decay;
+	return decay.shared;
 }
 
 void ADSR::set_sustain(float p_sustain) {
-	sustain_level = CLAMP(p_sustain, 0.0f, 1.0f);
+	sustain_level.set(CLAMP(p_sustain, 0.0f, 1.0f));
 }
 
 float ADSR::get_sustain() const {
-	return sustain_level;
+	return sustain_level.shared;
 }
 
 void ADSR::set_release(float p_release) {
-	release = std::max(p_release, MIN_TIME);
+	release.set(std::max(p_release, MIN_TIME));
 }
 
 float ADSR::get_release() const {
-	return release;
+	return release.shared;
 }
 
 void ADSR::set_attack_type(CurveType p_type) {

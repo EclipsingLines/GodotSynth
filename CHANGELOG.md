@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The cue controls `attack`, `decay`, `sustain` and `release` work on every built-in instrument where they make sense, in seconds (sustain 0 to 1), and `pan` (0 left, 0.5 centre, 1 right) on every instrument that makes a sound. A longer `decay` opens the hi-hat. Saved patches with an ADSR, and resonator patches, have them without any mapping. A cue that already wrote one of these controls on a built-in instrument now sounds different: before, it did nothing.
+- Parameter names that reach inside a modulation, in `set_parameter`, `schedule_parameter`, `schedule_parameter_ramp`, `has_parameter`, note controls and catalog targets: `<param>.amount`, `<param>.source.<field>` and `<param>.note`, such as `amplitude.source.decay` or `fx0.cutoff.source.rate`. A note's own value lasts for that note (`tests/test_envelope_controls.gd`).
+- `pan` as a parameter of `AudioSynthPlayer` and `SynthOfflineMixer`: equal power per voice.
+- The warning `W_UNKNOWN_CONTROL` when a cue pattern sets a control that its instrument does not have.
 - Code completion in the **Cue** dock, as you type and on Ctrl+Space: statements, functions, methods, instruments (project catalog and saved patches included), scales, notes, the states and params of the file and an instrument's controls, with a hint of the arguments inside a call (`tests/test_cue_completion.gd`, `tests/test_cue_typing.gd`)
 - Help on hover in the **Cue** dock, with signatures and examples, and wavy underlines under the words that errors and warnings are about
 - The cue language reference has a table of keywords, and its function table says what each function does.
@@ -32,6 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `schedule_parameter` and `schedule_parameter_ramp` warn about a name no voice has, instead of doing nothing silently.
+- `CueRenderer`, without a `tail_sec` of its own, renders on for as long as a cue lengthens a release or a ringing decay.
+- `LFO`: a `rate` that changes while the source runs keeps the wave where it is instead of jumping.
 - A faster sound engine with the same output, sample for sample. On x86_64 Linux, plain virtual analog voices take less than half the time they took before, and voices with a filter about a third (`tools/bench.sh`).
 - A control bound to a param in a cue glides over the scheduling window instead of stepping, live and offline. The first value is still set at once.
 - A scheduled parameter change takes one place in a player's event queue instead of one per voice.

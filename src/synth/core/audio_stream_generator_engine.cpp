@@ -148,6 +148,78 @@ Ref<ModulatedParameter> AudioStreamGeneratorEngine::resolve_parameter(const Stri
 	return resolve_effect_parameter(effect_chain, p_name);
 }
 
+SynthTarget AudioStreamGeneratorEngine::resolve_target_in(const ParameterLookup &p_find, const String &p_name) {
+	SynthTarget target;
+	target.parameter = p_find(p_name);
+	if (target.parameter.is_valid()) {
+		target.value = target.parameter->base_slot();
+		return target;
+	}
+	if (p_name.ends_with(".amount")) {
+		target.parameter = p_find(p_name.trim_suffix(".amount"));
+		if (target.parameter.is_valid() && target.parameter->get_mod_source_ptr() != nullptr) {
+			target.value = target.parameter->amount_slot();
+			target.note_scoped = true;
+		}
+		return target;
+	}
+	if (p_name.ends_with(".note")) {
+		target.parameter = p_find(p_name.trim_suffix(".note"));
+		if (target.parameter.is_valid()) {
+			target.value = target.parameter->base_slot();
+			target.note_scoped = true;
+		}
+		return target;
+	}
+	const int at = p_name.rfind(".source.");
+	if (at <= 0) {
+		return target;
+	}
+	target.parameter = p_find(p_name.left(at));
+	if (target.parameter.is_null()) {
+		return target;
+	}
+	target.source = target.parameter->get_mod_source();
+	SynthSourceField field;
+	if (target.source.is_valid() && target.source->find_field(p_name.substr(at + 8), field)) {
+		target.value = field.value;
+		target.mark = field.mark;
+		target.lo = field.lo;
+		target.hi = field.hi;
+		target.next_note_only = field.next_note_only;
+		target.note_scoped = true;
+	}
+	return target;
+}
+
+String AudioStreamGeneratorEngine::describe_unknown_in(const ParameterLookup &p_find, const String &p_name) {
+	String base = p_name.trim_suffix(".amount");
+	const int at = p_name.rfind(".source.");
+	if (at > 0) {
+		base = p_name.left(at);
+	}
+	if (base == p_name) {
+		return "no parameter '" + p_name + "'";
+	}
+	const Ref<ModulatedParameter> parameter = p_find(base);
+	if (parameter.is_null()) {
+		return "no parameter '" + base + "'";
+	}
+	const Ref<ModulationSource> source = parameter->get_mod_source();
+	if (source.is_null()) {
+		return "'" + base + "' has no modulation source";
+	}
+	return "the " + source->get_class() + " of '" + base + "' has no field '" + p_name.substr(at + 8) + "', its fields are " + source->get_field_names();
+}
+
+SynthTarget AudioStreamGeneratorEngine::resolve_target(const String &p_name) const {
+	return resolve_target_in([this](const String &p_param) { return resolve_parameter(p_param); }, p_name);
+}
+
+String AudioStreamGeneratorEngine::describe_unknown(const String &p_name) const {
+	return describe_unknown_in([this](const String &p_param) { return resolve_parameter(p_param); }, p_name);
+}
+
 Ref<ModulatedParameter> AudioStreamGeneratorEngine::resolve_effect_parameter(const Ref<EffectChain> &p_chain, const String &p_name) {
 	if (p_chain.is_null()) {
 		return Ref<ModulatedParameter>();

@@ -12,21 +12,25 @@ public:
 	virtual Ref<ModulationSource> duplicate() const override {
 		Ref<LFO> dup;
 		dup.instantiate();
-		dup->set_rate(rate);
+		dup->set_rate(rate.shared);
 		dup->set_wave_type(wave_type);
-		dup->set_amplitude(amplitude);
-		dup->set_phase_offset(phase_offset);
-		dup->set_pulse_width(pulse_width);
+		dup->set_amplitude(amplitude.shared);
+		dup->set_phase_offset(phase_offset.shared);
+		dup->set_pulse_width(pulse_width.shared);
 		return dup;
 	}
 
 private:
-	float rate; // Frequency in Hz
+	SynthNoteValue rate; // Frequency in Hz
 	WaveHelper::WaveType wave_type;
-	float amplitude;
-	float phase_offset;
+	SynthNoteValue amplitude;
+	SynthNoteValue phase_offset;
 	double phase;
-	float pulse_width;
+	SynthNoteValue pulse_width;
+	// A rate that changes keeps the wave where it is: phase_shift makes up
+	// for the difference. used_rate is negative before the first value.
+	mutable float used_rate = -1.0f;
+	mutable double phase_shift = 0.0;
 
 	// The wave at p_phase, always within -1 to 1
 	float wave_value(float p_phase) const;
@@ -44,6 +48,9 @@ public:
 	// Implement ModulationSource interface
 	float get_value(const Ref<SynthNoteContext> &context) const override;
 	void reset() override;
+	bool find_field(const String &p_name, SynthSourceField &r_field) override;
+	String get_field_names() const override { return "rate, amplitude, phase_offset, pulse_width"; }
+	void end_note_values() override;
 
 	void set_pulse_width(float p_pulse_width);
 	float get_pulse_width() const;

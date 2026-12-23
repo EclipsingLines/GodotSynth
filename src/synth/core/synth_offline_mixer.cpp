@@ -128,7 +128,7 @@ bool SynthOfflineMixer::schedule_note(int p_track, float p_note, float p_velocit
 		}
 		const int slot = track.pool->resolve_control(name);
 		if (slot < 0) {
-			UtilityFunctions::push_warning("SynthOfflineMixer: unknown control '" + name + "'");
+			UtilityFunctions::push_warning("SynthOfflineMixer: unknown control '" + name + "': " + track.pool->describe_unknown(name));
 			continue;
 		}
 
@@ -177,7 +177,7 @@ bool SynthOfflineMixer::queue_parameter(int p_type, int p_track, const String &p
 			? track.playback->master_parameter_set(effect_name)
 			: track.pool->parameter_set(p_name);
 	if (!event.targets) {
-		UtilityFunctions::push_warning("SynthOfflineMixer: unknown parameter '" + p_name + "'");
+		UtilityFunctions::push_warning("SynthOfflineMixer: unknown parameter '" + p_name + "': " + track.pool->describe_unknown(p_name));
 		return false;
 	}
 	event.value = p_value;

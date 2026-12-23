@@ -12,7 +12,11 @@
       "controls": {
         "lpf": {"target": "fx0.cutoff", "lo": 20, "hi": 20000, "curve": "linear", "out_lo": 20, "out_hi": 20000},
         "lpq": {"target": "fx0.resonance", "lo": 0, "hi": 1, "curve": "linear", "out_lo": 0, "out_hi": 1},
-        "detune": {"target": "pitch", "lo": -100, "hi": 100, "curve": "linear", "out_lo": -1, "out_hi": 1}
+        "detune": {"target": "pitch", "lo": -100, "hi": 100, "curve": "linear", "out_lo": -1, "out_hi": 1},
+        "attack": {"target": "amplitude.source.attack", "lo": 0.001, "hi": 2, "curve": "linear", "out_lo": 0.001, "out_hi": 2},
+        "decay": {"target": "amplitude.source.decay", "lo": 0.01, "hi": 3, "curve": "linear", "out_lo": 0.01, "out_hi": 3},
+        "sustain": {"target": "amplitude.source.sustain", "lo": 0, "hi": 1, "curve": "linear", "out_lo": 0, "out_hi": 1},
+        "release": {"target": "amplitude.source.release", "lo": 0.005, "hi": 3, "curve": "linear", "out_lo": 0.005, "out_hi": 3}
       }
     },
     "lead": {
@@ -24,7 +28,11 @@
       "default_note": 72,
       "trim_db": -9.5,
       "controls": {
-        "detune": {"target": "pitch", "lo": -100, "hi": 100, "curve": "linear", "out_lo": -1, "out_hi": 1}
+        "detune": {"target": "pitch", "lo": -100, "hi": 100, "curve": "linear", "out_lo": -1, "out_hi": 1},
+        "attack": {"target": "amplitude.source.attack", "lo": 0.001, "hi": 2, "curve": "linear", "out_lo": 0.001, "out_hi": 2},
+        "decay": {"target": "amplitude.source.decay", "lo": 0.01, "hi": 3, "curve": "linear", "out_lo": 0.01, "out_hi": 3},
+        "sustain": {"target": "amplitude.source.sustain", "lo": 0, "hi": 1, "curve": "linear", "out_lo": 0, "out_hi": 1},
+        "release": {"target": "amplitude.source.release", "lo": 0.005, "hi": 3, "curve": "linear", "out_lo": 0.005, "out_hi": 3}
       }
     },
     "pad": {
@@ -38,7 +46,11 @@
       "controls": {
         "lpf": {"target": "fx0.cutoff", "lo": 20, "hi": 20000, "curve": "linear", "out_lo": 20, "out_hi": 20000},
         "lpq": {"target": "fx0.resonance", "lo": 0, "hi": 1, "curve": "linear", "out_lo": 0, "out_hi": 1},
-        "detune": {"target": "pitch", "lo": -100, "hi": 100, "curve": "linear", "out_lo": -1, "out_hi": 1}
+        "detune": {"target": "pitch", "lo": -100, "hi": 100, "curve": "linear", "out_lo": -1, "out_hi": 1},
+        "attack": {"target": "amplitude.source.attack", "lo": 0.005, "hi": 4, "curve": "linear", "out_lo": 0.005, "out_hi": 4},
+        "decay": {"target": "amplitude.source.decay", "lo": 0.01, "hi": 4, "curve": "linear", "out_lo": 0.01, "out_hi": 4},
+        "sustain": {"target": "amplitude.source.sustain", "lo": 0, "hi": 1, "curve": "linear", "out_lo": 0, "out_hi": 1},
+        "release": {"target": "amplitude.source.release", "lo": 0.01, "hi": 4, "curve": "linear", "out_lo": 0.01, "out_hi": 4}
       }
     },
     "kick": {
@@ -51,7 +63,10 @@
       "trim_db": -5.4,
       "controls": {
         "lpf": {"target": "fx0.cutoff", "lo": 20, "hi": 20000, "curve": "linear", "out_lo": 20, "out_hi": 20000},
-        "lpq": {"target": "fx0.resonance", "lo": 0, "hi": 1, "curve": "linear", "out_lo": 0, "out_hi": 1}
+        "lpq": {"target": "fx0.resonance", "lo": 0, "hi": 1, "curve": "linear", "out_lo": 0, "out_hi": 1},
+        "attack": {"target": "amplitude.source.attack", "lo": 0.001, "hi": 0.1, "curve": "linear", "out_lo": 0.001, "out_hi": 0.1},
+        "decay": {"target": "amplitude.source.ring", "lo": 0.03, "hi": 2, "curve": "linear", "out_lo": 0.03, "out_hi": 2},
+        "release": {"target": "amplitude.source.release", "lo": 0.005, "hi": 1, "curve": "linear", "out_lo": 0.005, "out_hi": 1}
       }
     },
     "snare": {
@@ -63,19 +78,25 @@
       "default_note": 48,
       "trim_db": -6.2,
       "controls": {
-        "hpf": {"target": "fx0.cutoff", "lo": 20, "hi": 20000, "curve": "linear", "out_lo": 20, "out_hi": 20000}
+        "hpf": {"target": "fx0.cutoff", "lo": 20, "hi": 20000, "curve": "linear", "out_lo": 20, "out_hi": 20000},
+        "attack": {"target": "amplitude.source.attack", "lo": 0.001, "hi": 0.1, "curve": "linear", "out_lo": 0.001, "out_hi": 0.1},
+        "decay": {"target": "amplitude.source.ring", "lo": 0.02, "hi": 2, "curve": "linear", "out_lo": 0.02, "out_hi": 2},
+        "release": {"target": "amplitude.source.release", "lo": 0.005, "hi": 1, "curve": "linear", "out_lo": 0.005, "out_hi": 1}
       }
     },
     "hat": {
       "preset": "HiHatPreset",
       "role": "drums",
       "tags": ["bright", "noisy", "short"],
-      "description": "Closed hi-hat: noise and square layers, high-pass filter, bitcrush.",
+      "description": "Hi-hat: noise and square layers, high-pass filter, bitcrush. Closed as it is; decay(0.4) opens it.",
       "polyphony": 4,
       "default_note": 84,
       "trim_db": -2.7,
       "controls": {
-        "hpf": {"target": "fx0.cutoff", "lo": 20, "hi": 20000, "curve": "linear", "out_lo": 20, "out_hi": 20000}
+        "hpf": {"target": "fx0.cutoff", "lo": 20, "hi": 20000, "curve": "linear", "out_lo": 20, "out_hi": 20000},
+        "attack": {"target": "amplitude.source.attack", "lo": 0.001, "hi": 0.1, "curve": "linear", "out_lo": 0.001, "out_hi": 0.1},
+        "decay": {"target": "amplitude.source.ring", "lo": 0.01, "hi": 1.5, "curve": "linear", "out_lo": 0.01, "out_hi": 1.5},
+        "release": {"target": "amplitude.source.release", "lo": 0.005, "hi": 1, "curve": "linear", "out_lo": 0.005, "out_hi": 1}
       }
     },
     "arp": {
@@ -87,7 +108,11 @@
       "default_note": 72,
       "trim_db": -2.0,
       "controls": {
-        "detune": {"target": "pitch", "lo": -100, "hi": 100, "curve": "linear", "out_lo": -1, "out_hi": 1}
+        "detune": {"target": "pitch", "lo": -100, "hi": 100, "curve": "linear", "out_lo": -1, "out_hi": 1},
+        "attack": {"target": "amplitude.source.attack", "lo": 0.001, "hi": 0.5, "curve": "linear", "out_lo": 0.001, "out_hi": 0.5},
+        "decay": {"target": "amplitude.source.ring", "lo": 0.01, "hi": 2, "curve": "linear", "out_lo": 0.01, "out_hi": 2},
+        "sustain": {"target": "amplitude.source.sustain", "lo": 0, "hi": 1, "curve": "linear", "out_lo": 0, "out_hi": 1},
+        "release": {"target": "amplitude.source.release", "lo": 0.005, "hi": 3, "curve": "linear", "out_lo": 0.005, "out_hi": 3}
       }
     },
     "marker": {

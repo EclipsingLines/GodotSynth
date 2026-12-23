@@ -136,8 +136,10 @@ A cue that would be too heavy to play is rejected when it is loaded. Ordinary ga
 | `s("kick")` before any state | Put the layer inside a state | A layer outside a state is invalid. |
 | `transition a -> b fade 1 on bar` | `transition a -> b on bar fade 1` | Clauses go `on`, then `fade`, then `fill`. |
 | `gain(1.)` | `gain(1)` or `gain(1.0)` | A decimal point needs digits after it. |
-| `s("lead").attack(0.1)` | `s("lead").gain(0.8)` | `attack` is not an available control. |
+| `s("kick").sustain(0.5)` | `s("kick").decay(0.5)` | Drums have no `sustain`: use only the controls the table lists for the instrument. |
 
 ## Musical guidance
+
+`attack`, `decay` and `release` are in seconds, `sustain` is 0 to 1 and `pan` is 0 (left) to 1 (right), 0.5 in the middle. A longer `decay` opens a hi-hat (`s("hat*4").decay("0.05 0.4")`).
 
 Choose a key and keep every pitched layer in it. Give states different energy through the number of layers, rhythmic density and tempo feel rather than through unrelated keys. Fades of 1 to 4 cycles sound natural. Use `param` plus `bind` for continuous intensity such as danger, speed or depth. Keep gains below 1 so stacked layers do not clip. Every state needs at least one layer.

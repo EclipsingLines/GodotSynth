@@ -13,17 +13,25 @@ class ADSR : public ModulationSource {
 
 public:
 	virtual bool is_release_finished() const override { return current_stage == OFF; }
-	virtual bool is_resting_at_zero() const override { return current_stage == SUSTAIN && sustain_level < NoteEnding::SILENT_AMPLITUDE; }
-	virtual float get_release_time() const override { return release; }
-	virtual float get_time_to_rest_at_zero() const override { return sustain_level < NoteEnding::SILENT_AMPLITUDE ? attack + decay : -1.0f; }
+	virtual bool is_resting_at_zero() const override { return current_stage == SUSTAIN && used_sustain < NoteEnding::SILENT_AMPLITUDE; }
+	virtual float get_release_time() const override { return release.value; }
+	virtual float get_time_to_rest_at_zero() const override { return sustain_level.value < NoteEnding::SILENT_AMPLITUDE ? attack.value + decay.value : -1.0f; }
+
+	virtual bool find_field(const String &p_name, SynthSourceField &r_field) override;
+	virtual String get_field_names() const override { return "attack, decay, sustain, release, ring"; }
+	virtual void end_note_values() override;
+	// True once something set a time or level while playing, so that attack
+	// plus decay no longer tells when the envelope is at rest.
+	bool is_changed() const { return attack.is_changed() || decay.is_changed() || sustain_level.is_changed() || release.is_changed() || ring.is_changed(); }
 
 	virtual Ref<ModulationSource> duplicate() const override {
 		Ref<ADSR> dup;
 		dup.instantiate();
-		dup->set_attack(attack);
-		dup->set_decay(decay);
-		dup->set_sustain(sustain_level);
-		dup->set_release(release);
+		dup->set_attack(attack.shared);
+		dup->set_decay(decay.shared);
+		dup->set_sustain(sustain_level.shared);
+		dup->set_release(release.shared);
+		dup->ring.set(ring.shared);
 
 		// Copy curve types
 		dup->set_attack_type(attack_type);
@@ -52,10 +60,13 @@ public:
 
 private:
 	// ADSR parameters.
-	float attack;
-	float decay;
-	float sustain_level;
-	float release;
+	SynthNoteValue attack;
+	SynthNoteValue decay;
+	SynthNoteValue sustain_level;
+	SynthNoteValue release;
+	// On: a note released during attack or decay finishes them first, so that
+	// the decay is heard in full however short the note is.
+	SynthNoteValue ring{ 0.0f };
 	float total_time;
 	float release_level;
 
@@ -71,6 +82,13 @@ private:
 	mutable Stage current_stage;
 	mutable double stage_start_time; // Stores the note_time when the current stage began
 	mutable float release_start_level; // Stores the level at the start of release
+	mutable float stage_duration = 0.0f; // Of the running stage, as last read
+	mutable float used_sustain = 0.0f; // Follows sustain_level without a step
+	mutable double last_time = 0.0;
+
+	// The time the running stage takes, as set now.
+	float duration_of(Stage p_stage) const { return p_stage == ATTACK ? attack.value : (p_stage == DECAY ? decay.value : release.value); }
+	void enter(Stage p_stage, double p_time) const;
 
 protected:
 	static void _bind_methods();

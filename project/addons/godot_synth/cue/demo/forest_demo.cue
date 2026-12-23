@@ -14,7 +14,8 @@ state explore:
 state tense:
   bass.fast(2).lpf(1400)
   n("<0 2 4 [6 4]>").scale("D4:minor").s("pad")
-  s("hat*8").gain(0.6)
+  // The last hit of each bar is open: a longer decay.
+  s("hat*8").gain(0.6).decay("0.08 0.08 0.08 0.08 0.08 0.08 0.08 0.4")
 
 state combat:
   bass.fast(2)

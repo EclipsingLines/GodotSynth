@@ -464,7 +464,7 @@ Ref<SynthNoteContext> AudioSynthPlayer::schedule_note(int p_note, float p_veloci
 		}
 		const int slot = voice_pool->resolve_control(control.first);
 		if (slot < 0) {
-			UtilityFunctions::push_warning("AudioSynthPlayer: unknown control '" + control.first + "'");
+			UtilityFunctions::push_warning("AudioSynthPlayer: unknown control '" + control.first + "': " + voice_pool->describe_unknown(control.first));
 			continue;
 		}
 		SynthNoteEvent param_event;
@@ -521,6 +521,8 @@ void AudioSynthPlayer::queue_parameter(int p_type, const String &p_name, float p
 	event.type = (SynthNoteEvent::Type)p_type;
 	event.targets = resolve_targets(p_name);
 	if (!event.targets) {
+		const String why = voice_pool.is_valid() && !p_name.begins_with("master.") ? ": " + voice_pool->describe_unknown(p_name) : String();
+		UtilityFunctions::push_warning(String("AudioSynthPlayer: ") + p_what + ": unknown parameter '" + p_name + "'" + why);
 		return;
 	}
 	event.value = p_value;
@@ -554,6 +556,32 @@ void AudioSynthPlayer::schedule_gain_ramp(float p_gain, int64_t p_frame, int p_r
 	}
 }
 
+Ref<ModulatedParameter> AudioSynthPlayer::resolve_configuration_parameter(const String &p_name) const {
+	const Ref<ModulatedParameter> param = configuration->get_parameter(p_name);
+	return param.is_valid() ? param : AudioStreamGeneratorEngine::resolve_effect_parameter(configuration->get_effect_chain(), p_name);
+}
+
+SynthTarget AudioSynthPlayer::resolve_master_target(const String &p_effect_name) const {
+	if (p_effect_name.ends_with(".note")) {
+		return SynthTarget();
+	}
+	const SynthTarget target = AudioStreamGeneratorEngine::resolve_target_in(
+			[this](const String &p_param) { return resolve_master_parameter(p_param); }, p_effect_name);
+	return target.next_note_only ? SynthTarget() : target;
+}
+
+// The configuration's own parameters and sources, which no thread plays.
+void AudioSynthPlayer::write_configuration(const SynthTarget &p_target, float p_value) {
+	if (p_target.parameter.is_valid() && p_target.value == p_target.parameter->base_slot()) {
+		p_target.parameter->set_base_value(p_value);
+		return;
+	}
+	p_target.value->set(p_target.clamp(p_value));
+	if (p_target.mark != nullptr) {
+		p_target.mark->set(1.0f);
+	}
+}
+
 Ref<ModulatedParameter> AudioSynthPlayer::resolve_master_parameter(const String &p_effect_name) const {
 	const Ref<EffectChain> chain = configuration.is_valid() ? configuration->get_master_effect_chain() : Ref<EffectChain>();
 	int index = 0;
@@ -583,7 +611,7 @@ bool AudioSynthPlayer::has_parameter(const String &p_name) const {
 			return playback->master_parameter_set(effect_name) != nullptr;
 		}
 		// No chain is playing yet: ask the configuration's.
-		return resolve_master_parameter(effect_name).is_valid();
+		return resolve_master_target(effect_name).is_valid();
 	}
 
 	// A pooled voice engine is what schedule_note and schedule_parameter resolve
@@ -591,7 +619,7 @@ bool AudioSynthPlayer::has_parameter(const String &p_name) const {
 	for (int i = 0; voice_pool.is_valid() && i < voice_pool->get_voice_count(); i++) {
 		const Ref<SynthVoice> &voice = voice_pool->get_voice(i);
 		if (voice->get_engine().is_valid()) {
-			return voice->get_engine()->resolve_parameter(p_name).is_valid();
+			return voice->resolve_target(p_name).is_valid();
 		}
 	}
 
@@ -599,7 +627,7 @@ bool AudioSynthPlayer::has_parameter(const String &p_name) const {
 	if (engine.is_null()) {
 		return false;
 	}
-	return engine->resolve_parameter(p_name).is_valid();
+	return p_name == SynthPan::NAME || engine->resolve_target(p_name).is_valid();
 }
 
 void AudioSynthPlayer::restart_stream() {
@@ -662,18 +690,19 @@ void AudioSynthPlayer::set_parameter(const String &p_name, float p_value) {
 	}
 
 	// The configuration's copy is what engines created from now on start from.
+	// "pan" has no place there.
 	String effect_name;
-	Ref<ModulatedParameter> param;
 	if (AudioStreamGeneratorEngine::parse_master_name(p_name, effect_name)) {
-		param = resolve_master_parameter(effect_name);
-	} else {
-		param = configuration->get_parameter(p_name);
-		if (!param.is_valid()) {
-			param = AudioStreamGeneratorEngine::resolve_effect_parameter(configuration->get_effect_chain(), p_name);
+		const SynthTarget target = resolve_master_target(effect_name);
+		if (target.is_valid()) {
+			write_configuration(target, p_value);
 		}
-	}
-	if (param.is_valid()) {
-		param->set_base_value(p_value);
+	} else {
+		const SynthTarget target = AudioStreamGeneratorEngine::resolve_target_in(
+				[this](const String &p_param) { return resolve_configuration_parameter(p_param); }, p_name);
+		if (target.is_valid()) {
+			write_configuration(target, p_value);
+		}
 	}
 
 	// Engines already in the pool own duplicates of the parameter. The audio
@@ -699,9 +728,15 @@ void AudioSynthPlayer::set_parameter(const String &p_name, float p_value) {
 	server->lock();
 	if (playback.is_null() || playback->is_abandoned()) {
 		// Nothing left to play it: no queue and no ramp to take account of.
-		for (const Ref<ModulatedParameter> &target : targets->parameters) {
-			if (target.is_valid()) {
-				target->set_base_value(p_value);
+		for (const SynthTarget &target : targets->parameters) {
+			if (!target.is_valid()) {
+				continue;
+			}
+			if (!target.note_scoped && target.parameter.is_valid()) {
+				target.parameter->set_base_value(p_value);
+			} else {
+				target.drop_note();
+				target.write_shared(p_value);
 			}
 		}
 	} else {

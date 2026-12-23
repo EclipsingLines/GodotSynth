@@ -1,5 +1,6 @@
 #include "articulation_mod_source.h"
 #include "../../core/synth_note_context.h"
+#include <cfloat>
 #include <godot_cpp/core/class_db.hpp>
 
 namespace godot {
@@ -21,12 +22,12 @@ void ArticulationModSource::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "bipolar"), "set_bipolar", "get_bipolar");
 }
 void ArticulationModSource::reset() {
-	// Nothing to reset for velocity (stateless)
+	end_note_values();
 }
 
 ArticulationModSource::ArticulationModSource() {
-	min_value = 0.0f;
-	max_value = 1.0f;
+	min_value.set(0.0f);
+	max_value.set(1.0f);
 	bipolar = false;
 }
 ArticulationModSource::~ArticulationModSource() {
@@ -41,27 +42,27 @@ float ArticulationModSource::get_value(const Ref<SynthNoteContext> &context) con
 	if (bipolar) {
 		// Articulation 0 gives min_value, 0.5 gives 0 and 1 gives max_value
 		if (articulation <= 0.5f) {
-			return min_value + (0.0f - min_value) * (articulation / 0.5f);
+			return min_value.value + (0.0f - min_value.value) * (articulation / 0.5f);
 		}
-		return max_value * ((articulation - 0.5f) / 0.5f);
+		return max_value.value * ((articulation - 0.5f) / 0.5f);
 	}
-	return min_value + (max_value - min_value) * articulation;
+	return min_value.value + (max_value.value - min_value.value) * articulation;
 }
 
 void ArticulationModSource::set_min_value(float p_min) {
-	min_value = p_min;
+	min_value.set(p_min);
 }
 
 float ArticulationModSource::get_min_value() const {
-	return min_value;
+	return min_value.shared;
 }
 
 void ArticulationModSource::set_max_value(float p_max) {
-	max_value = p_max;
+	max_value.set(p_max);
 }
 
 float ArticulationModSource::get_max_value() const {
-	return max_value;
+	return max_value.shared;
 }
 
 void ArticulationModSource::set_bipolar(bool p_bipolar) {
@@ -74,9 +75,27 @@ bool ArticulationModSource::get_bipolar() const {
 
 Ref<ModulationSource> ArticulationModSource::duplicate() const {
 	Ref<ArticulationModSource> dup = memnew(ArticulationModSource);
-	dup->set_min_value(min_value);
-	dup->set_max_value(max_value);
+	dup->set_min_value(min_value.shared);
+	dup->set_max_value(max_value.shared);
 	dup->set_bipolar(bipolar);
 	return dup;
 }
+
+void ArticulationModSource::end_note_values() {
+	min_value.end_note();
+	max_value.end_note();
+}
+
+bool ArticulationModSource::find_field(const String &p_name, SynthSourceField &r_field) {
+	r_field = SynthSourceField();
+	r_field.lo = -FLT_MAX;
+	r_field.hi = FLT_MAX;
+	if (p_name == "min_value") {
+		r_field.value = &min_value;
+	} else if (p_name == "max_value") {
+		r_field.value = &max_value;
+	}
+	return r_field.value != nullptr;
+}
+
 } //namespace godot

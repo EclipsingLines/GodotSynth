@@ -1,8 +1,10 @@
 #pragma once
 #include "../effects/effect_chain.h"
+#include "synth_target.h"
 #include <atomic>
 #include <godot_cpp/classes/resource.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
+#include <functional>
 #include <godot_cpp/variant/packed_float32_array.hpp>
 #include <vector>
 
@@ -86,6 +88,18 @@ public:
 	// effect parameter of this engine's own effect chain. THE lookup for controls and
 	// schedule_parameter; do not call get_parameter(name) directly for user-supplied names.
 	Ref<ModulatedParameter> resolve_parameter(const String &p_name) const;
+
+	// What a name can stand for, beyond the parameters resolve_parameter() finds:
+	// "<param>.amount" (of its modulation), "<param>.source.<field>" and
+	// "<param>.note" (the base value, for one note only when a note's control).
+	// p_find looks a parameter up. Main thread only.
+	using ParameterLookup = std::function<Ref<ModulatedParameter>(const String &)>;
+	static SynthTarget resolve_target_in(const ParameterLookup &p_find, const String &p_name);
+	// Why resolve_target_in() found nothing, for a warning.
+	static String describe_unknown_in(const ParameterLookup &p_find, const String &p_name);
+	// resolve_target_in() over resolve_parameter().
+	SynthTarget resolve_target(const String &p_name) const;
+	String describe_unknown(const String &p_name) const;
 
 	// Create a duplicate of this engine
 	virtual Ref<AudioStreamGeneratorEngine> duplicate() const;

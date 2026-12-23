@@ -48,6 +48,8 @@ void SynthVoice::start(const Ref<SynthNoteContext> &p_context) {
 		context->drop();
 	}
 	context = p_context;
+	// A voice that is still heard moves to the new note's place, else it is there.
+	pan.note_start(active && level > SILENT_OUTPUT);
 	active = true;
 	rung_frames = -1;
 	level = 0.0f;
@@ -65,6 +67,14 @@ void SynthVoice::set_engine(const Ref<AudioStreamGeneratorEngine> &p_engine) {
 
 Ref<AudioStreamGeneratorEngine> SynthVoice::get_engine() const {
 	return engine;
+}
+
+SynthTarget SynthVoice::resolve_target(const String &p_name) const {
+	if (engine.is_null()) {
+		return SynthTarget();
+	}
+	const SynthTarget target = engine->resolve_target(p_name);
+	return target.is_valid() || p_name != SynthPan::NAME ? target : pan.target();
 }
 
 bool SynthVoice::is_active() const {
