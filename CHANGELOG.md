@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CuePlayer.play_quantized(instrument, note, quant, options)`: single sound effects on the music's beat grid (`"now"`, `"beat"`, `"bar"`, `"beat/N"`), each instrument on its own player, with a longest wait, and `prepare_one_shots()`, `one_shot_bus` and `get_dropped_one_shot_count()`.
 - `CuePlayer.key` with `snap_note()` and `scale_note()`, to keep those effects in the key of the music.
 - The cue demo has a "Pick up coin" button.
+- A cue editor in the **Cue** bottom dock: double-click a `.cue` file to edit it with highlighting, comment toggling and find. Errors and warnings from the same check as `cue_check` mark their lines while you type and are listed below the text. It handles several open files, files changed, moved or deleted by other programs, and read-only files; text left unsaved is offered again the next time (`tests/test_cue_editor.gd`)
 
 ### Changed
 
