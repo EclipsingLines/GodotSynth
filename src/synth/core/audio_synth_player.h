@@ -84,6 +84,7 @@ private:
 	void release_playback();
 	// play() on a playing player gives it a new playback: takes that one over.
 	void follow_play();
+	void abandon_replaced();
 
 	// Helper methods for voice pool
 	void initialize_voice_pool();

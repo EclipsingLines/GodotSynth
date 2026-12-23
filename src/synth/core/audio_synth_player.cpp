@@ -108,11 +108,7 @@ void AudioSynthPlayer::_process(double delta) {
 
 	follow_play();
 	if (replaced_playback.is_valid() && Time::get_singleton()->get_ticks_msec() - replaced_at_msec >= STOP_GRACE_MSEC) {
-		AudioServer *server = AudioServer::get_singleton();
-		server->lock();
-		replaced_playback->abandon(); // Its notes read as finished
-		server->unlock();
-		replaced_playback.unref();
+		abandon_replaced();
 	}
 
 	// A stopped stream drops its notes: they read as finished, also when nothing
@@ -154,6 +150,16 @@ void AudioSynthPlayer::release_playback() {
 	server->unlock();
 }
 
+void AudioSynthPlayer::abandon_replaced() {
+	if (replaced_playback.is_valid()) {
+		AudioServer *server = AudioServer::get_singleton();
+		server->lock();
+		replaced_playback->abandon(); // Its notes read as finished
+		server->unlock();
+		replaced_playback.unref();
+	}
+}
+
 void AudioSynthPlayer::follow_play() {
 	if (playback.is_null() || !has_stream_playback()) {
 		return;
@@ -164,6 +170,7 @@ void AudioSynthPlayer::follow_play() {
 	if (synth == nullptr || synth == playback.ptr()) {
 		return;
 	}
+	abandon_replaced(); // Two play() in a row
 	replaced_playback = playback;
 	replaced_at_msec = Time::get_singleton()->get_ticks_msec();
 	// The one before fades out with its own voices.

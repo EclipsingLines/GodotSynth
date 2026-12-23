@@ -336,6 +336,15 @@ func test_steps_of_nodes_and_volume() -> void:
 	await wait(32)
 	var sounds := await listen()
 	check("without a host, a note after play() sounds", peak(sounds.Own) > 0.1 and not note.is_note_finished(), str(peak(sounds.Own)))
+	bare.play()
+	var between := hold(bare, 45)
+	bare.play()
+	var last_note := hold(bare, 45)
+	await create_timer(0.3).timeout
+	await wait()
+	check("after two play() in a row the earlier notes read as finished",
+			note.is_note_finished() and between.is_note_finished() and not last_note.is_note_finished(),
+			"%s %s %s" % [note.is_note_finished(), between.is_note_finished(), last_note.is_note_finished()])
 	bare.free()
 	await wait()
 
