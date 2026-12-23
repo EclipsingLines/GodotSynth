@@ -139,7 +139,11 @@ play() {
 	if [ "$code" -ne 0 ] || [ -n "$bad" ] || ! grep -q -E '^SMOKE DONE [0-9]+ checks, 0 failed$' "$log"; then
 		failed=1
 		[ -z "$bad" ] || printf 'Unexpected errors or warnings:\n%s\n' "$bad"
-		[ "$code" -ne 124 ] && [ "$code" -ne 137 ] || echo "The game did not quit within 90 s."
+		if [ "$code" -eq 124 ] || [ "$code" -eq 137 ]; then
+			echo "The game did not quit within 90 s."
+		elif [ "$code" -gt 128 ]; then
+			echo "The game crashed (signal $((code - 128))). A release template crashes where a debug one reports a script error."
+		fi
 		echo "FAILED: $name (exit $code). Last 40 lines:"
 		tail -n 40 "$log"
 	fi
