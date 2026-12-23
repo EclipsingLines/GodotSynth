@@ -165,6 +165,7 @@ bool SynthOfflineMixer::schedule_parameter(int p_track, const String &p_name, fl
 		event.type = SynthNoteEvent::SET_PARAMETER;
 		event.frame = p_frame;
 		event.parameter = parameter;
+		event.pool = track.pool;
 		event.value = p_value;
 		track.queue.push_back(event);
 		found = true;

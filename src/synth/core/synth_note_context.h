@@ -214,7 +214,7 @@ public:
 
 	// Main thread: the playback that keeps a reference to this context, so that
 	// the audio thread never holds the last one.
-	const void *kept_by = nullptr;
+	uint64_t kept_by = 0;
 
 	/**
 	 * @brief Sets the note-on time.

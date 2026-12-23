@@ -51,6 +51,8 @@ struct SynthNoteEvent {
 	Ref<SynthVoice> voice;
 	Ref<SynthNoteContext> context;
 	Ref<ModulatedParameter> parameter;
+	// Also on a SET_PARAMETER for a parameter of one of its voices, so that the
+	// voices outlive the event.
 	Ref<SynthVoicePool> pool;
 	// SET_MASTER_CHAIN: the new chain going in. The audio thread leaves the
 	// previous chain in this slot, so it's released by the next push into the
@@ -98,6 +100,8 @@ private:
 	// A reference to everything the queued events point at, so that the audio
 	// thread never lets go of the last one and nothing is freed there. Guarded by
 	// producer_mutex; emptied of what only they still hold (collect_locked()).
+	// `serial` marks what is in these lists already (see kept_by).
+	const uint64_t serial;
 	std::vector<Ref<SynthNoteContext>> kept_contexts;
 	std::vector<Ref<SynthVoice>> kept_voices; // Those of START_VOICE events
 	std::vector<Ref<SynthVoicePool>> kept_pools;
@@ -106,7 +110,6 @@ private:
 	std::atomic<int64_t> stolen_notes{ 0 };
 
 	void keep_locked(const SynthNoteEvent &p_event);
-	void keep_pool_locked(const Ref<SynthVoicePool> &p_pool);
 	void collect_locked();
 
 	// Events whose frame is still ahead, sorted by frame ascending, stable for equal frames.
@@ -252,9 +255,6 @@ public:
 	void push_events_locked(const SynthNoteEvent *p_events, int p_count);
 	void count_refused(int p_count);
 
-	// Main thread: for events that point into p_pool without naming it, such as
-	// SET_PARAMETER on its voices. Call it before pushing them.
-	void keep_pool(const Ref<SynthVoicePool> &p_pool);
 	// Main thread: lets go of what the audio thread is done with.
 	void collect();
 

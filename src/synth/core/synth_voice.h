@@ -78,7 +78,7 @@ protected:
 
 public:
 	// Main thread: see SynthNoteContext::kept_by.
-	const void *kept_by = nullptr;
+	uint64_t kept_by = 0;
 
 	SynthVoice();
 	~SynthVoice();
@@ -94,10 +94,10 @@ public:
 	// Audio thread, for the choice of a voice (see the members above). A note
 	// that is over counts as ringing out.
 	int32_t get_rung_frames() const {
-		if (rung_frames < 0 && context.is_valid() && context->is_note_finished()) {
-			return 0;
+		if (context.is_null() || context->get_note_state() < SynthNoteContext::NOTE_STATE_RELEASED) {
+			return -1; // Also after note_on() on the same context, before it is rendered.
 		}
-		return rung_frames;
+		return rung_frames < 0 && context->is_note_finished() ? 0 : rung_frames;
 	}
 	float get_level() const { return level; }
 	uint64_t get_order() const { return order; }

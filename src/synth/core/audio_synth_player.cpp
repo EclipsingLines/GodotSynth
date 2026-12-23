@@ -497,12 +497,10 @@ void AudioSynthPlayer::schedule_parameter(const String &p_name, float p_value, i
 		SynthNoteEvent event;
 		event.type = SynthNoteEvent::SET_PARAMETER;
 		event.parameter = engine_param;
+		event.pool = voice_pool;
 		event.value = p_value;
 		event.frame = p_frame;
 		events.push_back(event);
-	}
-	if (!events.empty()) {
-		playback->keep_pool(voice_pool);
 	}
 	if (!events.empty() && !playback->push_events(events.data(), (int)events.size())) {
 		UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, schedule_parameter dropped.");
@@ -614,9 +612,6 @@ void AudioSynthPlayer::set_parameter(const String &p_name, float p_value) {
 
 	// Engines already in the pool own duplicates of the parameter. The audio
 	// thread may be reading them, so the change is queued and applied there.
-	if (playback.is_valid() && voice_pool.is_valid()) {
-		playback->keep_pool(voice_pool);
-	}
 	for (int i = 0; voice_pool.is_valid() && i < voice_pool->get_voice_count(); i++) {
 		const Ref<SynthVoice> &voice = voice_pool->get_voice(i);
 		if (!voice->get_engine().is_valid()) {
@@ -635,6 +630,7 @@ void AudioSynthPlayer::set_parameter(const String &p_name, float p_value) {
 		SynthNoteEvent event;
 		event.type = SynthNoteEvent::SET_PARAMETER;
 		event.parameter = engine_param;
+		event.pool = voice_pool;
 		event.value = p_value;
 		if (!playback->push_event(event)) {
 			UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, set_parameter dropped.");

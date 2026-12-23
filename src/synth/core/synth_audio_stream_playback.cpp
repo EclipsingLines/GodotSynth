@@ -17,6 +17,7 @@ namespace {
 // Every playback that exists. Playbacks are created and freed off the audio thread.
 std::mutex live_playbacks_mutex;
 std::vector<SynthAudioStreamPlayback *> live_playbacks;
+std::atomic<uint64_t> next_serial{ 1 };
 } // namespace
 
 void SynthAudioStreamPlayback::_bind_methods() {
@@ -39,7 +40,8 @@ void SynthAudioStreamPlayback::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "sample_rate"), "set_sample_rate", "get_sample_rate");
 }
 
-SynthAudioStreamPlayback::SynthAudioStreamPlayback() {
+SynthAudioStreamPlayback::SynthAudioStreamPlayback() :
+		serial(next_serial.fetch_add(1)) {
 	std::lock_guard<std::mutex> lock(live_playbacks_mutex);
 	live_playbacks.push_back(this);
 }
@@ -52,6 +54,8 @@ SynthAudioStreamPlayback::~SynthAudioStreamPlayback() {
 void SynthAudioStreamPlayback::keep_remaining_alive() {
 	std::lock_guard<std::mutex> lock(live_playbacks_mutex);
 	for (SynthAudioStreamPlayback *playback : live_playbacks) {
+		// What no voice or event holds any more need not leak with it.
+		playback->collect();
 		// Two references: Godot calls into the extension again when the count drops to one.
 		playback->reference();
 		playback->reference();
@@ -298,34 +302,18 @@ void SynthAudioStreamPlayback::push_events_locked(const SynthNoteEvent *p_events
 }
 
 void SynthAudioStreamPlayback::keep_locked(const SynthNoteEvent &p_event) {
-	if (p_event.context.is_valid() && p_event.context->kept_by != this) {
-		p_event.context->kept_by = this;
+	if (p_event.context.is_valid() && p_event.context->kept_by != serial) {
+		p_event.context->kept_by = serial;
 		kept_contexts.push_back(p_event.context);
 	}
-	if (p_event.voice.is_valid() && p_event.voice->kept_by != this) {
-		p_event.voice->kept_by = this;
+	if (p_event.voice.is_valid() && p_event.voice->kept_by != serial) {
+		p_event.voice->kept_by = serial;
 		kept_voices.push_back(p_event.voice);
 	}
-	if (p_event.pool.is_valid()) {
-		keep_pool_locked(p_event.pool);
-	}
-}
-
-void SynthAudioStreamPlayback::keep_pool_locked(const Ref<SynthVoicePool> &p_pool) {
 	// Newest last, and nearly always the one asked for.
-	for (size_t i = kept_pools.size(); i > 0; i--) {
-		if (kept_pools[i - 1] == p_pool) {
-			return;
-		}
-	}
-	collect_locked(); // A new pool: the one before it may be done with.
-	kept_pools.push_back(p_pool);
-}
-
-void SynthAudioStreamPlayback::keep_pool(const Ref<SynthVoicePool> &p_pool) {
-	std::unique_lock<std::mutex> lock = lock_producers();
-	if (p_pool.is_valid()) {
-		keep_pool_locked(p_pool);
+	if (p_event.pool.is_valid() && std::find(kept_pools.rbegin(), kept_pools.rend(), p_event.pool) == kept_pools.rend()) {
+		collect_locked(); // A new pool: the one before it may be done with.
+		kept_pools.push_back(p_event.pool);
 	}
 }
 
