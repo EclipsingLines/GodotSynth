@@ -108,14 +108,17 @@ void SynthParameterRamps::cancel(const SynthParameterSet &p_set) {
 	}
 }
 
-bool SynthParameterRamps::update(int64_t p_position) {
-	bool master = false;
+SynthParameterRamps::Master SynthParameterRamps::update(int64_t p_position) {
+	bool moving = false;
+	bool ended = false;
 	const int64_t grid = p_position - (p_position - origin) % BLOCK;
 	int i = 0;
 	while (i < count) {
 		const Ramp &ramp = ramps[i];
-		master = master || ramp.set->pool == 0;
+		const bool master = ramp.set->pool == 0;
+		moving = moving || master;
 		if (p_position - ramp.start >= ramp.length) {
+			ended = ended || master;
 			finish(ramp);
 			remove(i);
 			continue;
@@ -139,7 +142,7 @@ bool SynthParameterRamps::update(int64_t p_position) {
 		}
 		i++;
 	}
-	return master;
+	return ended ? MASTER_ENDED : (moving ? MASTER_MOVING : MASTER_STILL);
 }
 
 int64_t SynthParameterRamps::frames_until_change(int64_t p_position) const {

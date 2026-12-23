@@ -216,8 +216,9 @@ float AudioStreamGeneratorEngine::get_tail_length() const {
 	return effect_chain.is_valid() ? effect_chain->get_tail_length() : 0.0f;
 }
 
-float AudioStreamGeneratorEngine::get_echo_gap() const {
-	return effect_chain.is_valid() ? effect_chain->get_echo_gap() : 0.0f;
+float AudioStreamGeneratorEngine::get_echo_sum(bool &r_muting) const {
+	r_muting = false;
+	return effect_chain.is_valid() ? effect_chain->get_echo_sum(r_muting) : 0.0f;
 }
 
 Dictionary AudioStreamGeneratorEngine::get_parameters() const {

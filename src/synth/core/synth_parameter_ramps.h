@@ -43,6 +43,9 @@ class SynthParameterRamps {
 public:
 	static constexpr int CAPACITY = 64;
 	static constexpr int BLOCK = 16;
+	// How often the length of a tail that a ramp may move is measured, on the same grid.
+	static constexpr int TAIL_FRAMES = 512;
+	static_assert(TAIL_FRAMES % BLOCK == 0, "Tail points must be grid points.");
 	// Parameters of one set that a ramp moves (the largest polyphony).
 	static constexpr int MAX_PARAMETERS = 32;
 
@@ -56,9 +59,16 @@ public:
 	void step(const SynthParameterSet &p_set, float p_value);
 	// Ends the set's ramp, if any, leaving the values.
 	void cancel(const SynthParameterSet &p_set);
+	// What a block does to master parameters.
+	enum Master {
+		MASTER_STILL, ///< No ramp of the master chain.
+		MASTER_MOVING, ///< A ramp of the master chain is under way.
+		MASTER_ENDED, ///< One reached its target.
+	};
 	// Writes the values for the block starting at p_position and drops the ramps
-	// that have ended. True if a master parameter may have moved.
-	bool update(int64_t p_position);
+	// that have ended.
+	Master update(int64_t p_position);
+	bool is_tail_point(int64_t p_position) const { return (p_position - origin) % TAIL_FRAMES == 0; }
 	// The most frames that can be mixed from p_position before values change.
 	int64_t frames_until_change(int64_t p_position) const;
 	// A note starts on voice p_voice of a pool: it follows that pool's ramps again.

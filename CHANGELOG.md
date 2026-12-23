@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A player freed by other code no longer leaves the audio locked, and so silent, when `CuePlayer` or `SynthTransport` stops.
 - Parameter changes are applied on the audio thread without emitting the `changed` signal there.
+- `set_parameter()` on a paused or stopped player is no longer undone by a change that was queued before it.
 - A note taken from its voice fades out over 3 ms instead of stopping from one sample to the next, which clicked.
 
 Planned:

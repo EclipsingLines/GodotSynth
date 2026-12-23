@@ -118,7 +118,7 @@ func open_filter(seconds: float) -> void:
 	synth.schedule_parameter_ramp("fx0.cutoff", 6000.0, now, frames)
 ```
 
-A ramp is a straight line, except that a parameter called `cutoff` moves in equal ratios (every octave takes the same time). Its value changes every 16 frames and is exact from the last frame on. A later ramp or step takes over from where it is. The rules for notes, `stop()`, pause and the limit of 64 ramps per player are in the `schedule_parameter_ramp` class reference.
+A ramp is a straight line, except that a parameter called `cutoff` moves in equal ratios (every octave takes the same time), unless it starts or ends at 0 or below. Its value changes every 16 frames and is exact from the last frame on. A later ramp or step takes over from where it is. The rules for notes, `stop()`, pause and the limit of 64 ramps per player are in the `schedule_parameter_ramp` class reference.
 
 These calls also take `fx<i>.<param>` names, which address parameter `<param>` of effect `<i>` (0-based, in chain order) in each voice's effect chain: `synth.schedule_parameter("fx0.cutoff", 800.0, frame)` moves the first effect's filter cutoff, and `{"fx0.cutoff": 800.0}` does the same for one note's controls. `master.fx<i>.<param>` addresses effect `<i>` of the master chain the same way, for example `master.fx0.mix`; in `controls` it sets the master chain, which all notes share, on the note's frame. `AudioSynthPlayer.has_parameter(name)` reports whether a name resolves.
 

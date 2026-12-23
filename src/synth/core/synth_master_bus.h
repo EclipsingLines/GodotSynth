@@ -54,6 +54,13 @@ public:
 	// True while the chain still has a tail to play after the voices stopped.
 	bool is_ringing() const;
 
+	// Audio thread: true if p_frames from now there may be no tail left, so that a
+	// tail that is getting longer has to be measured at once. Always for a chain
+	// without a tail, whose length costs nothing to ask for.
+	bool is_tail_running_out(int p_frames) const {
+		return tail_frames == 0 || (tail_frames_left > 0 && tail_frames_left <= p_frames);
+	}
+
 	// Audio thread: true while a chain that ran away is left out.
 	bool is_bypassed() const { return bypassed; }
 

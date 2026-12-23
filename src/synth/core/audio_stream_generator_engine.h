@@ -95,8 +95,8 @@ public:
 
 	// Get the maximum tail length from all effects
 	float get_tail_length() const;
-	// EffectChain::get_echo_gap() of the voice effects, 0 without any.
-	float get_echo_gap() const;
+	// EffectChain::get_echo_sum() of the voice effects, 0 without any.
+	float get_echo_sum(bool &r_muting) const;
 
 	// Effect chain management
 	void set_effect_chain(const Ref<EffectChain> &p_chain);

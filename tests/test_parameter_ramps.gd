@@ -393,6 +393,208 @@ func test_names() -> void:
 		peak = maxf(peak, absf(tail[i].x))
 	check("a master tail made longer by a change is not cut off", peak > 0.02, "peak %f" % peak)
 
+# --- Tails under a ramp -------------------------------------------------------------
+
+# A master echo whose feedback ramps up after the note: the ramped render must equal
+# one that steps the value on every grid frame, to the end of the tail. Every step
+# measures the tail; a ramp measures it now and then.
+func echo_sound(effect: SynthAudioEffect) -> VASynthConfiguration:
+	effect.get_parameter("feedback").base_value = 0.0
+	return patch([], [effect])
+
+func short_delay() -> DelayEffect:
+	var d := DelayEffect.new()
+	d.delay_time_parameter.base_value = 0.05
+	return d
+
+func short_taps() -> MultiTapDelay:
+	var d := MultiTapDelay.new()
+	d.get_parameter("base_delay").base_value = 0.05
+	return d
+
+func render_in(m: SynthOfflineMixer, frames: int, size: int) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	while out.size() < frames:
+		out.append_array(m.render(mini(size, frames - out.size())))
+	return out
+
+func last_sound(a: PackedVector2Array) -> int:
+	for i in range(a.size() - 1, -1, -1):
+		if a[i] != Vector2.ZERO:
+			return i
+	return -1
+
+func test_master_tails() -> void:
+	var start := 1000
+	for kind: Array in [["delay", short_delay], ["multi-tap delay", short_taps]]:
+		# A ramp that goes on past the tail, and one that ends inside it.
+		for length: int in [SR, 6001]:
+			var frames := SR * 3 / 2
+			var sound := echo_sound(kind[1].call())
+			var ramped := mixer_for(sound)
+			var stepped := mixer_for(echo_sound(kind[1].call()))
+			for m: SynthOfflineMixer in [ramped, stepped]:
+				m.schedule_note(0, 69.0, 1.0, 0, 2000)
+			ramped.schedule_parameter_ramp(0, "master.fx0.feedback", 0.9, start, length)
+			var f := start
+			while f < mini(start + length, frames):
+				stepped.schedule_parameter(0, "master.fx0.feedback", ramp_value(f, 0.0, 0.9, start, length), f)
+				f += GRID
+			if start + length < frames:
+				stepped.schedule_parameter(0, "master.fx0.feedback", 0.9, start + length)
+			var out := ramped.render(frames)
+			var reference := stepped.render(frames)
+			var at := differs(out, reference)
+			check("%s, ramp of %d: the master tail is never cut short" % [kind[0], length],
+					at == -1 and last_sound(out) > SR / 5, "first difference at %d, sound up to %d and %d" % [at, last_sound(out), last_sound(reference)])
+			for size: int in [7, 1000]:
+				var m := mixer_for(echo_sound(kind[1].call()))
+				m.schedule_note(0, 69.0, 1.0, 0, 2000)
+				m.schedule_parameter_ramp(0, "master.fx0.feedback", 0.9, start, length)
+				var pieces := render_in(m, frames, size)
+				# The same samples. The count of the tail starts and stops on a block boundary,
+				# so its very end can be two blocks apart: under 32 frames while
+				# the master ramp runs, under two mixer blocks of 512 after it.
+				var both := mini(last_sound(pieces), last_sound(out))
+				var apart := absi(last_sound(pieces) - last_sound(out))
+				check("%s, ramp of %d: the same tail %d frames at a time" % [kind[0], length, size],
+						differs(pieces.slice(0, both), out.slice(0, both)) == -1 and apart < 2 * (GRID if start + length > both else 512),
+						"ends %d apart at %d" % [apart, both])
+
+	# A step ends the ramp while it rises: the tail is as long as the ramp had made it.
+	for kind: Array in [["delay", short_delay], ["multi-tap delay", short_taps]]:
+		var cut := 6100
+		var ramped := mixer_for(echo_sound(kind[1].call()))
+		var stepped := mixer_for(echo_sound(kind[1].call()))
+		for m: SynthOfflineMixer in [ramped, stepped]:
+			m.schedule_note(0, 69.0, 1.0, 0, 2000)
+		ramped.schedule_parameter_ramp(0, "master.fx0.feedback", 0.9, start, 8000)
+		for f in range(start, cut, GRID):
+			stepped.schedule_parameter(0, "master.fx0.feedback", ramp_value(f, 0.0, 0.9, start, 8000), f)
+		for m: SynthOfflineMixer in [ramped, stepped]:
+			m.schedule_parameter(0, "master.fx0.feedback", 0.5, cut)
+		var out := ramped.render(SR)
+		var reference := stepped.render(SR)
+		var at := differs(out, reference)
+		check("%s: a step down during a rising ramp keeps the tail it had" % kind[0], at == -1 and last_sound(out) == last_sound(reference),
+				"first difference at %d, sound up to %d and %d" % [at, last_sound(out), last_sound(reference)])
+
+	# Two ramps against each other: the tail is longest half way, while the note is still on.
+	var both: Array[SynthOfflineMixer] = []
+	for i in 2:
+		var echo := short_delay()
+		echo.delay_time_parameter.base_value = 0.5
+		both.append(mixer_for(echo_sound(echo)))
+		both[i].schedule_note(0, 69.0, 1.0, 0, SR * 6 / 5)
+	both[0].schedule_parameter_ramp(0, "master.fx0.delay_time", 0.02, start, SR)
+	both[0].schedule_parameter_ramp(0, "master.fx0.feedback", 0.9, start, SR)
+	var f := start
+	while f <= start + SR:
+		both[1].schedule_parameter(0, "master.fx0.delay_time", ramp_value(f, 0.5, 0.02, start, SR), f)
+		both[1].schedule_parameter(0, "master.fx0.feedback", ramp_value(f, 0.0, 0.9, start, SR), f)
+		f = mini(f + GRID, start + SR) if f < start + SR else f + GRID
+	var ends: Array[int] = []
+	for m: SynthOfflineMixer in both:
+		ends.append(last_sound(m.render(SR * 5)))
+	check("opposed ramps: the tail keeps its longest length", absi(ends[0] - ends[1]) < 600 and ends[1] > SR * 2,
+			"sound up to %d and %d" % [ends[0], ends[1]])
+
+func tail_mixer() -> SynthOfflineMixer:
+	var taps := short_taps()
+	var wobble := ModulatedParameter.new()
+	wobble.base_value = 0.5
+	wobble.mod_amount = 0.5
+	wobble.mod_max = 1.0
+	wobble.source = LFO.new()
+	taps.mix_parameter = wobble # A level that can close: silence alone ends nothing
+	taps.get_parameter("feedback").base_value = 0.1
+	var echo := short_delay()
+	echo.feedback_parameter.base_value = 0.1
+	var m := mixer_for(patch([taps], [echo]), 2)
+	m.schedule_note(0, 57.0, 1.0, 0, 1500)
+	m.schedule_note(0, 69.0, 1.0, 700, 3000)
+	m.schedule_parameter_ramp(0, "fx0.feedback", 0.7, 2000, 30000)
+	m.schedule_parameter_ramp(0, "master.fx0.feedback", 0.8, 2005, 20011)
+	return m
+
+func test_tail_block_sizes() -> void:
+	var frames := SR * 3
+	var whole := tail_mixer().render(frames)
+	for size: int in [7, 100, 1000]:
+		var out := render_in(tail_mixer(), frames, size)
+		var at := differs(out, whole)
+		check("tails under ramps, %d frames at a time" % size, at == -1 and last_sound(out) == last_sound(whole),
+				"first difference at %d, ends %d and %d" % [at, last_sound(out), last_sound(whole)])
+
+# A voice echo that gets longer while it rings out: the limit of the ring-out follows.
+func test_ring_limit() -> void:
+	var echo := DelayEffect.new()
+	echo.delay_time_parameter.base_value = 1.0
+	echo.feedback_parameter.base_value = 0.0
+	var m := mixer_for(patch([echo]), 1)
+	m.schedule_note(0, 69.0, 1.0, 0, 4000)
+	m.schedule_parameter_ramp(0, "fx0.feedback", 0.9, 4000, SR)
+	var out := m.render(SR * 10)
+	var peak := 0.0
+	for i in range(SR * 9, SR * 10):
+		peak = maxf(peak, absf(out[i].x))
+	check("a voice echo made longer while it rings is not cut at the old limit", peak > 0.02, "peak %f after 9 s" % peak)
+
+# --- More on ramps and names ----------------------------------------------------------
+
+func test_ramp_details() -> void:
+	# A new ramp is for all voices: one that had a note's control joins it, from its own value.
+	var m := mixer_for(patch([gain_effect(0.2)]), 1)
+	m.schedule_parameter_ramp(0, "fx0.output_gain", 1.0, 100, 20000)
+	m.schedule_note(0, 69.0, 1.0, 100, -1, {"fx0.output_gain": 0.3})
+	m.schedule_parameter_ramp(0, "fx0.output_gain", 0.9, 4004, 3000)
+	var off := first_off(m.render(9000), unit([[69.0, 100, -1]], 9000, 1),
+			func(i: int) -> float: return 0.3 if i < 4004 else ramp_value(i, 0.3, 0.9, 4004, 3000))
+	check("a new ramp takes a voice with its own control along", off == -1, "first difference at %d" % off)
+
+	# The 17th voice has a control: the first stays on the ramp.
+	m = mixer_for(patch([gain_effect(0.2)]), 20)
+	m.schedule_parameter_ramp(0, "fx0.output_gain", 1.0, 100, 20000)
+	m.schedule_note(0, 57.0, 1.0, 100, -1)
+	for i in 15:
+		m.schedule_note(0, 60.0, 0.0, 200 + i, -1)
+	m.schedule_note(0, 69.0, 1.0, 3000, -1, {"fx0.output_gain": 0.5})
+	var out := m.render(9000)
+	var first := unit([[57.0, 100, -1]], 9000, 1)
+	var second := unit([[69.0, 3000, -1]], 9000, 1)
+	var worst := 0.0
+	for i in 9000:
+		worst = maxf(worst, absf(out[i].x - first[i].x * ramp_value(i, 0.2, 1.0, 100, 20000) - second[i].x * 0.5))
+	check("a control on the 17th voice leaves the first on the ramp", worst < TOLERANCE, "worst %f" % worst)
+
+	# A second ramp starts off the grid: the first one's steps stay where they were.
+	m = mixer_for(patch([gain_effect(0.2)]))
+	m.schedule_note(0, 69.0, 1.0, 0, -1)
+	m.schedule_parameter_ramp(0, "fx0.output_gain", 1.0, 1000, 3000)
+	m.schedule_parameter_ramp(0, "pitch", 0.0, 1005, 4000) # Moves nothing
+	off = first_off(m.render(6000), unit([[69.0, 0, -1]], 6000), func(i: int) -> float: return ramp_value(i, 0.2, 1.0, 1000, 3000))
+	check("another ramp does not move the grid", off == -1, "first difference at %d" % off)
+
+	# Lengths past 32 bits are very long ramps, not short or negative ones.
+	for length: int in [3000000000, 4294967301, 1 << 62]:
+		m = note_mixer()
+		m.schedule_parameter_ramp(0, "fx0.output_gain", 1.0, 0, length)
+		off = first_off(m.render(3000), unit([[69.0, 0, -1]], 3000), func(_i: int) -> float: return 0.2, 0)
+		check("a ramp of %d frames does not wrap" % length, off == -1, "first difference at %d" % off)
+
+	# set_parameter("master....") is what a later chain starts from, and numbers the
+	# effects like the chain that plays: empty entries do not count.
+	var sound := patch([], [gain_effect(0.5)])
+	sound.master_effect_chain.effects = [null, sound.master_effect_chain.effects[0]]
+	var player := AudioSynthPlayer.new()
+	player.configuration = sound
+	player.set_parameter("master.fx0.output_gain", 0.7)
+	var kept: float = sound.master_effect_chain.effects[1].get_parameter("output_gain").base_value
+	check("set_parameter keeps a master value in the configuration", is_equal_approx(kept, 0.7), str(kept))
+	check("empty master entries have no number", player.has_parameter("master.fx0.output_gain")
+			and not player.has_parameter("master.fx1.output_gain"), "")
+	player.free()
+
 # --- Cues --------------------------------------------------------------------------
 
 class StepsOnly extends CueSink:
@@ -521,6 +723,202 @@ func next_step() -> void:
 	wall = 0.0
 	captured = PackedVector2Array()
 
+# --- set_parameter() while nothing plays -----------------------------------------------
+
+# An older change that the mixer has not applied yet must not undo set_parameter().
+var held_cases: Array = []
+var held_case := 0
+var held_phase := 0
+
+func make_held_cases() -> void:
+	for how: String in ["paused", "paused in one frame", "tree paused", "stopped"]:
+		for change: String in ["ramp", "step", "running ramp"]:
+			for target: String in ["fx0.output_gain", "master.fx0.output_gain"]:
+				held_cases.append([how, change, target])
+
+func set_held(how: String, on: bool) -> void:
+	if how == "tree paused":
+		paused = on
+	elif how == "stopped":
+		if on:
+			player.stop()
+	else:
+		player.stream_paused = on
+
+# A change to 0.1 (due now) or a long ramp towards it, then set_parameter(0.7).
+# What the probes' gains sound like, from an offline render: the peak over the unit probe's.
+func level_of(voice_gain: float, master_gain: float) -> float:
+	var m := mixer_for(held_patch(voice_gain, [gain_effect(master_gain)]))
+	m.schedule_note(0, 69.0, 1.0, 0, -1)
+	var peak := 0.0
+	for v: Vector2 in m.render(2000):
+		peak = maxf(peak, absf(v.x))
+	return peak / full
+
+func run_held_case() -> bool:
+	var how: String = held_cases[held_case][0]
+	var change: String = held_cases[held_case][1]
+	var target: String = held_cases[held_case][2]
+	var label := "%s, %s of %s" % [how, change, target]
+	if player == null:
+		player = new_player(held_patch(0.5, [gain_effect(1.0)]))
+		held_phase = 0
+	match held_phase:
+		0:
+			if player.get_mixed_frames() > 0:
+				context = player.schedule_note(69, 1.0, 0, -1)
+				if change == "running ramp":
+					player.schedule_parameter_ramp(target, 0.1, player.get_mixed_frames(), SR * 30)
+				wall = 0.0
+				held_phase = 1
+		1:
+			if wall > 0.1:
+				var at_once := how == "paused in one frame" or how == "stopped"
+				if at_once:
+					AudioServer.lock() # Nothing is mixed between the calls.
+				else:
+					set_held(how, true)
+				var now := player.get_mixed_frames()
+				if change == "ramp":
+					player.schedule_parameter_ramp(target, 0.1, now, 4410)
+				elif change == "step":
+					player.schedule_parameter(target, 0.1, now)
+				if at_once:
+					set_held(how, true)
+					player.set_parameter(target, 0.7)
+					AudioServer.unlock()
+				held_phase = 2
+				wall = 0.0
+		2:
+			if wall > 0.1:
+				if how == "paused" or how == "tree paused":
+					player.set_parameter(target, 0.7)
+				held_phase = 3
+				wall = 0.0
+		3:
+			# A stopped player gives up its playback after a while.
+			if wall > (0.5 if how == "stopped" else 0.05):
+				if how == "stopped":
+					context = player.schedule_note(69, 1.0, 0, -1)
+				else:
+					set_held(how, false)
+				held_phase = 4
+				wall = 0.0
+				captured = PackedVector2Array()
+		4:
+			if wall > 0.4:
+				var want := level_of(0.7, 1.0) if target.begins_with("fx0") else level_of(0.5, 0.7)
+				check("set_parameter wins: " + label, absf(level() - want) < 0.01, "level %f, want %f" % [level(), want])
+				player.free()
+				player = null
+				context = null
+				held_case += 1
+	return held_case >= held_cases.size()
+
+# Notes, note-offs and later changes that wait out a pause, and two threads setting values.
+var second: SynthNoteContext
+
+func run_waiting_events() -> bool:
+	if player == null:
+		player = new_player(held_patch(0.5, [gain_effect(1.0)]))
+		held_phase = 0
+	match held_phase:
+		0:
+			if player.get_mixed_frames() > 0:
+				context = player.schedule_note(57, 1.0, 0, -1)
+				wall = 0.0
+				held_phase = 1
+		1:
+			if wall > 0.1:
+				player.stream_paused = true
+				wall = 0.0
+				held_phase = 2
+		2:
+			if wall > 0.1:
+				var now := player.get_mixed_frames()
+				var late := player.get_late_event_count()
+				second = player.schedule_note(69, 1.0, now, -1)
+				player.play_note_off_context(context)
+				player.schedule_parameter("fx0.output_gain", 0.2, now + SR / 2)
+				player.schedule_parameter_ramp("master.fx0.output_gain", 0.5, now + SR / 2, 4294967301 - SR)
+				var threads: Array[Thread] = []
+				for name: String in ["fx0.output_gain", "master.fx0.output_gain"]:
+					var thread := Thread.new()
+					thread.start(func() -> void:
+						for i in 200:
+							player.set_parameter(name, 0.3))
+					threads.append(thread)
+				for thread in threads:
+					thread.wait_to_finish()
+				player.set_parameter("fx0.output_gain", 0.7)
+				player.set_parameter("master.fx0.output_gain", 1.0)
+				check("events due in a pause are not late", player.get_late_event_count() == late and player.get_stolen_note_count() == 0,
+						"%d late, %d stolen" % [player.get_late_event_count() - late, player.get_stolen_note_count()])
+				player.stream_paused = false
+				wall = 0.0
+				captured = PackedVector2Array()
+				held_phase = 3
+		3:
+			if wall > 0.3:
+				check("a note-off and a note that waited out a pause", context.is_note_finished() and second.is_note_on(),
+						"%s, %s" % [context.get_note_state_name(), second.get_note_state_name()])
+				check("set_parameter before the frame of a later change", absf(level() - level_of(0.7, 1.0)) < 0.01, "level %f" % level())
+				wall = 0.0
+				held_phase = 4
+		4:
+			if wall > 0.6:
+				# The step, at its frame; the very long ramp hardly moves.
+				check("a change for a later frame still applies", absf(level() - level_of(0.2, 1.0)) < 0.01, "level %f" % level())
+				player.free()
+				player = null
+				context = null
+				second = null
+				return true
+	return false
+
+# A longer master echo set in the pause in which the chain was replaced.
+func echo_patch() -> VASynthConfiguration:
+	var echo := short_delay()
+	echo.feedback_parameter.base_value = 0.0
+	var c := patch([], [echo])
+	c.output_bus = "Capture"
+	return c
+
+func run_replaced_chain() -> bool:
+	if player == null:
+		player = new_player(echo_patch())
+		held_phase = 0
+	match held_phase:
+		0:
+			if player.get_mixed_frames() > 0:
+				player.stream_paused = true
+				wall = 0.0
+				held_phase = 1
+		1:
+			if wall > 0.1:
+				player.configuration = echo_patch()
+				player.set_parameter("master.fx0.feedback", 0.9)
+				var now := player.get_mixed_frames()
+				context = player.schedule_note(69, 1.0, now, now + 2000)
+				player.stream_paused = false
+				captured = PackedVector2Array()
+				wall = 0.0
+				held_phase = 2
+		2:
+			if captured.size() > SR / 2:
+				var a := 0
+				while a < captured.size() and captured[a] == Vector2.ZERO:
+					a += 1
+				var peak := 0.0
+				for i in range(a + SR / 4, mini(a + SR / 4 + SR / 10, captured.size())):
+					peak = maxf(peak, absf(captured[i].x))
+				check("a longer echo on a chain replaced in the same pause is heard", peak > 0.02, "peak %f" % peak)
+				player.free()
+				player = null
+				context = null
+				return true
+	return false
+
 func finish() -> bool:
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
 	quit(0 if failures.is_empty() else 1)
@@ -534,7 +932,12 @@ func _initialize() -> void:
 	test_full_table()
 	test_notes_during_ramps()
 	test_names()
+	test_master_tails()
+	test_tail_block_sizes()
+	test_ring_limit()
+	test_ramp_details()
 	test_cue_binds()
+	make_held_cases()
 	AudioServer.add_bus()
 	AudioServer.set_bus_name(AudioServer.bus_count - 1, "Capture")
 	capture.buffer_length = 4.0
@@ -716,5 +1119,14 @@ func _process(delta: float) -> bool:
 				player = null
 				next_step()
 		9:
+			if run_held_case():
+				next_step()
+		10:
+			if run_waiting_events():
+				next_step()
+		11:
+			if run_replaced_chain():
+				next_step()
+		12:
 			return finish()
 	return false

@@ -11,6 +11,7 @@ SynthVoicePool::SynthVoicePool() :
 		id(next_pool_id.fetch_add(1)) {}
 
 std::shared_ptr<SynthParameterSet> SynthVoicePool::parameter_set(const String &p_name) {
+	const std::lock_guard<std::mutex> lock(sets_mutex);
 	for (const auto &entry : sets) {
 		if (entry.first == p_name) {
 			return entry.second;

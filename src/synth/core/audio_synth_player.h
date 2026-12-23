@@ -71,7 +71,7 @@ private:
 	// The configuration's own parameter for "fx<i>.<param>" of its master chain.
 	Ref<ModulatedParameter> resolve_master_parameter(const String &p_effect_name) const;
 	// Queues one SET_PARAMETER or RAMP_PARAMETER for p_name; does nothing for an unknown name.
-	void queue_parameter(int p_type, const String &p_name, float p_value, int64_t p_frame, int p_ramp_frames, const char *p_what);
+	void queue_parameter(int p_type, const String &p_name, float p_value, int64_t p_frame, int64_t p_ramp_frames, const char *p_what);
 	bool queue_context_event(const Ref<SynthNoteContext> &p_context, int p_type, float p_note, float p_velocity);
 
 protected:
@@ -134,7 +134,7 @@ public:
 	void schedule_parameter(const String &p_name, float p_value, int64_t p_frame);
 	// Like schedule_parameter(), but the value moves to p_value over p_ramp_frames frames from
 	// p_frame on, starting from what it is there (see SynthParameterRamps). 0 frames is a step.
-	void schedule_parameter_ramp(const String &p_name, float p_value, int64_t p_frame, int p_ramp_frames);
+	void schedule_parameter_ramp(const String &p_name, float p_value, int64_t p_frame, int64_t p_ramp_frames);
 	// Queues a gain ramp on this player's playback: the player's output gain goes linearly from its
 	// current value to p_gain over p_ramp_frames frames starting at p_frame (a mixed_frames value,
 	// as for schedule_note). p_ramp_frames = 0 is a step. p_gain is clamped to [0, 4]. Initial gain 1.

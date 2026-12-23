@@ -505,7 +505,7 @@ std::shared_ptr<SynthParameterSet> AudioSynthPlayer::resolve_targets(const Strin
 	return voice_pool.is_valid() ? voice_pool->parameter_set(p_name) : nullptr;
 }
 
-void AudioSynthPlayer::queue_parameter(int p_type, const String &p_name, float p_value, int64_t p_frame, int p_ramp_frames, const char *p_what) {
+void AudioSynthPlayer::queue_parameter(int p_type, const String &p_name, float p_value, int64_t p_frame, int64_t p_ramp_frames, const char *p_what) {
 	if (OutputStage::reject_non_finite(p_value, p_name)) {
 		return;
 	}
@@ -525,7 +525,7 @@ void AudioSynthPlayer::queue_parameter(int p_type, const String &p_name, float p
 	}
 	event.value = p_value;
 	event.frame = p_frame;
-	event.ramp_frames = MAX(0, p_ramp_frames);
+	event.ramp_frames = (int32_t)CLAMP(p_ramp_frames, (int64_t)0, (int64_t)INT32_MAX);
 	if (!playback->push_event(event)) {
 		UtilityFunctions::push_warning(String("AudioSynthPlayer: note event queue is full, ") + p_what + " dropped.");
 	}
@@ -535,7 +535,7 @@ void AudioSynthPlayer::schedule_parameter(const String &p_name, float p_value, i
 	queue_parameter(SynthNoteEvent::SET_PARAMETER, p_name, p_value, p_frame, 0, "schedule_parameter");
 }
 
-void AudioSynthPlayer::schedule_parameter_ramp(const String &p_name, float p_value, int64_t p_frame, int p_ramp_frames) {
+void AudioSynthPlayer::schedule_parameter_ramp(const String &p_name, float p_value, int64_t p_frame, int64_t p_ramp_frames) {
 	ERR_FAIL_COND_MSG(p_frame < 0, "AudioSynthPlayer: frame must be >= 0.");
 	queue_parameter(SynthNoteEvent::RAMP_PARAMETER, p_name, p_value, p_frame, p_ramp_frames, "schedule_parameter_ramp");
 }
@@ -682,31 +682,42 @@ void AudioSynthPlayer::set_parameter(const String &p_name, float p_value) {
 	if (!targets) {
 		return;
 	}
-	if (!playback.is_valid() || !is_playing()) {
-		// Nothing is mixing (and a stopped playback is replaced on the next
-		// play(), losing its queue), so set it directly. A ramp that waits
-		// for a paused stream to go on would undo that.
-		AudioServer *server = AudioServer::get_singleton();
-		server->lock();
-		if (playback.is_valid()) {
-			playback->set_parameter_now(*targets, p_value);
-		} else {
-			for (const Ref<ModulatedParameter> &target : targets->parameters) {
-				if (target.is_valid()) {
-					target->set_base_value(p_value);
-				}
-			}
-		}
-		server->unlock();
-		return;
-	}
 	SynthNoteEvent event;
 	event.type = SynthNoteEvent::SET_PARAMETER;
 	event.targets = targets;
 	event.value = p_value;
-	if (!playback->push_event(event)) {
-		UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, set_parameter dropped.");
+	if (playback.is_valid() && is_playing()) {
+		if (!playback->push_event(event)) {
+			UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, set_parameter dropped.");
+		}
+		return;
 	}
+
+	// Paused, stopped or outside the tree. Under the lock the audio thread is not
+	// mixing, so the value is set here and now.
+	AudioServer *server = AudioServer::get_singleton();
+	server->lock();
+	if (playback.is_null() || playback->is_abandoned()) {
+		// Nothing left to play it: no queue and no ramp to take account of.
+		for (const Ref<ModulatedParameter> &target : targets->parameters) {
+			if (target.is_valid()) {
+				target->set_base_value(p_value);
+			}
+		}
+	} else {
+		if (get_stream_paused()) {
+			// The playback goes on later. What was asked for earlier must not
+			// undo this then, so it is taken in first.
+			playback->apply_due_events();
+		} else {
+			// Stopped: its notes and waiting events are about to be dropped. Godot
+			// still mixes it once to fade it out, and that mix would apply an
+			// earlier change: queue this one behind it.
+			playback->push_events(&event, 1, false);
+		}
+		playback->set_parameter_now(*targets, p_value);
+	}
+	server->unlock();
 }
 
 } // namespace godot

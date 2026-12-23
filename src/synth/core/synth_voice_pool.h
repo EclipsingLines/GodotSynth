@@ -9,6 +9,7 @@
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/variant/string.hpp>
 #include <memory>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -52,7 +53,9 @@ private:
 	std::vector<Ref<ModulatedParameter>> controls[MAX_CONTROLS];
 	int control_count = 0; // Main thread
 
-	// Main thread: the parameter sets asked for so far, by name.
+	// The parameter sets asked for so far, by name. Locked: set_parameter() may be
+	// called from any thread but the audio thread, which never comes here.
+	std::mutex sets_mutex;
 	std::vector<std::pair<String, std::shared_ptr<SynthParameterSet>>> sets;
 	const uint64_t id; // Unique, never 0
 

@@ -160,6 +160,7 @@ private:
 	// Audio thread.
 	SynthParameterRamps parameter_ramps;
 	std::atomic<int64_t> ramp_overflows{ 0 };
+	bool master_changed = false; // An event touched the master chain: measure its tail
 
 	// Output gain (audio thread only; GAIN_RAMP events). `gain_current` is the
 	// gain at the start of the next chunk's first sample.
@@ -286,6 +287,11 @@ public:
 	// Main thread: the left and right parameters p_name ("fx<i>.<param>") of the
 	// master chain last queued, or null.
 	std::shared_ptr<SynthParameterSet> master_parameter_set(const String &p_name);
+	// Takes in what the next mix would start with, on the calling thread: the queued
+	// events, and those due on the next frame. Events for later frames go on waiting.
+	// For a paused stream, so that a change asked for before a set_parameter() cannot
+	// undo it on resume. Only with AudioServer::lock() held, and not once abandoned.
+	void apply_due_events();
 	// Sets p_targets at once, ending their ramp. Only while the audio thread is not
 	// mixing (AudioServer::lock() held).
 	void set_parameter_now(const SynthParameterSet &p_targets, float p_value) {

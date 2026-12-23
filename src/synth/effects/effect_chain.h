@@ -68,6 +68,9 @@ public:
 	// The longest a sound can stay inside the chain before it next comes out
 	// (SynthAudioEffect::get_echo_gap()). Audio thread.
 	float get_echo_gap() const;
+	// The effects' gaps added up, and in r_muting whether the gap is the longer of
+	// that and the tail length (for a caller that already knows the tail).
+	float get_echo_sum(bool &r_muting) const;
 
 	// Create a duplicate of this effect chain with new effect instances
 	Ref<EffectChain> duplicate() const;

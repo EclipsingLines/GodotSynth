@@ -161,7 +161,7 @@ bool SynthOfflineMixer::schedule_note(int p_track, float p_note, float p_velocit
 	return true;
 }
 
-bool SynthOfflineMixer::queue_parameter(int p_type, int p_track, const String &p_name, float p_value, int64_t p_frame, int p_ramp_frames) {
+bool SynthOfflineMixer::queue_parameter(int p_type, int p_track, const String &p_name, float p_value, int64_t p_frame, int64_t p_ramp_frames) {
 	ERR_FAIL_INDEX_V_MSG(p_track, (int)tracks.size(), false, "SynthOfflineMixer: invalid track index.");
 	ERR_FAIL_COND_V_MSG(p_frame < 0, false, "SynthOfflineMixer: frame must be >= 0.");
 	if (OutputStage::reject_non_finite(p_value, p_name)) {
@@ -181,7 +181,7 @@ bool SynthOfflineMixer::queue_parameter(int p_type, int p_track, const String &p
 		return false;
 	}
 	event.value = p_value;
-	event.ramp_frames = MAX(0, p_ramp_frames);
+	event.ramp_frames = (int32_t)CLAMP(p_ramp_frames, (int64_t)0, (int64_t)INT32_MAX);
 	track.queue.push_back(event);
 	return true;
 }
@@ -190,7 +190,7 @@ bool SynthOfflineMixer::schedule_parameter(int p_track, const String &p_name, fl
 	return queue_parameter(SynthNoteEvent::SET_PARAMETER, p_track, p_name, p_value, p_frame, 0);
 }
 
-bool SynthOfflineMixer::schedule_parameter_ramp(int p_track, const String &p_name, float p_value, int64_t p_frame, int p_ramp_frames) {
+bool SynthOfflineMixer::schedule_parameter_ramp(int p_track, const String &p_name, float p_value, int64_t p_frame, int64_t p_ramp_frames) {
 	return queue_parameter(SynthNoteEvent::RAMP_PARAMETER, p_track, p_name, p_value, p_frame, p_ramp_frames);
 }
 

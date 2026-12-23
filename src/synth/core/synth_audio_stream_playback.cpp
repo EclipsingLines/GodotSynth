@@ -418,12 +418,17 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 			if (set == nullptr || OutputStage::is_non_finite(p_event.value) || (set->pool == 0 && set->chain != master_chain_number)) {
 				break;
 			}
+			// The tail is measured once, after all the events of this frame, and
+			// once before them for what running ramps had reached.
+			if (set->pool == 0 && !master_changed) {
+				if (!parameter_ramps.is_empty()) {
+					master_bus.parameters_moved(sample_rate);
+				}
+				master_changed = true;
+			}
 			const int32_t length = p_event.type == SynthNoteEvent::RAMP_PARAMETER ? p_event.ramp_frames : 0;
 			if (!parameter_ramps.start(p_event.targets, p_event.value, p_event.frame, length)) {
 				ramp_overflows.fetch_add(1, std::memory_order_relaxed);
-			}
-			if (set->pool == 0) {
-				master_bus.parameters_moved(sample_rate);
 			}
 		} break;
 		case SynthNoteEvent::SET_MASTER_CHAIN:
@@ -587,6 +592,12 @@ void SynthAudioStreamPlayback::apply_pending_until(int64_t p_frame) {
 	outstanding_events.fetch_sub(n, std::memory_order_release);
 }
 
+void SynthAudioStreamPlayback::apply_due_events() {
+	const int64_t position = mixed_frames.load(std::memory_order_relaxed);
+	process_events(position);
+	apply_pending_until(position);
+}
+
 // The voice is chosen here, on the frame the note starts, from what every voice is
 // doing at that frame: mix_chunk() ends a block there.
 void SynthAudioStreamPlayback::start_note(const SynthNoteEvent &p_event) {
@@ -675,13 +686,21 @@ int SynthAudioStreamPlayback::_mix(AudioFrame *p_buffer, float p_rate_scale, int
 			}
 		}
 		// Ramps: new values for this block, and no further than they hold.
+		bool measure_tail = master_changed;
+		master_changed = false;
 		if (!parameter_ramps.is_empty()) {
-			if (parameter_ramps.update(position)) {
-				master_bus.parameters_moved(sample_rate);
-			}
+			const SynthParameterRamps::Master master = parameter_ramps.update(position);
+			// The tail length is a search in some effects, too slow to ask for on every
+			// step: at the start and end of a ramp, every TAIL_FRAMES in between, and on
+			// every step once the tail is about to run out, so that it cannot end early.
+			measure_tail = measure_tail || master == SynthParameterRamps::MASTER_ENDED ||
+					(master == SynthParameterRamps::MASTER_MOVING && (parameter_ramps.is_tail_point(position) || master_bus.is_tail_running_out(2 * SynthParameterRamps::BLOCK)));
 			if (!parameter_ramps.is_empty()) {
 				frames = (int)MIN((int64_t)frames, parameter_ramps.frames_until_change(position));
 			}
+		}
+		if (measure_tail) {
+			master_bus.parameters_moved(sample_rate);
 		}
 		mix_chunk(p_buffer + done, frames);
 		done += frames;

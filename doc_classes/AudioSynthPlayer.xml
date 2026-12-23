@@ -134,7 +134,7 @@
 			<param index="2" name="frame" type="int" />
 			<param index="3" name="ramp_frames" type="int" />
 			<description>
-				Queues a glide of parameter [param name] on every voice to [param value], over [param ramp_frames] frames from [param frame] on (counted like [method get_mixed_frames]). It starts from the value the parameter has on that frame and moves in a straight line; a parameter called [code]cutoff[/code] moves in equal ratios instead, so that every octave takes the same time. The value changes every 16 frames and is exactly [param value] from [code]frame + ramp_frames[/code] on. 0 frames is a step, like [method schedule_parameter]. The configuration keeps its value, and NaN and infinity are refused.
+				Queues a glide of parameter [param name] on every voice to [param value], over [param ramp_frames] frames from [param frame] on (counted like [method get_mixed_frames]). It starts from the value the parameter has on that frame and moves in a straight line; a parameter called [code]cutoff[/code] moves in equal ratios instead, so that every octave takes the same time, unless it starts or ends at 0 or below, when it too moves in a straight line. The value changes every 16 frames and is exactly [param value] from [code]frame + ramp_frames[/code] on. 0 frames or fewer is a step, like [method schedule_parameter]; more than 2147483647 frames count as that many. The configuration keeps its value, and NaN and infinity are refused.
 				A later ramp, step or [method set_parameter] on the same parameter takes over from where the ramp is; of two on the same frame, the later call wins. A note that starts while the ramp runs follows it. A note with a control for this parameter keeps the control, until the next note on its voice or the next change for all voices. A ramp that arrives late still ends on [code]frame + ramp_frames[/code].
 				Stopping or restarting the stream sets a running ramp to [param value] and drops the ones still waiting; pausing holds them. A ramp stays with the voices it was queued for, so voices made by assigning [member configuration] or [member polyphony] start from the configuration's value. A change for the master chain is dropped when that chain is replaced. A player runs 64 ramps at once; one more jumps to its value and is counted by [method get_ramp_overflow_count].
 			</description>
@@ -144,7 +144,7 @@
 			<param index="0" name="name" type="String" />
 			<param index="1" name="value" type="float" />
 			<description>
-				Sets the base value of parameter [param name] (see [method has_parameter]) in the configuration and on every voice or master effect. Safe while notes play. It ends a ramp of the parameter. The value is clamped by the parameter's [member ModulatedParameter.mod_min] and [member ModulatedParameter.mod_max] when it is read. Unknown names are ignored, NaN and infinity are refused.
+				Sets the base value of parameter [param name] (see [method has_parameter]) in the configuration and on every voice or master effect. Safe while notes play. It ends a ramp of the parameter. On a paused player, changes that were already due are applied first, so none asked for earlier undoes this one; changes scheduled for a later frame still happen then. The same holds on a stopped player, whose waiting events are dropped. The value is clamped by the parameter's [member ModulatedParameter.mod_min] and [member ModulatedParameter.mod_max] when it is read. Unknown names are ignored, NaN and infinity are refused.
 			</description>
 		</method>
 		<method name="stop_all_notes">
