@@ -169,7 +169,7 @@ jobs:
           curl -fsSL -o "$zip" "$base/$zip"
           curl -fsSL -o SHA512-SUMS.txt "$base/SHA512-SUMS.txt"
           grep " $zip\$" SHA512-SUMS.txt | sha512sum -c -
-          unzip -q "$zip"
+          python -m zipfile -e "$zip" . # Git Bash has no unzip
           chmod +x "$GODOT"
           cd "$GITHUB_WORKSPACE"
           GODOT_BIN="$GODOT" PYTHON_BIN="$(command -v python)" bash tests/verify.sh --no-build
