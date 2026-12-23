@@ -56,6 +56,7 @@ private:
 	NoteState note_state = NOTE_STATE_READY; ///< Current state in the note lifecycle
 	bool has_active_tail = false; ///< Whether the note has active effect tails (e.g., reverb, delay)
 	bool started_silent = false; ///< note_on() was called with velocity 0 or a negative note
+	bool dropped = false; ///< See drop()
 	double end_time = 0.0; ///< Absolute time at which the note entered RELEASED or FINISHED
 
 protected:
@@ -203,12 +204,17 @@ public:
 	void end_note();
 
 	// The note is gone without having been played to its end (its player's
-	// stream stopped): finished at once, so that nothing waits for it.
+	// stream stopped, or its voice was taken): finished at once, so that nothing
+	// waits for it, and for good: a later note_on() does nothing.
 	void drop();
 
 	bool was_started_silent() const { return started_silent; }
 	/** @brief Absolute time at which the note's amplitude ended (RELEASED or FINISHED). */
 	double get_end_time() const { return end_time; }
+
+	// Main thread: the playback that keeps a reference to this context, so that
+	// the audio thread never holds the last one.
+	const void *kept_by = nullptr;
 
 	/**
 	 * @brief Sets the note-on time.

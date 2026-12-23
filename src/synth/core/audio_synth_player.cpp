@@ -1,9 +1,9 @@
 #include "audio_synth_player.h"
+#include "../effects/effect_chain.h"
 #include "audio_stream_generator_engine.h"
 #include "engine_factory.h"
 #include "modulated_parameter.h"
 #include "output_stage_report.h"
-#include "../effects/effect_chain.h"
 #include "synth_audio_stream_playback.h"
 #include "synth_configuration.h"
 #include "synth_voice.h"
@@ -25,6 +25,7 @@ void AudioSynthPlayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_context"), &AudioSynthPlayer::get_context);
 	ClassDB::bind_method(D_METHOD("get_mixed_frames"), &AudioSynthPlayer::get_mixed_frames);
 	ClassDB::bind_method(D_METHOD("get_late_event_count"), &AudioSynthPlayer::get_late_event_count);
+	ClassDB::bind_method(D_METHOD("get_stolen_note_count"), &AudioSynthPlayer::get_stolen_note_count);
 	ClassDB::bind_method(D_METHOD("get_clipped_sample_count"), &AudioSynthPlayer::get_clipped_sample_count);
 	ClassDB::bind_method(D_METHOD("get_non_finite_sample_count"), &AudioSynthPlayer::get_non_finite_sample_count);
 	ClassDB::bind_method(D_METHOD("is_master_chain_bypassed"), &AudioSynthPlayer::is_master_chain_bypassed);
@@ -45,6 +46,14 @@ void AudioSynthPlayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_polyphony"), &AudioSynthPlayer::get_polyphony);
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "polyphony", PROPERTY_HINT_RANGE, "1,32,1"),
 			"set_polyphony", "get_polyphony");
+
+	ClassDB::bind_method(D_METHOD("set_steal_policy", "policy"), &AudioSynthPlayer::set_steal_policy);
+	ClassDB::bind_method(D_METHOD("get_steal_policy"), &AudioSynthPlayer::get_steal_policy);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "steal_policy", PROPERTY_HINT_ENUM, "Quietest,Oldest,Drop New"),
+			"set_steal_policy", "get_steal_policy");
+	BIND_ENUM_CONSTANT(STEAL_QUIETEST);
+	BIND_ENUM_CONSTANT(STEAL_OLDEST);
+	BIND_ENUM_CONSTANT(STEAL_DROP_NEW);
 
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "configuration", PROPERTY_HINT_RESOURCE_TYPE, "SynthConfiguration"), "set_configuration", "get_configuration");
 }
@@ -84,6 +93,12 @@ void AudioSynthPlayer::_ready() {
 }
 
 void AudioSynthPlayer::_process(double delta) {
+	// Frees what finished notes and replaced voice pools still hold.
+	if (playback.is_valid() && Time::get_singleton()->get_ticks_msec() - collected_at_msec >= 1000) {
+		collected_at_msec = Time::get_singleton()->get_ticks_msec();
+		playback->collect();
+	}
+
 	// A stopped stream drops its notes: they read as finished, also when nothing
 	// plays them again. Not at once, so that Godot can fade the playback out.
 	if (playback.is_valid() && !playback->is_abandoned() && !is_playing() && !get_stream_paused()) {
@@ -112,10 +127,8 @@ void AudioSynthPlayer::release_playback() {
 	if (playback.is_valid()) {
 		playback->abandon();
 	}
-	for (int i = 0; i < voice_pool.size(); i++) {
-		if (voice_pool[i].is_valid()) {
-			voice_pool[i]->reset();
-		}
+	for (int i = 0; voice_pool.is_valid() && i < voice_pool->get_voice_count(); i++) {
+		voice_pool->get_voice(i)->reset();
 	}
 	server->unlock();
 }
@@ -166,9 +179,9 @@ bool AudioSynthPlayer::_set(const StringName &p_name, const Variant &p_value) {
 void AudioSynthPlayer::on_configuration_changed() {
 	sync_output_stage();
 	// Engines already in the pool; new ones copy it when they are made.
-	for (int i = 0; i < voice_pool.size(); i++) {
-		const Ref<SynthVoice> &voice = voice_pool[i];
-		if (voice.is_valid() && voice->get_engine().is_valid()) {
+	for (int i = 0; voice_pool.is_valid() && i < voice_pool->get_voice_count(); i++) {
+		const Ref<SynthVoice> &voice = voice_pool->get_voice(i);
+		if (voice->get_engine().is_valid()) {
 			voice->get_engine()->set_reset_phase_on_note(configuration.is_valid() && configuration->get_reset_phase_on_note());
 		}
 	}
@@ -236,11 +249,20 @@ int AudioSynthPlayer::get_polyphony() const {
 	return polyphony;
 }
 
-void AudioSynthPlayer::initialize_voice_pool() {
-	// Clear existing pool
-	voice_pool.clear();
+void AudioSynthPlayer::set_steal_policy(StealPolicy p_policy) {
+	ERR_FAIL_INDEX_MSG((int)p_policy, 3, "AudioSynthPlayer: unknown steal_policy.");
+	steal_policy = p_policy;
+	if (voice_pool.is_valid()) {
+		voice_pool->set_steal_policy(steal_policy);
+	}
+}
 
-	// Create new voices
+void AudioSynthPlayer::initialize_voice_pool() {
+	// A new pool. Notes already queued or sounding keep the one they were made
+	// for, which the playback holds until they are over.
+	voice_pool.instantiate();
+	voice_pool->set_steal_policy(steal_policy);
+
 	for (int i = 0; i < polyphony; i++) {
 		Ref<SynthVoice> voice;
 		voice.instantiate();
@@ -254,76 +276,15 @@ void AudioSynthPlayer::initialize_voice_pool() {
 			}
 		}
 
-		voice_pool.push_back(voice);
+		voice_pool->add_voice(voice);
 	}
-
-	next_voice_index = 0;
 }
 
-Ref<SynthVoice> AudioSynthPlayer::allocate_voice() {
-	if (voice_pool.size() == 0) {
+bool AudioSynthPlayer::ensure_voice_pool() {
+	if (voice_pool.is_null() || voice_pool->get_voice(0)->get_engine().is_null()) {
 		initialize_voice_pool();
 	}
-
-	const int pool_size = voice_pool.size();
-	if (next_voice_index >= pool_size) {
-		next_voice_index = 0;
-	}
-
-	// Find the next free voice using round-robin. A voice counts as busy from
-	// the moment it is reserved here, so several get_context() calls in the
-	// same frame (before the audio thread has started any of them) each get
-	// a different voice.
-	for (int n = 0; n < pool_size; n++) {
-		Ref<SynthVoice> voice = voice_pool[next_voice_index];
-		next_voice_index = (next_voice_index + 1) % pool_size;
-
-		// A voice stolen for a later note can finish its old one first: it is
-		// still taken.
-		if (!voice->is_active() && !voice->is_reserved()) {
-			voice->reserve(++last_taken);
-			return voice;
-		}
-	}
-
-	// All voices are busy. A voice that only rings out its effects goes before
-	// one that still sounds (its echoes stay, the new note plays into the same
-	// effects), the one that has rung longest first.
-	int ringing = -1;
-	int32_t longest = -1;
-	for (int i = 0; i < pool_size; i++) {
-		const int32_t rung = voice_pool[i]->get_rung_frames();
-		if (rung > longest) {
-			ringing = i;
-			longest = rung;
-		}
-	}
-	if (ringing >= 0) {
-		Ref<SynthVoice> voice = voice_pool[ringing];
-		voice->reserve(++last_taken);
-		return voice;
-	}
-
-	// Otherwise steal the one that was taken longest ago, passing over voices whose
-	// note has not started, unless all of them wait. Going by age keeps the notes
-	// of a chord apart even when the audio thread starts the first ones while the
-	// others are still being handed out. The audio thread swaps the context when it
-	// applies the START_VOICE event, so the voice is not touched here while it may
-	// still be mixing.
-	int oldest = -1;
-	int oldest_waiting = 0;
-	for (int i = 0; i < pool_size; i++) {
-		const int64_t taken = voice_pool[i]->get_taken();
-		if (taken < voice_pool[oldest_waiting]->get_taken()) {
-			oldest_waiting = i;
-		}
-		if (!voice_pool[i]->is_reserved() && (oldest < 0 || taken < voice_pool[oldest]->get_taken())) {
-			oldest = i;
-		}
-	}
-	Ref<SynthVoice> voice = voice_pool[oldest >= 0 ? oldest : oldest_waiting];
-	voice->reserve(++last_taken);
-	return voice;
+	return voice_pool->get_voice(0)->get_engine().is_valid();
 }
 
 bool AudioSynthPlayer::ensure_playback() {
@@ -343,26 +304,10 @@ bool AudioSynthPlayer::ensure_playback() {
 	return playback.is_valid();
 }
 
-Ref<SynthNoteContext> AudioSynthPlayer::prepare_note(Ref<SynthVoice> &r_voice) {
-	// Get a voice from the pool
-	Ref<SynthVoice> voice = allocate_voice();
-
-	// If the voice doesn't have an engine (or it's invalid), create one.
-	// Safe here: a voice without an engine never produces sound, so the audio
-	// thread does not use its engine.
-	if (!voice->get_engine().is_valid()) {
-		Ref<AudioStreamGeneratorEngine> engine = EngineFactory::create_engine_from_config(configuration);
-		if (engine.is_valid()) {
-			engine->set_sample_rate(sample_rate);
-			voice->set_engine(engine);
-		} else {
-			return nullptr;
-		}
-	}
-
-	// Every note gets a fresh context. The audio thread attaches it to the
-	// voice (START_VOICE event), so the caller can configure it and call
-	// note_on() right away without racing the mixer.
+Ref<SynthNoteContext> AudioSynthPlayer::prepare_note() {
+	// Every note gets a fresh context. The audio thread attaches it to a voice
+	// (START_NOTE event), so the caller can configure it and call note_on()
+	// right away without racing the mixer.
 	Ref<SynthNoteContext> context;
 	context.instantiate();
 
@@ -378,12 +323,11 @@ Ref<SynthNoteContext> AudioSynthPlayer::prepare_note(Ref<SynthVoice> &r_voice) {
 	context->set_voice_id(next_voice_id++);
 	context->set_player_id(get_instance_id());
 
-	r_voice = voice;
 	return context;
 }
 
 Ref<SynthNoteContext> AudioSynthPlayer::get_context() {
-	if (!configuration.is_valid() || !ensure_playback()) {
+	if (!configuration.is_valid() || !ensure_playback() || !ensure_voice_pool()) {
 		return nullptr;
 	}
 
@@ -394,15 +338,11 @@ Ref<SynthNoteContext> AudioSynthPlayer::get_context() {
 		return nullptr;
 	}
 
-	Ref<SynthVoice> voice;
-	Ref<SynthNoteContext> context = prepare_note(voice);
-	if (context.is_null()) {
-		return nullptr;
-	}
+	Ref<SynthNoteContext> context = prepare_note();
 
 	SynthNoteEvent event;
-	event.type = SynthNoteEvent::START_VOICE;
-	event.voice = voice;
+	event.type = SynthNoteEvent::START_NOTE;
+	event.pool = voice_pool;
 	event.context = context;
 	playback->push_events_locked(&event, 1);
 
@@ -415,6 +355,10 @@ int64_t AudioSynthPlayer::get_mixed_frames() const {
 
 int64_t AudioSynthPlayer::get_late_event_count() const {
 	return playback.is_valid() ? playback->get_late_event_count() : 0;
+}
+
+int64_t AudioSynthPlayer::get_stolen_note_count() const {
+	return playback.is_valid() ? playback->get_stolen_note_count() : 0;
 }
 
 int64_t AudioSynthPlayer::get_clipped_sample_count() const {
@@ -466,8 +410,12 @@ Ref<SynthNoteContext> AudioSynthPlayer::schedule_note(int p_note, float p_veloci
 		controls.emplace_back(name, value);
 	}
 
+	if (!ensure_voice_pool()) {
+		UtilityFunctions::push_warning("AudioSynthPlayer: cannot create a voice engine, note dropped.");
+		return nullptr;
+	}
+
 	// The whole note or nothing: a note whose note-off did not fit would never end.
-	// Room is checked before a voice is taken.
 	const int needed = (p_off_frame >= 0 ? 3 : 2) + (int)controls.size();
 	std::unique_lock<std::mutex> lock = playback->lock_producers();
 	if (playback->get_free_event_slots() < needed) {
@@ -476,32 +424,29 @@ Ref<SynthNoteContext> AudioSynthPlayer::schedule_note(int p_note, float p_veloci
 		return nullptr;
 	}
 
-	Ref<SynthVoice> voice;
-	Ref<SynthNoteContext> context = prepare_note(voice);
-	if (context.is_null()) {
-		UtilityFunctions::push_warning("AudioSynthPlayer: cannot create a voice engine, note dropped.");
-		return nullptr;
-	}
+	Ref<SynthNoteContext> context = prepare_note();
 
 	std::vector<SynthNoteEvent> events;
 	events.reserve(needed);
 	SynthNoteEvent event;
-	event.type = SynthNoteEvent::START_VOICE;
-	event.voice = voice;
+	event.type = SynthNoteEvent::START_NOTE;
+	event.pool = voice_pool;
 	event.context = context;
 	event.frame = p_on_frame;
 	events.push_back(event);
 
-	// Per-note controls go to this voice's own engine parameters, on the note-on frame.
+	// Per-note controls go to the parameters of the voice that gets the note, on the note-on frame.
 	for (const std::pair<String, float> &control : controls) {
-		Ref<ModulatedParameter> engine_param = voice->get_engine()->resolve_parameter(control.first);
-		if (!engine_param.is_valid()) {
+		const int slot = voice_pool->resolve_control(control.first);
+		if (slot < 0) {
 			UtilityFunctions::push_warning("AudioSynthPlayer: unknown control '" + control.first + "'");
 			continue;
 		}
 		SynthNoteEvent param_event;
-		param_event.type = SynthNoteEvent::SET_PARAMETER;
-		param_event.parameter = engine_param;
+		param_event.type = SynthNoteEvent::SET_NOTE_PARAMETER;
+		param_event.pool = voice_pool;
+		param_event.context = context;
+		param_event.slot = slot;
 		param_event.value = control.second;
 		param_event.frame = p_on_frame;
 		events.push_back(param_event);
@@ -540,9 +485,9 @@ void AudioSynthPlayer::schedule_parameter(const String &p_name, float p_value, i
 	// be reading them, so the change is queued at p_frame; the configuration's
 	// base value is left alone (unlike set_parameter()).
 	std::vector<SynthNoteEvent> events;
-	for (int i = 0; i < voice_pool.size(); i++) {
-		const Ref<SynthVoice> &voice = voice_pool[i];
-		if (!voice.is_valid() || !voice->get_engine().is_valid()) {
+	for (int i = 0; voice_pool.is_valid() && i < voice_pool->get_voice_count(); i++) {
+		const Ref<SynthVoice> &voice = voice_pool->get_voice(i);
+		if (!voice->get_engine().is_valid()) {
 			continue;
 		}
 		Ref<ModulatedParameter> engine_param = voice->get_engine()->resolve_parameter(p_name);
@@ -555,6 +500,9 @@ void AudioSynthPlayer::schedule_parameter(const String &p_name, float p_value, i
 		event.value = p_value;
 		event.frame = p_frame;
 		events.push_back(event);
+	}
+	if (!events.empty()) {
+		playback->keep_pool(voice_pool);
 	}
 	if (!events.empty() && !playback->push_events(events.data(), (int)events.size())) {
 		UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, schedule_parameter dropped.");
@@ -582,9 +530,9 @@ bool AudioSynthPlayer::has_parameter(const String &p_name) const {
 
 	// A pooled voice engine is what schedule_note and schedule_parameter resolve
 	// against, so prefer one; before any voice exists, ask a temporary engine.
-	for (int i = 0; i < voice_pool.size(); i++) {
-		const Ref<SynthVoice> &voice = voice_pool[i];
-		if (voice.is_valid() && voice->get_engine().is_valid()) {
+	for (int i = 0; voice_pool.is_valid() && i < voice_pool->get_voice_count(); i++) {
+		const Ref<SynthVoice> &voice = voice_pool->get_voice(i);
+		if (voice->get_engine().is_valid()) {
 			return voice->get_engine()->resolve_parameter(p_name).is_valid();
 		}
 	}
@@ -666,9 +614,12 @@ void AudioSynthPlayer::set_parameter(const String &p_name, float p_value) {
 
 	// Engines already in the pool own duplicates of the parameter. The audio
 	// thread may be reading them, so the change is queued and applied there.
-	for (int i = 0; i < voice_pool.size(); i++) {
-		const Ref<SynthVoice> &voice = voice_pool[i];
-		if (!voice.is_valid() || !voice->get_engine().is_valid()) {
+	if (playback.is_valid() && voice_pool.is_valid()) {
+		playback->keep_pool(voice_pool);
+	}
+	for (int i = 0; voice_pool.is_valid() && i < voice_pool->get_voice_count(); i++) {
+		const Ref<SynthVoice> &voice = voice_pool->get_voice(i);
+		if (!voice->get_engine().is_valid()) {
 			continue;
 		}
 		Ref<ModulatedParameter> engine_param = voice->get_engine()->resolve_parameter(p_name);

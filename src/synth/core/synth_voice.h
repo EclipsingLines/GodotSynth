@@ -1,9 +1,9 @@
 #pragma once
 #include "audio_stream_generator_engine.h"
 #include "synth_note_context.h" // Include the full definition instead of forward declaration
+#include <atomic>
 #include <godot_cpp/classes/resource.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
-#include <atomic>
 
 namespace godot {
 
@@ -13,12 +13,14 @@ class SynthVoice : public Resource {
 private:
 	// Written by the main thread (reserve) and the audio thread (start/finish).
 	std::atomic<bool> active{ false };
-	// For the allocator on the main thread, which must not look at `context`:
-	// reservations the audio thread has not started yet (it counts them down),
-	// and, if all the voice still does is ring out its effects, the frames since
-	// its note ended (negative otherwise).
-	std::atomic<int> pending_starts{ 0 };
-	std::atomic<int32_t> rung_frames{ -1 };
+	// For the choice of a voice (SynthVoicePool::choose): if all the voice still
+	// does is ring out its effects, the frames since its note ended (negative
+	// otherwise); how loud it has been lately, as a peak that falls by 1/e in
+	// LEVEL_SECONDS; and the number of its note in the pool's order of starts.
+	int32_t rung_frames = -1;
+	static constexpr double LEVEL_SECONDS = 0.02;
+	float level = 0.0f;
+	uint64_t order = 0;
 	// Use PitchHelper's polynomial 2^(x/12) instead of std::pow for note pitch.
 	// Constant per voice so the pitch path never changes between blocks.
 	bool fast = true;
@@ -51,7 +53,6 @@ private:
 	int64_t silent_frames = 0; // Since the last audible sample
 	// The longest ring-out limit asked for since the note ended, in seconds.
 	double ring_limit = 0.0;
-	int64_t taken = 0; // Main thread only (see reserve())
 
 	void follow_tail(float *out, int frames);
 	void leave();
@@ -76,6 +77,9 @@ protected:
 	static void _bind_methods();
 
 public:
+	// Main thread: see SynthNoteContext::kept_by.
+	const void *kept_by = nullptr;
+
 	SynthVoice();
 	~SynthVoice();
 
@@ -87,15 +91,22 @@ public:
 	// True while the voice is only ringing out its effects.
 	bool has_active_tail() const;
 
-	// Main thread: reserved for a note the audio thread has not started yet.
-	bool is_reserved() const {
-		return pending_starts.load(std::memory_order_acquire) > 0;
-	}
-
-	// Main thread, for stealing: how long the voice has only been ringing out,
-	// in frames; negative while it still sounds or has a note waiting.
+	// Audio thread, for the choice of a voice (see the members above). A note
+	// that is over counts as ringing out.
 	int32_t get_rung_frames() const {
-		return is_reserved() ? -1 : rung_frames.load(std::memory_order_relaxed);
+		if (rung_frames < 0 && context.is_valid() && context->is_note_finished()) {
+			return 0;
+		}
+		return rung_frames;
+	}
+	float get_level() const { return level; }
+	uint64_t get_order() const { return order; }
+	void set_order(uint64_t p_order) { order = p_order; }
+	bool is_released() const {
+		return context.is_valid() && context->get_note_state() >= SynthNoteContext::NOTE_STATE_RELEASING;
+	}
+	bool plays(const SynthNoteContext *p_context) const {
+		return active && context.ptr() == p_context;
 	}
 
 	Ref<SynthNoteContext> get_context() {
@@ -121,28 +132,18 @@ public:
 		context.unref();
 	}
 
-	// Main thread: mark the voice as taken so the allocator skips it until the
-	// audio thread starts it (see SynthAudioStreamPlayback::start_voice).
-	// p_taken is the player's count of voices handed out; only a player steals by it.
-	void reserve(int64_t p_taken = 0) {
-		pending_starts.fetch_add(1, std::memory_order_relaxed);
-		active = true;
-		taken = p_taken;
-	}
-
-	// Main thread: when the voice was last handed out, for stealing.
-	int64_t get_taken() const { return taken; }
-
 	// Audio thread: attach a new note context and make the voice audible. The
-	// engine's note_start() runs here, so live and offline renders share it.
+	// engine's note_start() runs here, so live and offline renders share it. A
+	// note the voice still plays is cut off: its context reads as finished, and
+	// the engine fades its sound out (AudioStreamGeneratorEngine::fade_out_note).
 	void start(const Ref<SynthNoteContext> &p_context);
 
 	// Only while the audio thread is not mixing this voice: frees it, and lets go
 	// of its note, which reads as finished.
 	void reset() {
 		active = false;
-		pending_starts = 0;
 		rung_frames = -1;
+		level = 0.0f;
 		if (context.is_valid()) {
 			context->drop();
 			context.unref();

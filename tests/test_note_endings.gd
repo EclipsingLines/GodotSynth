@@ -729,6 +729,10 @@ func test_mixer_stealing() -> void:
 			if how == "earlier control":
 				mixer.schedule_note(track, 45.0, 1.0, 0, frame(0.1), controls)
 				mixer.schedule_note(track, 45.0, 1.0, 0, -1, {"amplitude": 0.0})
+				# Free voices are taken in turn, as in the player: silent notes bring the
+				# turn round to the voice the 0.3 stayed on.
+				for i in pool - 2:
+					mixer.schedule_note(track, 45.0, 0.0, 0, -1)
 				mixer.schedule_note(track, 45.0, 1.0, frame(1.0), -1)
 			elif how == "schedule_parameter":
 				mixer.schedule_parameter(track, "amplitude", 0.3, 0)

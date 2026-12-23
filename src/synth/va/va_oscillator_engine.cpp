@@ -238,7 +238,9 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 
 		// After the note only the effects run. The phases stop where it ended.
 		if (ending.is_ended()) {
-			out[i] = chain ? chain->process_sample(0.0f, context) : 0.0f;
+			last_gain = 0.0f;
+			const float fading = next_fade_sample();
+			out[i] = chain ? chain->process_sample(fading, context) : fading;
 			current_time += time_increment;
 			continue;
 		}
@@ -248,6 +250,7 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 		// guard silences and counts it like any other bad sample. The effect
 		// chain is not fed.
 		if (bad_pitch || OutputStage::is_non_finite(cached_pulse_width)) {
+			last_gain = 0.0f;
 			out[i] = std::numeric_limits<float>::quiet_NaN();
 			advance_phases(phase_increment);
 			current_time += time_increment;
@@ -256,7 +259,8 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 
 		float sample = get_morphed_sample(cached_morph_position, cached_pulse_width);
 		// Apply amplitude (including ADSR envelope)
-		float output_sample = sample * cached_amplitude * velocity * gain;
+		last_gain = cached_amplitude * velocity * gain;
+		float output_sample = sample * last_gain + next_fade_sample();
 		if (chain) {
 			output_sample = chain->process_sample(output_sample, context);
 		}
@@ -278,9 +282,34 @@ void VAOscillatorEngine::restart_note() {
 	cached_morph_position = 0.5f;
 	cached_amplitude = 0.0f;
 	cached_pulse_width = 0.5f;
+	last_gain = 0.0f; // Nothing of this note has been heard
+}
+
+void VAOscillatorEngine::fade_out_note() {
+	if (ending.is_ended() || last_gain == 0.0f || OutputStage::is_non_finite(last_gain) || OutputStage::is_non_finite(cached_pulse_width)) {
+		return;
+	}
+	// The note's own oscillator goes on for a few milliseconds, its level and
+	// pitch held, under a raised cosine that starts at 1 with no slope.
+	const int length = CLAMP((int)(STEAL_FADE_SECONDS * sample_rate), 1, (int)STEAL_FADE_CAPACITY);
+	for (int i = 0; i < length; i++) {
+		const float weight = 0.5f + 0.5f * std::cos((float)Math::PI * (float)i / (float)length);
+		steal_fade[(fade_start + i) % STEAL_FADE_CAPACITY] += get_morphed_sample(cached_morph_position, cached_pulse_width) * last_gain * weight;
+		advance_phases(phase_dt);
+	}
+	fade_frames = MAX(fade_frames, length);
+	last_gain = 0.0f;
+}
+
+void VAOscillatorEngine::forget_output() {
+	std::fill(steal_fade, steal_fade + STEAL_FADE_CAPACITY, 0.0f);
+	fade_start = 0;
+	fade_frames = 0;
+	last_gain = 0.0f;
 }
 
 void VAOscillatorEngine::reset() {
+	forget_output();
 	reset_phases();
 	restart_note();
 	// No need to reset modulation sources - handled by ModulationContext

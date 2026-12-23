@@ -42,6 +42,26 @@ private:
 	// Phase increment of the current block, for PolyBLEP.
 	float phase_dt = 0.0f;
 
+	// The fade of a note this engine was taken from: its oscillator, rendered
+	// ahead and added to the next note's before the effects. A ring buffer.
+	static constexpr float STEAL_FADE_SECONDS = 0.003f;
+	static constexpr int STEAL_FADE_CAPACITY = 1024; // 3 ms up to 341 kHz
+	float steal_fade[STEAL_FADE_CAPACITY] = {};
+	int fade_start = 0;
+	int fade_frames = 0; // Samples still to play
+	float last_gain = 0.0f; // What the oscillator was last multiplied by
+
+	float next_fade_sample() {
+		if (fade_frames == 0) {
+			return 0.0f;
+		}
+		const float sample = steal_fade[fade_start];
+		steal_fade[fade_start] = 0.0f;
+		fade_start = (fade_start + 1) % STEAL_FADE_CAPACITY;
+		fade_frames--;
+		return sample;
+	}
+
 	// Cache for frequently used values
 	float cached_morph_position;
 	float cached_amplitude;
@@ -96,6 +116,9 @@ public:
 	virtual void reset() override;
 	virtual void reset_realtime() override;
 	virtual void note_start() override;
+	virtual void fade_out_note() override;
+	virtual bool is_fading() const override { return fade_frames > 0; }
+	virtual void forget_output() override;
 
 	// Create a duplicate of this engine
 	virtual Ref<AudioStreamGeneratorEngine> duplicate() const override;

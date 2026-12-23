@@ -9,6 +9,9 @@ const SR := 44100
 # boundaries line up with a note that starts at frame 0.
 const SECOND := 44032
 const ONSET := 2048
+# A voice taken from a note that still sounds lets it die away over 3 ms, mixed into the
+# start of the next one: comparisons with a fresh voice begin after that.
+const STEAL_FADE := 133
 const RELEASING := 2 # SynthNoteContext.NOTE_STATE_RELEASING
 
 var failures: Array[String] = []
@@ -131,7 +134,7 @@ func test_envelope_restarts() -> void:
 		var fresh := envelope(fresh_onset(config, 105.0), 0)
 		var reused := envelope(reused_voice(config, 105.0, c[5], 105.0), SECOND)
 		var d := 0.0
-		for i in fresh.size():
+		for i in range(ceili(STEAL_FADE / 128.0), fresh.size()):
 			d = maxf(d, absf(reused[i] - fresh[i]))
 		check("reused voice attacks like a fresh one, " + c[0], d < 0.05, "envelopes differ by up to %f" % d)
 
@@ -157,8 +160,9 @@ func test_effect_envelope_restarts() -> void:
 	config.set("reset_phase_on_note", true)
 	# First note held, so both envelopes are in sustain when the voice is taken.
 	var reused := reused_voice(config, 93.0, -1, 93.0)
-	var fresh_peak := peak(fresh, 0, ONSET)
-	var reused_peak := peak(reused, SECOND, SECOND + ONSET)
+	# The old note's fade goes through the filter too, which takes a little longer to settle.
+	var fresh_peak := peak(fresh, 3 * STEAL_FADE, ONSET)
+	var reused_peak := peak(reused, SECOND + 3 * STEAL_FADE, SECOND + ONSET)
 	check("effect envelope restarts on a reused voice", absf(reused_peak - fresh_peak) < 0.1 * fresh_peak, "fresh %f, reused %f" % [fresh_peak, reused_peak])
 
 # The echo of the first note must still sound after a second note took the voice.
