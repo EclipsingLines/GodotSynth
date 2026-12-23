@@ -65,7 +65,7 @@ There is no code completion or hover help in the editor yet.
 
 The **Cue** dock plays the open tab, so you can hear a cue without running a scene. It plays the text as it is in the editor, saved or not, with your project's instrument catalog and saved patches. A text with errors does not play; the dock says what is wrong.
 
-- **Play** (**Alt+Enter**) starts from the beginning. **Stop** (**Alt+Period**) stops. The keys work while the keyboard focus is in the dock.
+- **Play** (**Alt+Enter**) starts from the beginning. **Stop** (**Alt+Period**) stops. The keys work while the keyboard focus is in the dock. On a layout where the period needs Shift (French AZERTY), press Alt+Shift with that key to stop, or use the **Stop** button.
 - There is a button for each state and stinger and a slider for each param. The playing state is marked, and a state that waits for its beat or bar says "(waiting)".
 - The dock shows the tempo and the position as bar and beat. The volume slider affects only this playback; the editor remembers it for the project.
 - After an edit, or when the catalog or a saved patch changes, **Update** (**Alt+Enter** again) plays the new version. It starts again at bar 1, at once, in the same state (with the same pending switch) and with the same param values. It is not a seamless swap: notes and effect tails that are sounding are cut. If the new version has errors, the old one plays on.

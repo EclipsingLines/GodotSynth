@@ -29,7 +29,7 @@ state combat:
   s("kick*4")
 
 transition * -> tense on bar
-transition * -> combat on 8 bars
+transition * -> combat on 512 bars
 
 stinger hit: s("snare kick")
 stinger coin: s("hat*4")
@@ -50,7 +50,7 @@ state added:
   s("snare")
 
 transition * -> tense on bar
-transition * -> combat on 8 bars
+transition * -> combat on 512 bars
 """
 const BAD := "state a:\n  s(\"gong\")\n"
 const PATCHED := "state a:\n  note(\"60\").s(\"mine\")\n"
@@ -97,6 +97,7 @@ func _run() -> void:
 	await test_keys()
 	await test_volume()
 	await test_many()
+	await test_long_names()
 	await test_heavy()
 	await test_quick()
 	await test_instruments()
@@ -143,10 +144,13 @@ func frames(count: int) -> void:
 		OS.delay_msec(2)
 
 
-# Waits in real time: the audio clock of the Dummy driver runs on its own.
+# Waits in real time: the audio clock of the Dummy driver runs on its own. It always runs some
+# frames, so that a stall that uses up the time still lets the nodes catch up.
 func until(condition: Callable, seconds: float = 8.0) -> bool:
 	var end := Time.get_ticks_msec() + int(seconds * 1000.0)
-	while Time.get_ticks_msec() < end:
+	var count := 0
+	while Time.get_ticks_msec() < end or count < 10:
+		count += 1
 		if condition.call():
 			return true
 		await process_frame
@@ -173,6 +177,12 @@ func type(text: String) -> void:
 	await checked()
 
 
+# How far a cue at 300 bpm can be, `msec` being the time just before it was started. The margin is
+# for the clock of the driver.
+func most_cycles(msec: int) -> float:
+	return (Time.get_ticks_msec() - msec) * 300.0 / 240000.0 + 0.5
+
+
 func close_all() -> void:
 	for entry: PanelScript.Entry in panel.entries.duplicate():
 		panel.close(entry)
@@ -192,7 +202,11 @@ func test_idle_and_unsaved_text() -> void:
 	var entry := open_cue("unsaved", "state on_disk:\n  s(\"kick\")\n")
 	check("with a file it can", not controls.play_button.disabled)
 	await type(CUE)
+	var started := Time.get_ticks_msec()
 	controls.play_button.pressed.emit()
+	var bar := int(controls.position_label.text.get_slice(" ", 1))
+	check("the position starts at bar 1", bar >= 1 and bar <= 1 + int(most_cycles(started)),
+			controls.position_label.text)
 	await frames(5)
 	check("the text of the editor plays, not the file",
 			player.is_active() and player.get_state_names() == PackedStringArray(["calm", "tense", "combat"]),
@@ -209,8 +223,9 @@ func test_idle_and_unsaved_text() -> void:
 			controls.message_label.text)
 	check("the dummy driver is named", controls.message_label.text.contains("No audio device"))
 	check("tempo and position are shown", controls.tempo_label.text == "300 bpm, 4/bar"
-			and controls.position_label.text.begins_with("Bar 1, beat "), controls.tempo_label.text + " " + controls.position_label.text)
-	var moved := await until(func() -> bool: return controls.position_label.text.begins_with("Bar 2, beat 3"))
+			and controls.position_label.text.begins_with("Bar ") and controls.position_label.text.contains(", beat "),
+			controls.tempo_label.text + " " + controls.position_label.text)
+	var moved := await until(func() -> bool: return not controls.position_label.text.begins_with("Bar 1,"))
 	check("the position follows the audio clock", moved, controls.position_label.text)
 	var tooltips_missing: Array[String] = []
 	for control: Node in controls.find_children("*", "", true, false):
@@ -242,6 +257,16 @@ func test_errors() -> void:
 	await type("")
 	audition.play()
 	check("and an empty text", not player.is_active() and player.get_child_count() == 0, controls.message_label.text)
+	await type(BAD)
+	audition.play()
+	await type(BAD.replace("gong", "gang"))
+	check("the message stays while the text has errors", controls.message_label.text.begins_with("Not played"),
+			controls.message_label.text)
+	await type(CUE)
+	check("and goes once the text is corrected", controls.message_label.text == "" and not player.is_active(),
+			controls.message_label.text)
+	await type(BAD)
+	audition.play()
 	open_cue("fine", CUE)
 	await frames(2)
 	check("another tab does not show that error", controls.message_label.text == "", controls.message_label.text)
@@ -277,9 +302,19 @@ func test_params_and_update() -> void:
 	audition.play()
 	await frames(3)
 	check("Update is hidden for an unchanged text", not controls.update_button.visible)
+	check("it plays with 0.3 s of lookahead", is_equal_approx(player.player.lookahead, 0.3), str(player.player.lookahead))
 	controls.param_sliders["danger"].value = 0.75
 	controls.param_sliders["speed"].value = 8.0
 	check("a slider sets its param", absf(player.get_param("danger") - 0.75) < 0.01 and is_equal_approx(player.get_param("speed"), 8.0))
+	var button: Button = controls.state_buttons["tense"]
+	var slider: HSlider = controls.param_sliders["speed"]
+	button.grab_focus()
+	await type(CUE.replace("hat*8", "hat*4"))
+	audition.update()
+	await frames(3)
+	check("an update with the same names and ranges keeps the controls and the focus",
+			controls.state_buttons["tense"] == button and controls.param_sliders["speed"] == slider
+			and root.gui_get_focus_owner() == button, str(root.gui_get_focus_owner()))
 	player.set_state("tense")
 	await until(func() -> bool: return player.get_state() == "tense")
 	player.set_state("combat")
@@ -327,14 +362,27 @@ func test_params_and_update() -> void:
 	check("a hidden Update button hands the focus on", root.gui_get_focus_owner() == controls.play_button,
 			str(root.gui_get_focus_owner()))
 
+	panel.current_entry().editor.replace_text(BAD)
+	await checked()
+	audition.update()
+	audition.stop()
+	check("after Stop nothing says that the old version plays on", controls.message_label.text == "",
+			controls.message_label.text)
+	audition.play()
+	await type(CUE)
+	audition.play()
+
 	# A state that is gone: the first one plays.
-	await type("state other:\n  s(\"kick\")\n")
+	await type("tempo 300\nstate other:\n  s(\"kick\")\n")
 	audition.update()
 	await frames(3)
 	check("a removed state falls back to the first", player.get_state() == "other" and player.get_pending_state() == "")
+	await until(func() -> bool: return player.get_position_cycles() > 2.0)
+	var started := Time.get_ticks_msec()
 	audition.play()
 	await frames(3)
-	check("Play starts from the beginning", player.get_position_cycles() < 0.5)
+	check("Play starts from the beginning", player.get_position_cycles() < most_cycles(started),
+			str(player.get_position_cycles()))
 	audition.stop()
 	close_all()
 
@@ -396,11 +444,20 @@ func test_hidden_and_moved() -> void:
 	close_all()
 
 
-func press(key: int) -> void:
+func press(key: int, echo: bool = false, unicode: int = 0) -> void:
 	var event := InputEventKey.new()
 	event.keycode = key & KEY_CODE_MASK
 	event.alt_pressed = key & KEY_MASK_ALT != 0
+	event.shift_pressed = key & KEY_MASK_SHIFT != 0
+	event.unicode = unicode
+	event.echo = echo
 	event.pressed = true
+	root.push_input(event)
+
+
+func release(key: int) -> void:
+	var event := InputEventKey.new()
+	event.keycode = key & KEY_CODE_MASK
 	root.push_input(event)
 
 
@@ -427,8 +484,82 @@ func test_keys() -> void:
 			player.get_pending_state())
 	press(AuditionScript.STOP_KEY)
 	check("Alt+Period stops", not player.is_active() and entry.editor.get_text() == EDITED)
+	release(AuditionScript.STOP_KEY)
+	await test_held_keys(entry)
 	outside.queue_free()
 	close_all()
+
+
+func test_held_keys(entry: PanelScript.Entry) -> void:
+	var period := ".".unicode_at(0)
+	var code := entry.editor.code
+	var text := entry.editor.get_text()
+	var other := LineEdit.new()
+	root.add_child(other)
+
+	code.grab_focus()
+	audition.play()
+	press(AuditionScript.STOP_KEY, false, period)
+	for i: int in 3:
+		press(AuditionScript.STOP_KEY, true, period)
+	check("a held Alt+Period types nothing", not player.is_active() and entry.editor.get_text() == text,
+			entry.editor.get_text().left(40))
+	press(KEY_PERIOD, true, period)
+	check("nor when Alt is let go first", entry.editor.get_text() == text, entry.editor.get_text().left(40))
+	other.grab_focus()
+	press(AuditionScript.STOP_KEY, true, period)
+	check("nor elsewhere when the focus moves away", other.text == "", other.text)
+	release(AuditionScript.STOP_KEY)
+
+	code.grab_focus()
+	press(AuditionScript.PLAY_KEY)
+	var first := player.player
+	for i: int in 3:
+		press(AuditionScript.PLAY_KEY, true)
+	check("a held Alt+Enter does not start again and again", player.is_active() and player.player == first
+			and entry.editor.get_text() == text)
+	release(AuditionScript.PLAY_KEY)
+	audition.stop()
+
+	# Held since before the focus came to the dock.
+	other.grab_focus()
+	press(AuditionScript.STOP_KEY, false, period)
+	other.clear()
+	press(AuditionScript.STOP_KEY, true, period)
+	check("repeats outside the dock are left alone", other.text == ".", other.text)
+	code.grab_focus()
+	press(AuditionScript.STOP_KEY, true, period)
+	press(AuditionScript.PLAY_KEY, true)
+	check("repeats of a key held into the dock type nothing and play nothing",
+			not player.is_active() and entry.editor.get_text() == text, entry.editor.get_text().left(40))
+	release(AuditionScript.STOP_KEY)
+
+	# A layout where the period needs Shift.
+	var shifted := KEY_MASK_ALT | KEY_MASK_SHIFT
+	audition.play()
+	press(shifted | KEY_PERIOD, false, ">".unicode_at(0))
+	check("Alt+Shift+Period of a US layout is not Stop", player.is_active())
+	release(KEY_PERIOD)
+	entry.editor.replace_text(text)
+	code.grab_focus()
+	press(shifted | KEY_SEMICOLON, false, period)
+	press(shifted | KEY_SEMICOLON, true, period)
+	check("Alt+Shift with the key that types a period stops", not player.is_active()
+			and entry.editor.get_text() == text, entry.editor.get_text().left(40))
+	release(KEY_SEMICOLON)
+
+	# Ordinary typing.
+	code.set_caret_line(0)
+	code.set_caret_column(0)
+	press(KEY_PERIOD, false, period)
+	press(KEY_PERIOD, true, period)
+	release(KEY_PERIOD)
+	press(KEY_ENTER)
+	press(KEY_ENTER, true)
+	release(KEY_ENTER)
+	check("a period and Enter type as ever, held too", entry.editor.get_text() == "..\n\n" + text,
+			entry.editor.get_text().left(40))
+	other.queue_free()
 
 
 func test_volume() -> void:
@@ -448,8 +579,17 @@ func test_volume() -> void:
 			str(committed))
 	audition.play()
 	check("and the next play keeps it", player.player.volume_db == -6.0)
-	controls.set_volume_db(NAN)
-	check("a broken stored value gives the default", controls.volume_slider.value == ControlsScript.DEFAULT_VOLUME_DB)
+	controls.volume_slider.drag_started.emit()
+	controls.volume_slider.value = -9.0
+	controls.volume_slider.value = -10.0
+	check("a drag is heard but not remembered", player.player.volume_db == -10.0 and committed == [-6.0], str(committed))
+	controls.volume_slider.drag_ended.emit(true)
+	check("until it ends", committed == [-6.0, -10.0], str(committed))
+	for stored: Variant in [NAN, "loud"]:
+		controls.set_volume_db(-20.0)
+		controls.set_volume_db(stored)
+		check("a broken stored value gives the default: %s" % str(stored),
+				controls.volume_slider.value == ControlsScript.DEFAULT_VOLUME_DB, str(controls.volume_slider.value))
 	controls.volume_committed.disconnect(note)
 	audition.stop()
 	close_all()
@@ -480,10 +620,51 @@ func test_many() -> void:
 			str(controls.state_buttons.values()[59].get_global_rect()))
 	check("the narrow panel puts the controls below the text", audition.get_global_position().y > panel.current_entry().editor.global_position.y
 			and audition.size.x > 250.0, str(audition.get_global_rect()))
+	var scroll := controls.body.get_parent() as ScrollContainer
+	var slider: HSlider = controls.param_sliders.values()[0]
+	scroll.ensure_control_visible(slider)
+	await frames(3)
+	var at := scroll.scroll_vertical
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+	wheel.pressed = true
+	wheel.factor = 1.0
+	wheel.position = slider.get_global_rect().get_center()
+	wheel.global_position = wheel.position
+	root.push_input(wheel)
+	await frames(3)
+	check("the wheel over a slider scrolls the list and leaves the value", scroll.scroll_vertical < at
+			and slider.value == 0.0, "%d -> %d, %s" % [at, scroll.scroll_vertical, slider.value])
 	window_box.size = Vector2(1200, 500)
 	await frames(3)
 	check("a wide one beside it", audition.global_position.x > panel.current_entry().editor.global_position.x + 300.0,
 			str(audition.get_global_rect()))
+	audition.stop()
+	window_box.size = Vector2(1000, 500)
+	close_all()
+
+
+func test_long_names() -> void:
+	var first := "a".repeat(65)
+	var second := "b".repeat(65)
+	var hit := "c".repeat(65)
+	open_cue("long", "state %s:\n  s(\"kick\")\nstate %s:\n  s(\"hat\")\ntransition * -> %s on 512 bars\nstinger %s: s(\"snare\")\n"
+			% [first, second, second, hit])
+	window_box.size = Vector2(300, 700)
+	await checked()
+	audition.play()
+	await frames(5)
+	check("long names play", player.is_active(), controls.message_label.text)
+	if player.is_active():
+		var button: Button = controls.state_buttons[second]
+		var stinger: Button = controls.stinger_buttons[hit]
+		button.pressed.emit()
+		await frames(3)
+		check("are cut on the buttons, also while waiting", button.text == "b".repeat(15) + "… (waiting)"
+				and stinger.text == "c".repeat(15) + "…", button.text + " " + stinger.text)
+		check("are whole in the tooltips", button.tooltip_text.contains(second) and stinger.tooltip_text.contains(hit))
+		check("and do not widen the dock", controls.get_combined_minimum_size().x <= 260.0,
+				str(controls.get_combined_minimum_size()))
 	audition.stop()
 	window_box.size = Vector2(1000, 500)
 	close_all()
@@ -540,10 +721,11 @@ func catalog_json(extra: Dictionary) -> String:
 	return JSON.stringify({"version": 1, "instruments": {"mine": mine}})
 
 
-func save_patch(headroom: float) -> void:
+func save_patch(headroom: float, effects: EffectChain = null) -> void:
 	var cfg := VASynthConfiguration.new()
 	cfg.set_preset(PadSynthPreset.new())
 	cfg.headroom_db = headroom
+	cfg.effect_chain = effects
 	ResourceSaver.save(cfg, PATCH)
 
 
@@ -582,6 +764,24 @@ func test_instruments() -> void:
 	audition.update()
 	await frames(3)
 	check("which uses it", is_equal_approx(playing_headroom(), 15.0), str(playing_headroom()))
+
+	ResourceSaver.save(EffectChain.new(), CHAIN)
+	save_patch(9.0, load(CHAIN) as EffectChain)
+	audition.update()
+	await frames(3)
+	audition.check_instruments()
+	check("a patch with its own effect chain plays", player.is_active() and not controls.update_button.visible,
+			controls.message_label.text)
+	write(CHAIN, FileAccess.get_file_as_string(CHAIN) + "\n")
+	audition.check_instruments()
+	check("a change to what a patch loads offers Update", controls.update_button.visible)
+
+	audition.update()
+	await frames(3)
+	write(CHAIN, FileAccess.get_file_as_string(CHAIN) + "\n")
+	audition.notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+	await frames(3)
+	check("coming back to the editor looks for changes", controls.update_button.visible)
 
 	DirAccess.remove_absolute(PATCH)
 	audition.check_instruments()

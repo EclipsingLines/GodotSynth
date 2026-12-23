@@ -20,6 +20,8 @@ const DEFAULT_VOLUME_DB := -12.0
 const MIN_VOLUME_DB := -48.0
 const MAX_VOLUME_DB := 6.0
 const PARAM_STEPS := 1000.0
+## Longer state and stinger names are cut on their buttons; the tooltip has the whole name.
+const NAME_LENGTH := 16
 
 enum Kind { INFO, WARNING, ERROR }
 
@@ -122,8 +124,10 @@ func set_target(p_target: TargetScript) -> void:
 	rebuild()
 
 
-## Sets the volume without reporting it as the user's choice.
-func set_volume_db(db: float) -> void:
+## Sets the volume without reporting it as the user's choice. Takes a stored value as it is:
+## anything but a finite number gives the default.
+func set_volume_db(stored: Variant) -> void:
+	var db: float = stored if stored is float or stored is int else NAN
 	volume_slider.set_value_no_signal(clampf(db, MIN_VOLUME_DB, MAX_VOLUME_DB) if is_finite(db) else DEFAULT_VOLUME_DB)
 	_show_volume()
 	if target != null:
@@ -186,7 +190,7 @@ func refresh() -> void:
 	for name: String in state_buttons:
 		var button: Button = state_buttons[name]
 		var waiting := name == pending
-		var text := name + " (waiting)" if waiting else name
+		var text := _short(name) + (" (waiting)" if waiting else "")
 		if button.button_pressed != (name == current):
 			button.set_pressed_no_signal(name == current)
 		if button.text != text:
@@ -222,12 +226,12 @@ func _fill(states: PackedStringArray, stingers: PackedStringArray, params: Packe
 	param_sliders.clear()
 	param_values.clear()
 	for name: String in states:
-		var button := _make_button(state_box, name, _state_tooltip(name, false, false))
+		var button := _make_button(state_box, _short(name), _state_tooltip(name, false, false))
 		button.toggle_mode = true
 		button.pressed.connect(_on_state.bind(name))
 		state_buttons[name] = button
 	for name: String in stingers:
-		var button := _make_button(stinger_box, name, "Play the stinger \"%s\" on its next beat or bar." % name)
+		var button := _make_button(stinger_box, _short(name), "Play the stinger \"%s\" on its next beat or bar." % name)
 		button.pressed.connect(_on_stinger.bind(name))
 		stinger_buttons[name] = button
 	for i: int in params.size():
@@ -264,6 +268,7 @@ func _add_param(name: String, limits: Vector2) -> void:
 	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	slider.tooltip_text = tooltip
+	slider.scrollable = false   # the wheel scrolls the list; it must not change a value on its way
 	slider.value_changed.connect(_on_param.bind(name))
 	row.add_child(slider)
 	var value := _make_label(row, tooltip)
@@ -311,6 +316,10 @@ func _on_volume_drag_ended(_changed: bool) -> void:
 
 func _show_volume() -> void:
 	volume_label.text = "%d dB" % int(volume_slider.value)
+
+
+static func _short(name: String) -> String:
+	return name if name.length() <= NAME_LENGTH else name.left(NAME_LENGTH - 1) + "…"
 
 
 static func _state_tooltip(name: String, current: bool, waiting: bool) -> String:

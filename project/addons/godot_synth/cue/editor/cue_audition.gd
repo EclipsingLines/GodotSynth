@@ -5,10 +5,10 @@ extends MarginContainer
 ## closes or the dock is hidden. It does not use EditorInterface.
 ##
 ## Alt+Enter plays the current tab, or updates what plays from it; Alt+Period stops. Both only while
-## the keyboard focus is in the dock.
+## the keyboard focus is in the dock. On a layout where the period needs Shift, Alt+Shift with that
+## key stops too.
 
 const PanelScript = preload("res://addons/godot_synth/cue/editor/cue_editor_panel.gd")
-const CodeEditorScript = preload("res://addons/godot_synth/cue/editor/cue_code_editor.gd")
 const ControlsScript = preload("res://addons/godot_synth/cue/controls/cue_controls.gd")
 const AuditionPlayerScript = preload("res://addons/godot_synth/cue/editor/cue_audition_player.gd")
 
@@ -23,7 +23,10 @@ var _playing: PanelScript.Entry
 var _played_text: String = ""
 var _unchecked: bool = false   # the playing tab's text is newer than its diagnostics
 var _sounds_changed: bool = false
-var _failed: PanelScript.Entry   # the tab an error message of Play is about
+var _failed: PanelScript.Entry   # the tab an error message of Play or Update is about
+var _failed_text: String = ""
+var _failed_update: bool = false
+var _held_key: Key = KEY_NONE   # the key of a shortcut the dock took, while it is down
 
 
 func _init(panel: PanelScript, audition_player: AuditionPlayerScript) -> void:
@@ -76,6 +79,10 @@ func _start(entry: PanelScript.Entry, keep: bool) -> void:
 		return
 	_failed = entry
 	var text := entry.editor.get_text()
+	_failed_text = text
+	_failed_update = keep
+	if not entry.editor.diagnostics_updated.is_connected(_on_tried_text_checked):
+		entry.editor.diagnostics_updated.connect(_on_tried_text_checked.bind(entry))
 	var diagnostics := player.play(text, keep)
 	var errors: Array[Dictionary] = []
 	for d: Dictionary in diagnostics:
@@ -140,21 +147,34 @@ func _on_diagnostics(_diagnostics: Array) -> void:
 	_refresh()
 
 
+# A corrected text: what Play said about the old one no longer holds.
+func _on_tried_text_checked(diagnostics: Array, entry: PanelScript.Entry) -> void:
+	if entry == _failed and not _has_errors(diagnostics) and entry.editor.get_text() != _failed_text:
+		_failed = null
+		_refresh()
+
+
+static func _has_errors(diagnostics: Array) -> bool:
+	for d: Dictionary in diagnostics:
+		if String(d["severity"]) == "error":
+			return true
+	return false
+
+
 # The message, and whether there is something newer to hear.
 func _refresh() -> void:
 	controls.play_button.disabled = _panel.current_entry() == null
 	if _playing == null or not player.is_active():
 		controls.set_update(false)
-		# Why the last Play failed stays while its tab is shown.
-		if _failed == null or _failed != _panel.current_entry():
+		# Why the last Play failed stays while its tab is shown and the text is not corrected.
+		# A failed Update says that the old version plays on, which it no longer does.
+		if _failed == null or _failed != _panel.current_entry() or _failed_update:
 			_failed = null
 			controls.set_message("")
 		return
 	var file := _playing.doc.path.get_file()
 	var text_changed := _playing.editor.get_text() != _played_text
-	var has_errors := false
-	for d: Dictionary in _playing.editor.diagnostics:
-		has_errors = has_errors or String(d["severity"]) == "error"
+	var has_errors := _has_errors(_playing.editor.diagnostics)
 	var message := "Playing " + file + "."
 	var kind := ControlsScript.Kind.INFO
 	if text_changed and not _unchecked and has_errors:
@@ -173,17 +193,29 @@ func _refresh() -> void:
 
 func _input(event: InputEvent) -> void:
 	var key := event as InputEventKey
-	if key == null or not key.pressed or key.echo or not is_visible_in_tree():
+	if key == null:
 		return
-	var code := key.get_keycode_with_modifiers()
-	if code == KEY_MASK_ALT | KEY_KP_ENTER:
-		code = PLAY_KEY
-	if code != PLAY_KEY and code != STOP_KEY:
+	var which := key.physical_keycode if key.physical_keycode != KEY_NONE else key.keycode
+	if which == _held_key:
+		if key.echo:
+			# Its repeats would type into a text field, wherever the focus is by now and
+			# also once Alt is let go.
+			get_viewport().set_input_as_handled()
+			return
+		_held_key = KEY_NONE
+	if not key.pressed or not is_visible_in_tree():
+		return
+	var code := _shortcut(key)
+	if code == KEY_NONE:
 		return
 	var focus := get_viewport().gui_get_focus_owner()
 	if focus == null or not _panel.is_ancestor_of(focus):
 		return
+	# Also a repeat of a key that was pressed before the focus came here.
 	get_viewport().set_input_as_handled()
+	if key.echo:
+		return
+	_held_key = which
 	if code == STOP_KEY:
 		stop()
 	elif _playing != null and _playing == _panel.current_entry() and controls.update_button.visible:
@@ -191,6 +223,20 @@ func _input(event: InputEvent) -> void:
 		update()
 	else:
 		play()
+
+
+# PLAY_KEY, STOP_KEY or KEY_NONE.
+static func _shortcut(key: InputEventKey) -> int:
+	var code := key.get_keycode_with_modifiers()
+	if code == KEY_MASK_ALT | KEY_ENTER or code == KEY_MASK_ALT | KEY_KP_ENTER:
+		return PLAY_KEY
+	if code == STOP_KEY:
+		return STOP_KEY
+	# Where the period needs Shift (French AZERTY), by the character it types.
+	if key.alt_pressed and key.shift_pressed and not key.ctrl_pressed and not key.meta_pressed \
+			and key.unicode == ".".unicode_at(0):
+		return STOP_KEY
+	return KEY_NONE
 
 
 # Hidden, there is nothing to stop the music with. Deferred: moving the dock hides it for a moment.
