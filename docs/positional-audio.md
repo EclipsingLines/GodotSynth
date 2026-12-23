@@ -79,17 +79,23 @@ The instrument stays in time with the rest of the cue. It can be set while the m
 | Bus, distance, attenuation, area overrides | The host's |
 | Volume | The host's, with the synth's `volume_db` on top |
 | The synth's `bus` (and a cue's `bus`) | Not used: set the bus on the host |
-| `pitch_scale`, Doppler | Change the pitch of the voices. Envelopes, LFOs, effect times and scheduled frames keep their timing |
+| `pitch_scale`, Doppler | Change the pitch of the voices. A sounding note glides there over a few tens of milliseconds; a note asked for after the change starts there. Envelopes, LFOs, effect times and scheduled frames keep their timing |
 | Pause | The sound is heard only while neither the synth nor the host is paused. A paused host does not stop the synth's clock |
 | Out of range, out of the tree | Silent. The clock and the notes go on |
 | Host missing or freed | Silent, never non-positional. Set the host to `null` to hear the synth again |
 | Host's own `stream` | Replaced while the synth is attached, given back (not playing) afterwards |
 | `stop()` | Call it on the synth. A host stopped on its own starts again |
+| A host given another `stream` | Left alone, and the synth is silent until you set the host again |
+| Several synths on one host | Up to 16. One more is silent until a place is free |
 
 **Stereo effects.** The positional players pan the left and right channels each for itself, so an echo that ping-pongs to the left would vanish when the source is to your right. The synth therefore hands its host a **mono** mix: ping-pong, wide reverb and chorus keep their echoes and movement but not their width. Parts that are exactly opposite on the two sides cancel.
 
 **Pitch without a host.** The synth's own `pitch_scale` changes the pitch of its voices, with or without a host.
 
+**No clicks.** Attaching, swapping and clearing a host, pausing and resuming, stopping, `play()` on either node and freeing either one fade the sound over one mix block (about 12 ms). Two things are the engine's own and sound as they do with any player: moving the host to another bus while it sounds can click, and a synth that leaves the tree (also for `reparent()`) is stopped, so its notes end.
+
 **When a host is attached**, the host player starts on the next physics frame, so the first few tens of milliseconds are not heard through it. Attach hosts while loading rather than together with a short sound.
+
+**Copies and saved scenes.** `duplicate()` of a node with a synth and its host gives a copy that sounds through its own host. A scene packed while it runs keeps the host's own stream. A host set with `set_host()` is not saved: use `host_path` for that.
 
 The addon has a demo: `addons/godot_synth/positional/positional_demo.tscn`, a hum that drives around the listener, with a slider for its speed.

@@ -50,6 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `play()` on an `AudioSynthPlayer` that was already playing left every later note unheard.
 - Loading a cue whose saved patch cannot be loaded no longer leaks an `AudioSynthPlayer`.
 - A player freed by other code no longer leaves the audio locked, and so silent, when `CuePlayer` or `SynthTransport` stops.
 - Parameter changes are applied on the audio thread without emitting the `changed` signal there.
