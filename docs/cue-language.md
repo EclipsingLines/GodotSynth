@@ -65,7 +65,7 @@ bind pad.lpf <- danger 400..4000
 | `state` | `state name:` then layer lines | Each layer line is exactly two spaces and then an expression. Blank and comment lines may sit between layers. The state plays the `stack` of its layers. A file needs at least one state (`E_NO_STATE`), and the first state declared is the initial one. |
 | `transition` | `transition from -> to [on Q] [fade F] [fill expr]` | A switch rule. `from` is a state name or `*`; the clauses are optional and in that order. |
 | `stinger` | `stinger name [on Q] [len L]: expr` | A one-shot quantized pattern played for `len` cycles (default 1). |
-| `bind` | `bind inst.control <- param [lo..hi]` | Continuously maps a param onto an instrument control. The control range defaults to the catalog's range for that control. |
+| `bind` | `bind inst.control <- param [lo..hi]` | Continuously maps a param onto an instrument control. The control range defaults to the catalog's range for that control. A change glides there over the scheduling window (see below). |
 
 Quantization `Q` is one of: `now` (the next scheduler window edge), `beat` (the next multiple of 1 / beats-per-bar cycle), `bar` (the next whole cycle), `N bars` (the next global cycle that is a multiple of N, counted from cue start), or `N beats`. Transitions default to `on bar` and stingers to `on beat`.
 
@@ -200,6 +200,8 @@ Hap values and scheduling: a note's length is its whole's duration times `legato
 - Binds: the bound value is `lerp(lo, hi, (v - pmin) / (pmax - pmin))`, applied once per scheduler window (only when it changed) to every player of that instrument. A pattern that sets a control also bound on that instrument is `E_BIND_CONFLICT`.
 - Players are created per (group, instrument) at load, where the group is a state name, `transitions` or `stingers`.
 
+A bound control takes its first value at once. After that a change of its param glides to the new value over the window being scheduled (a frame or so in a game, 1/32 cycle in `cue_render`), so sweeping a param makes no stepping noise. The new value is reached at the end of that window. A custom `CueSink` receives glides as `param_ramp()`, which calls `param()` unless it is overridden.
+
 ## 7. Diagnostics
 
 Every diagnostic is `{code, message, line, col, severity}` with 1-based line and col.
@@ -295,7 +297,7 @@ A control is an object:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `target` | | A parameter of the sound: one of the engine's (`pitch`, `pulse_width`, a resonator's `decay` or `release`) or `fx<i>.<name>` for effect `i` of the voice effect chain, such as `fx0.cutoff`. |
+| `target` | | A parameter of the sound: one of the engine's (`pitch`, `pulse_width`, a resonator's `decay` or `release`) or `fx<i>.<name>` for effect `i` of the voice effect chain, such as `fx0.cutoff`, or `master.fx<i>.<name>` for one of the master chain (of a saved patch; all notes share it). |
 | `lo`, `hi` | | The range a cue writes. Values outside it are clamped. |
 | `curve` | `"linear"` | `"linear"` or `"log"` (with `lo` above 0). |
 | `out_lo`, `out_hi` | `lo`, `hi` | The parameter values that `lo` and `hi` give. |

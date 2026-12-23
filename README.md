@@ -109,7 +109,18 @@ synth.schedule_parameter("pulse_width", 0.5, now + int(0.15 * rate))
 
 `schedule_note(note, velocity, on_frame, off_frame, controls)` queues note-on at `on_frame`, an optional note-off at `off_frame` (pass -1 for none), and each entry of `controls`, which is set on the note's voice at `on_frame`. `schedule_parameter(name, value, frame)` changes the parameter on every pooled voice without changing the configuration's base value.
 
-Both calls also take `fx<i>.<param>` names, which address parameter `<param>` of effect `<i>` (0-based, in chain order) in each voice's effect chain: `synth.schedule_parameter("fx0.cutoff", 800.0, frame)` moves the first effect's filter cutoff, and `{"fx0.cutoff": 800.0}` does the same for one note's controls. `AudioSynthPlayer.has_parameter(name)` reports whether a name resolves. Master-chain effects are not addressable, only the per-voice chain.
+`schedule_parameter_ramp(name, value, frame, ramp_frames)` glides instead of stepping: from the value the parameter has at `frame` to `value`, `ramp_frames` later. A step makes a click or a stepping noise when it is used to sweep a filter or a level; a ramp does not. A filter sweep from a game:
+
+```gdscript
+func open_filter(seconds: float) -> void:
+	var now := synth.get_mixed_frames()
+	var frames := int(seconds * AudioServer.get_mix_rate())
+	synth.schedule_parameter_ramp("fx0.cutoff", 6000.0, now, frames)
+```
+
+A ramp is a straight line, except that a parameter called `cutoff` moves in equal ratios (every octave takes the same time). Its value changes every 16 frames and is exact from the last frame on. A later ramp or step takes over from where it is. The rules for notes, `stop()`, pause and the limit of 64 ramps per player are in the `schedule_parameter_ramp` class reference.
+
+These calls also take `fx<i>.<param>` names, which address parameter `<param>` of effect `<i>` (0-based, in chain order) in each voice's effect chain: `synth.schedule_parameter("fx0.cutoff", 800.0, frame)` moves the first effect's filter cutoff, and `{"fx0.cutoff": 800.0}` does the same for one note's controls. `master.fx<i>.<param>` addresses effect `<i>` of the master chain the same way, for example `master.fx0.mix`; in `controls` it sets the master chain, which all notes share, on the note's frame. `AudioSynthPlayer.has_parameter(name)` reports whether a name resolves.
 
 A note gets its voice on the frame it starts, not when you schedule it: a free voice, else one that is only ringing out its effects, else a released note (the quietest first), else the oldest held one. `steal_policy` changes the last two steps (`STEAL_OLDEST`, or `STEAL_DROP_NEW` to drop the new note instead), and `get_stolen_note_count()` counts the notes that lost. A stolen note fades out over 3 ms (the resonator engine lets its last sample die away) while the new one starts on time. A control in `controls` is written to the voice's engine, so it stays on that voice for later notes until it is overwritten: send a control with every note that needs it.
 
@@ -200,6 +211,8 @@ var master := EffectChain.new()
 master.add_effect(Reverb.new())
 config.master_effect_chain = master
 ```
+
+A game can change the master effects while they play, under `master.fx<i>.<param>` names (see [Scheduling](#scheduling)): `synth.schedule_parameter_ramp("master.fx0.mix", 0.8, synth.get_mixed_frames(), 44100)`.
 
 ### Filters
 

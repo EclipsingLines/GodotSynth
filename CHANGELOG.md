@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `schedule_parameter_ramp(name, value, frame, ramp_frames)` on `AudioSynthPlayer` and `SynthOfflineMixer`: a sample-timed glide without stepping noise. A straight line, or equal ratios for a `cutoff`. A player runs 64 ramps at once; `get_ramp_overflow_count()` counts the ones that had to jump.
+- Master chain effects can be changed while they play, as `master.fx<i>.<param>` in `set_parameter`, `schedule_parameter`, `schedule_parameter_ramp`, `has_parameter`, note controls and cue catalog targets.
 - `BabbleVoice` and `BabbleCharacter`: characters that babble their dialogue, one short voiced sound per syllable, with the text revealed in step in a `RichTextLabel` or `Label`. Five ready characters, voices derived from a name, and a demo scene.
 - Cue catalog entries can name a saved patch (`config`: a saved `VASynthConfiguration` or `ResonatorSynthConfiguration`) instead of a built-in `preset`.
 - Project setting `godot_synth/cue/project_catalog`: your own catalog, merged over the default one. Exports with selected scenes or resources include it and its patches.
@@ -22,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A control bound to a param in a cue glides over the scheduling window instead of stepping, live and offline. The first value is still set at once.
+- A scheduled parameter change takes one place in a player's event queue instead of one per voice.
 - `E_UNKNOWN_CONTROL` now says which controls the instrument has.
 - A catalog reports instrument names a cue cannot write, and leaves those entries out.
 - A catalog reports unknown keys and control names. A control named `gain`, `velocity` or `legato` is left out.
@@ -33,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A player freed by other code no longer leaves the audio locked, and so silent, when `CuePlayer` or `SynthTransport` stops.
+- Parameter changes are applied on the audio thread without emitting the `changed` signal there.
 - A note taken from its voice fades out over 3 ms instead of stopping from one sample to the next, which clicked.
 
 Planned:

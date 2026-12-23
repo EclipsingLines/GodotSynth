@@ -22,6 +22,18 @@ The sound effects included with the Godot engine are very versatile and really g
 
 It is recommended to use the Godot audio effects when possible and only use the effects chain if a modulated effect is needed.
 
+## Changing effects while they play
+
+`schedule_parameter` changes an effect's parameter at an exact audio frame, and `schedule_parameter_ramp` glides to the new value, which is what a sweep needs. `fx<i>.<param>` names effect `<i>` of the voice chain and `master.fx<i>.<param>` effect `<i>` of the master chain:
+
+```gdscript
+var now := synth.get_mixed_frames()
+synth.schedule_parameter_ramp("fx0.cutoff", 6000.0, now, 44100)     # each voice's filter
+synth.schedule_parameter_ramp("master.fx0.mix", 0.8, now, 22050)    # the shared reverb
+```
+
+A master effect without stereo processing runs as two copies, left and right, which change on the same frame. Changes that are waiting for a master chain are dropped when the chain is replaced. A change that makes a master echo longer also lengthens how long the chain is heard after the last note.
+
 ## Output stage
 
 Each `AudioSynthPlayer` finishes its output in this order: per-voice effects, the sum of the voices, the master effect chain, headroom, the output gain (`schedule_gain_ramp`), and last the clip stage.
@@ -59,7 +71,7 @@ A muted note still ends and frees its voice as usual. Stable patches stay far be
 
 The master chain is checked in the same way. NaN or infinite samples reset it. A runaway, or bad samples that keep coming, also leave the chain out: the voices play without the master effects until nothing is playing, a voice that ran away is muted (which also clears the chain), or a new configuration is applied. `AudioSynthPlayer.is_master_chain_bypassed()` returns `true` meanwhile.
 
-Calls that send a value to the audio thread (`set_parameter`, `schedule_parameter`, `schedule_note` and its controls, `schedule_gain_ramp`, `play_note_on_context`) refuse NaN and infinity with a warning, and the previous value stays.
+Calls that send a value to the audio thread (`set_parameter`, `schedule_parameter`, `schedule_parameter_ramp`, `schedule_note` and its controls, `schedule_gain_ramp`, `play_note_on_context`) refuse NaN and infinity with a warning, and the previous value stays.
 
 `SynthOfflineRenderer.render_note_stereo()` applies `headroom_db` and `soft_clip` but never hard clamps, so peaks above 1.0 show you a sound that would clip.
 
