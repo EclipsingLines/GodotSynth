@@ -263,19 +263,27 @@ func test_noise() -> void:
 
 # --- Table ------------------------------------------------------------------------
 
-func test_full_table() -> void:
+# 66 master parameters, two more than the table holds.
+func many_filters() -> VASynthConfiguration:
 	var filters := []
 	for i in 22:
 		var f := LowPassFilter.new()
 		f.cutoff_parameter.base_value = 15000.0
 		filters.append(f)
+	return patch([], filters)
+
+func many_names() -> Array[String]:
 	var names: Array[String] = []
 	for i in 22:
 		for p: String in ["cutoff", "resonance", "gain"]:
 			names.append("master.fx%d.%s" % [i, p])
+	return names
+
+func test_full_table() -> void:
+	var names := many_names()
 	var targets := {"cutoff": 9000.0, "resonance": 0.2, "gain": 1.0}
-	var ramped := mixer_for(patch([], filters), 1)
-	var expected := mixer_for(patch([], filters), 1)
+	var ramped := mixer_for(many_filters(), 1)
+	var expected := mixer_for(many_filters(), 1)
 	for m: SynthOfflineMixer in [ramped, expected]:
 		m.schedule_note(0, 57.0, 1.0, 0, -1)
 	for i in names.size():
@@ -674,6 +682,39 @@ func _process(delta: float) -> bool:
 				context = null
 				remove_meta("changed")
 				next_step()
-		7:
+		7: # A replaced master chain's ramps, running or waiting, take no places afterwards.
+			if player == null:
+				player = new_player(many_filters())
+			elif not has_meta("changed") and player.get_mixed_frames() > 0:
+				var now := player.get_mixed_frames()
+				var names := many_names()
+				for i in 64:
+					player.schedule_parameter_ramp(names[i], 0.5, now if i < 32 else now + SR / 5, SR * 30)
+				set_meta("changed", false)
+				wall = 0.0
+			elif has_meta("changed") and not get_meta("changed") and wall > 0.1:
+				player.configuration = many_filters()
+				set_meta("changed", true)
+				wall = 0.0
+			elif has_meta("changed") and get_meta("changed") and wall > 0.4 and not has_meta("again"):
+				var names := many_names()
+				for i in 64:
+					player.schedule_parameter_ramp(names[i], 0.5, player.get_mixed_frames(), SR * 30)
+				set_meta("again", true)
+				wall = 0.0
+			elif has_meta("again") and wall > 0.2:
+				check("ramps of a replaced master chain are forgotten", player.get_ramp_overflow_count() == 0, "%d overflows" % player.get_ramp_overflow_count())
+				player.schedule_parameter_ramp(many_names()[64], 0.5, player.get_mixed_frames(), SR)
+				set_meta("over", true)
+				remove_meta("again")
+				remove_meta("changed")
+				next_step()
+		8:
+			if wall > 0.2:
+				check("a player counts the ramps that find the table full", player.get_ramp_overflow_count() == 1, str(player.get_ramp_overflow_count()))
+				player.free()
+				player = null
+				next_step()
+		9:
 			return finish()
 	return false
