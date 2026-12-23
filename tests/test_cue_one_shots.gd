@@ -26,7 +26,8 @@ state a:
 var failures: Array[String] = []
 var cp = null
 var step := 0
-var wall := 0.0
+var until := 0.0              # where the music's clock or the metronome has to get to
+var metro: AudioSynthPlayer   # an audio clock that a pause does not stop
 var started := 0
 var clock := 0
 var seen: Array = []          # results to check against the audio clock
@@ -172,12 +173,16 @@ func _test_without_audio() -> void:
 	var p = PlayerScript.new()
 	var r: Dictionary = p.play_quantized("lead", 60, "now")
 	check("outside the tree", not r["scheduled"] and r["reason"] == "not_in_tree" and r["delay"] == -1.0, str(r))
-	check("prepare outside the tree is refused", not p.prepare_one_shots(["lead"]) and p.get_child_count() == 0)
+	check("prepare outside the tree is refused", not p.prepare_one_shots(["lead"]) and p.get_child_count(true) == 0)
 	p.free()
 
 func _test_live_start() -> void:
 	cp = PlayerScript.new()
 	root.add_child(cp)
+	metro = AudioSynthPlayer.new()
+	metro.configuration = CueCatalog.load_default().create_configuration("kick")
+	metro.process_mode = Node.PROCESS_MODE_ALWAYS
+	root.add_child(metro)
 
 func _music_events() -> Array:
 	var out: Array = []
@@ -198,6 +203,8 @@ func _start_music() -> void:
 func _late_one_shots() -> int:
 	var late := 0
 	for name: String in cp._one_shots.players:
+		if name == "bass":
+			continue # only played at once, which may count as late when a mix step slips in
 		late += cp._one_shots.players[name].get_late_event_count()
 	return late
 
@@ -208,17 +215,21 @@ func _offset(instrument: String) -> int:
 	AudioServer.unlock()
 	return d
 
-func _step_to(next: int) -> void:
+# Waits are on an audio clock: under load the mixer falls behind the frame time.
+func _step_to(next: int, p_until: float = 0.0) -> void:
 	step = next
-	wall = 0.0
+	until = p_until
 
-func _process(delta: float) -> bool:
+# The bar line after "now", in cycles.
+func _next_bar() -> float:
+	return ceilf(cp.get_current_cycle())
+
+func _process(_delta: float) -> bool:
 	if cp == null:
 		return false
-	wall += delta
 	if started == 0:
 		started = Time.get_ticks_msec()
-	if Time.get_ticks_msec() - started > 60000:
+	if Time.get_ticks_msec() - started > 120000:
 		check("test finished in time", false, "timeout in step %d" % step)
 		return finish()
 	match step:
@@ -227,25 +238,27 @@ func _process(delta: float) -> bool:
 			check("nothing loaded: a grid word is not scheduled", not r["scheduled"] and r["reason"] == "not_playing", str(r))
 			var n: Dictionary = cp.play_quantized("lead", 61, "now")
 			check("nothing loaded: now plays", n["scheduled"] and n["delay"] == 0.0 and not n["on_grid"] and n["frame"] == -1 and n["note"] == 61, str(n))
+			var later: Dictionary = cp.play_quantized("lead", 60, "beat", {"play_if_later": true})
+			check("nothing loaded: play_if_later plays at once", later["scheduled"] and later["delay"] == 0.0, str(later))
 			cp.key = "C:major"
 			check("snap is on with a key", cp.play_quantized("lead", 61, "now")["note"] == 60)
-			check("snap can be off", cp.play_quantized("lead", 63, "now", 0.8, 0.1, INF, false, false)["note"] == 63)
+			check("snap can be off", cp.play_quantized("lead", 63, "now", {"snap": false})["note"] == 63)
 			check("unknown instrument", cp.play_quantized("gong", 60, "now")["reason"] == "unknown_instrument" and not cp.prepare_one_shots(["gong"]))
 			check("bad quant", cp.play_quantized("lead", 60, "1/16")["reason"] == "bad_quant")
 			for bad: Array in [[-1, 0.8, 0.1, 1.0], [128, 0.8, 0.1, 1.0], [60, NAN, 0.1, 1.0], [60, 0.8, 0.0, 1.0], [60, 0.8, INF, 1.0], [60, 0.8, 0.1, NAN]]:
-				var b: Dictionary = cp.play_quantized("lead", bad[0], "now", bad[1], bad[2], bad[3])
+				var b: Dictionary = cp.play_quantized("lead", bad[0], "now", {"velocity": bad[1], "duration": bad[2], "max_wait": bad[3]})
 				check("bad argument %s" % str(bad), not b["scheduled"] and b["reason"] == "bad_argument", str(b))
 			var began := Time.get_ticks_usec()
 			check("prepare", cp.prepare_one_shots(["kick", "bass", "pad"]))
 			print("PERF one-shot players: %.1f ms for 3" % [(Time.get_ticks_usec() - began) / 1000.0])
-			check("a player per prepared or used instrument", cp.get_child_count() == 4, str(cp.get_child_count()))
-			check("preparing again makes nothing", cp.prepare_one_shots(["kick", "lead"]) and cp.get_child_count() == 4)
+			check("a player per prepared or used instrument", cp.get_child_count(true) == 4, str(cp.get_child_count(true)))
+			check("preparing again makes nothing", cp.prepare_one_shots(["kick", "lead"]) and cp.get_child_count(true) == 4)
 			cp.volume_db = -7.0
 			cp.bus = &"Master"
 			check("volume follows the node", cp._one_shots.players["kick"].volume_db == -7.0)
 			cp.volume_db = 0.0
 			_start_music()
-			check("loading keeps the prepared players, apart from the cue's", cp.get_child_count() == 4 + cp.players.size() + 1 and not cp.players.values().has(cp._one_shots.players["kick"]), str(cp.get_child_count()))
+			check("loading keeps the prepared players, apart from the cue's", cp.get_child_count(true) == 4 + cp.players.size() + 1 and not cp.players.values().has(cp._one_shots.players["kick"]), str(cp.get_child_count(true)))
 			_step_to(1)
 		1: # music only, to compare with later
 			if not is_instance_valid(cp._one_shots.players["kick"]):
@@ -261,7 +274,7 @@ func _process(delta: float) -> bool:
 		2: # the same music with one-shots on top
 			if cp.get_current_cycle() < 1.5:
 				for quant: String in ["beat/4", "beat/3", "beat", "bar"]:
-					var r: Dictionary = cp.play_quantized("lead", 60 + seen.size() % 12, quant, 0.8, 0.02)
+					var r: Dictionary = cp.play_quantized("lead", 60 + seen.size() % 12, quant, {"duration": 0.02})
 					if r["scheduled"] and r["reason"] == "":
 						r["quant"] = quant
 						r["asked"] = cp.transport.now_frame()
@@ -272,48 +285,48 @@ func _process(delta: float) -> bool:
 				check("music notes are the same with and without one-shots", music_runs[0] == music_runs[1] and music_runs[0].size() > 8, "%d and %d events" % [music_runs[0].size(), music_runs[1].size()])
 				check("no music note was skipped or late", cp.get_skipped_note_count() == 0 and cp.get_late_event_count() == 0, "%d %d" % [cp.get_skipped_note_count(), cp.get_late_event_count()])
 				check("no one-shot was late", _late_one_shots() == 0, str(_late_one_shots()))
-				_step_to(3)
+				_step_to(3, _next_bar() + 0.1)
 		3: # max_wait, live
-			if wall > 0.6: # let the queued ones start
-				var far: Dictionary = cp.play_quantized("bass", 40, "bar", 0.8, 0.05, 0.0)
+			if cp.get_current_cycle() > until: # the queued ones have started
+				var far: Dictionary = cp.play_quantized("bass", 40, "bar", {"duration": 0.05, "max_wait": 0.0})
 				check("too far: skipped", not far["scheduled"] and far["reason"] == "too_late", str(far))
-				var at_once: Dictionary = cp.play_quantized("bass", 40, "bar", 0.8, 0.05, 0.0, true)
+				var at_once: Dictionary = cp.play_quantized("bass", 40, "bar", {"duration": 0.05, "max_wait": 0.0, "play_if_later": true})
 				check("too far: played at once", at_once["scheduled"] and at_once["delay"] == 0.0 and not at_once["on_grid"], str(at_once))
-				_step_to(4)
-		4: # a flood in one frame
-			if wall > 0.3:
+				_step_to(4, _next_bar() + 0.05)
+		4: # a flood in one frame, early in a bar
+			if cp.get_current_cycle() > until:
 				var voices: int = cp._one_shots.players["lead"].polyphony
 				var same: Array = []
 				for i in 100:
-					same.append(cp.play_quantized("lead", 72, "bar", 0.8, 0.05))
+					same.append(cp.play_quantized("lead", 72, "bar", {"duration": 0.05}))
 				check("the same note 100 times is one note", same.all(func(r: Dictionary) -> bool: return r["scheduled"]) and same.filter(func(r: Dictionary) -> bool: return r["reason"] == "merged").size() == 99)
 				var before: int = cp.get_dropped_one_shot_count()
 				var queued := 0
 				var full := 0
 				for i in 500:
-					var r: Dictionary = cp.play_quantized("lead", i % 100, "bar", 0.8, 0.05, INF, false, false)
+					var r: Dictionary = cp.play_quantized("lead", i % 100, "bar", {"duration": 0.05, "snap": false})
 					queued += 1 if r["scheduled"] and r["reason"] == "" else 0
 					full += 1 if r["reason"] == "full" else 0
 				check("no more notes wait than there are voices", queued == voices - 1 and full > 400, "%d queued, %d full, %d voices" % [queued, full, voices])
 				check("refused calls are counted", cp.get_dropped_one_shot_count() - before == full, str(cp.get_dropped_one_shot_count()))
-				_step_to(5)
+				_step_to(5, _next_bar() + 0.1)
 		5:
-			if wall > 1.2: # past the bar line
+			if cp.get_current_cycle() > until: # past the bar line
 				check("room again once they have started", cp.play_quantized("lead", 62, "beat")["scheduled"])
 				check("the flood left nothing late", _late_one_shots() == 0, str(_late_one_shots()))
 				offset = _offset("lead")
 				paused = true
-				_step_to(6)
+				_step_to(6, metro.get_mixed_frames() + 13000)
 		6:
-			if wall > 0.3:
+			if metro.get_mixed_frames() > until:
 				var r: Dictionary = cp.play_quantized("kick", 36, "now")
 				check("paused: nothing plays", not r["scheduled"] and r["reason"] == "paused", str(r))
 				check("paused: one-shot players are paused", cp._one_shots.players["lead"].stream_paused)
 				check("paused: a new player is paused too", cp.prepare_one_shots(["snare"]) and cp._one_shots.players["snare"].stream_paused)
 				paused = false
-				_step_to(7)
+				_step_to(7, metro.get_mixed_frames() + 13000)
 		7:
-			if wall > 0.3:
+			if metro.get_mixed_frames() > until:
 				check("after a pause the clocks are as far apart as before", _offset("lead") == offset, "%d vs %d" % [_offset("lead"), offset])
 				var r: Dictionary = cp.play_quantized("snare", 50, "beat/2")
 				check("after a pause: on the grid", r["scheduled"] and r["on_grid"] and r["frame"] >= cp.transport.now_frame(), str(r))
@@ -321,34 +334,54 @@ func _process(delta: float) -> bool:
 				cp.play()
 				var again: Dictionary = cp.play_quantized("kick", 36, "beat")
 				check("after stop() and play(): the first beat", again["scheduled"] and again["frame"] == cp.transport.cycle_to_absolute_frame(0.0), str(again))
-				_step_to(8)
+				_step_to(8, 0.5)
 		8:
-			if wall > 0.5:
+			if cp.get_current_cycle() > until:
 				check("nothing late after a restart", _late_one_shots() == 0, str(_late_one_shots()))
 				cp.stop()
 				_setup_capture()
 				_step_to(9)
 		9:
 			_drain()
-			if seen.is_empty() and cp.get_current_cycle() > 0.2 and cp.get_current_cycle() < 0.5:
-				# Silent music on the grid, so that the music bus would carry any stray sound.
-				var r: Dictionary = cp.play_quantized("kick", 36, "bar", 0.8, 0.25, INF, false, false)
+			# One asked for in bar 0 (measured under the lock), one in bar 1 (queued without it).
+			var cycle: float = cp.get_current_cycle()
+			if (seen.is_empty() and cycle > 0.05 and cycle < 0.8) or (seen.size() == 1 and cycle > 1.05 and cycle < 1.7):
+				_between_mixes() # a reading in the middle of a mix step would take the lock
+				var locks: int = cp._one_shots.locked_calls
+				var r: Dictionary = cp.play_quantized("kick", 36, "bar", {"duration": 0.25, "snap": false})
 				if r["scheduled"] and r["reason"] == "":
-					seen = [r]
-			elif cp.get_current_cycle() > 1.3:
+					r["locks"] = cp._one_shots.locked_calls - locks
+					seen.append(r)
+			elif cycle > 2.3:
 				_drain()
 				_check_capture()
 				var made: Array = cp._one_shots.players.values()
 				cp.catalog = CueCatalog.load_default()
 				cp.stop()
 				check("a replaced catalog replaces the players", cp.prepare_one_shots(["kick"]) and cp._one_shots.players.size() == 1 and not made.has(cp._one_shots.players["kick"]))
-				_step_to(10)
+				_step_to(10, metro.get_mixed_frames() + 9000)
 		10:
-			if wall > 0.2:
-				check("no leftover players", cp.get_children().filter(func(c: Node) -> bool: return c is AudioSynthPlayer).size() == cp.players.size() + 1, str(cp.get_child_count()))
+			if metro.get_mixed_frames() > until:
+				check("no leftover players", cp.get_children(true).filter(func(c: Node) -> bool: return c is AudioSynthPlayer).size() == cp.players.size() + 1, str(cp.get_child_count(true)))
 				cp.queue_free()
+				metro.queue_free()
 				return finish()
 	return false
+
+# Returns just after a mix, when the clocks of all players are settled. The Dummy driver mixes
+# 4096 frames at once and then sleeps for as long.
+func _between_mixes() -> void:
+	var at := metro.get_mixed_frames()
+	var deadline := Time.get_ticks_msec() + 2000
+	while metro.get_mixed_frames() == at and Time.get_ticks_msec() < deadline:
+		OS.delay_usec(500)
+	at = metro.get_mixed_frames()
+	var quiet_since := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - quiet_since < 30 and Time.get_ticks_msec() < deadline:
+		OS.delay_usec(500)
+		if metro.get_mixed_frames() != at:
+			at = metro.get_mixed_frames()
+			quiet_since = Time.get_ticks_msec()
 
 func _check_live_frames() -> void:
 	var t: SynthTransport = cp.transport
@@ -399,14 +432,17 @@ func _onset(audio: PackedVector2Array, from: int) -> int:
 			return i
 	return -1
 
-# The music's kick is on every bar line; the one-shot is the same kick, asked for during bar 0 for
-# bar 1. Both must begin on the same captured sample.
+# The music's kick is on every bar line; each one-shot is the same kick, asked for during the bar
+# before. Both must begin on the same captured sample.
 func _check_capture() -> void:
 	var rate := int(AudioServer.get_mix_rate())
 	var first := _onset(captured[0], 0)
-	var fx := _onset(captured[1], 0)
-	var music := _onset(captured[0], first + rate / 2) if first >= 0 else -1
-	check("a captured one-shot starts on the same sample as the music's note", seen.size() == 1 and fx >= 0 and music >= 0 and fx == music,
-			"one-shot at %d, music at %d, bar 0 at %d" % [fx, music, first])
+	var fx: Array[int] = [_onset(captured[1], 0)]
+	fx.append(_onset(captured[1], fx[0] + rate / 2) if fx[0] >= 0 else -1)
+	var music: Array[int] = [_onset(captured[0], first + rate / 2) if first >= 0 else -1]
+	music.append(_onset(captured[0], music[0] + rate / 2) if music[0] >= 0 else -1)
+	check("captured: one note was queued under the lock and one without", seen.size() == 2 and seen[0]["locks"] == 1 and seen[1]["locks"] == 0, str(seen))
+	check("captured one-shots start on the same sample as the music's notes", fx[1] >= 0 and fx == music,
+			"one-shots at %s, music at %s, bar 0 at %d" % [fx, music, first])
 	cp.one_shot_bus = &""
 	check("an empty one_shot_bus follows bus", cp._one_shots.players["kick"].bus == &"OneShotTestMusic")

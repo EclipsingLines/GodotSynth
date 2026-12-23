@@ -4,21 +4,37 @@ extends RefCounted
 ##
 ## Every instrument used here gets its own AudioSynthPlayer, apart from the cue's: it takes no
 ## voice from the music and no state change fades it. Its playback counts frames from its own
-## start, so a time is carried over as a distance from "now", with both clocks read under one
-## [method AudioServer.lock].
+## start, so a time on the music's clock is carried over by the distance between the two clocks.
 ##
-## [b]Why there is no extra safety margin.[/b] The mixer takes queued events at the start of a
-## mix block and starts each on its exact frame, splitting the block there; an event is late only
-## if its frame is before the block's first frame. A playback's mixed_frames is the first frame of
-## its next block, and the audio thread mixes only while it holds the AudioServer lock. So a frame
-## read and used under that lock is never in the past, however long the main thread took to get
-## there, and "now" is simply the next block's first frame. Without the lock the margin would have
-## to cover a whole output buffer of the audio driver.
+## [b]When the AudioServer is locked.[/b] Rarely: the CoreAudio and OpenSL drivers only try the
+## lock, and put out a silent buffer when they cannot take it.
+## The mixer takes queued events at the start of a mix block and starts each on its exact frame; an
+## event is late only if its frame is before that block's first frame, and then it starts at once.
+## A playback's mixed_frames is the first frame of its next block.
+## [br]- "At once" needs no lock: a frame that has just passed starts in the next block.
+## [br]- Both clocks advance in the same mix steps, so their distance stays the same while both
+## play. It is measured under the lock, kept, and compared with the two clocks on every call: a
+## pause, a restart or a reading taken in the middle of a mix step shows as a difference, and it
+## is measured again.
+## [br]- A grid point further away than [method margin_frames] is queued without the lock: the
+## mixer cannot get there before the event does.
+## [br]- A nearer one is read and queued under the lock, where the clocks stand still, so it is
+## never in the past however long the main thread takes.
 
 ## The longest note accepted, in seconds.
 const MAX_DURATION_SEC := 30.0
 ## The finest grid accepted: "beat/64".
 const MAX_BEAT_DIVISION := 64
+## play_quantized()'s options, with their defaults.
+const OPTION_DEFAULTS := {"velocity": 0.8, "duration": 0.15, "max_wait": INF, "play_if_later": false, "snap": true}
+const _OPTION_HELP := "The options are velocity, duration, max_wait (numbers), play_if_later and snap (true or false)"
+## The frames of one mix block of the AudioServer.
+const _MIX_BLOCK := 512
+## A note played at once without the lock may start a block after its frame: it is at least this
+## long, so that its note-off does not fall on its note-on and silence it.
+const _MIN_AT_ONCE_FRAMES := 2 * _MIX_BLOCK
+## A grid point this far away is taken as never coming (a day, only reachable at absurd tempos).
+const _UNREACHABLE_SEC := 86400.0
 
 ## The catalog the current players were made from.
 var catalog: CueCatalog
@@ -28,9 +44,50 @@ var players: Dictionary = {}
 var dropped: int = 0
 ## True once a player has had a running playback that stop() has not waited out.
 var dirty: bool = false
+## Notes that needed the AudioServer lock, since the node was made.
+var locked_calls: int = 0
 
-var _waiting: Dictionary = {} # instrument -> Array of {frame, note}, frames on its own player's clock
+var _waiting: Dictionary = {} # instrument -> Array of {frame, note, grid}, frames on its own player's clock
+var _apart: Dictionary = {} # instrument -> its player's clock minus the music's, as last measured
+var _latency: float = -1.0 # output latency in seconds, read once
 var _warned: Dictionary = {}
+
+## How many frames ahead of the music's clock a note must be to be queued without the lock. The
+## mixer must not get that far between the reading of the clock and the arrival of the event. It
+## advances by up to one driver buffer at once: that is 4096 frames with Godot's Dummy driver,
+## 1024 on Android, and about [param latency] (the output latency, in seconds) elsewhere. So:
+## nine mix blocks (4608 frames), at least 0.1 s, and twice the latency plus 0.05 s for large
+## output buffers. What is left over covers a main thread that the system holds up in between.
+static func margin_frames(rate: int, latency: float) -> int:
+	return maxi(9 * _MIX_BLOCK, ceili(maxf(0.1, 2.0 * latency + 0.05) * rate))
+
+## [param options] over [constant OPTION_DEFAULTS], or {} after a warning if one of them is
+## unknown or has a value that cannot be used.
+func read_options(options: Dictionary) -> Dictionary:
+	var out: Dictionary = OPTION_DEFAULTS.duplicate()
+	for key: Variant in options:
+		if not (key is String or key is StringName) or not OPTION_DEFAULTS.has(String(key)):
+			warn_once("play_quantized(): unknown option '%s'. %s" % [key, _OPTION_HELP])
+			return {}
+		var name := String(key)
+		var value: Variant = options[key]
+		var ok := false
+		if OPTION_DEFAULTS[name] is bool:
+			ok = value is bool
+		elif value is float or value is int:
+			var number := float(value)
+			match name:
+				"velocity":
+					ok = is_finite(number)
+				"duration":
+					ok = is_finite(number) and number > 0.0
+				"max_wait":
+					ok = not is_nan(number)
+		if not ok:
+			warn_once("play_quantized(): option '%s' cannot be %s. %s" % [name, var_to_str(value), _OPTION_HELP])
+			return {}
+		out[name] = value
+	return out
 
 ## Grid points per bar for a quant word: 0 for "now", -1 for a word that is not one.
 static func steps_per_bar(quant: String, beats_per_bar: int) -> int:
@@ -64,20 +121,33 @@ static func plan(transport: SynthTransport, now: int, steps: int, max_wait: floa
 	# before "now", and the loop takes the first point from there that is not.
 	var index := maxf(0.0, floorf(here * float(steps)) - 1.0)
 	var frame := transport.cycle_to_absolute_frame(index / float(steps))
-	while frame < now:
+	# Bounded: at an absurd tempo the frame numbers overflow and would never reach "now".
+	for i in 4:
+		if frame >= now:
+			break
 		index += 1.0
 		frame = transport.cycle_to_absolute_frame(index / float(steps))
 	var cycle := index / float(steps)
-	if float(frame - now) / float(transport.sample_rate) > max_wait:
+	var wait := float(frame - now) / float(transport.sample_rate)
+	if frame < now or wait > _UNREACHABLE_SEC or wait > max_wait:
 		return {"play": play_if_later, "frame": now, "cycle": here, "on_grid": false}
 	return {"play": true, "frame": frame, "cycle": cycle, "on_grid": true}
 
+## Forgets players that other code has freed.
+func drop_freed() -> void:
+	for name: String in players.keys():
+		if not is_instance_valid(players[name]):
+			players.erase(name)
+			_waiting.erase(name)
+			_apart.erase(name)
+
 ## The player of [param instrument], made as a child of [param owner] on first use. Null when the
-## catalog has no such instrument or cannot build it.
+## catalog has no such instrument or cannot build it, or the child cannot be added.
 func ensure_player(owner: Node, from: CueCatalog, instrument: String) -> AudioSynthPlayer:
 	if from != catalog:
 		free_players(owner)
 		catalog = from
+	drop_freed()
 	if players.has(instrument):
 		return players[instrument]
 	if not catalog.has_instrument(instrument):
@@ -91,59 +161,140 @@ func ensure_player(owner: Node, from: CueCatalog, instrument: String) -> AudioSy
 	player.configuration = cfg
 	player.polyphony = catalog.polyphony(instrument)
 	player.name = "one_shot_" + instrument
-	owner.add_child(player)
+	# Internal: not copied by duplicate(), nor listed with the node's children.
+	owner.add_child(player, false, Node.INTERNAL_MODE_BACK)
+	if not player.is_inside_tree(): # refused, as from the _ready() of a child of the owner
+		player.free()
+		warn_once("cannot add a sound effect player while the node is setting up its children: call prepare_one_shots() later")
+		return null
 	players[instrument] = player
 	_waiting[instrument] = []
 	dirty = true
 	return player
 
-## Queues one note on the player of [param instrument], [param delay] frames after its next mix
-## block begins. Call with the AudioServer locked. Returns "" when queued, "merged" when the same
-## note already waits for the same frame, "full" or "failed" when nothing was queued.
-func schedule(instrument: String, note: int, velocity: float, delay: int, length: int) -> String:
+## Queues one note on the player of [param instrument]. [param transport] is the music's clock, or
+## null without music, which plays at once. [param steps] is [method steps_per_bar].
+## Returns {reason, delay (frames), rate, frame (on the transport's clock, -1 without), on_grid};
+## reason is "" when queued, "merged" when the same note already waits for the same frame, and
+## "too_late", "full" or "failed" when nothing was queued.
+func play(transport: SynthTransport, instrument: String, note: int, steps: int, options: Dictionary) -> Dictionary:
 	var player: AudioSynthPlayer = players[instrument]
 	if not player.playing and not player.stream_paused:
 		player.restart_stream() # stopped by stop()
 		_waiting[instrument] = []
+		_apart.erase(instrument)
 		dirty = true
-	var now := player.get_mixed_frames()
-	var on_frame := now + delay
-	var waiting: Array = _waiting[instrument].filter(func(w: Dictionary) -> bool: return int(w["frame"]) >= now)
+	var rate: int = transport.sample_rate if transport != null else roundi(AudioServer.get_mix_rate())
+	var request := {"instrument": instrument, "note": note, "steps": steps,
+			"velocity": clampf(options["velocity"], 0.0, 1.0), "max_wait": float(options["max_wait"]),
+			"play_if_later": bool(options["play_if_later"]),
+			"length": maxi(1, roundi(minf(options["duration"], MAX_DURATION_SEC) * rate))}
+	var out := {"reason": "failed", "delay": 0, "rate": rate, "frame": -1, "on_grid": false}
+	if transport == null:
+		_play_at_once(request, out)
+		return out
+	var now := transport.now_frame()
+	var planned := plan(transport, now, steps, request["max_wait"], request["play_if_later"])
+	if not bool(planned["play"]):
+		out["reason"] = "too_late"
+		return out
+	if not bool(planned["on_grid"]):
+		out["frame"] = now
+		_play_at_once(request, out)
+		return out
+	var own := player.get_mixed_frames()
+	var delay: int = int(planned["frame"]) - now
+	if _latency < 0.0:
+		_latency = maxf(float(ProjectSettings.get_setting_with_override("audio/driver/output_latency")) / 1000.0,
+				AudioServer.get_output_latency())
+	if delay > margin_frames(rate, _latency) and transport.now_frame() == now and _apart.get(instrument) == own - now:
+		out["frame"] = planned["frame"]
+		out["on_grid"] = true
+		out["delay"] = delay
+		out["reason"] = _queue(request, own, own + delay, true)
+		return out
+	locked_calls += 1
+	# The locked part is a function of its own: a script error ends only the function it is in,
+	# so the unlock is always reached.
+	AudioServer.lock()
+	_play_locked(transport, request, out)
+	AudioServer.unlock()
+	return out
+
+# Call with the AudioServer locked.
+func _play_locked(transport: SynthTransport, request: Dictionary, out: Dictionary) -> void:
+	var instrument: String = request["instrument"]
+	var now := transport.now_frame()
+	var own := (players[instrument] as AudioSynthPlayer).get_mixed_frames()
+	_apart[instrument] = own - now
+	var planned := plan(transport, now, request["steps"], request["max_wait"], request["play_if_later"])
+	if not bool(planned["play"]):
+		out["reason"] = "too_late"
+		return
+	out["frame"] = planned["frame"]
+	out["on_grid"] = planned["on_grid"]
+	out["delay"] = int(planned["frame"]) - now
+	out["reason"] = _queue(request, own, own + int(out["delay"]), planned["on_grid"])
+
+# The next block of the player's own clock. Needs no lock: if the mixer passes that frame before
+# the event arrives, the note starts in the block after, which is still at once.
+func _play_at_once(request: Dictionary, out: Dictionary) -> void:
+	var own := (players[request["instrument"]] as AudioSynthPlayer).get_mixed_frames()
+	request["length"] = maxi(int(request["length"]), _MIN_AT_ONCE_FRAMES)
+	out["reason"] = _queue(request, own, own, false)
+
+# own: the player's clock. on_frame: when the note starts, on that clock.
+func _queue(request: Dictionary, own: int, on_frame: int, grid: bool) -> String:
+	var instrument: String = request["instrument"]
+	var note: int = request["note"]
+	var player: AudioSynthPlayer = players[instrument]
+	var waiting: Array = _waiting[instrument].filter(func(w: Dictionary) -> bool: return int(w["frame"]) >= own)
 	_waiting[instrument] = waiting
 	for w: Dictionary in waiting:
 		if w["frame"] == on_frame and w["note"] == note:
 			return "merged"
-	# More than the voices could play would only steal from each other before being heard.
-	if waiting.size() >= player.polyphony or player.get_free_event_slots() < 3:
+	# More than the voices could play would only steal from each other before being heard. A note
+	# played at once is heard before a waiting grid note takes its voice, so it only counts others
+	# like it.
+	var ahead: int = waiting.size() if grid else waiting.filter(func(w: Dictionary) -> bool: return not w["grid"]).size()
+	if ahead >= player.polyphony or player.get_free_event_slots() < 3:
 		dropped += 1
 		return "full"
-	if player.schedule_note(note, velocity, on_frame, on_frame + length) == null:
+	if player.schedule_note(note, request["velocity"], on_frame, on_frame + int(request["length"])) == null:
 		return "failed"
-	waiting.append({"frame": on_frame, "note": note})
+	waiting.append({"frame": on_frame, "note": note, "grid": grid})
 	return ""
 
 ## Stops every player, dropping the notes that wait.
 func stop() -> void:
+	drop_freed()
+	_apart.clear()
 	if players.is_empty():
 		return
 	AudioServer.lock()
+	_stop_locked()
+	AudioServer.unlock()
+
+func _stop_locked() -> void:
 	for name: String in players:
 		(players[name] as AudioSynthPlayer).stop()
 		_waiting[name] = []
-	AudioServer.unlock()
 
 ## Removes the players.
 func free_players(owner: Node) -> void:
+	drop_freed()
 	for name: String in players:
 		var player: AudioSynthPlayer = players[name]
 		var in_tree := player.is_inside_tree()
-		owner.remove_child(player)
+		if player.get_parent() == owner:
+			owner.remove_child(player)
 		if in_tree:
 			player.queue_free()
 		else:
 			player.free()
 	players.clear()
 	_waiting.clear()
+	_apart.clear()
 
 ## A mistake in a call is reported once, not on every frame it is repeated.
 func warn_once(message: String) -> void:

@@ -101,9 +101,11 @@ func _on_stinger_pressed(stinger_name: String) -> void:
 	player.stinger(stinger_name)
 
 func _on_coin_pressed() -> void:
-	# Two notes of the key on the next sixteenth; at once if that is over 0.2 s away.
+	# Two notes of the key on the next sixteenth; at once if that is over 0.2 s away or the music
+	# is stopped.
 	for degree: int in [0, 4]:
-		player.play_quantized("lead", player.scale_note(degree, 5), "beat/4", 0.7, 0.08, 0.2, true)
+		player.play_quantized("lead", player.scale_note(degree, 5), "beat/4",
+				{"velocity": 0.7, "duration": 0.08, "max_wait": 0.2, "play_if_later": true})
 
 func _on_param_changed(value: float) -> void:
 	player.set_param(param_name, value)

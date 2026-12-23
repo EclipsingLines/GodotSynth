@@ -118,12 +118,28 @@ func _ready() -> void:
     music.prepare_one_shots(["lead", "arp"]) # at load time, not in the middle of play
 
 func pick_up_coin() -> void:
-    var coin: Dictionary = music.play_quantized("lead", music.scale_note(4, 5), "beat/4", 0.8, 0.1, 0.2, true)
+    var coin: Dictionary = music.play_quantized("lead", music.scale_note(4, 5), "beat/4",
+            {"duration": 0.1, "max_wait": 0.2, "play_if_later": true})
     if coin.scheduled:
         print("sounds in %.0f ms" % (coin.delay * 1000.0))
+
+func drum_hit() -> void:
+    # A drum is not a note of the key: without "snap": false it would be moved in pitch.
+    music.play_quantized("kick", 36, "beat", {"snap": false})
 ```
 
-The arguments are `instrument, note, quant, velocity, duration, max_wait, play_if_later, snap`, and only the first two are required.
+The call is `play_quantized(instrument, note, quant = "beat/4", options = {})`.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `velocity` | `0.8` | 0 to 1 |
+| `duration` | `0.15` | seconds until note-off, at most 30 |
+| `max_wait` | `INF` | seconds; a grid point further away is not waited for |
+| `play_if_later` | `false` | play at once instead of not at all when the grid point is too far or there is no music |
+| `snap` | `true` | move the note into the key |
+
+An unknown option or a value of the wrong type is warned about once and plays nothing (`reason = "bad_argument"`).
+
 
 | `quant` | Starts on | Longest delay at 96 bpm, 4/4 |
 |---|---|---|
@@ -136,10 +152,12 @@ The arguments are `instrument, note, quant, velocity, duration, max_wait, play_i
 
 `beat/N` takes any N from 1 to 64. The beat is the one the cue's `tempo` line counts, and the grid starts with the cue, so a one-shot falls on exactly the same audio frame as a note of the music on that point. The delay is taken from the audio clock, not from what the cue has already scheduled ahead, so it is at most one grid step (right after `play()`, add the 0.1 s before the first beat). The output latency of the audio driver comes on top, as it does for the music.
 
-- **Longest wait.** With `max_wait` (seconds), a grid point further away than that is not waited for: the note is skipped, or played at once with `play_if_later`.
-- **Key.** `key` is a setting of the player, not of the cue. `snap_note(midi)` gives the nearest note of the key (halfway goes down), and `scale_note(degree, octave)` the note of a degree, also below 0 and above the octave. `play_quantized` snaps its note whenever a key is set; pass `snap = false` for drums or a fixed pitch.
-- **Not playing.** With the cue stopped or nothing loaded, `"now"` still plays (a menu blip on the title screen) and the grid words return `reason = "not_playing"`. While the node is paused nothing plays, not even `"now"`; set `keep_playing_when_paused` for a pause menu that should make sound.
-- **Many at once.** No more notes of an instrument can wait to start than it has voices (`reason = "full"`, counted by `get_dropped_one_shot_count()`), and the same note asked for twice on the same frame plays once.
+- **Longest wait.** With `max_wait`, a grid point further away than that is not waited for: the note is skipped, or played at once with `play_if_later`.
+- **Key.** `key` is a setting of the player, not of the cue. `snap_note(midi)` gives the nearest note of the key (halfway goes down), and `scale_note(degree, octave)` the note of a degree, also below 0 and above the octave. `play_quantized` snaps its note whenever a key is set; pass `"snap": false` for drums or a fixed pitch. Without a key, `scale_note` returns -1, which is not a note.
+- **Not playing.** With the cue stopped or nothing loaded, `"now"` still plays (a menu blip on the title screen) and the grid words return `reason = "not_playing"`, unless `play_if_later` is set: then the sound plays at once and is not lost. While the node is paused nothing plays, not even `"now"`; set `keep_playing_when_paused` for a pause menu that should make sound.
+- **Many at once.** No more notes of an instrument can wait for their grid point than it has voices (`reason = "full"`, counted by `get_dropped_one_shot_count()`), and the same note asked for twice on the same frame plays once. Notes waiting for the grid do not keep a `"now"` note from playing.
+- **First frame.** A grid call in the frame of `play()` schedules the start of the cue right away, so that a long first frame cannot separate the sound from the music. A `set_state` or `set_param` later in that same frame then applies from after the start, about a quarter of a second in, not from the first note.
+- **Where to call `prepare_one_shots`.** Not from the `_ready()` of a child of the `CuePlayer`: Godot does not let the node add its players then.
 - **Tempo changes.** `set_tempo` takes effect at a bar line, and a one-shot already waiting for that bar line stays on it.
 - **Mix.** One-shots follow `bus` and `volume_db`. Set `one_shot_bus` to give them their own bus.
 

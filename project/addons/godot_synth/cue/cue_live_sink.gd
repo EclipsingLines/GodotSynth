@@ -47,6 +47,8 @@ func note(track: String, note: float, velocity: float, on_frame: int, off_frame:
 	if not is_finite(note) or not is_finite(velocity):
 		_warn_non_finite(track)
 		return
+	if not is_instance_valid(tracks[track]):
+		return # freed by other code
 	var player: AudioSynthPlayer = tracks[track]
 	if origin_frame + on_frame < _now(player):
 		skipped_notes += 1
@@ -63,6 +65,8 @@ func param(track: String, name: String, value: float, frame: int) -> void:
 	if not is_finite(value):
 		_warn_non_finite(track + " " + name)
 		return
+	if not is_instance_valid(tracks[track]):
+		return
 	var player: AudioSynthPlayer = tracks[track]
 	# One event per voice.
 	_submit(player, player.polyphony, origin_frame + frame, false,
@@ -75,7 +79,9 @@ func gain_ramp(group: String, gain: float, frame: int, ramp_frames: int) -> void
 	if not is_finite(gain):
 		_warn_non_finite(group + " gain")
 		return
-	for player: AudioSynthPlayer in groups[group]:
+	for player: Variant in groups[group]:
+		if not is_instance_valid(player):
+			continue
 		_submit(player, 1, origin_frame + frame, false,
 				player.schedule_gain_ramp.bind(gain, origin_frame + frame, ramp_frames), "gain", MAX_HELD_RAMPS)
 
@@ -88,6 +94,8 @@ func flush() -> void:
 	_held = []
 	_blocked.clear()
 	for item: Dictionary in waiting:
+		if not is_instance_valid(item["player"]):
+			continue
 		var player: AudioSynthPlayer = item["player"]
 		if item["is_note"] and int(item["frame"]) < _now(player):
 			skipped_notes += 1
