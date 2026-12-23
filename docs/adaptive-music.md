@@ -59,7 +59,17 @@ With the Godot Synth plugin enabled, double-click a `.cue` file in the FileSyste
 - Text left unsaved when the editor closes or the plugin is disabled (also after **Don't save**) is offered again the next time, with the time it was kept. The Output panel says so. The copy is kept until you save or discard the text.
 - A file that is not plain UTF-8, or that has a lone carriage return, is shown read-only.
 
-There is no code completion, hover help or playback in the editor yet.
+There is no code completion or hover help in the editor yet.
+
+### Playing a cue in the editor
+
+The **Cue** dock plays the open tab, so you can hear a cue without running a scene. It plays the text as it is in the editor, saved or not, with your project's instrument catalog and saved patches. A text with errors does not play; the dock says what is wrong.
+
+- **Play** (**Alt+Enter**) starts from the beginning. **Stop** (**Alt+Period**) stops. The keys work while the keyboard focus is in the dock. On a layout where the period needs Shift (French AZERTY), press Alt+Shift with that key to stop, or use the **Stop** button.
+- There is a button for each state and stinger and a slider for each param. The playing state is marked, and a state that waits for its beat or bar says "(waiting)".
+- The dock shows the tempo and the position as bar and beat. The volume slider affects only this playback; the editor remembers it for the project.
+- After an edit, or when the catalog or a saved patch changes, **Update** (**Alt+Enter** again) plays the new version. It starts again at bar 1, at once, in the same state (with the same pending switch) and with the same param values. It is not a seamless swap: notes and effect tails that are sounding are cut. If the new version has errors, the old one plays on.
+- Playback stops when you run the project or a scene, close the tab that plays, hide the dock (for example by opening another bottom panel), disable the plugin or close the editor. A floating dock, or one in a side slot, keeps playing while you work elsewhere.
 
 ## 2. Change state
 
@@ -69,7 +79,7 @@ music.stinger("found")     # a one-off phrase on the next beat
 music.state_changed.connect(func(from: String, to: String) -> void: print(from, " -> ", to))
 ```
 
-`state_changed` fires when the music reaches the switch, not when you ask for it.
+`state_changed` fires when the switch is heard, not when you ask for it. `get_state()` runs ahead of it: it gives the state the music is being made in, so it changes when the switch is scheduled, a moment before you hear it. After `stop()` no signal follows: a switch that was scheduled but not yet heard is never reported, though `get_state()` had already shown it (and reads `""` while stopped).
 
 ## 3. Play your own patches
 
@@ -147,7 +157,7 @@ load_level()
 
 Whatever is already scheduled can no longer change, so a `set_state` or `set_param` right after this takes effect about three seconds later. `get_skipped_note_count()` counts notes that were passed over because their time had gone by, and `get_late_event_count()` counts events that arrived late or were refused because an instrument had too many waiting.
 
-## 8. Sound effects in key and on the beat
+## 9. Sound effects in key and on the beat
 
 `play_quantized` plays one note of a catalog instrument on the music's grid: a coin on the next sixteenth, a menu blip in the scale. The instrument does not have to appear in the cue. It gets its own player, so it takes no voice from the music and no state change fades it; `stop()` ends it.
 
@@ -201,3 +211,119 @@ An unknown option or a value of the wrong type is warned about once and plays no
 - **Mix.** One-shots follow `bus` and `volume_db`. Set `one_shot_bus` to give them their own bus.
 
 **When not to quantize.** A grid adds delay. Feedback that answers the player's hand, such as a button press, a footstep, a hit or a shot, has to feel instant: use `"now"` (still in key), or a `max_wait` of a few tens of milliseconds with `play_if_later`. Quantize rewards and ambience that may arrive a moment later: pickups, level-ups, combo counters.
+
+## 10. The music's time in your game
+
+A light that flashes on the beat, an enemy that spawns on a note, a button press judged against the beat: these follow one clock, the music **as it is heard**. It is the audio clock corrected by the output latency and your player's calibration, it moves smoothly between audio blocks, it never runs backwards while the music plays, and it stands still while the node is paused. Positions are in cycles (one cycle is one bar), counted from the start of the cue.
+
+### Signals: beats, bars and notes
+
+```gdscript
+func _ready() -> void:
+    music.beat.connect(func(bar_index: int, beat_in_bar: int) -> void:
+        $Light.flash(beat_in_bar == 0))      # both count from 0
+    music.bar.connect(func(bar_index: int) -> void:
+        $Counter.text = str(bar_index + 1))
+    music.note_played.connect(func(instrument: String, note: int, velocity: float) -> void:
+        if instrument == "kick":
+            $Camera.shake(velocity))
+```
+
+`bar`, `beat`, `note_played` and `state_changed` are emitted from `_process`, when the thing is heard and not when it is queued. At the same moment the order is state, bar, beat, notes. **After a long frame every one that was missed is emitted, each once and in order**, including notes the audio skipped, so that no gameplay event is lost. A handler that only wants the latest can compare with `get_heard_cycle()`. Handlers may stop, restart or reload the music, and free the node with `queue_free()`.
+
+After a long stall (a window being dragged, a slow load, a breakpoint) that means very many calls in one frame: a minute is about 700 signals for a simple cue and several thousand for a dense one, and the frame that catches up can take a large part of a second. Keep handlers cheap, or skip what is old: `if music.get_heard_cycle() - bar_index > 1.0: return`.
+
+`note_played` reports the notes of the cue's patterns (not those of `play_quantized`), with the velocity the pattern wrote; a note of velocity 0, such as `gain(0)`, is not reported. It costs nothing while nothing is connected, and you can connect at any time.
+
+### Silent markers: gameplay written as a pattern
+
+The `marker` instrument makes no sound. A composer writes events with it, and the game gets them as `note_played`:
+
+```cue
+state fight:
+  s("kick*4")
+  s("marker(3,8)")              // spawn an enemy
+  note("<72 76>").s("marker")   // the note number can carry what to do
+```
+
+```gdscript
+music.note_played.connect(func(instrument: String, note: int, _velocity: float) -> void:
+    if instrument == "marker":
+        spawn_enemy(note))        # 60 where the pattern gives none
+```
+
+`gain(game("spawns"))` switches markers off from the game. For more kinds with their own names, add `"spawn": {"silent": true}` to your [project catalog](cue-language.html#project-catalog).
+
+### Judging a press
+
+```gdscript
+func _input(event: InputEvent) -> void:
+    if event.is_action_pressed("hit"):
+        var off_ms: float = music.judge("beat/2", Time.get_ticks_usec())
+        if absf(off_ms) <= 50.0:
+            print("good")
+        elif off_ms < 0.0:
+            print("early")
+        else:
+            print("late")        # also INF: stopped or paused
+```
+
+`judge(quant, time_usec)` returns the milliseconds from the nearest grid point (`"beat"`, `"bar"` or `"beat/N"`): below 0 early, above 0 late.
+
+### Calibration
+
+Two delays are not known to the game, and each has its own setting, both -500..500 ms:
+
+- `input_offset_ms`: how late a press reaches the game. Input events carry no time of their own: the time you take in `_input` is when the game got the event, up to a frame (16 ms at 60 fps) after the press, and the controller and the screen add their own delay. Above 0, `judge` counts every press that much earlier. It moves nothing else.
+- `calibration_offset_ms`: how much later the sound is heard than the driver says. Above 0, every signal and query comes later, and so `judge` counts presses as that much earlier too. Raising it while the music plays holds the position until the music has caught up. A negative offset larger than `lookahead` delays signals instead of making them earlier.
+
+A calibration screen measures them in two steps. First, with the sound off, flash a light on each `beat`, have the player press along, and add the average of the `judge` results to `input_offset_ms`. Then play a steady beat without the light, have the player press to what they hear, and add the average to `calibration_offset_ms`:
+
+```gdscript
+music.input_offset_ms += average_of_judge_results        # step 1: watching
+music.calibration_offset_ms += average_of_judge_results  # step 2: listening
+```
+
+**Which drivers need it.** The clock relies on the output latency the audio driver reports, which is read again about once a second, so that another output device is followed within a second or two. In Godot 4.7:
+
+| Driver | Reports |
+|---|---|
+| PulseAudio (Linux) | the stream's latency |
+| Web | the browser's output latency and Godot's buffer |
+| WASAPI (Windows) | usually only its period (about 10 ms), not the device's delay |
+| ALSA (Linux), CoreAudio (macOS, iOS), OpenSL (Android) | nothing (0) |
+
+On the last two rows calibration is needed, not optional: without it the signals run ahead of the speakers by the whole delay of the device, which with Bluetooth headphones can be a few hundred milliseconds. Where a driver reports too little, the clock stays one driver block behind what has been mixed.
+
+### Where the music is
+
+```gdscript
+$Ring.scale = Vector2.ONE * (1.2 - 0.2 * music.get_beat_phase())  # 0 on the beat, up to 1
+$Bar.value = music.get_bar_phase()
+var seconds: float = music.get_time_to_next("bar")              # "beat", "bar", "beat/N"
+```
+
+`get_heard_cycle()` is the position itself. For visuals only: to start a sound on the grid use `play_quantized`, which counts on the clock that is mixed, ahead of the heard one.
+
+### Notes before they sound
+
+```gdscript
+var upcoming: Array = []
+
+func _ready() -> void:
+    music.upcoming_notes_changed.connect(_refresh)
+    music.bar.connect(func(_i: int) -> void: _refresh())
+
+func _refresh() -> void:
+    upcoming = music.get_upcoming_notes("marker", 2.0)["notes"]   # the next 2 bars
+
+func _process(_delta: float) -> void:
+    var now: float = music.get_heard_cycle()
+    for note: Dictionary in upcoming:
+        var away: float = note.cycle - now     # in bars; 0 as it sounds
+        # draw it away * pixels_per_bar above the line, while away >= 0
+```
+
+The answer is `{"notes": [{"cycle", "note", "velocity"}], "until_cycle"}`. These are the notes that then sound, random choices included. It holds up to `until_cycle`, which stops at a state switch that is waiting, and it is void once `upcoming_notes_changed` is emitted (a state request or switch, a stinger, a change of a param that the pattern reads with `game()`, a tempo change, `play` or `stop`), at most once a frame: ask again. Each call queries the pattern, so ask on a signal and not every frame.
+
+A demo of all of this is in `addons/godot_synth/cue/demo/music_clock_demo.tscn`.

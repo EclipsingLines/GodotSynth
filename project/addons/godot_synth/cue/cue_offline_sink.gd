@@ -13,10 +13,14 @@ var _warned: Dictionary = {}
 func _init(p_mixer: SynthOfflineMixer = null) -> void:
 	mixer = p_mixer
 
-func register_track(group: String, instrument: String, index: int) -> void:
-	track_index[group + "/" + instrument] = index
+## A group with no track of its own (only silent instruments) still gets gain ramps.
+func register_group(group: String) -> void:
 	if not groups.has(group):
 		groups[group] = []
+
+func register_track(group: String, instrument: String, index: int) -> void:
+	track_index[group + "/" + instrument] = index
+	register_group(group)
 	groups[group].append(index)
 
 func note(track: String, note: float, velocity: float, on_frame: int, off_frame: int, controls: Dictionary) -> void:

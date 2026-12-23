@@ -3,8 +3,9 @@ extends RefCounted
 ## The instrument catalog of the cue language: the built-in instruments of
 ## catalog/instruments.json, and over them the project's own catalog ([method load_project]).
 ##
-## An instrument is either a "preset" (a built-in VASynthPreset class) or a "config" (a saved
-## SynthConfiguration resource).
+## An instrument is either a "preset" (a built-in VASynthPreset class), a "config" (a saved
+## SynthConfiguration resource) or "silent": no sound at all, a marker for the game that
+## [signal CuePlayer.note_played] reports.
 
 const DEFAULT_PATH := "res://addons/godot_synth/cue/catalog/instruments.json"
 ## Project setting with the path of the project's own catalog. Empty: only the default one.
@@ -17,7 +18,7 @@ const MAX_TRIM_DB := 24.0
 const BASE_CONTROLS: Array[String] = ["gain", "velocity", "legato"]
 ## Keys of an instrument's entry. Others are reported and ignored.
 const ENTRY_KEYS: Array[String] = ["preset", "config", "role", "tags", "description", "polyphony",
-		"default_note", "trim_db", "controls"]
+		"default_note", "trim_db", "controls", "silent"]
 
 ## Problems found by from_dict (empty when the catalog is well formed).
 var errors: Array[String] = []
@@ -114,19 +115,27 @@ static func from_dict(d: Dictionary) -> CueCatalog:
 		for key: String in entry:
 			if not key in ENTRY_KEYS:
 				cat.warnings.append("%s: unknown key '%s'" % [name, key])
-		if entry.has("preset") == entry.has("config"):
+		var raw_silent: Variant = entry.get("silent", false)
+		if not raw_silent is bool:
+			cat.errors.append(name + ": silent must be true or false")
+			continue
+		var silent: bool = raw_silent
+		if silent and (entry.has("preset") or entry.has("config") or entry.has("controls")):
+			cat.errors.append(name + ": a silent instrument has no preset, config or controls")
+			continue
+		if not silent and entry.has("preset") == entry.has("config"):
 			if entry.has("preset"):
 				cat.errors.append(name + ": has both preset and config, use one of them")
 			else:
-				cat.errors.append(name + ": needs a preset (a built-in class) or a config (a saved patch)")
+				cat.errors.append(name + ": needs a preset (a built-in class), a config (a saved patch) or \"silent\": true")
 			continue
 		var source_key := "preset" if entry.has("preset") else "config"
-		var raw_source: Variant = entry[source_key]
-		if not raw_source is String or String(raw_source).is_empty():
+		var raw_source: Variant = entry.get(source_key, "")
+		if not silent and (not raw_source is String or String(raw_source).is_empty()):
 			cat.errors.append("%s: %s must be a non-empty string" % [name, source_key])
 			continue
-		var source := String(raw_source)
-		if source_key == "config" and not (source.begins_with("res://") or source.begins_with("uid://")):
+		var source := "" if silent else String(raw_source)
+		if not silent and source_key == "config" and not (source.begins_with("res://") or source.begins_with("uid://")):
 			cat.errors.append(name + ": config must be a res:// or uid:// path")
 			continue
 
@@ -173,11 +182,16 @@ static func from_dict(d: Dictionary) -> CueCatalog:
 			"default_note": int(note_raw),
 			"controls": controls,
 			"trim_db": trim,
+			"silent": silent,
 		}
 	return cat
 
 func has_instrument(name: String) -> bool:
 	return _inst.has(name)
+
+## True for an instrument that makes no sound: it has no configuration and no player.
+func is_silent(name: String) -> bool:
+	return _inst.has(name) and bool(_inst[name]["silent"])
 
 func instrument_names() -> PackedStringArray:
 	var names := PackedStringArray()
@@ -309,6 +323,9 @@ func create_configuration(name: String) -> SynthConfiguration:
 	last_error = ""
 	if not _inst.has(name):
 		return null
+	if is_silent(name):
+		last_error = name + ": a silent instrument has no sound"
+		return null
 	var cfg: SynthConfiguration = null
 	if config_path(name).is_empty():
 		cfg = _preset_configuration(name)
@@ -402,6 +419,8 @@ func _preset_problem(name: String) -> String:
 func validate_presets() -> Array[String]:
 	var problems: Array[String] = []
 	for name: String in _inst:
+		if is_silent(name):
+			continue
 		var cfg: SynthConfiguration = null
 		if config_path(name).is_empty():
 			cfg = _preset_configuration(name)

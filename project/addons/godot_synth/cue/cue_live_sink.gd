@@ -27,10 +27,14 @@ var _warned: Dictionary = {}
 var _held: Array[Dictionary] = []   # {player, cost, frame, is_note, send, key, keep}
 var _blocked: Dictionary = {}       # players with something in _held: later events queue behind it
 
-func register_player(group: String, instrument: String, player: AudioSynthPlayer) -> void:
-	tracks[group + "/" + instrument] = player
+## A group with no player of its own (only silent instruments) still gets gain ramps.
+func register_group(group: String) -> void:
 	if not groups.has(group):
 		groups[group] = []
+
+func register_player(group: String, instrument: String, player: AudioSynthPlayer) -> void:
+	tracks[group + "/" + instrument] = player
+	register_group(group)
 	groups[group].append(player)
 
 ## A note whose start frame has already passed (the main thread stalled for longer than the

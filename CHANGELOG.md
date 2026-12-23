@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `schedule_parameter_ramp(name, value, frame, ramp_frames)` on `AudioSynthPlayer` and `SynthOfflineMixer`: a sample-timed glide without stepping noise. A straight line, or equal ratios for a `cutoff`. A player runs 64 ramps at once; `get_ramp_overflow_count()` counts the ones that had to jump.
 - Master chain effects can be changed while they play, as `master.fx<i>.<param>` in `set_parameter`, `schedule_parameter`, `schedule_parameter_ramp`, `has_parameter`, note controls and cue catalog targets.
+- The music's time as a game can use it, on `CuePlayer`: the signals `beat`, `bar` and `note_played`, emitted when the thing is heard; `get_heard_cycle()`, `get_beat_phase()`, `get_bar_phase()` and `get_time_to_next()`; `judge()` for how early or late a press was, with `input_offset_ms` for the delay of the input; `get_upcoming_notes()` with the signal `upcoming_notes_changed`, for showing notes before they sound; and `calibration_offset_ms` (`tests/test_music_clock.gd`, `tests/test_music_clock_drivers.gd`). The clock stays even on drivers whose block is not the mixer's, and follows a change of the output latency.
+- Silent instruments: the built-in `marker`, and `"silent": true` in a catalog, for gameplay events written as a pattern.
+- A demo of the above, `cue/demo/music_clock_demo.tscn`.
 - `BabbleVoice` and `BabbleCharacter`: characters that babble their dialogue, one short voiced sound per syllable, with the text revealed in step in a `RichTextLabel` or `Label`. Five ready characters, voices derived from a name, and a demo scene.
 - Cue catalog entries can name a saved patch (`config`: a saved `VASynthConfiguration` or `ResonatorSynthConfiguration`) instead of a built-in `preset`.
 - Project setting `godot_synth/cue/project_catalog`: your own catalog, merged over the default one. Exports with selected scenes or resources include it and its patches.
@@ -19,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CuePlayer.key` with `snap_note()` and `scale_note()`, to keep those effects in the key of the music.
 - The cue demo has a "Pick up coin" button.
 - A cue editor in the **Cue** bottom dock: double-click a `.cue` file to edit it with highlighting, comment toggling and find. Errors and warnings from the same check as `cue_check` mark their lines while you type and are listed below the text. It handles several open files, files changed, moved or deleted by other programs, and read-only files; text left unsaved is offered again the next time (`tests/test_cue_editor.gd`)
+- The **Cue** dock plays the open cue, saved or not, without running a scene: play and stop (Alt+Enter, Alt+Period), buttons for states and stingers, sliders for params, volume, tempo and bar:beat position, and **Update** to hear an edit from the same state and param values (`tests/test_cue_audition.gd`)
+- Without the native library the editor now shows a **Cue** dock that says so.
 - `steal_policy` on `AudioSynthPlayer` (quietest released note, oldest note, or drop the new one) and as a third argument of `SynthOfflineMixer.add_track`.
 - `get_stolen_note_count()` on `AudioSynthPlayer` and `SynthOfflineMixer`.
 
@@ -26,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A control bound to a param in a cue glides over the scheduling window instead of stepping, live and offline. The first value is still set at once.
 - A scheduled parameter change takes one place in a player's event queue instead of one per voice.
+- `CuePlayer.state_changed` is emitted when the switch is heard (the audio clock corrected by the output latency) instead of when it is mixed, together with the `bar` and `beat` of that moment. After `stop()` a switch that was not yet heard is not reported.
 - `E_UNKNOWN_CONTROL` now says which controls the instrument has.
 - A catalog reports instrument names a cue cannot write, and leaves those entries out.
 - A catalog reports unknown keys and control names. A control named `gain`, `velocity` or `legato` is left out.
@@ -36,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Loading a cue whose saved patch cannot be loaded no longer leaks an `AudioSynthPlayer`.
 - A player freed by other code no longer leaves the audio locked, and so silent, when `CuePlayer` or `SynthTransport` stops.
 - Parameter changes are applied on the audio thread without emitting the `changed` signal there.
 - `set_parameter()` on a paused or stopped player is no longer undone by a change that was queued before it.
