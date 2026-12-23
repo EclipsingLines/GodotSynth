@@ -79,7 +79,7 @@ signal state_changed(from_state: String, to_state: String)
 		one_shot_bus = value
 		_apply_one_shot_mix()
 
-## The instrument catalog used to check and play the cue. Set it before loading to use your own; otherwise the default one is loaded.
+## The instrument catalog used to check and play the cue. Set it before loading to use your own, alone; otherwise the default one is loaded, with the project's catalog over it ([method CueCatalog.load_project]).
 var catalog: CueCatalog
 ## The clock of the loaded cue, locked to the audio. [code]null[/code] with nothing loaded.
 var transport: SynthTransport
@@ -173,7 +173,7 @@ func load_source(source: String) -> Array[Dictionary]:
 			var p := AudioSynthPlayer.new()
 			var cfg := catalog.create_configuration(inst)
 			if cfg == null:
-				var cfg_diag: Dictionary = {"code": "E_CATALOG", "message": "cannot create configuration for '" + inst + "'", "line": 0, "col": 0, "severity": "error"}
+				var cfg_diag: Dictionary = {"code": "E_CATALOG", "message": "cannot create configuration for '" + inst + "': " + catalog.last_error, "line": 0, "col": 0, "severity": "error"}
 				_unload()
 				diagnostics = [cfg_diag]
 				return diagnostics
@@ -186,6 +186,12 @@ func load_source(source: String) -> Array[Dictionary]:
 			add_child(p)
 			players[g + "/" + inst] = p
 			_sink.register_player(g, inst, p)
+	var played := PackedStringArray()
+	for group: Variant in scan:
+		played.append_array(scan[group])
+	for warning: Dictionary in catalog.load_warnings(played):
+		validated.append(warning)
+		push_warning("CuePlayer: " + String(warning["message"]))
 	transport = SynthTransport.new()
 	transport.lookahead_sec = lookahead
 	add_child(transport)
@@ -203,7 +209,7 @@ func load_source(source: String) -> Array[Dictionary]:
 # The catalog set on the node, else the default one, loaded once.
 func _ensure_catalog() -> void:
 	if catalog == null:
-		catalog = CueCatalog.load_default()
+		catalog = CueCatalog.load_project()
 
 # Other code can free a player, for example by clearing the node's children.
 func _live(of: Array) -> Array:

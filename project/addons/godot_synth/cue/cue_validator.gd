@@ -250,7 +250,8 @@ class _Run:
 				controls = (entry as Dictionary).get("controls", [])
 			var known := controls is Array and (controls as Array).has(control)
 			if not known:
-				_err("E_UNKNOWN_CONTROL", "unknown control '%s' on '%s'" % [control, inst],
+				var has := ", ".join(PackedStringArray(controls as Array)) if controls is Array else ""
+				_err("E_UNKNOWN_CONTROL", "instrument '%s' has no '%s' control; it has: %s" % [inst, control, has],
 					line, int(node.get("control_col", _node_col(node))))
 		if not params.has(param):
 			_err("E_UNKNOWN_PARAM", "unknown param '%s'" % param, line,

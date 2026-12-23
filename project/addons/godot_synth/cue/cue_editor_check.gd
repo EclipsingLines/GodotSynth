@@ -7,7 +7,7 @@ extends RefCounted
 const CheckerScript = preload("res://addons/godot_synth/cue/cue_checker.gd")
 const CatalogScript = preload("res://addons/godot_synth/cue/cue_catalog.gd")
 
-var _seen: Dictionary = {}   # path -> "modified time:text hash" at the last check
+var _seen: Dictionary = {}   # path -> "modified time:text hash:catalog hash" at the last check
 var _walked := false   # the one disk walk of this plugin session is done
 
 ## Warning lines for the errors in one source (warning-severity diagnostics are left out).
@@ -19,10 +19,14 @@ static func error_lines(source: String, path: String, catalog: Dictionary) -> Pa
 			out.append("%s:%d:%d: %s: %s" % [path, d["line"], d["col"], d["code"], d["message"]])
 	return out
 
-## Warning lines for those paths that are new or saved since the previous call.
+## Warning lines for those paths that are new or saved since the previous call, and for all of
+## them when the project catalog's path or content has changed.
 func check_paths(paths: PackedStringArray) -> PackedStringArray:
 	var out := PackedStringArray()
 	var catalog: Dictionary = {}
+	var catalog_path: String = CatalogScript.project_catalog_path()
+	var catalog_text := "" if catalog_path.is_empty() else FileAccess.get_file_as_string(catalog_path)
+	var catalog_hash := (catalog_path + "\n" + catalog_text).hash()
 	for path: String in paths:
 		var file := FileAccess.open(path, FileAccess.READ)
 		if file == null:
@@ -30,11 +34,11 @@ func check_paths(paths: PackedStringArray) -> PackedStringArray:
 			continue
 		var source := file.get_as_text()
 		file.close()
-		var stamp := "%d:%d" % [FileAccess.get_modified_time(path), source.hash()]
+		var stamp := "%d:%d:%d" % [FileAccess.get_modified_time(path), source.hash(), catalog_hash]
 		if _seen.get(path, "") == stamp:
 			continue
 		if catalog.is_empty():
-			catalog = CatalogScript.load_default().validator_catalog()
+			catalog = CatalogScript.load_project().validator_catalog()
 		_seen[path] = stamp
 		out.append_array(error_lines(source, path, catalog))
 	return out

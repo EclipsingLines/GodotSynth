@@ -86,7 +86,7 @@ static func _pack_error(message: String) -> Dictionary:
 		"catalog_table": false,
 	}
 
-## Builds the chat prompt for a request. catalog null means CueCatalog.load_default(); pack_dir "" means default_pack_dir().
+## Builds the chat prompt for a request. catalog null means CueCatalog.load_project(); pack_dir "" means default_pack_dir().
 ## Returns {system: String, messages: Array, error: String}; error is "" on success, otherwise system "" and messages [].
 ## system = system file text with trailing newlines removed + "\n\n" + CATALOG_HEADING + "\n\n"
 ##          + catalog.to_prompt_table() (trailing newlines removed) + "\n"      (only when pack.catalog_table is true)
@@ -103,7 +103,7 @@ static func build(request: String, catalog: CueCatalog = null, pack_dir: String 
 
 	var active_catalog: CueCatalog = catalog
 	if active_catalog == null:
-		active_catalog = CatalogScript.load_default()
+		active_catalog = CatalogScript.load_project()
 	var system_text := String(loaded.get("system", "")).rstrip("\n")
 	if bool(loaded.get("catalog_table", false)):
 		var table := active_catalog.to_prompt_table().rstrip("\n")

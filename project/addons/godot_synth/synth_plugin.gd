@@ -33,6 +33,8 @@ func _enter_tree() -> void:
 	
 	_add_audition()
 	
+	load("res://addons/godot_synth/cue/cue_catalog.gd").register_project_setting()
+	
 	# Report errors in .cue files when they appear or are saved, and keep them in
 	# first-run exports
 	cue_check = load("res://addons/godot_synth/cue/cue_editor_check.gd").new()
@@ -44,6 +46,8 @@ func _enter_tree() -> void:
 	# An edit to a cue that is not loaded raises only this one
 	fs.sources_changed.connect(_on_sources_changed)
 	fs.resources_reload.connect(_on_resources_reload)
+	# Another project catalog changes what a cue may name
+	ProjectSettings.settings_changed.connect(_check_cues)
 	if not fs.is_scanning():
 		_check_cues.call_deferred()
 
@@ -57,6 +61,8 @@ func _exit_tree() -> void:
 		fs.sources_changed.disconnect(_on_sources_changed)
 	if fs.resources_reload.is_connected(_on_resources_reload):
 		fs.resources_reload.disconnect(_on_resources_reload)
+	if ProjectSettings.settings_changed.is_connected(_check_cues):
+		ProjectSettings.settings_changed.disconnect(_check_cues)
 	if cue_export != null:
 		remove_export_plugin(cue_export)
 		cue_export = null
