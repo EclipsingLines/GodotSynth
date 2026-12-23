@@ -41,7 +41,7 @@ struct SynthNoteEvent {
 		NOTE_ON, ///< Call context->note_on(note, velocity).
 		NOTE_OFF, ///< Call context->note_off(context->get_absolute_time()).
 		RELEASE_ALL, ///< Call note_off on the context of every voice in the mix.
-		SET_PARAMETER, ///< Call parameter->set_base_value(value).
+		SET_PARAMETER, ///< Call parameter->set_base_value_realtime(value).
 		SET_MASTER_CHAIN, ///< Install `chain` as the master chain (`value` = its tail in seconds).
 		GAIN_RAMP, ///< Ramp the output gain to `value` over `ramp_frames` frames, starting at `frame`.
 	};

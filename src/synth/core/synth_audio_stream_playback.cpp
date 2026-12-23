@@ -370,7 +370,7 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 			if (p_event.pool.is_valid() && !OutputStage::is_non_finite(p_event.value)) {
 				ModulatedParameter *parameter = p_event.pool->get_note_parameter(p_event.slot, p_event.context.ptr());
 				if (parameter != nullptr) {
-					parameter->set_base_value(p_event.value);
+					parameter->set_base_value_realtime(p_event.value);
 				}
 			}
 			break;
@@ -399,7 +399,7 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 			// The entry points report and reject non-finite values; this covers
 			// events pushed directly.
 			if (p_event.parameter.is_valid() && !OutputStage::is_non_finite(p_event.value)) {
-				p_event.parameter->set_base_value(p_event.value);
+				p_event.parameter->set_base_value_realtime(p_event.value);
 			}
 			break;
 		case SynthNoteEvent::SET_MASTER_CHAIN:
