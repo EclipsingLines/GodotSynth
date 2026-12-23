@@ -1,7 +1,8 @@
 ## Generates the function and instrument tables in docs/cue-language.md.
 ##
-## The page is hand-written except for two marker-delimited blocks: the function
-## table comes from CueLib.FUNCTIONS and the instrument table from CueCatalog.
+## The page is hand-written except for three marker-delimited blocks: the keyword
+## table comes from KEYWORDS, the function table from CueLib.FUNCTIONS and the
+## instrument table from CueCatalog. The Cue dock reads the same tables.
 ## tools/cue_reference.gd is the CLI wrapper; --check only reports whether the
 ## page is up to date.
 class_name CueReference
@@ -11,6 +12,63 @@ const FUNCTIONS_BEGIN: String = "<!-- BEGIN GENERATED: functions -->"
 const FUNCTIONS_END: String = "<!-- END GENERATED: functions -->"
 const INSTRUMENTS_BEGIN: String = "<!-- BEGIN GENERATED: instruments -->"
 const INSTRUMENTS_END: String = "<!-- END GENERATED: instruments -->"
+const KEYWORDS_BEGIN: String = "<!-- BEGIN GENERATED: keywords -->"
+const KEYWORDS_END: String = "<!-- END GENERATED: keywords -->"
+
+## What each keyword of CueValidator means. "statement": it starts a line.
+const KEYWORDS: Dictionary = {
+	"tempo": {"statement": true, "form": "tempo bpm [beats/unit]",
+		"help": "Beats per minute and meter. One cycle is one bar.",
+		"example": "tempo 90 3/4"},
+	"seed": {"statement": true, "form": "seed number",
+		"help": "Seed of every random function.",
+		"example": "seed 42"},
+	"let": {"statement": true, "form": "let name = expr",
+		"help": "Names a pattern or a transform, to use further down.",
+		"example": "let drums = s(\"kick ~ snare ~\")"},
+	"param": {"statement": true, "form": "param name [lo..hi] = default",
+		"help": "A number the game can set. The range is 0..1 when left out.",
+		"example": "param danger 0..1 = 0"},
+	"state": {"statement": true, "form": "state name:",
+		"help": "A state of the music. Its layers follow, each indented two spaces.",
+		"example": "state calm:"},
+	"transition": {"statement": true, "form": "transition from -> to [on quant] [fade cycles] [fill expr]",
+		"help": "How to switch between states. from may be * for any state.",
+		"example": "transition calm -> fight on bar fade 1"},
+	"stinger": {"statement": true, "form": "stinger name [on quant] [len cycles]: expr",
+		"help": "A short phrase the game can play over the music.",
+		"example": "stinger found on beat: s(\"snare*4\")"},
+	"bind": {"statement": true, "form": "bind instrument.control <- param [lo..hi]",
+		"help": "Makes a param move an instrument's control.",
+		"example": "bind pad.lpf <- danger 400..4000"},
+	"on": {"statement": false, "form": "on quant",
+		"help": "When a transition or stinger happens: now, beat, bar, N beats or N bars.",
+		"example": "transition calm -> fight on 4 bars"},
+	"fade": {"statement": false, "form": "fade cycles",
+		"help": "Crossfades a transition over this many cycles.",
+		"example": "transition calm -> fight fade 2"},
+	"fill": {"statement": false, "form": "fill expr",
+		"help": "A pattern played along with the switch.",
+		"example": "transition calm -> fight fill s(\"snare*8\")"},
+	"len": {"statement": false, "form": "len cycles",
+		"help": "How long a stinger plays (default 1).",
+		"example": "stinger win len 2: s(\"kick*8\")"},
+	"now": {"statement": false, "form": "on now",
+		"help": "Right away.",
+		"example": "transition * -> calm on now"},
+	"beat": {"statement": false, "form": "on beat",
+		"help": "At the next beat.",
+		"example": "stinger hit on beat: s(\"snare\")"},
+	"bar": {"statement": false, "form": "on bar",
+		"help": "At the next bar line.",
+		"example": "transition calm -> fight on bar"},
+	"bars": {"statement": false, "form": "on N bars",
+		"help": "At the next bar whose number is a multiple of N.",
+		"example": "transition * -> calm on 4 bars"},
+	"beats": {"statement": false, "form": "on N beats",
+		"help": "At the next beat that is a multiple of N.",
+		"example": "transition * -> calm on 2 beats"},
+}
 
 ## Absolute path of docs/cue-language.md.
 static func default_doc_path() -> String:
@@ -46,8 +104,8 @@ static func signature(name: String, entry: Dictionary) -> String:
 ## The functions table: a markdown table, header then one row per function sorted by name.
 static func functions_block() -> String:
 	var lines := PackedStringArray()
-	lines.append("| Name | Kind | Signature |")
-	lines.append("|---|---|---|")
+	lines.append("| Name | Kind | Signature | What it does |")
+	lines.append("|---|---|---|---|")
 	var names: Array = CueLib.FUNCTIONS.keys()
 	names.sort()
 	for name: String in names:
@@ -55,7 +113,18 @@ static func functions_block() -> String:
 		var kind := String(entry.get("kind", ""))
 		if bool(entry.get("also_method", false)):
 			kind += ", method"
-		lines.append("| `" + name + "` | " + kind + " | `" + signature(name, entry) + "` |")
+		lines.append("| `" + name + "` | " + kind + " | `" + signature(name, entry) + "` | "
+				+ String(entry.get("help", "")) + " |")
+	return "\n".join(lines)
+
+## The keywords table, in the order of KEYWORDS.
+static func keywords_block() -> String:
+	var lines := PackedStringArray()
+	lines.append("| Keyword | Form | What it does |")
+	lines.append("|---|---|---|")
+	for name: String in KEYWORDS:
+		var entry: Dictionary = KEYWORDS[name]
+		lines.append("| `%s` | `%s` | %s |" % [name, entry["form"], entry["help"]])
 	return "\n".join(lines)
 
 ## The instruments block: the catalog's prompt table in a text fence.
@@ -83,12 +152,16 @@ static func replace_block(doc: String, begin: String, end: String, body: String)
 	var suffix := doc.substr(end_at)
 	return {"ok": true, "text": prefix + "\n" + body + "\n" + suffix, "error": ""}
 
-## Applies both blocks, functions then instruments.
+## Applies the blocks: keywords, functions, instruments.
 ## Returns {ok: bool, text: String, error: String}; on an error text is doc unchanged.
 static func regenerate(doc: String, catalog: CueCatalog) -> Dictionary:
-	var functions := replace_block(doc, FUNCTIONS_BEGIN, FUNCTIONS_END, functions_block())
+	var keywords := replace_block(doc, KEYWORDS_BEGIN, KEYWORDS_END, keywords_block())
+	if not bool(keywords["ok"]):
+		return keywords
+	var functions := replace_block(
+		String(keywords["text"]), FUNCTIONS_BEGIN, FUNCTIONS_END, functions_block())
 	if not bool(functions["ok"]):
-		return functions
+		return _failure(doc, String(functions["error"]))
 	var instruments := replace_block(
 		String(functions["text"]), INSTRUMENTS_BEGIN, INSTRUMENTS_END, instruments_block(catalog))
 	if not bool(instruments["ok"]):
