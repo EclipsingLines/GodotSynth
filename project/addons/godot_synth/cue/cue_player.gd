@@ -312,7 +312,7 @@ func get_param(name: String) -> float:
 ## Refuses values that are not above 0 and at most MAX_TEMPO_BPM, and tempos at which the loaded
 ## cue would pass CueValidator.MAX_WORK_PER_SECOND.
 func set_tempo(bpm: float) -> bool:
-	if not _loaded or transport == null or conductor == null:
+	if not _loaded or not is_instance_valid(transport) or conductor == null:
 		push_warning("CuePlayer: set_tempo before load")
 		return false
 	if not (bpm > 0.0 and bpm <= MAX_TEMPO_BPM):   # also false for NaN
@@ -328,13 +328,13 @@ func set_tempo(bpm: float) -> bool:
 
 ## The tempo last set, by the cue or set_tempo(), in beats per minute. 0 with nothing loaded.
 func get_tempo() -> float:
-	if transport == null or conductor == null:
+	if not is_instance_valid(transport) or conductor == null:
 		return 0.0
 	return transport.get_cps() * 60.0 * float(conductor.beats_per_bar)
 
 ## Position of the audio clock in cycles (bars) of the cue.
 func get_current_cycle() -> float:
-	if transport != null:
+	if is_instance_valid(transport):
 		return transport.get_current_cycle()
 	return 0.0
 
@@ -398,8 +398,10 @@ func get_late_event_count() -> int:
 ## that far costs: a small part of the time scheduled for most cues, up to about a third of it
 ## for the heaviest cues the limits accept. The 0.1 s limit inside is only on waiting for room in the players.
 func prebuffer(seconds: float) -> float:
-	if not _playing or not is_instance_valid(transport):
+	if not _playing:
 		push_warning("CuePlayer: prebuffer before play")
+		return 0.0
+	if not is_instance_valid(transport):
 		return 0.0
 	if not is_finite(seconds):
 		push_warning("CuePlayer: prebuffer needs a finite number of seconds, got %f" % seconds)
