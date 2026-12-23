@@ -19,6 +19,7 @@ var beats_per_bar: int = 4
 ## frame cannot grow the log for as long as the game runs. 0 keeps everything (offline rendering).
 var log_limit: int = 1024
 var compiled: Dictionary
+var has_keys: bool = false             # the cue has a key, in the file or in a state
 var catalog: CueCatalog
 var sink: CueSink
 var cycle_to_frame: Callable
@@ -26,8 +27,12 @@ var cycle_to_frame: Callable
 ## How close to a beat a position of a cue with sections is taken to be on it, in cycles. Far above
 ## the rounding of a position after days of play, far below a frame.
 const ON_BEAT := 1.0e-9
+## Switches whose key and chords can still be asked for, at most. The oldest is dropped.
+const KEPT_SPANS := 256
 
 var _sectioned: bool = false           # the cue has intros or outros
+var _spans: Array[Dictionary] = []     # {at, state, origin, intro_from} of each state entered
+var _scales: Dictionary = {}           # key text -> CueTheory.parse_scale(text)
 var _pairs: Dictionary                 # {group: PackedStringArray} from CueScan; used by binds
 var _stinger_src: Dictionary = {}      # name -> id of the last instance
 var _bind_last: Dictionary = {}        # "<inst>.<control>" -> last emitted mapped value
@@ -61,6 +66,10 @@ func _init(p_compiled: Dictionary, p_catalog: CueCatalog, p_sink: CueSink, p_cyc
 	_pairs = p_pairs
 	beats_per_bar = maxi(1, int(compiled["tempo"]["beats"]))
 	_sectioned = not (compiled.get("sections", {}) as Dictionary).is_empty()
+	for text: String in (compiled.get("keys", {}) as Dictionary).values():
+		if text != "":
+			has_keys = true
+			_scales[text] = CueTheory.parse_scale(text)
 	_make_scheduler()
 
 ## Resets all runtime state and starts `initial` (empty or unknown: the first state) at cycle 0.
@@ -87,6 +96,7 @@ func start(initial: String = "") -> void:
 	_log_dropped = 0
 	_counter = 0
 	_started = false
+	_spans = []
 	_make_scheduler()
 	var states: Dictionary = compiled["states"]
 	if states.is_empty():
@@ -94,6 +104,7 @@ func start(initial: String = "") -> void:
 		return
 	_current = initial if states.has(initial) else String(states.keys()[0])
 	_add_state(_current, 0.0, false)
+	_note_span(0.0)
 	_record_section(0.0, "intro" if _body_due else "body")
 	_started = true
 
@@ -193,6 +204,75 @@ func process_window(from_c: float, to_c: float) -> void:
 ## The most recent entries, oldest first. See log_limit.
 func get_log() -> Array[Dictionary]:
 	return _log
+
+## The key in effect at a cycle, as written in the cue, "" without one. A switch counts from the
+## cycle it is scheduled for, a pending one included. Before the oldest switch still known, its key.
+func key_at(cycle: float) -> String:
+	return (compiled.get("keys", {}) as Dictionary).get(_span_at(cycle).get("state", ""), "")
+
+## The key play() would start in: that of `initial`, or of the first state.
+func start_key(initial: String = "") -> String:
+	var states: Dictionary = compiled["states"]
+	if states.is_empty():
+		return ""
+	var state := initial if states.has(initial) else String(states.keys()[0])
+	return (compiled.get("keys", {}) as Dictionary).get(state, "")
+
+## CueTheory.parse_scale() of a key of this cue, {} for any other text.
+func scale_of(text: String) -> Dictionary:
+	return _scales.get(text, {})
+
+## The degree of the key the chord at a cycle is built on, or null where the state has no chords,
+## or has a rest. The chords count with the lines of the part that plays: from the start of an
+## intro, again from the start of the body, and on through an outro.
+func chord_degree_at(cycle: float) -> Variant:
+	var span := _span_at(cycle)
+	var pattern: CuePattern = (compiled.get("chords", {}) as Dictionary).get(span.get("state", ""))
+	if pattern == null:
+		return null
+	var origin: float = span["origin"] if cycle + ON_BEAT >= float(span["origin"]) else span["intro_from"]
+	var at := cycle - origin + ON_BEAT
+	var k := floori(at)
+	for hap: CueHap in pattern.query_arc(CueFrac.new(k), CueFrac.new(k + 1)):
+		if hap.part.begin.to_float() <= at and at < hap.part.end.to_float():
+			return floori(float(hap.value))
+	return null
+
+func _note_span(at: float) -> void:
+	_spans.append({"at": at, "state": _current, "origin": _origin, "intro_from": _intro_from})
+	if _spans.size() > KEPT_SPANS:
+		_spans.pop_front()
+
+# The state entered last at or before `cycle`, or the pending one where its switch is due by then.
+func _span_at(cycle: float) -> Dictionary:
+	if _spans.is_empty():
+		return {}
+	var at := cycle + ON_BEAT
+	if not _pending.is_empty():
+		# The switch waits for the end of an outro that has still to begin.
+		var entry := float(_pending["t_sw"])
+		if not _outro:
+			entry = _on_beat(entry + _outro_bars())
+		if at >= entry:
+			return _pending_span(entry)
+	for i in range(_spans.size() - 1, -1, -1):
+		if at >= float(_spans[i]["at"]):
+			return _spans[i]
+	return _spans[0]
+
+# What _apply_switch() will note: the counts as _add_state() will set them.
+func _pending_span(entry: float) -> Dictionary:
+	var to: String = _pending["to"]
+	var origin := 0.0
+	var intro_from := 0.0
+	if (_pending["rule"] as Dictionary).get("sync", false):
+		var left_at := _outro_from if _outro else float(_pending["t_sw"])
+		origin = _origin if left_at > _origin else _intro_from
+		intro_from = origin
+	else:
+		origin = _on_beat(entry + int(_section(to, "intro").get("bars", 0)))
+		intro_from = entry
+	return {"at": entry, "state": to, "origin": origin, "intro_from": intro_from}
 
 ## Entries dropped from the front of get_log() since start(): entry i there is number
 ## get_log_dropped() + i of all that were recorded.
@@ -514,6 +594,7 @@ func _apply_switch() -> void:
 		_crossfade(old, to, t, fade, to_sounding)
 	_current = to
 	_add_state(to, t, sync, count)
+	_note_span(t)
 	# Layers begin with the lines as their params stand, so no fade of the last visit runs on into
 	# them: not one through an intro, nor, without one, in a state that is entered anew.
 	if _body_due or to == old:

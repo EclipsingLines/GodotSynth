@@ -312,7 +312,8 @@ func test_accepted_functions_parse() -> void:
 			continue
 		edit.accept(entry)
 		var parts := PackedStringArray()
-		for i: int in int(function["min_args"]):
+		# A string argument is inserted with its quotes, optional or not.
+		for i: int in (1 if function["arg_kinds"] == ["string"] else int(function["min_args"])):
 			var kinds: Array = function["arg_kinds"]
 			parts.append(arguments[kinds[mini(i, kinds.size() - 1)]])
 		var line := edit.get_caret_line()
@@ -405,7 +406,7 @@ func test_hints() -> void:
 		a + ".every(4, ¦": "every(numeric, %stransform%s)" % [current, current],
 		a + ".every(4, rev(¦": "every(numeric, %stransform%s)" % [current, current],
 		a + ".every(4, fast(¦": "fast(%snumeric%s)" % [current, current],
-		a + ".scale(\"D:¦": "scale(%sstring%s)" % [current, current],
+		a + ".scale(\"D:¦": "scale(%s[string]%s)" % [current, current],
 		"state a:\n  stack(s(\"a\"), s(\"b\"), ¦": "stack(%spattern...%s)" % [current, current],
 		a + ".range(0, 1, 2, ¦": "range(numeric, %snumeric%s)" % [current, current],
 		a + ".fast(2)¦": "",

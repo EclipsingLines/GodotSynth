@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A key and chords in cues: `key D:minor` and `chords "<0 5 3 4>"`, for the file and per state, and `scale()` without an argument, which uses the key of the state that plays it. `CuePlayer` follows them: `get_key()`, `get_chord()`, `snap_note()`, `scale_note()` and `play_quantized`, which also takes `"snap": "chord"`. `CuePlayer.key` still wins when it is set. A cue with a key makes `play_quantized` snap its notes although the game set no key. The cue demo has both (`tests/test_cue_key.gd`).
 - Positional sound: `AudioSynthPlayer.host_path` (or `set_host()`) plays the synth through an `AudioStreamPlayer2D` or `AudioStreamPlayer3D`, with notes, scheduling and the frame clock unchanged. The host's `pitch_scale` and Doppler change the pitch of the voices; the host gets a mono mix. See [Positional Audio](docs/positional-audio.md) (`tests/test_positional.gd`).
 - `CuePlayer.set_track_emitter(instrument, node)` lets one instrument of a cue be heard from a 2D or 3D player, in time with the rest.
 - A demo, `positional/positional_demo.tscn`.

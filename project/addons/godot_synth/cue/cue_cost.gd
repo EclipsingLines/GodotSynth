@@ -123,6 +123,8 @@ func _run(ast: Dictionary) -> Dictionary:
 		_at = item
 		_statement_numbers(item)
 		match String(item["type"]):
+			"chords":
+				_chord_cost(item, "chords", peak)
 			"tempo":
 				if float(item["bpm"]) > CueValidator.MAX_BPM or int(item["beats"]) > CueValidator.MAX_BEATS:
 					_report("E_LIMIT_TEMPO", "tempo is above %d bpm or %d beats per bar" % [
@@ -130,6 +132,8 @@ func _run(ast: Dictionary) -> Dictionary:
 			"let":
 				_lets[item["name"]] = _eval(item["expr"])
 			"state":
+				if item.has("chords"):
+					_chord_cost(item["chords"], "chords of " + String(item["name"]), peak)
 				var layers: Array = []
 				var nodes: Array = []
 				# Every layer plays, heard or not.
@@ -165,6 +169,13 @@ func _run(ast: Dictionary) -> Dictionary:
 	peak["size"] = _built
 	peak["patterns"] = _playing_figures
 	return peak
+
+
+# A chord is looked up on the main thread, a cycle at a time: it is held to the same limits.
+func _chord_cost(item: Dictionary, label: String, peak: Dictionary) -> void:
+	_at = item["expr"]
+	var sum := _pattern(_eval(item["expr"]))
+	_playing(label, sum, [sum], [item["expr"]], peak)
 
 
 static func _bar_beats(beats: int) -> float:
@@ -984,7 +995,8 @@ func _apply(link: Dictionary, sum: Dictionary) -> Dictionary:
 		_:
 			if not CONTROL_LIKE.has(name):
 				_unknown.append(name)
-			var arg: Dictionary = args[0]
+			# scale() without an argument costs what the key written out would.
+			var arg: Dictionary = _leaf() if args.is_empty() else args[0]
 			_sample(out, arg)
 			if name == "s" or name == "n" or name == "note":
 				return _checked(_as_sound(out))

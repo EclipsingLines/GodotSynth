@@ -260,9 +260,19 @@ Whatever is already scheduled can no longer change, so a `set_state` or `set_par
 
 `play_quantized` plays one note of a catalog instrument on the music's grid: a coin on the next sixteenth, a menu blip in the scale. The instrument does not have to appear in the cue. It gets its own player, so it takes no voice from the music and no state change fades it; `stop()` ends it.
 
+Give the cue a [key](cue-language.html#key-and-chords) and, if you like, chords. The game then needs no music theory:
+
+```cue
+tempo 96
+key D:minor
+chords "<0 5 2 6>"
+
+state explore:
+  n("0 ~ 2 ~").scale().s("bass")
+```
+
 ```gdscript
 func _ready() -> void:
-    music.key = "D:minor"                    # the key of the cue, as its scale() writes it
     music.prepare_one_shots(["lead", "arp"]) # at load time, not in the middle of play
 
 func pick_up_coin() -> void:
@@ -270,6 +280,10 @@ func pick_up_coin() -> void:
             {"duration": 0.1, "max_wait": 0.2, "play_if_later": true})
     if coin.scheduled:
         print("sounds in %.0f ms" % (coin.delay * 1000.0))
+
+func pick_up_gem() -> void:
+    # D5, moved to the nearest note of the chord that sounds when the note starts.
+    music.play_quantized("lead", 74, "beat/2", {"snap": "chord"})
 
 func drum_hit() -> void:
     # A drum is not a note of the key: without "snap": false it would be moved in pitch.
@@ -284,7 +298,7 @@ The call is `play_quantized(instrument, note, quant = "beat/4", options = {})`.
 | `duration` | `0.15` | seconds until note-off, at most 30 |
 | `max_wait` | `INF` | seconds; a grid point further away is not waited for |
 | `play_if_later` | `false` | play at once instead of not at all when the grid point is too far or there is no music |
-| `snap` | `true` | move the note into the key |
+| `snap` | `true` | `true`: move the note into the key; `"chord"`: onto the nearest note of the chord; `false`: leave it |
 
 An unknown option or a value of the wrong type is warned about once and plays nothing (`reason = "bad_argument"`).
 
@@ -301,7 +315,10 @@ An unknown option or a value of the wrong type is warned about once and plays no
 `beat/N` takes any N from 1 to 64. The beat is the one the cue's `tempo` line counts, and the grid starts with the cue, so a one-shot falls on exactly the same audio frame as a note of the music on that point. The delay is taken from the audio clock, not from what the cue has already scheduled ahead, so it is at most one grid step (right after `play()`, add the 0.1 s before the first beat). The output latency of the audio driver comes on top, as it does for the music.
 
 - **Longest wait.** With `max_wait`, a grid point further away than that is not waited for: the note is skipped, or played at once with `play_if_later`.
-- **Key.** `key` is a setting of the player, not of the cue. `snap_note(midi)` gives the nearest note of the key (halfway goes down), and `scale_note(degree, octave)` the note of a degree, also below 0 and above the octave. `play_quantized` snaps its note whenever a key is set; pass `"snap": false` for drums or a fixed pitch. Without a key, `scale_note` returns -1, which is not a note.
+- **Key.** The key is the cue's (its `key` line, or that of the state playing), unless the game sets `CuePlayer.key`, which wins while it is not empty. `get_key()` tells which is in effect at the heard position. `snap_note(midi)` gives the nearest note of the key (halfway goes down), and `scale_note(degree, octave)` the note of a degree, also below 0 and above the octave. Without any key, `scale_note` returns -1, which is not a note, and nothing is moved.
+- **Snapping is on by default.** A cue with a `key` moves every `play_quantized` note into it, although the game set nothing: pass `"snap": false` for drums or a fixed pitch.
+- **The key and chord of the note's start.** A note waiting for the next bar gets that bar's chord, and the key of a state whose switch is scheduled by then. A state asked for after the call does not move a note already queued. `"chord"` falls back to the key where there is no chord, and to the note as written where there is no key.
+- **The chord.** `get_chord()` gives the MIDI notes of the chord heard now, root first, in the key's octave: empty while stopped or without one.
 - **Not playing.** With the cue stopped or nothing loaded, `"now"` still plays (a menu blip on the title screen) and the grid words return `reason = "not_playing"`, unless `play_if_later` is set: then the sound plays at once and is not lost. While the node is paused nothing plays, not even `"now"`; set `keep_playing_when_paused` for a pause menu that should make sound.
 - **Many at once.** No more notes of an instrument can wait for their grid point than it has voices (`reason = "full"`, counted by `get_dropped_one_shot_count()`), and the same note asked for twice on the same frame plays once. Notes waiting for the grid do not keep a `"now"` note from playing.
 - **First frame.** A grid call in the frame of `play()` schedules the start of the cue right away, so that a long first frame cannot separate the sound from the music. What you call later in that same frame applies from after that start: `set_param` about a quarter of a second in, `set_state`, `stinger` and `set_tempo` at their next quant point or bar line. Call them before the first grid sound to have them from the first note.

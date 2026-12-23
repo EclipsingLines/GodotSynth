@@ -21,6 +21,8 @@ A state contains lines of exactly two spaces and then an expression, all playing
 | `tempo` | `tempo 120` or `tempo 90 3/4` | Beats per minute, with an optional meter. One cycle is one bar. At most one per file. |
 | `seed` | `seed 42` | Seed for every random choice. At most one per file. |
 | `let` | `let name = expr` | A reusable pattern or transform. Lets are read in file order, so declare before use. |
+| `key` | `key D:minor` | The key, without quotes, once per file. A state may have its own, indented two spaces directly under its header. `.scale()` with no argument then uses it, and so do the game's sound effects. |
+| `chords` | `chords "<0 5 3 4>"` | Optional chords the sound effects follow, as degrees of the key, one per event. Needs a key. A state may have its own, directly under its header after its `key`. |
 | `param` | `param name lo..hi = default` or `param name = default` | A numeric game parameter. The range defaults to `0..1`, and the default must be inside the range. |
 | `state` | `state name:` then lines | A named section. Each line is exactly two spaces and an expression. The state plays the stack of its lines. |
 | `layer` | `layer name when param > number [margin M] [fade F]:` then lines | Inside a state, after two spaces; the lines of the layer start with four spaces. Heard only while the condition holds. `<` works too. |
@@ -148,7 +150,7 @@ Scales are written `root[octave]:mode` with octave default 3. The modes are `maj
 - Use only instruments from the Instruments table, and only controls that instrument lists.
 - Declare a param before `game("name")` or `bind` refers to it, and keep its default inside its range.
 - Every atom in `s(...)` must be an instrument name.
-- Every `n(...)` must have a `.scale(...)`.
+- Every `n(...)` must have a `.scale(...)`; `.scale()` with no argument needs a `key`, and a stinger then needs the file's.
 - Use double quotes for every string; there are no single-quoted strings.
 - Do not use `.` foot grouping or `_` elongation in mini strings.
 - Do not use braces `{}` or `%`.
