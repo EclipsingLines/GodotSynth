@@ -1,0 +1,100 @@
+[gd_resource type="Resource" script_class="SfxRecipe" format=3]
+
+[ext_resource type="Script" path="res://addons/godot_synth/sfx/sfx_recipe.gd" id="1_t5yb2"]
+[ext_resource type="Script" path="res://addons/godot_synth/sfx/sfx_variation.gd" id="2_57t48"]
+
+[sub_resource type="ADSR" id="ADSR_x46ci"]
+attack = 0.002
+decay = 0.42
+sustain_level = 0.0
+release = 0.03
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_fukof"]
+mod_amount = 1.0
+source = SubResource("ADSR_x46ci")
+mod_type = 2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_dbh4m"]
+base_value = 7000.0
+mod_min = 20.0
+mod_max = 20000.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_4wayh"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_xwa6o"]
+base_value = 0.1
+
+[sub_resource type="LowPassFilter" id="LowPassFilter_apcy0"]
+cutoff_base_value = 7000.0
+cutoff_parameter = SubResource("ModulatedParameter_dbh4m")
+resonance_base_value = 0.1
+resonance_parameter = SubResource("ModulatedParameter_xwa6o")
+gain_parameter = SubResource("ModulatedParameter_4wayh")
+
+[sub_resource type="EffectChain" id="EffectChain_unl0r"]
+effects = Array[SynthAudioEffect]([SubResource("LowPassFilter_apcy0")])
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_d6x0i"]
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_deyab"]
+base_value = 0.5
+
+[sub_resource type="NoteDurationModSource" id="NoteDurationModSource_rdxe7"]
+attack_time = 0.14
+max_time = 0.14
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_51pab"]
+mod_amount = 5.0
+mod_min = -48.0
+mod_max = 48.0
+source = SubResource("NoteDurationModSource_rdxe7")
+mod_type = 3
+
+[sub_resource type="VASynthConfiguration" id="VASynthConfiguration_pdu62"]
+bottom_waveform = 1
+middle_waveform = 1
+top_waveform = 1
+waveform = 0.0
+waveform_modulation = SubResource("ModulatedParameter_d6x0i")
+amplitude_modulation = SubResource("ModulatedParameter_fukof")
+pitch_modulation = SubResource("ModulatedParameter_51pab")
+pulse_width_modulation = SubResource("ModulatedParameter_deyab")
+effect_chain = SubResource("EffectChain_unl0r")
+reset_phase_on_note = true
+parameters = {
+"amplitude": SubResource("ModulatedParameter_fukof"),
+"pitch": SubResource("ModulatedParameter_51pab"),
+"pulse_width": SubResource("ModulatedParameter_deyab"),
+"waveform": SubResource("ModulatedParameter_d6x0i")
+}
+
+[sub_resource type="Resource" id="Resource_jwnlj"]
+script = ExtResource("2_57t48")
+low = -0.5
+high = 0.5
+spread = 1
+
+[sub_resource type="Resource" id="Resource_oqtlv"]
+script = ExtResource("2_57t48")
+parameter = "volume_db"
+low = -1.5
+spread = 1
+
+[sub_resource type="Resource" id="Resource_rds1i"]
+script = ExtResource("2_57t48")
+parameter = "length"
+low = -0.05
+high = 0.05
+spread = 1
+
+[resource]
+resource_name = "coin"
+script = ExtResource("1_t5yb2")
+configuration = SubResource("VASynthConfiguration_pdu62")
+note = 83.0
+length = 0.5
+volume_db = -15.5
+variations = Array[ExtResource("2_57t48")]([SubResource("Resource_jwnlj"), SubResource("Resource_oqtlv"), SubResource("Resource_rds1i")])
+min_interval = 0.04

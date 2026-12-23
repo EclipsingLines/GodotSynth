@@ -28,6 +28,16 @@ private:
 	ModulatedParameter *param_amplitude = nullptr;
 	ModulatedParameter *param_pitch = nullptr;
 	ModulatedParameter *param_pulse_width = nullptr;
+	ModulatedParameter *param_seed = nullptr;
+
+	// State of this voice's own noise generator, for a note with a "seed": the
+	// same seed then gives the same noise. 0 means no seed, so the shared
+	// generator of WaveHelper is used.
+	mutable uint32_t noise_state = 0;
+
+	// Audio thread, on a note's first block, after its controls are set.
+	void apply_seed();
+	float next_seeded_noise() const;
 
 	NoteEnding ending;
 	// Samples since the last modulation update. Counted per note, so that the

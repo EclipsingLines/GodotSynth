@@ -63,6 +63,7 @@ Most of the synth configuration can be done directly in the Godot Editor using t
 
 - [Adaptive Music Quickstart](adaptive-music.html)
 - [Babbling Characters](babble-voices.html)
+- [Sound Effects](sound-effects.html)
 - [Synthesis Engines](engines.html)
 - [Modulation System](modulation.html)
 - [Effects](effects.html)

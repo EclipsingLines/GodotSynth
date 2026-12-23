@@ -1,0 +1,62 @@
+[gd_resource type="Resource" script_class="SfxRecipe" format=3]
+
+[ext_resource type="Script" path="res://addons/godot_synth/sfx/sfx_recipe.gd" id="1_d11cm"]
+[ext_resource type="Script" path="res://addons/godot_synth/sfx/sfx_variation.gd" id="2_cv7n6"]
+
+[sub_resource type="ADSR" id="ADSR_2lf8v"]
+attack = 0.002
+decay = 0.06
+sustain_level = 0.0
+release = 0.03
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_jctwq"]
+mod_amount = 1.0
+source = SubResource("ADSR_2lf8v")
+mod_type = 2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_ybhh5"]
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_3bq1e"]
+base_value = 0.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_2up2c"]
+mod_min = -48.0
+mod_max = 48.0
+
+[sub_resource type="VASynthConfiguration" id="VASynthConfiguration_lx0fr"]
+bottom_waveform = 2
+top_waveform = 2
+waveform = 0.0
+waveform_modulation = SubResource("ModulatedParameter_ybhh5")
+amplitude_modulation = SubResource("ModulatedParameter_jctwq")
+pitch_modulation = SubResource("ModulatedParameter_2up2c")
+pulse_width_modulation = SubResource("ModulatedParameter_3bq1e")
+reset_phase_on_note = true
+parameters = {
+"amplitude": SubResource("ModulatedParameter_jctwq"),
+"pitch": SubResource("ModulatedParameter_2up2c"),
+"pulse_width": SubResource("ModulatedParameter_3bq1e"),
+"waveform": SubResource("ModulatedParameter_ybhh5")
+}
+
+[sub_resource type="Resource" id="Resource_dj8hn"]
+script = ExtResource("2_cv7n6")
+low = -0.2
+high = 0.2
+spread = 1
+
+[sub_resource type="Resource" id="Resource_l1t1y"]
+script = ExtResource("2_cv7n6")
+parameter = "volume_db"
+high = 0.5
+spread = 1
+
+[resource]
+resource_name = "menu_move"
+script = ExtResource("1_d11cm")
+configuration = SubResource("VASynthConfiguration_lx0fr")
+note = 81.0
+length = 0.07
+volume_db = -8.0
+variations = Array[ExtResource("2_cv7n6")]([SubResource("Resource_dj8hn"), SubResource("Resource_l1t1y")])
+max_shots = 2

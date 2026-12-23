@@ -1,0 +1,70 @@
+[gd_resource type="Resource" script_class="SfxRecipe" format=3]
+
+[ext_resource type="Script" path="res://addons/godot_synth/sfx/sfx_recipe.gd" id="1_hkul0"]
+[ext_resource type="Script" path="res://addons/godot_synth/sfx/sfx_variation.gd" id="2_3yoc0"]
+
+[sub_resource type="ADSR" id="ADSR_uai3n"]
+attack = 0.002
+decay = 0.2
+sustain_level = 0.0
+release = 0.03
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_qimai"]
+mod_amount = 1.0
+source = SubResource("ADSR_uai3n")
+mod_type = 2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_qhvmk"]
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_62884"]
+base_value = 0.5
+
+[sub_resource type="NoteDurationModSource" id="NoteDurationModSource_3jwoa"]
+attack_time = 0.12
+max_time = 0.12
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_mqivi"]
+mod_amount = 7.0
+mod_min = -48.0
+mod_max = 48.0
+source = SubResource("NoteDurationModSource_3jwoa")
+mod_type = 3
+
+[sub_resource type="VASynthConfiguration" id="VASynthConfiguration_wa65v"]
+bottom_waveform = 2
+top_waveform = 2
+waveform = 0.0
+waveform_modulation = SubResource("ModulatedParameter_qhvmk")
+amplitude_modulation = SubResource("ModulatedParameter_qimai")
+pitch_modulation = SubResource("ModulatedParameter_mqivi")
+pulse_width_modulation = SubResource("ModulatedParameter_62884")
+reset_phase_on_note = true
+parameters = {
+"amplitude": SubResource("ModulatedParameter_qimai"),
+"pitch": SubResource("ModulatedParameter_mqivi"),
+"pulse_width": SubResource("ModulatedParameter_62884"),
+"waveform": SubResource("ModulatedParameter_qhvmk")
+}
+
+[sub_resource type="Resource" id="Resource_8dfyw"]
+script = ExtResource("2_3yoc0")
+low = -0.2
+high = 0.2
+spread = 1
+
+[sub_resource type="Resource" id="Resource_anqgc"]
+script = ExtResource("2_3yoc0")
+parameter = "volume_db"
+high = 0.5
+spread = 1
+
+[resource]
+resource_name = "menu_accept"
+script = ExtResource("1_hkul0")
+configuration = SubResource("VASynthConfiguration_wa65v")
+note = 76.0
+length = 0.22
+volume_db = -9.5
+variations = Array[ExtResource("2_3yoc0")]([SubResource("Resource_8dfyw"), SubResource("Resource_anqgc")])
+max_shots = 2
+min_interval = 0.05

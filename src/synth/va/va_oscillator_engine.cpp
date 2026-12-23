@@ -93,6 +93,11 @@ void VAOscillatorEngine::advance_phases(float phase_increment) {
 float VAOscillatorEngine::get_wave_sample(WaveHelper::WaveType type, float pulse_width) const {
 	// Band-limited (PolyBLEP) on the waveforms with hard steps.
 	switch (type) {
+		case WaveHelper::NOISE:
+			if (noise_state != 0) {
+				return next_seeded_noise();
+			}
+			return WaveHelper::get_wave_sample_bl(phase, type, pulse_width, phase_dt);
 		case WaveHelper::SUB_SQUARE:
 			return WaveHelper::get_wave_sample_bl(sub_phase, WaveHelper::SUB_SQUARE, pulse_width, phase_dt * 0.5f);
 		case WaveHelper::SUPER_SAW:
@@ -132,6 +137,8 @@ void VAOscillatorEngine::set_parameter(const String &name, const Ref<ModulatedPa
 		param_pitch = ptr;
 	} else if (name == VASynthConfiguration::PARAM_PULSE_WIDTH) {
 		param_pulse_width = ptr;
+	} else if (name == VASynthConfiguration::PARAM_SEED) {
+		param_seed = ptr;
 	}
 }
 
@@ -166,6 +173,7 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 	// note_on again on the same context is a new note.
 	if (ctx->get_is_note_triggered()) {
 		restart_note();
+		apply_seed();
 	}
 
 	// The sample rate can change after construction (set_sample_rate).
@@ -284,6 +292,35 @@ void VAOscillatorEngine::restart_note() {
 	cached_amplitude = 0.0f;
 	cached_pulse_width = 0.5f;
 	last_gain = 0.0f; // Nothing of this note has been heard
+}
+
+void VAOscillatorEngine::apply_seed() {
+	const float seed = param_seed ? param_seed->get_base_value() : 0.0f;
+	if (!(seed >= 1.0f)) {
+		noise_state = 0;
+		return;
+	}
+	// Spread neighbouring seeds apart (splitmix32); the generator must not be 0.
+	uint32_t x = static_cast<uint32_t>(seed) + 0x9e3779b9u;
+	x = (x ^ (x >> 16)) * 0x85ebca6bu;
+	x = (x ^ (x >> 13)) * 0xc2b2ae35u;
+	x ^= x >> 16;
+	noise_state = x != 0 ? x : 1u;
+	reset_phases();
+	// What earlier notes left in the effects would change this one. Not while a
+	// stolen note is still fading through them: that would click.
+	if (fade_frames == 0 && effect_chain.is_valid()) {
+		effect_chain.ptr()->reset_realtime();
+	}
+}
+
+float VAOscillatorEngine::next_seeded_noise() const {
+	uint32_t x = noise_state; // xorshift32
+	x ^= x << 13;
+	x ^= x >> 17;
+	x ^= x << 5;
+	noise_state = x;
+	return static_cast<float>(x >> 8) * (2.0f / 16777216.0f) - 1.0f;
 }
 
 void VAOscillatorEngine::fade_out_note() {

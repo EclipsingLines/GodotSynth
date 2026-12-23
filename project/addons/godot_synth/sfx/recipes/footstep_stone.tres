@@ -1,0 +1,149 @@
+[gd_resource type="Resource" script_class="SfxRecipe" format=3]
+
+[ext_resource type="Script" path="res://addons/godot_synth/sfx/sfx_recipe.gd" id="1_f8g8e"]
+[ext_resource type="Script" path="res://addons/godot_synth/sfx/sfx_variation.gd" id="2_s0a25"]
+
+[sub_resource type="ADSR" id="ADSR_r730d"]
+attack = 0.001
+decay = 0.045
+sustain_level = 0.0
+release = 0.03
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_0g1my"]
+mod_amount = 1.0
+source = SubResource("ADSR_r730d")
+mod_type = 2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_ohmtl"]
+base_value = 1900.0
+mod_min = 20.0
+mod_max = 20000.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_hw5av"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_quyrl"]
+base_value = 0.25
+
+[sub_resource type="BandPassFilter" id="BandPassFilter_mvhp8"]
+cutoff_base_value = 1900.0
+cutoff_parameter = SubResource("ModulatedParameter_ohmtl")
+resonance_base_value = 0.25
+resonance_parameter = SubResource("ModulatedParameter_quyrl")
+gain_parameter = SubResource("ModulatedParameter_hw5av")
+
+[sub_resource type="EffectChain" id="EffectChain_2auva"]
+effects = Array[SynthAudioEffect]([SubResource("BandPassFilter_mvhp8")])
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_4ji7h"]
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_ihp6c"]
+base_value = 0.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_aevdf"]
+mod_min = -48.0
+mod_max = 48.0
+
+[sub_resource type="VASynthConfiguration" id="VASynthConfiguration_mkdr8"]
+bottom_waveform = 7
+middle_waveform = 7
+waveform = 0.0
+waveform_modulation = SubResource("ModulatedParameter_4ji7h")
+amplitude_modulation = SubResource("ModulatedParameter_0g1my")
+pitch_modulation = SubResource("ModulatedParameter_aevdf")
+pulse_width_modulation = SubResource("ModulatedParameter_ihp6c")
+effect_chain = SubResource("EffectChain_2auva")
+reset_phase_on_note = true
+parameters = {
+"amplitude": SubResource("ModulatedParameter_0g1my"),
+"pitch": SubResource("ModulatedParameter_aevdf"),
+"pulse_width": SubResource("ModulatedParameter_ihp6c"),
+"waveform": SubResource("ModulatedParameter_4ji7h")
+}
+
+[sub_resource type="ADSR" id="ADSR_yh61g"]
+attack = 0.001
+decay = 0.055
+sustain_level = 0.0
+release = 0.03
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_s604c"]
+mod_amount = 1.0
+source = SubResource("ADSR_yh61g")
+mod_type = 2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_jp0ob"]
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_bffbn"]
+base_value = 0.5
+
+[sub_resource type="NoteDurationModSource" id="NoteDurationModSource_rioiy"]
+attack_time = 0.04
+max_time = 0.04
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_rguga"]
+mod_amount = -10.0
+mod_min = -48.0
+mod_max = 48.0
+source = SubResource("NoteDurationModSource_rioiy")
+
+[sub_resource type="VASynthConfiguration" id="VASynthConfiguration_7sd8j"]
+middle_waveform = 0
+top_waveform = 0
+waveform = 0.0
+waveform_modulation = SubResource("ModulatedParameter_jp0ob")
+amplitude_modulation = SubResource("ModulatedParameter_s604c")
+pitch_modulation = SubResource("ModulatedParameter_rguga")
+pulse_width_modulation = SubResource("ModulatedParameter_bffbn")
+reset_phase_on_note = true
+parameters = {
+"amplitude": SubResource("ModulatedParameter_s604c"),
+"pitch": SubResource("ModulatedParameter_rguga"),
+"pulse_width": SubResource("ModulatedParameter_bffbn"),
+"waveform": SubResource("ModulatedParameter_jp0ob")
+}
+
+[sub_resource type="Resource" id="Resource_icdgt"]
+script = ExtResource("2_s0a25")
+low = -0.6
+high = 0.6
+spread = 1
+
+[sub_resource type="Resource" id="Resource_slstu"]
+script = ExtResource("2_s0a25")
+parameter = "volume_db"
+low = -1.5
+spread = 1
+
+[sub_resource type="Resource" id="Resource_lwolt"]
+script = ExtResource("1_f8g8e")
+configuration = SubResource("VASynthConfiguration_7sd8j")
+note = 50.0
+length = 0.08
+volume_db = -16.5
+variations = Array[ExtResource("2_s0a25")]([SubResource("Resource_icdgt"), SubResource("Resource_slstu")])
+
+[sub_resource type="Resource" id="Resource_b8v8q"]
+script = ExtResource("2_s0a25")
+parameter = "volume_db"
+low = -2.0
+spread = 1
+
+[sub_resource type="Resource" id="Resource_fpvo8"]
+script = ExtResource("2_s0a25")
+parameter = "fx0.cutoff"
+low = -350.0
+high = 350.0
+spread = 1
+
+[resource]
+resource_name = "footstep_stone"
+script = ExtResource("1_f8g8e")
+configuration = SubResource("VASynthConfiguration_mkdr8")
+length = 0.08
+volume_db = -9.0
+variations = Array[ExtResource("2_s0a25")]([SubResource("Resource_b8v8q"), SubResource("Resource_fpvo8")])
+layer = SubResource("Resource_lwolt")
+max_shots = 3
+min_interval = 0.08
