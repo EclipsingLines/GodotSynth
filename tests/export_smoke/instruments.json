@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "instruments": {
+    "choir": {"config": "res://smoke/choir.tres", "role": "pad", "trim_db": -3}
+  }
+}
