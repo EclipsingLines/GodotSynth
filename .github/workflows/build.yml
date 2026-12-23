@@ -145,8 +145,7 @@ jobs:
 
       # Headless test suite against the freshly built library: tests/verify.sh,
       # the same entry point as local runs (perf tests are left out).
-      # Only the Linux template_debug library is tested. The template_release
-      # libraries are built but never loaded by a test.
+      # The export-test job below also loads the Linux template_release library.
       - name: Headless Test Suite (Linux debug)
         if: ${{ matrix.identifier == 'linux' && matrix.target == 'debug' }}
         shell: bash
@@ -195,11 +194,73 @@ jobs:
           pattern: godot-synth-*
           delete-merged: true
 
+  # What users download, as they use it: every library the manifest names is in the package,
+  # and a game exported with its Linux libraries (release and debug) runs.
+  export-test:
+    name: 📦 Exported Game Test
+    runs-on: ubuntu-22.04
+    needs: merge
+    timeout-minutes: 20
+    env:
+      GODOT_VERSION: 4.7-stable
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download Merged Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ github.event.repository.name }}
+          path: ./release_artifact
+
+      # Zipped as the release job zips it.
+      - name: Check Package
+        run: |
+          (cd release_artifact && zip -q -r "$RUNNER_TEMP/package.zip" ./*)
+          bash tests/check_package.sh "$RUNNER_TEMP/package.zip"
+          unzip -q "$RUNNER_TEMP/package.zip" -d "$RUNNER_TEMP/package"
+
+      # Only the two Linux templates are kept, out of a download of over 1 GB.
+      - name: Cache Export Templates
+        id: templates
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/templates
+          key: export-templates-linux-x86_64-4.7-stable
+
+      - name: Download Godot
+        env:
+          TEMPLATES_CACHED: ${{ steps.templates.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/godot"
+          cd "$RUNNER_TEMP/godot"
+          base="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}"
+          curl -fsSL -o SHA512-SUMS.txt "$base/SHA512-SUMS.txt"
+          zip="Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          curl -fsSL -o "$zip" "$base/$zip"
+          grep " $zip\$" SHA512-SUMS.txt | sha512sum -c -
+          unzip -q "$zip"
+          if [ "$TEMPLATES_CACHED" != "true" ]; then
+            tpz="Godot_v${GODOT_VERSION}_export_templates.tpz"
+            curl -fsSL -o "$tpz" "$base/$tpz"
+            grep " $tpz\$" SHA512-SUMS.txt | sha512sum -c -
+            unzip -q -j "$tpz" templates/linux_release.x86_64 templates/linux_debug.x86_64 -d "$RUNNER_TEMP/templates"
+            rm "$tpz"
+          fi
+          chmod +x "Godot_v${GODOT_VERSION}_linux.x86_64" "$RUNNER_TEMP"/templates/linux_*
+
+      - name: Export And Run A Game
+        run: |
+          GODOT_BIN="$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}_linux.x86_64" \
+          GODOT_TEMPLATES="$RUNNER_TEMP/templates" \
+            bash tests/export_smoke.sh "$RUNNER_TEMP/package/addons/godot_synth"
+
   release:
     # Only publish a GitHub release for tag pushes, never for PRs (#20).
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
-    needs: merge
+    needs: [merge, export-test]
     permissions:
         contents: write
     steps:

@@ -1,0 +1,16 @@
+; The empty game that tests/export_smoke.sh builds around the packaged addon.
+config_version=5
+
+[application]
+
+config/name="GodotSynth export smoke"
+run/main_scene="res://smoke/main.tscn"
+config/features=PackedStringArray("4.7")
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/godot_synth/plugin.cfg")
+
+[godot_synth]
+
+cue/project_catalog="res://smoke/instruments.json"
