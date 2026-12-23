@@ -128,7 +128,7 @@ func process_window(from_c: float, to_c: float) -> void:
 	if not _pending.is_empty() and float(_pending["t_sw"]) < to_c:
 		_apply_switch()
 	_emit_ramps(to_c)
-	_emit_binds(from_c)
+	_emit_binds(from_c, to_c)
 	scheduler.process_window(from_c, to_c)
 	_scheduled_to = to_c
 
@@ -265,9 +265,12 @@ func _apply_switch() -> void:
 		scheduler.add_source(_new_id("fill", to), "transitions", rule["fill"], t, t, t + maxf(1.0, fade))
 	_record({"type": "switch", "cycle": t, "from": old, "to": to, "fade": fade, "fill": rule["fill"] != null})
 
-func _emit_binds(from_c: float) -> void:
+## A bound control glides to its new value over the window, so that sweeping a param makes no
+## steps. Its first value after start() is set at once: there is nothing to glide from.
+func _emit_binds(from_c: float, to_c: float) -> void:
 	var params: Dictionary = scheduler.controls["params"]
 	var frame := int(cycle_to_frame.call(from_c))
+	var window := maxi(0, int(cycle_to_frame.call(to_c)) - frame)
 	for b: Dictionary in compiled["binds"]:
 		var inst: String = b["inst"]
 		var control: String = b["control"]
@@ -287,10 +290,14 @@ func _emit_binds(from_c: float) -> void:
 		var key := inst + "." + control
 		if _bind_last.has(key) and _bind_last[key] == mapped:
 			continue
+		var first := not _bind_last.has(key)
 		_bind_last[key] = mapped
 		for group: String in _pairs:
 			if inst in _pairs[group]:
-				sink.param(group + "/" + inst, target, mapped, frame)
+				if first:
+					sink.param(group + "/" + inst, target, mapped, frame)
+				else:
+					sink.param_ramp(group + "/" + inst, target, mapped, frame, window)
 
 func _emit_ramps(to_c: float) -> void:
 	var kept: Array[Dictionary] = []

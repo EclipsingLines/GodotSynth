@@ -58,6 +58,12 @@ func note(track: String, note: float, velocity: float, on_frame: int, off_frame:
 			_send_note.bind(player, track, roundi(note), velocity, origin_frame + on_frame, origin_frame + off_frame, controls))
 
 func param(track: String, name: String, value: float, frame: int) -> void:
+	_param(track, name, value, frame, 0)
+
+func param_ramp(track: String, name: String, value: float, frame: int, ramp_frames: int) -> void:
+	_param(track, name, value, frame, ramp_frames)
+
+func _param(track: String, name: String, value: float, frame: int, ramp_frames: int) -> void:
 	if not tracks.has(track):
 		_warn_unknown(track)
 		return
@@ -68,9 +74,11 @@ func param(track: String, name: String, value: float, frame: int) -> void:
 	if not is_instance_valid(tracks[track]):
 		return
 	var player: AudioSynthPlayer = tracks[track]
-	# One event per voice.
-	_submit(player, player.polyphony, origin_frame + frame, false,
-			player.schedule_parameter.bind(name, value, origin_frame + frame), "param:" + name, 1)
+	var at := origin_frame + frame
+	var send := player.schedule_parameter.bind(name, value, at)
+	if ramp_frames > 0:
+		send = player.schedule_parameter_ramp.bind(name, value, maxi(at, 0), ramp_frames)
+	_submit(player, 1, at, false, send, "param:" + name, 1)
 
 func gain_ramp(group: String, gain: float, frame: int, ramp_frames: int) -> void:
 	if not groups.has(group):

@@ -39,6 +39,15 @@ func param(track: String, name: String, value: float, frame: int) -> void:
 	var index: int = track_index[track]
 	mixer.schedule_parameter(index, name, value, maxi(origin_frame + frame, 0))
 
+func param_ramp(track: String, name: String, value: float, frame: int, ramp_frames: int) -> void:
+	if mixer == null:
+		return
+	if not track_index.has(track):
+		_warn_unknown(track)
+		return
+	var index: int = track_index[track]
+	mixer.schedule_parameter_ramp(index, name, value, maxi(origin_frame + frame, 0), ramp_frames)
+
 func gain_ramp(group: String, gain: float, frame: int, ramp_frames: int) -> void:
 	if mixer == null:
 		return

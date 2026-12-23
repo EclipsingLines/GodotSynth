@@ -15,6 +15,10 @@ func param(track: String, name: String, value: float, frame: int) -> void:
 	for s: CueSink in sinks:
 		s.param(track, name, value, frame)
 
+func param_ramp(track: String, name: String, value: float, frame: int, ramp_frames: int) -> void:
+	for s: CueSink in sinks:
+		s.param_ramp(track, name, value, frame, ramp_frames)
+
 func gain_ramp(group: String, gain: float, frame: int, ramp_frames: int) -> void:
 	for s: CueSink in sinks:
 		s.gain_ramp(group, gain, frame, ramp_frames)
