@@ -121,15 +121,14 @@ func test_order_of_choice() -> void:
 	r = render(ringing, 2, [[0, -1, 57], [0, SR / 4, 64], [AT, -1, 71]], 2 * SR)
 	check("a voice that only rings out goes first, and no note counts as stolen", r.stolen == 0 and 57 in heard(r.out, [57], AT + SR / 4),
 			"%d stolen" % r.stolen)
-	# Of two such voices the one that has rung longest: the echoes of the other go on.
-	var rung := [[0, SR / 2, 57], [0, SR / 8, 64], [AT, -1, 71]]
-	var long_echo := patch(0.02, 0.005, [echo(0.45, 0.8, 1.0)])
-	r = render(long_echo, 2, rung, 2 * SR)
-	var left := render(long_echo, 3, rung, 2 * SR)
-	var late_57 := tone(r.out, 57, AT + SR / 2)
-	var full_57: float = tone(left.out, 57, AT + SR / 2)
-	check("of the ringing voices the longest goes first", r.stolen == 0 and full_57 > 0.02 and late_57 > 0.9 * full_57,
-			"the younger ring-out is at %f of %f" % [late_57, full_57])
+	# Of two such voices the one that has rung longest. It is known by its control, which
+	# puts the new note an octave up.
+	r = render(patch(0.02, 0.005, [echo(0.45, 0.8, 1.0)]), 2, [[0, SR / 2, 57], [0, SR / 8, 64, 1.0, {"pitch": 12.0}], [AT, -1, 71]], 2 * SR)
+	check("of the ringing voices the longest goes first", r.stolen == 0 and heard(r.out, [71, 83], AT + SR / 2) == [83],
+			"%d stolen, heard %s" % [r.stolen, str(heard(r.out, [71, 83], AT + SR / 2))])
+	# A note that is over is not stolen, even while the one before it still fades.
+	r = render(patch(), 1, [[0, -1, 45], [5000, 5000, 52], [5001, -1, 57]], SR / 2)
+	check("a note that is over does not count as stolen", r.stolen == 1, "%d stolen" % r.stolen)
 
 	# Released notes before held ones, the quietest first. 57 is held and oldest; 64 and
 	# 71 are released, 64 long ago (quiet) and 71 just now (loud).
@@ -242,6 +241,9 @@ func test_controls() -> void:
 	# A control stays on the voice until it is set again.
 	r = render(sound, 2, [[0, SR / 4, 57, 1.0, {"pitch": 12.0}], [0, -1, 64], [AT, -1, 59]], 2 * SR)
 	check("a control stays on its voice for the next note there", heard(r.out, [59, 71], AT + SR / 4) == [71], str(heard(r.out, [59, 71], AT + SR / 4)))
+	# Free voices are taken in turn, so that one stays unused for as long as possible.
+	r = render(sound, 2, [[0, SR / 4, 57, 1.0, {"pitch": 12.0}], [AT, -1, 59]], 2 * SR)
+	check("free voices are taken in turn", heard(r.out, [59, 71], AT + SR / 4) == [59], str(heard(r.out, [59, 71], AT + SR / 4)))
 	# A dropped note changes nothing.
 	var held := [[0, -1, 57]]
 	r = render(sound, 1, held + [[AT, -1, 64, 1.0, {"pitch": 12.0}]], 2 * SR, DROP_NEW)
@@ -322,6 +324,10 @@ var sent := 0
 var contexts: Array[SynthNoteContext] = []
 var expected: PackedVector2Array
 var watched: WeakRef
+var objects := 0
+
+func object_count() -> int:
+	return int(Performance.get_monitor(Performance.OBJECT_COUNT))
 
 func live_player(sound: SynthConfiguration, polyphony: int) -> AudioSynthPlayer:
 	var p := AudioSynthPlayer.new()
@@ -515,6 +521,43 @@ func _process(delta: float) -> bool:
 				player = null
 				next_step()
 		18:
+			if wall > 0.3:
+				player = live_player(patch(), 4)
+				player.set_process(false)
+				next_step()
+		19:
+			if player.get_mixed_frames() > 0:
+				contexts = [player.schedule_note(57, 1.0, 0, -1)]
+				next_step()
+		20: # New voices under a held note: the old ones go when it has ended.
+			if wall > 0.3:
+				player.polyphony = 4
+				objects = object_count()
+				contexts[0].note_off_deferred()
+				next_step()
+		21:
+			if wall > 1.0:
+				check("the mix does not free replaced voices", contexts[0].is_note_finished() and object_count() >= objects,
+						"%s, %d objects, then %d" % [contexts[0].get_note_state_name(), objects, object_count()])
+				player.set_process(true)
+				next_step()
+		22:
+			if wall > 1.5:
+				check("the node frees them", object_count() < objects - 20, "%d objects, then %d" % [objects, object_count()])
+				player.steal_policy = AudioSynthPlayer.STEAL_DROP_NEW
+				player.polyphony = 1
+				var now := player.get_mixed_frames()
+				contexts = [player.schedule_note(57, 1.0, now, -1), player.schedule_note(64, 1.0, now + 4096, -1)]
+				next_step()
+		23:
+			if wall > 0.5:
+				check("steal_policy also holds for new voices", contexts[0].is_note_on() and contexts[1].is_note_finished(),
+						"%s, %s" % [contexts[0].get_note_state_name(), contexts[1].get_note_state_name()])
+				player.stop()
+				player.free()
+				player = null
+				next_step()
+		24:
 			if wall > 0.3:
 				return finish()
 	return false

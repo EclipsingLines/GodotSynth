@@ -155,7 +155,7 @@
 			Take the note that started longest ago, held or released.
 		</constant>
 		<constant name="STEAL_DROP_NEW" value="2" enum="StealPolicy">
-			Cut no note off: the new note is not played. Its context reads as finished from the frame it would have started on.
+			Cut no note off: the new note is not played. Its context reads as finished from the frame it would have started on. A released note keeps its voice busy until its release is over, so notes that follow each other directly need a voice more than sound at once.
 		</constant>
 	</constants>
 </class>

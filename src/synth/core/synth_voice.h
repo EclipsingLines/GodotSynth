@@ -97,7 +97,8 @@ public:
 		if (context.is_null() || context->get_note_state() < SynthNoteContext::NOTE_STATE_RELEASED) {
 			return -1; // Also after note_on() on the same context, before it is rendered.
 		}
-		return rung_frames < 0 && context->is_note_finished() ? 0 : rung_frames;
+		// Without effects nothing counts them, while an earlier note still fades.
+		return MAX(rung_frames, 0);
 	}
 	float get_level() const { return level; }
 	uint64_t get_order() const { return order; }
