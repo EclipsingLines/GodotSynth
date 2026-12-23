@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A catalog reports instrument names a cue cannot write, and leaves those entries out.
 - A catalog reports unknown keys and control names. A control named `gain`, `velocity` or `legato` is left out.
 - A control whose target the sound does not have is reported once when a cue loads (`W_CATALOG`) and then ignored.
-- The cue language reference says which include filter an export with selected scenes or resources needs. Without it the exported game has no GodotSynth.
+- The cue language reference gives the include filter for exports of selected scenes or resources, which "selected scenes" mode cannot do without.
 
 Planned:
 
