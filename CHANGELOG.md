@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CuePlayer.key` with `snap_note()` and `scale_note()`, to keep those effects in the key of the music.
 - The cue demo has a "Pick up coin" button.
 - A cue editor in the **Cue** bottom dock: double-click a `.cue` file to edit it with highlighting, comment toggling and find. Errors and warnings from the same check as `cue_check` mark their lines while you type and are listed below the text. It handles several open files, files changed, moved or deleted by other programs, and read-only files; text left unsaved is offered again the next time (`tests/test_cue_editor.gd`)
+- The **Cue** dock plays the open cue, saved or not, without running a scene: play and stop (Alt+Enter, Alt+Period), buttons for states and stingers, sliders for params, volume, tempo and bar:beat position, and **Update** to hear an edit from the same state and param values (`tests/test_cue_audition.gd`)
+- Without the native library the editor now shows a **Cue** dock that says so.
 - `steal_policy` on `AudioSynthPlayer` (quietest released note, oldest note, or drop the new one) and as a third argument of `SynthOfflineMixer.add_track`.
 - `get_stolen_note_count()` on `AudioSynthPlayer` and `SynthOfflineMixer`.
 
@@ -32,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Loading a cue whose saved patch cannot be loaded no longer leaks an `AudioSynthPlayer`.
 - A player freed by other code no longer leaves the audio locked, and so silent, when `CuePlayer` or `SynthTransport` stops.
 - A note taken from its voice fades out over 3 ms instead of stopping from one sample to the next, which clicked.
 

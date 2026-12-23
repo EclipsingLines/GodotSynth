@@ -4,6 +4,11 @@ extends EditorDock
 ## synth_plugin.gd adds it and passes the plugin's virtual calls on.
 
 const PanelScript = preload("res://addons/godot_synth/cue/editor/cue_editor_panel.gd")
+const AuditionScript = preload("res://addons/godot_synth/cue/editor/cue_audition.gd")
+const AuditionPlayerScript = preload("res://addons/godot_synth/cue/editor/cue_audition_player.gd")
+
+## Where the playback volume is kept, in the editor's settings for this project.
+const VOLUME_KEY: Array[String] = ["godot_synth", "cue_volume_db"]
 
 const COLOR_SETTINGS: Dictionary = {
 	"text": "text_color", "symbol": "symbol_color", "keyword": "keyword_color",
@@ -14,11 +19,12 @@ const COLOR_SETTINGS: Dictionary = {
 }
 
 var panel: PanelScript
+var audition: AuditionScript
 var _connected: bool = false
 var _cue_check: RefCounted   # cue_editor_check.gd, shared with the plugin
 
 
-func _init(cue_check: RefCounted = null) -> void:
+func _init(cue_check: RefCounted = null, audition_player: AuditionPlayerScript = null) -> void:
 	_cue_check = cue_check
 	title = "Cue"
 	layout_key = "GodotSynthCue"
@@ -27,6 +33,8 @@ func _init(cue_check: RefCounted = null) -> void:
 	panel = PanelScript.new()
 	panel.file_saved.connect(_on_file_saved)
 	add_child(panel)
+	if audition_player != null:
+		audition = AuditionScript.new(panel, audition_player)
 
 
 ## Connects to the editor. Call it once the dock is added.
@@ -43,6 +51,11 @@ func connect_editor() -> void:
 	EditorInterface.get_editor_settings().settings_changed.connect(_apply_editor_style)
 	_connected = true
 	_apply_editor_style()
+	if audition != null:
+		var settings := EditorInterface.get_editor_settings()
+		audition.controls.set_volume_db(settings.get_project_metadata(VOLUME_KEY[0], VOLUME_KEY[1],
+				audition.controls.DEFAULT_VOLUME_DB))
+		audition.controls.volume_committed.connect(_on_volume_committed)
 
 
 ## Disconnects and stops the panel, keeping unsaved text for the next session.
@@ -66,6 +79,10 @@ func disconnect_editor() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_THEME_CHANGED and _connected:
 		_apply_editor_style.call_deferred()
+
+
+func _on_volume_committed(db: float) -> void:
+	EditorInterface.get_editor_settings().set_project_metadata(VOLUME_KEY[0], VOLUME_KEY[1], db)
 
 
 func edit(path: String) -> void:
