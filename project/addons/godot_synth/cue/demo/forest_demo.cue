@@ -20,17 +20,27 @@ state tense:
   n("<0 2 4 [6 4]>").scale("D4:minor").s("pad")
   s("hat*8").gain(0.6)
 
+// combat: a bar of rising snare roll leads in, and a falling lead ends it
 state combat:
+  intro 1:
+    s("kick*4")
+    s("snare*16").gain(saw.range(0.1, 0.5))
   bass.fast(2)
   drums
   n("0 3 5 7").scale("D4:minor").s("lead")
     .every(4, rev())
     .gain(sine.range(0.5, 1).slow(4))
+  outro 1:
+    s("kick snare kick ~")
+    n("0 ~ 0 ~").scale("D2:minor").s("bass")
+    n("7 4 2 0").scale("D4:minor").s("lead").gain(0.8)
 
-transition explore -> tense on bar fade 1 sync
-transition tense -> combat on bar fade 1 fill s("snare*8").gain(0.6)
+transition explore -> tense on bar fade 1 sync fill s("hat*16").gain(0.4)
+// into the fight without a fade: the intro is the transition
+transition * -> combat on bar
+// out of it after the outro, without waiting for a 4-bar line
+transition combat -> explore on beat fade 1
 transition * -> explore on 4 bars fade 2
-transition * -> combat on bar fade 0.5 fill s("snare*4")
 
 stinger found on beat: n("0 4 7 12").scale("D4:major").s("lead").fast(4)
 stinger hit: s("snare kick").gain(0.9)

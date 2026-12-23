@@ -46,6 +46,13 @@ func set_source_end(id: String, end: float) -> void:
 			src["end"] = end
 			return
 
+## Ends the source at [param end], unless it ends earlier as it is.
+func limit_source(id: String, end: float) -> void:
+	for src in _sources:
+		if src["id"] == id:
+			src["end"] = minf(float(src["end"]), end)
+			return
+
 func remove_source(id: String) -> void:
 	for i in range(_sources.size() - 1, -1, -1):
 		if _sources[i]["id"] == id:

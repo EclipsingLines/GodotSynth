@@ -19,7 +19,7 @@ extends Node
 ## follows, not even for a switch that get_state() had already shown.
 ## [br]
 ## [br]The signals are emitted in [method Node._process], in the order of the music; at the same
-## position state_changed comes first, then bar, beat and the notes. After a long frame every one
+## position state_changed comes first, then section_changed, bar, beat and the notes. After a long frame every one
 ## that was missed is emitted, each once and in that order. This includes notes the audio had to
 ## skip (see [method get_skipped_note_count]), so that a gameplay marker is never lost. A handler
 ## may call [method stop], [method play] or load another cue, and may free the node with
@@ -30,6 +30,10 @@ extends Node
 ## [method get_state] gives the new state. A switch that has not been heard by [method stop] (or by a
 ## new [method play] or load) is never reported.
 signal state_changed(from_state: String, to_state: String)
+## Only for a cue with intros or outros: emitted when a part of a state is heard to begin, "intro",
+## "body" or "outro", also at the start of the cue. A state entered anew gets one without a
+## [signal state_changed]. See [method get_section].
+signal section_changed(state: String, section: String)
 ## Emitted when a beat of the cue's time signature is heard. Both count from 0; [param beat_in_bar]
 ## is 0 on the first beat of a bar.
 signal beat(bar_index: int, beat_in_bar: int)
@@ -366,6 +370,12 @@ func _halt() -> void:
 		_one_shots.dirty = false
 
 ## Asks for a switch to the state [param name]; the cue decides on which beat or bar it happens. Returns false before [method play] or for an unknown state.
+##
+## A state with an outro plays it before the new one comes in. An outro that has begun is finished:
+## a later request only changes where it leads, back into the same state included, which is then
+## entered anew. Asking again for what is pending changes nothing, so a game may call this on every
+## frame with the state it wants. Compare with [method get_pending_state] too, not only with
+## [method get_state], which gives the old state during an outro.
 func set_state(name: String) -> bool:
 	if not _loaded or not _playing or conductor == null:
 		push_warning("CuePlayer: set_state before play")
@@ -386,7 +396,17 @@ func get_state() -> String:
 		return conductor.get_state()
 	return ""
 
-## The state a switch is waiting to go to, or "" when none is pending.
+## Which part of its state the music is being made in: "intro", "body" (the looping part, and
+## all there is of a state without sections) or "outro", or "" while stopped. Like
+## [method get_state] it runs ahead of what is heard; [signal section_changed] comes when a part
+## is heard.
+func get_section() -> String:
+	if _loaded and _playing and conductor != null:
+		return conductor.get_section()
+	return ""
+
+## The state a switch is waiting to go to, or "" when none is pending. During an outro it is the
+## state that follows, which is the current one if it was asked for again.
 func get_pending_state() -> String:
 	if _loaded and conductor != null:
 		return conductor.get_pending_state()
@@ -525,7 +545,8 @@ func judge(quant: String = "beat", time_usec: int = -1) -> float:
 ## Returns {"notes": an Array of {"cycle", "note", "velocity"} in the order they are heard,
 ## "until_cycle": the cycle up to which this answer is complete}. Compare "cycle" with
 ## [method get_heard_cycle]. The notes are those that then sound, random choices included.
-## "until_cycle" is short of what was asked while a state switch is waiting, and the answer is void
+## "until_cycle" is short of what was asked while a state switch is waiting (it stops where the
+## outro begins, and during one where the next state enters), and the answer is void
 ## once [signal upcoming_notes_changed] is emitted: ask again then, and as the music moves on.
 ## Only calls on this node emit it, not ones made on [member conductor] directly.
 ##
@@ -841,7 +862,13 @@ func _schedule_window(at_least_sec: float = 0.0) -> void:
 			if e["type"] == "layer":
 				_upcoming_void = true # its notes are now reported, or no longer
 			elif e["type"] == "switch":
-				_announce.append({"cycle": e["cycle"], "from": e["from"], "to": e["to"]})
+				# A state that was left and, the game changing its mind during the outro, is entered
+				# anew has not changed.
+				if e["from"] != e["to"]:
+					_announce.append({"cycle": e["cycle"], "from": e["from"], "to": e["to"]})
+				_upcoming_void = true
+			elif e["type"] == "section":
+				_announce.append({"cycle": e["cycle"], "state": e["state"], "section": e["section"]})
 				_upcoming_void = true
 		_log_seen = dropped + log.size()
 

@@ -158,6 +158,7 @@ class _Run:
 					for layer: Variant in layers:
 						_check_playing_expr(layer, playing)
 					_check_blocks(node.get("blocks", []), playing)
+					_check_sections(node.get("sections", []), playing)
 				"transition":
 					_check_transition(node, playing)
 				"stinger":
@@ -168,6 +169,7 @@ class _Run:
 					_check_bind(node)
 					binds.append(node)
 
+		_check_outros_play(items)
 		_check_bind_conflicts(playing, binds)
 
 		for name: Variant in lets.keys():
@@ -255,6 +257,39 @@ class _Run:
 			_check_condition(block)
 			for expr: Variant in block.get("lines", []):
 				_check_playing_expr(expr, playing)
+
+	func _check_sections(sections: Array, playing: Array[Dictionary]) -> void:
+		var seen: Dictionary = {}
+		for section: Dictionary in sections:
+			var kind := String(section.get("kind", ""))
+			if seen.has(kind):
+				_err("E_DUPLICATE", "a state has one %s; this is its second" % kind,
+					_node_line(section), _node_col(section))
+			seen[kind] = true
+			var bars := float(section.get("bars", 0.0))
+			if bars < 1.0 or bars != floorf(bars):
+				_err("E_RANGE", "the length of an %s is a whole number of bars, 1 or more, not %s" % [
+						kind, str(int(bars)) if bars == floorf(bars) else String.num(bars)],
+					_node_line(section), int(section.get("bars_col", 1)))
+			for expr: Variant in section.get("lines", []):
+				_check_playing_expr(expr, playing)
+
+	# An outro is played on the way to another state, by a transition that does not skip it.
+	func _check_outros_play(items: Array) -> void:
+		var transitions: Array = items.filter(func(item: Variant) -> bool:
+			return item is Dictionary and item.get("type") == "transition")
+		for name: String in states:
+			for section: Dictionary in (states[name] as Dictionary).get("sections", []):
+				if section["kind"] != "outro":
+					continue
+				var others := states.keys().filter(func(other: String) -> bool: return other != name)
+				if others.is_empty():
+					_warn("W_OUTRO_NEVER", "this outro never plays: there is no other state to leave '%s' for" % name,
+						_node_line(section), _node_col(section))
+				elif others.all(func(other: String) -> bool:
+						return CueLib.find_rule(transitions, name, other).get("skip_outro", false)):
+					_warn("W_OUTRO_NEVER", "this outro never plays: every transition out of '%s' skips it" % name,
+						_node_line(section), _node_col(section))
 
 	func _check_condition(block: Dictionary) -> void:
 		var line := _node_line(block)

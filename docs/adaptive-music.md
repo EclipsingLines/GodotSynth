@@ -125,6 +125,47 @@ func _process(_delta: float) -> void:
 
 The [language reference](cue-language.html#layers) has the exact rules.
 
+## A way into the fight, and a way out
+
+A state can have an `intro`, played once when it is entered, and an `outro`, played when it is left. The music gets a drum fill into the fight and an ending out of it, and the game code stays the same `set_state`.
+
+```cue
+tempo 120
+
+state explore:
+  n("<0 2 4 2>").scale("D3:minor").s("pad")
+  s("hat*4").gain(0.4)
+
+state fight:
+  intro 1:
+    s("kick*4")
+    s("snare*16").gain(saw.range(0.1, 0.7))
+  s("kick*4")
+  s("~ snare ~ snare")
+  n("0 0 3 4").scale("D2:minor").s("bass").fast(2)
+  outro 1:
+    s("kick snare kick ~")
+    n("7 4 2 0").scale("D4:minor").s("lead")
+
+transition explore -> fight on beat
+transition fight -> explore on beat fade 1
+```
+
+- `set_state("fight")` waits for the next beat, plays the one-bar fill, then the fight loops.
+- `set_state("explore")` waits for the next beat, plays the one-bar ending, then brings the pad back over a bar.
+- The ending costs its length: here the pad returns up to a beat and a bar (2.5 s) after the request. A transition with `skip outro` leaves at once, for a death screen or a menu.
+- An ending that has started is finished. If the enemy comes back during it, call `set_state("fight")` as usual: the fight is entered again, fill and all, right after the ending.
+
+While the ending plays, `get_state()` is still `"fight"` and `get_pending_state()` says what follows, so compare with both if you only want to ask once (asking again is harmless). `get_section()` gives `"intro"`, `"body"` or `"outro"`, and `section_changed` fires when each is heard:
+
+```gdscript
+music.section_changed.connect(func(state: String, section: String) -> void:
+    if state == "fight" and section == "body":
+        $Enemies.attack())          # the fill is over
+```
+
+The [language reference](cue-language.html#intro-and-outro) has the exact rules.
+
 ## 3. Play your own patches
 
 A cue can play any sound you have made, not only the built-in instruments.
@@ -273,7 +314,7 @@ func _ready() -> void:
             $Camera.shake(velocity))
 ```
 
-`bar`, `beat`, `note_played` and `state_changed` are emitted from `_process`, when the thing is heard and not when it is queued. At the same moment the order is state, bar, beat, notes. **After a long frame every one that was missed is emitted, each once and in order**, including notes the audio skipped, so that no gameplay event is lost. A handler that only wants the latest can compare with `get_heard_cycle()`. Handlers may stop, restart or reload the music, and free the node with `queue_free()`.
+`bar`, `beat`, `note_played`, `state_changed` and `section_changed` are emitted from `_process`, when the thing is heard and not when it is queued. At the same moment the order is state, section, bar, beat, notes. `section_changed(state, section)` comes only from cues with an intro or outro: `"intro"`, `"body"` or `"outro"`, also at the start of the cue. A state entered again after its own outro reports its parts but no `state_changed`. **After a long frame every one that was missed is emitted, each once and in order**, including notes the audio skipped, so that no gameplay event is lost. A handler that only wants the latest can compare with `get_heard_cycle()`. Handlers may stop, restart or reload the music, and free the node with `queue_free()`.
 
 After a long stall (a window being dragged, a slow load, a breakpoint) that means very many calls in one frame: a minute is about 700 signals for a simple cue and several thousand for a dense one, and the frame that catches up can take a large part of a second. Keep handlers cheap, or skip what is old: `if music.get_heard_cycle() - bar_index > 1.0: return`.
 
@@ -368,6 +409,6 @@ func _process(_delta: float) -> void:
         # draw it away * pixels_per_bar above the line, while away >= 0
 ```
 
-The answer is `{"notes": [{"cycle", "note", "velocity"}], "until_cycle"}`. These are the notes that then sound, random choices included. It holds up to `until_cycle`, which stops at a state switch that is waiting, and it is void once `upcoming_notes_changed` is emitted (a state request or switch, a stinger, a change of a param that the pattern reads with `game()`, a tempo change, `play` or `stop`), at most once a frame: ask again. Each call queries the pattern, so ask on a signal and not every frame.
+The answer is `{"notes": [{"cycle", "note", "velocity"}], "until_cycle"}`. These are the notes that then sound, random choices included. It holds up to `until_cycle`, which stops at a state switch that is waiting (before an outro has started, where it starts; during it, where the next state enters), and it is void once `upcoming_notes_changed` is emitted (a state request or switch, a stinger, a change of a param that the pattern reads with `game()`, a tempo change, `play` or `stop`), at most once a frame: ask again. Each call queries the pattern, so ask on a signal and not every frame.
 
 A demo of all of this is in `addons/godot_synth/cue/demo/music_clock_demo.tscn`.

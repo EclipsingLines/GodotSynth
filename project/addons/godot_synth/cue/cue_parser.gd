@@ -72,6 +72,9 @@ class _Parser:
 					pos += 1
 					continue
 				_fail(pos, "unexpected indentation")
+				var header := _nested_header(pos - (pos - _line_starts[_line_col(pos).x - 1]))
+				if header != "":
+					error["message"] += ": %s starts a line of a state, indented by two spaces" % _a(header)
 				return null
 			if c == "/":
 				_expect("//")
@@ -93,6 +96,8 @@ class _Parser:
 			# A layer header at column 0: the likeliest way to get here with these letters.
 			if not error.is_empty() and text.substr(pos, 6) == "layer ":
 				error["message"] += ": a layer belongs inside a state, indented by two spaces"
+			elif not error.is_empty() and (text.substr(pos, 6) == "intro " or text.substr(pos, 6) == "outro "):
+				error["message"] += ": an %s belongs inside a state, indented by two spaces" % text.substr(pos, 5)
 			return null
 		var keyword_pos := pos - keyword.length()
 		_sp1()
@@ -235,16 +240,21 @@ class _Parser:
 		var quant_node: Variant = null
 		var fade: Variant = null
 		var fill: Variant = null
-		if _try_clause("on", ["fade", "sync", "fill"]):
+		if _try_clause("on", ["fade", "sync", "skip", "fill"]):
 			quant_node = _parse_quant()
 			if quant_node == null:
 				return null
-		if _try_clause("fade", ["sync", "fill"]):
+		if _try_clause("fade", ["sync", "skip", "fill"]):
 			var fade_number := _number(true)
 			if not error.is_empty():
 				return null
 			fade = fade_number["value"]
-		var sync := _try_flag("sync")
+		var sync := _try_flag("sync", ["skip", "fill"])
+		if not error.is_empty():
+			return null
+		var skip := _try_clause("skip", ["fill"])
+		if skip:
+			_expect("outro")
 		if not error.is_empty():
 			return null
 		if _try_clause("fill"):
@@ -262,6 +272,7 @@ class _Parser:
 			"quant": quant_node,
 			"fade": fade,
 			"sync": sync,
+			"skip_outro": skip,
 			"fill": fill,
 		})
 
@@ -361,15 +372,22 @@ class _Parser:
 		_end_of_line()
 		if not error.is_empty():
 			return null
-		# "layers" are the state's own lines, "blocks" its named layers.
+		# "layers" are the state's own lines, "blocks" its named layers, "sections" its intro and
+		# outro.
 		var layers: Array = []
 		var blocks: Array = []
-		# The first line or layer must follow the header directly.
+		var sections: Array = []
+		# The first line, layer or section must follow the header directly.
 		if _at_block(pos):
 			var first_block: Variant = _parse_block()
 			if first_block == null:
 				return null
 			blocks.append(first_block)
+		elif _at_section(pos) != "":
+			var first_section: Variant = _parse_section(_at_section(pos))
+			if first_section == null:
+				return null
+			sections.append(first_section)
 		elif not _parse_state_line("  ", layers):
 			return null
 		while pos < text.length():
@@ -380,6 +398,11 @@ class _Parser:
 				if block == null:
 					return null
 				blocks.append(block)
+			elif _at_section(pos) != "":
+				var section: Variant = _parse_section(_at_section(pos))
+				if section == null:
+					return null
+				sections.append(section)
 			elif _at_line("  "):
 				if not _parse_state_line("  ", layers):
 					return null
@@ -390,6 +413,7 @@ class _Parser:
 			"name_col": _col_at(name_pos),
 			"layers": layers,
 			"blocks": blocks,
+			"sections": sections,
 		})
 
 	# Passes over an empty line or a comment line inside a state.
@@ -423,18 +447,88 @@ class _Parser:
 			i += 1
 		return i > line_pos + 7 and i < text.length() and _is_ident_start(text[i])
 
+	# "intro" or "outro" when the line at `line_pos` is the header of a section: the word and then
+	# a length or a colon. A let of that name still plays as a line.
+	func _at_section(line_pos: int) -> String:
+		var word := text.substr(line_pos + 2, 5)
+		if text.substr(line_pos, 2) != "  " or (word != "intro" and word != "outro"):
+			return ""
+		var i := line_pos + 7
+		while i < text.length() and (text.unicode_at(i) == 32 or text.unicode_at(i) == 9):
+			i += 1
+		if i >= text.length():
+			return ""
+		var next := text[i]
+		return word if next == ":" or (i > line_pos + 7 and (next == "-" or _is_digit(next))) else ""
+
+	# The word of a header written where only an expression can stand, indented too far.
+	func _nested_header(line_pos: int) -> String:
+		var i := line_pos
+		while i < text.length() and (text.unicode_at(i) == 32 or text.unicode_at(i) == 9):
+			i += 1
+		if i <= line_pos + 2:
+			return ""
+		var rest := text.substr(i - 2, text.find("\n", i) - i + 2)
+		if _at_block(i - 2) and rest.strip_edges().contains(" when "):
+			return "layer"
+		return _at_section(i - 2)
+
+	func _a(header: String) -> String:
+		return ("a " if header == "layer" else "an ") + header
+
 	func _parse_state_line(indent: String, out: Array) -> bool:
+		var header := _nested_header(pos) if indent == "    " else ""
 		_expect(indent)
+		var line: Variant = parse_expr() if error.is_empty() else null
+		if line != null:
+			_end_of_line()
 		if not error.is_empty():
-			return false
-		var line: Variant = parse_expr()
-		if line == null:
-			return false
-		_end_of_line()
-		if not error.is_empty():
+			if header != "":
+				error["message"] += ": %s cannot sit inside a layer, an intro or an outro; it starts a line of the state, indented by two spaces" % _a(header)
 			return false
 		out.append(line)
 		return true
+
+	# intro N: or outro N: and its lines, indented by four spaces. N is checked by CueValidator.
+	func _parse_section(kind: String) -> Variant:
+		pos += 2
+		var keyword_pos := pos
+		pos += 5
+		_sp()
+		if _peek() == ":":
+			_fail(pos, "%s needs its length in whole bars, as in %s 2:" % [_a(kind), kind])
+			return null
+		var bars_pos := pos
+		var bars := _number(true)
+		if not error.is_empty():
+			return null
+		_sp()
+		_expect(":")
+		if not error.is_empty():
+			error["message"] += ": the length is a number of bars alone, as in %s 2:" % kind
+			return null
+		_end_of_line()
+		if not error.is_empty():
+			return null
+		var lines: Array = []
+		# The first line must follow the header directly.
+		if not _parse_state_line("    ", lines):
+			if error["message"] == "expected '    '":
+				error["message"] += ": %s needs at least one line, indented by four spaces" % _a(kind)
+			return null
+		while pos < text.length():
+			if _skip_blank_line():
+				continue
+			if not _at_line("    "):
+				break
+			if not _parse_state_line("    ", lines):
+				return null
+		return _make_node("section", keyword_pos, {
+			"kind": kind,
+			"bars": bars["value"],
+			"bars_col": _col_at(bars_pos),
+			"lines": lines,
+		})
 
 	# layer NAME when PARAM >|< NUMBER [margin N] [fade N]:
 	# and its lines, indented by four spaces.
@@ -827,8 +921,9 @@ class _Parser:
 		pos = save
 		return false
 
-	## An optional word with no value after it.
-	func _try_flag(keyword: String) -> bool:
+	## An optional word with no value after it. `alternatives` are the words that may stand here
+	## instead.
+	func _try_flag(keyword: String, alternatives: Array = []) -> bool:
 		var save := pos
 		if _sp() <= 0:
 			pos = save
@@ -839,6 +934,15 @@ class _Parser:
 		if matched == keyword.length():
 			pos += matched
 			return true
+		for other: String in alternatives:
+			if _starts_with(other):
+				pos = save
+				return false
+		for other: String in alternatives:
+			var length := 0
+			while length < other.length() and _peek(length) == other[length]:
+				length += 1
+			matched = maxi(matched, length)
 		if matched > 0:
 			_fail(pos + matched, "unexpected input")
 		pos = save

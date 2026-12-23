@@ -30,7 +30,7 @@ const KEYWORDS: Dictionary = {
 		"help": "A number the game can set. The range is 0..1 when left out.",
 		"example": "param danger 0..1 = 0"},
 	"state": {"statement": true, "form": "state name:",
-		"help": "A state of the music. Its layers follow, each indented two spaces.",
+		"help": "A state of the music. Its lines follow, indented two spaces, with layers, an intro and an outro among them.",
 		"example": "state calm:"},
 	"transition": {"statement": true, "form": "transition from -> to [on quant] [fade cycles] [fill expr]",
 		"help": "How to switch between states. from may be * for any state.",

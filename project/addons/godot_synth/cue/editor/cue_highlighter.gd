@@ -106,7 +106,13 @@ func scan(line: String) -> Array:
 
 static func _words_here(line: String) -> PackedStringArray:
 	if line.begins_with("transition "):
-		return ["sync"]
+		return ["sync", "skip", "outro"]
+	for word: String in ["intro", "outro"]:
+		var rest := line.substr(7).strip_edges(true, false)
+		# The header of a section, not a let of that name: the word, then a length or a colon.
+		if line.begins_with("  " + word) and rest != "" and (rest[0] == ":" \
+				or line.length() > 7 and (line[7] == " " or line[7] == "\t") and (rest[0] == "-" or _is_digit(rest.unicode_at(0)))):
+			return [word]
 	if not line.begins_with("  layer"):
 		return []
 	var after := line.substr(7)
