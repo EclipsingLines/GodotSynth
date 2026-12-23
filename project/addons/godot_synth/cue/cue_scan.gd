@@ -3,7 +3,8 @@ extends RefCounted
 ## Which instruments each group of a cue uses (design: M3, CueScan).
 
 ## ast: the program Dictionary from CueParser.parse.
-## Returns {group: PackedStringArray (sorted)}. One group per state, plus
+## Returns {group: PackedStringArray (sorted)}. One group per state, one per named layer
+## ("state#layer"), plus
 ## "transitions" and "stingers" when those use an instrument.
 static func instruments(ast: Dictionary) -> Dictionary:
 	var result: Dictionary = {}
@@ -25,7 +26,14 @@ static func instruments(ast: Dictionary) -> Dictionary:
 				var layers: Array = node.get("layers", [])
 				for layer: Variant in layers:
 					run.walk(layer, s)
-				result[String(node.get("name", ""))] = _sorted(s)
+				var state := String(node.get("name", ""))
+				result[state] = _sorted(s)
+				# Each named layer is a group of its own, "state#layer", with its own players.
+				for block: Dictionary in node.get("blocks", []):
+					var in_block: Dictionary = {}
+					for line: Variant in block.get("lines", []):
+						run.walk(line, in_block)
+					result[state + "#" + String(block.get("name", ""))] = _sorted(in_block)
 			"transition":
 				var fill: Variant = node.get("fill")
 				if fill != null:

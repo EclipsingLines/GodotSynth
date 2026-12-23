@@ -225,7 +225,8 @@ bool SynthAudioStreamPlayback::queue_note_off(const Ref<SynthNoteContext> &p_con
 	return push_event(event);
 }
 
-bool SynthAudioStreamPlayback::queue_gain_ramp(float p_gain, int64_t p_frame, int p_ramp_frames) {
+bool SynthAudioStreamPlayback::queue_gain_ramp(float p_gain, int64_t p_frame, int p_ramp_frames, int p_stage) {
+	ERR_FAIL_INDEX_V_MSG(p_stage, GAIN_STAGES, false, "SynthAudioStreamPlayback: invalid gain stage.");
 	if (OutputStage::reject_non_finite(p_gain, "gain")) {
 		return false;
 	}
@@ -234,6 +235,7 @@ bool SynthAudioStreamPlayback::queue_gain_ramp(float p_gain, int64_t p_frame, in
 	event.frame = p_frame;
 	event.value = p_gain;
 	event.ramp_frames = MAX(0, p_ramp_frames);
+	event.gain_stage = (uint8_t)p_stage;
 	return push_event(event);
 }
 
@@ -441,14 +443,19 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 				break; // CLAMP lets NaN through, and the gain would stay NaN.
 			}
 			const float target = CLAMP(p_event.value, 0.0f, 4.0f);
-			gain_start = gain_current;
-			gain_target = target;
+			if (p_event.gain_stage >= GAIN_STAGES) {
+				break;
+			}
+			// A new ramp goes on from the gain its stage has; the others run on.
+			GainStage &stage = gain_stages[p_event.gain_stage];
+			stage.start = stage.current;
+			stage.target = target;
 			if (p_event.ramp_frames <= 0) {
-				gain_current = target;
-				ramp_total = 0;
+				stage.current = target;
+				stage.ramp_total = 0;
 			} else {
-				ramp_total = p_event.ramp_frames;
-				ramp_pos = 0;
+				stage.ramp_total = p_event.ramp_frames;
+				stage.ramp_pos = 0;
 			}
 		} break;
 	}
@@ -537,8 +544,10 @@ void SynthAudioStreamPlayback::process_events(int64_t p_block_start) {
 			frame = p_block_start;
 		}
 		// A late ramp still ends on its frame: the ramp after it starts from there.
-		if (late && event.type == SynthNoteEvent::RAMP_PARAMETER) {
-			event.ramp_frames = (int32_t)MAX((int64_t)0, event.ramp_frames - (p_block_start - event.frame));
+		// A gain keeps a few milliseconds of it, or the rest of the way would click.
+		if (late && (event.type == SynthNoteEvent::RAMP_PARAMETER || event.type == SynthNoteEvent::GAIN_RAMP)) {
+			const int32_t shortest = event.type == SynthNoteEvent::GAIN_RAMP ? MIN(event.ramp_frames, LATE_GAIN_RAMP_FRAMES) : 0;
+			event.ramp_frames = (int32_t)MAX((int64_t)shortest, event.ramp_frames - (p_block_start - event.frame));
 		}
 
 		if (pending_count >= PENDING_EVENT_CAPACITY) { // Not reachable: see outstanding_events.
@@ -798,21 +807,27 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames) {
 }
 
 // Audio thread. Runs after the master bus, so effect tails fade with the output
-// gain, and limits after the gain so the result never passes full scale.
-// Advances a running ramp by the chunk's frame count.
+// gains, and limits after them so the result never passes full scale.
+// Advances the running ramps by the chunk's frame count.
 void SynthAudioStreamPlayback::apply_output_stage(AudioFrame *p_buffer, int p_frames, bool p_silent) {
 	const float headroom = headroom_gain.load(std::memory_order_relaxed);
 	const bool soft = soft_clip.load(std::memory_order_relaxed);
-	const bool ramping = ramp_total != 0;
-	const double delta = (double)gain_target - (double)gain_start;
+	bool ramping = false;
+	float steady = 1.0f;
+	for (const GainStage &stage : gain_stages) {
+		ramping = ramping || stage.ramp_total != 0;
+		steady *= stage.current;
+	}
 
 	if (!p_silent) {
 		int limited = 0;
 		for (int j = 0; j < p_frames; j++) {
-			float g = gain_current;
+			float g = steady;
 			if (ramping) {
-				const int pos = ramp_pos + j;
-				g = pos >= ramp_total ? gain_target : (float)((double)gain_start + delta * (double)pos / (double)ramp_total);
+				g = 1.0f;
+				for (const GainStage &stage : gain_stages) {
+					g *= stage.at(j);
+				}
 			}
 			p_buffer[j].left = OutputStage::limit(p_buffer[j].left, headroom, g, soft, limited);
 			p_buffer[j].right = OutputStage::limit(p_buffer[j].right, headroom, g, soft, limited);
@@ -822,15 +837,8 @@ void SynthAudioStreamPlayback::apply_output_stage(AudioFrame *p_buffer, int p_fr
 		}
 	}
 
-	if (!ramping) {
-		return;
-	}
-	ramp_pos += p_frames;
-	if (ramp_pos >= ramp_total) {
-		ramp_total = 0;
-		gain_current = gain_target;
-	} else {
-		gain_current = (float)((double)gain_start + delta * (double)ramp_pos / (double)ramp_total);
+	for (GainStage &stage : gain_stages) {
+		stage.advance(p_frames);
 	}
 }
 

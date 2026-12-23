@@ -539,6 +539,7 @@ func test_validator() -> void:
 			["state a:\n  stack(s(\"kick\"), s(\"bass\").sustain(0.5))\n", 0],
 			["state a:\n  s(\"marker\").sustain(0.5).pan(0)\n", 0],
 			["state a:\n  s(\"kick\").gain(0.5).legato(2).velocity(1).pan(0.2)\n", 0],
+			["param p = 0\nstate a:\n  s(\"bass\")\n  layer d when p > 0.5:\n    s(\"kick\").sustain(0.5)\n", 1],
 			["state a:\n  s(\"kick\")\nstinger x: s(\"snare\").sustain(1)\ntransition * -> a fill s(\"hat\").sustain(1)\n", 2]]:
 		var found := warned(case[0])
 		check("warnings of " + String(case[0]).replace("\n", " "), found.size() == case[1], str(found))

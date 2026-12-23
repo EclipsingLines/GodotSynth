@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Parameter names that reach inside a modulation, in `set_parameter`, `schedule_parameter`, `schedule_parameter_ramp`, `has_parameter`, note controls and catalog targets: `<param>.amount`, `<param>.source.<field>` and `<param>.note`, such as `amplitude.source.decay` or `fx0.cutoff.source.rate`. A note's own value lasts for that note (`tests/test_envelope_controls.gd`).
 - `pan` as a parameter of `AudioSynthPlayer` and `SynthOfflineMixer`: equal power per voice.
 - The warning `W_UNKNOWN_CONTROL` when a cue pattern sets a control that its instrument does not have.
+- Named layers in cue states: `layer drums when danger > 0.5 fade 2:` with its own lines. A layer plays in phase with its state all the time and fades in and out with a param, with hysteresis (`margin`), also for notes that are already sounding. A state's crossfade and a layer's fade multiply. A silent layer does not play instruments of the role `drums`, and is left out of `note_played` and `get_upcoming_notes()` (`tests/test_cue_layers.gd`).
+- `sync` on a transition: the new state enters in phase with the one it replaces instead of starting over.
+- `bind inst.gain <- param` now changes the volume of the instrument's players, also of sounding notes.
+- A `stage` argument on `schedule_gain_ramp` of `AudioSynthPlayer` and `SynthOfflineMixer`: three output gains that ramp on their own and multiply.
+- The cue demo's `explore` state has a drum layer that joins with the danger slider, and goes to `tense` in phase.
 - Code completion in the **Cue** dock, as you type and on Ctrl+Space: statements, functions, methods, instruments (project catalog and saved patches included), scales, notes, the states and params of the file and an instrument's controls, with a hint of the arguments inside a call (`tests/test_cue_completion.gd`, `tests/test_cue_typing.gd`)
 - Help on hover in the **Cue** dock, with signatures and examples, and wavy underlines under the words that errors and warnings are about
 - The cue language reference has a table of keywords, and its function table says what each function does.
@@ -39,6 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `schedule_parameter` and `schedule_parameter_ramp` warn about a name no voice has, instead of doing nothing silently.
 - `CueRenderer`, without a `tail_sec` of its own, renders on for as long as a cue lengthens a release or a ringing decay.
 - `LFO`: a `rate` that changes while the source runs keeps the wave where it is instead of jumping.
+- A cue with `bind x.gain <- p`, which loaded but did nothing, now changes that instrument's volume.
+- `bind` on `velocity` or `legato`, which did nothing, is refused (`E_BIND_CONTROL`).
+- A gain ramp (`schedule_gain_ramp`) that arrives late, after a long frame, still ends on its frame, over 256 frames at least, instead of taking its whole length from then on.
 - A faster sound engine with the same output, sample for sample. On x86_64 Linux, plain virtual analog voices take less than half the time they took before, and voices with a filter about a third (`tools/bench.sh`).
 - A control bound to a param in a cue glides over the scheduling window instead of stepping, live and offline. The first value is still set at once.
 - A scheduled parameter change takes one place in a player's event queue instead of one per voice.
@@ -53,6 +61,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A state that is switched back to while it still fades out goes on from the gain it has instead of dropping to silence, and a state left while it fades in goes down from where it got to.
 - Loading a cue whose saved patch cannot be loaded no longer leaks an `AudioSynthPlayer`.
 - A player freed by other code no longer leaves the audio locked, and so silent, when `CuePlayer` or `SynthTransport` stops.
 - Parameter changes are applied on the audio thread without emitting the `changed` signal there.

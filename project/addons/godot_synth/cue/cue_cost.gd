@@ -132,7 +132,11 @@ func _run(ast: Dictionary) -> Dictionary:
 			"state":
 				var layers: Array = []
 				var nodes: Array = []
-				for layer: Dictionary in item["layers"]:
+				# Every layer plays, heard or not.
+				var lines: Array = (item["layers"] as Array).duplicate()
+				for block: Dictionary in item.get("blocks", []):
+					lines.append_array(block["lines"])
+				for layer: Dictionary in lines:
 					_at = layer
 					layers.append(_pattern(_eval(layer)))
 					nodes.append(layer)
@@ -167,12 +171,12 @@ func _players(ast: Dictionary) -> int:
 		if total > CueValidator.MAX_PLAYERS:
 			_at = {}
 			for item: Dictionary in ast.get("items", []):
-				if item["type"] == "state" and item["name"] == group:
+				if item["type"] == "state" and item["name"] == group.get_slice("#", 0):
 					_at = item
 			var all := 0
 			for other: String in groups:
 				all += (groups[other] as PackedStringArray).size()
-			_report("E_LIMIT_PLAYERS", "the cue needs %d players (one per instrument in each state, plus transitions and stingers), limit %d" % [
+			_report("E_LIMIT_PLAYERS", "the cue needs %d players (one per instrument in each state and in each of its layers, plus transitions and stingers), limit %d" % [
 				all, CueValidator.MAX_PLAYERS])
 			break
 	return total
@@ -186,6 +190,10 @@ func _statement_numbers(item: Dictionary) -> void:
 			values.append(float(item[key]))
 	if item.get("quant") != null:
 		values.append(float(item["quant"]["count"]))
+	for block: Dictionary in item.get("blocks", []):
+		for key: String in ["threshold", "margin", "fade"]:
+			if block.get(key) != null:
+				values.append(float(block[key]))
 	for value: float in values:
 		if absf(value) > CueValidator.MAX_NUMBER:
 			_report("E_LIMIT_NUMBER", "number is above %d" % CueValidator.MAX_NUMBER)

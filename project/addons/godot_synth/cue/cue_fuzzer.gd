@@ -268,8 +268,15 @@ static func _normalise(message: String) -> String:
 
 func _playing_patterns(compiled: Dictionary) -> Dictionary:
 	var out: Dictionary = {}
+	var layers: Dictionary = compiled["layers"]
 	for name: String in compiled["states"]:
 		out["state " + name] = compiled["states"][name]
+		# The estimates count the named layers with their state.
+		if layers.has(name):
+			var parts: Array[CuePattern] = [compiled["states"][name]]
+			for layer: Dictionary in layers[name]:
+				parts.append(layer["pattern"])
+			out["state " + name] = CuePattern.stack(parts)
 	for name: String in compiled["stingers"]:
 		out["stinger " + name] = compiled["stingers"][name]["pattern"]
 	var transitions: Array = compiled["transitions"]
@@ -438,9 +445,13 @@ func _weighted() -> String:
 		out += "state %s%s:%s\n" % [state, _derive("sp"), _derive("sp")]
 		for layer: int in range(_rng.randi_range(1, 3)):
 			out += "  " + _weighted_expr(1) + _derive("sp") + "\n"
+		if params and _chance(0.3):
+			out += "  layer l0%swhen%sp0%s%s%s0.5%s:%s\n" % [_derive("sp1"), _derive("sp1"), _derive("sp"),
+				_pick([">", "<"]), _derive("sp"), _derive("sp"), _derive("sp")]
+			out += "    " + _weighted_expr(1) + _derive("sp") + "\n"
 	if _chance(0.3):
-		out += "transition %s%s->%s%s on %s fade %d\n" % [_pick(states + ["*"]), _derive("sp"), _derive("sp"),
-			_pick(states), _derive("quant"), _rng.randi_range(0, 2)]
+		out += "transition %s%s->%s%s on %s fade %d%s\n" % [_pick(states + ["*"]), _derive("sp"), _derive("sp"),
+			_pick(states), _derive("quant"), _rng.randi_range(0, 2), _pick(["", " sync"])]
 	if _chance(0.3):
 		out += "stinger hit on %s: %s\n" % [_derive("quant"), _weighted_expr(1)]
 	if params and _chance(0.5):
@@ -530,12 +541,19 @@ func _program() -> String:
 			lines.append("  " + _pattern(3))
 		if _chance(0.04):
 			lines.append("  " + _cut_up())
+		if not _params.is_empty():
+			for block: int in range(_rng.randi_range(0, 2) if _chance(0.3) else 0):
+				lines.append(_layer_header(block))
+				for layer: int in range(_rng.randi_range(1, 2)):
+					lines.append("    " + _pattern(2))
 	for i: int in range(_rng.randi_range(0, 2)):
 		var line := "transition %s -> %s" % [_pick(_states + ["*"]), _pick(_states)]
 		if _chance(0.6):
 			line += " on " + _pick(["now", "beat", "bar", "2 bars", "3 beats"])
 		if _chance(0.6):
 			line += " fade " + _pick(["0", "0.5", "1", "2"])
+		if _chance(0.3):
+			line += " sync"
 		if _chance(0.4):
 			line += " fill " + _pattern(1)
 		lines.append(line)
@@ -549,6 +567,16 @@ func _program() -> String:
 	if not _params.is_empty() and _chance(0.2):
 		lines.append("bind %s.%s <- %s" % [_pick(["pad", "bass", "kick"]), _pick(["lpf", "gain", "lpq"]), _pick(_params)])
 	return "\n".join(lines) + "\n"
+
+
+func _layer_header(index: int) -> String:
+	var line := "  layer l%d when %s %s %s" % [index, _pick(_params), _pick([">", "<"]),
+		_extreme() if _chance(0.03) else _pick(["0", "0.5", "1", "-1"])]
+	if _chance(0.3):
+		line += " margin " + _pick(["0", "0.1", "1"])
+	if _chance(0.6):
+		line += " fade " + (_extreme().trim_prefix("-") if _chance(0.05) else _pick(["0", "0.25", "1", "4"]))
+	return line + ":"
 
 
 ## Long events cut into many pieces, and links that run once for each.

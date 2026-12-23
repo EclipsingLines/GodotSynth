@@ -37,8 +37,8 @@ signal beat(bar_index: int, beat_in_bar: int)
 signal bar(bar_index: int)
 ## Emitted when a note of the cue is heard: the instrument's name in the catalog, its MIDI note
 ## and its velocity (with the pattern's gain, but not a crossfade's). Also for the silent
-## instruments, such as "marker". Notes of velocity 0 and those of [method play_quantized] are not
-## reported. It costs nothing while nothing is connected, and a connection made while the music
+## instruments, such as "marker". Notes of velocity 0, those of [method play_quantized] and those
+## of a named layer that is off are not reported. It costs nothing while nothing is connected, and a connection made while the music
 ## plays gets every note from then on.
 signal note_played(instrument: String, note: int, velocity: float)
 ## Emitted when an answer of [method get_upcoming_notes] no longer holds: after [method play],
@@ -838,7 +838,9 @@ func _schedule_window(at_least_sec: float = 0.0) -> void:
 		var dropped := conductor.get_log_dropped()
 		for i in range(maxi(0, _log_seen - dropped), log.size()):
 			var e: Dictionary = log[i]
-			if e["type"] == "switch":
+			if e["type"] == "layer":
+				_upcoming_void = true # its notes are now reported, or no longer
+			elif e["type"] == "switch":
 				_announce.append({"cycle": e["cycle"], "from": e["from"], "to": e["to"]})
 				_upcoming_void = true
 		_log_seen = dropped + log.size()

@@ -135,7 +135,28 @@ func _initialize() -> void:
 			break
 	check("negative gain clamps to 0", neg_silent, "")
 
-	# 6. Bad arguments are rejected without a crash (an error line is expected).
+	# 6. A ramp that arrives late still ends on its frame, keeps 256 frames at least, and a step
+	# stays a step. `half` mixes up to F, then asks for the ramp.
+	var half := func(frame: int, frames: int) -> PackedVector2Array:
+		var mixer := SynthOfflineMixer.new()
+		mixer.init(SR)
+		var track := mixer.add_track(make_config())
+		mixer.schedule_note(track, 69.0, 1.0, ON, -1)
+		var out := mixer.render(F)
+		mixer.schedule_gain_ramp(track, 0.0, frame, frames)
+		out.append_array(mixer.render(TOTAL - F))
+		return out
+	var late_cases := [["a late ramp ends on its frame", F - N, 2 * N, N], ["a ramp that is wholly past takes 256 frames", 1000, N, 256], ["a short one keeps its length", 1000, 100, 100], ["a late step is a step", 1000, 0, 0]]
+	for case: Array in late_cases:
+		var got: PackedVector2Array = half.call(case[1], case[2])
+		var frames: int = case[3]
+		var off := 0.0
+		for i in range(F, mini(TOTAL, F + frames + 2000)):
+			var want := 0.0 if i >= F + frames else 1.0 - float(i - F) / float(frames)
+			off = maxf(off, absf(got[i].x - ref_out[i].x * want))
+		check(case[0], off < 0.02, "off by %f" % off)
+
+	# 7. Bad arguments are rejected without a crash (an error line is expected).
 	var m := SynthOfflineMixer.new()
 	m.init(SR)
 	var t := m.add_track(make_config())

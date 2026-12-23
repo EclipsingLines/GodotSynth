@@ -33,7 +33,7 @@ void AudioSynthPlayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("schedule_note", "note", "velocity", "on_frame", "off_frame", "controls"), &AudioSynthPlayer::schedule_note, DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("schedule_parameter", "name", "value", "frame"), &AudioSynthPlayer::schedule_parameter);
 	ClassDB::bind_method(D_METHOD("schedule_parameter_ramp", "name", "value", "frame", "ramp_frames"), &AudioSynthPlayer::schedule_parameter_ramp);
-	ClassDB::bind_method(D_METHOD("schedule_gain_ramp", "gain", "frame", "ramp_frames"), &AudioSynthPlayer::schedule_gain_ramp);
+	ClassDB::bind_method(D_METHOD("schedule_gain_ramp", "gain", "frame", "ramp_frames", "stage"), &AudioSynthPlayer::schedule_gain_ramp, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("get_ramp_overflow_count"), &AudioSynthPlayer::get_ramp_overflow_count);
 	ClassDB::bind_method(D_METHOD("has_parameter", "name"), &AudioSynthPlayer::has_parameter);
 	ClassDB::bind_method(D_METHOD("restart_stream"), &AudioSynthPlayer::restart_stream);
@@ -542,8 +542,9 @@ void AudioSynthPlayer::schedule_parameter_ramp(const String &p_name, float p_val
 	queue_parameter(SynthNoteEvent::RAMP_PARAMETER, p_name, p_value, p_frame, p_ramp_frames, "schedule_parameter_ramp");
 }
 
-void AudioSynthPlayer::schedule_gain_ramp(float p_gain, int64_t p_frame, int p_ramp_frames) {
+void AudioSynthPlayer::schedule_gain_ramp(float p_gain, int64_t p_frame, int p_ramp_frames, int p_stage) {
 	ERR_FAIL_COND_MSG(p_frame < 0, "AudioSynthPlayer: frame must be >= 0.");
+	ERR_FAIL_INDEX_MSG(p_stage, SynthAudioStreamPlayback::GAIN_STAGES, "AudioSynthPlayer: invalid gain stage.");
 	if (OutputStage::reject_non_finite(p_gain, "gain")) {
 		return;
 	}
@@ -551,7 +552,7 @@ void AudioSynthPlayer::schedule_gain_ramp(float p_gain, int64_t p_frame, int p_r
 		UtilityFunctions::push_warning("AudioSynthPlayer: no playback, gain ramp dropped.");
 		return;
 	}
-	if (!playback->queue_gain_ramp(p_gain, p_frame, p_ramp_frames)) {
+	if (!playback->queue_gain_ramp(p_gain, p_frame, p_ramp_frames, p_stage)) {
 		UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, gain ramp dropped.");
 	}
 }

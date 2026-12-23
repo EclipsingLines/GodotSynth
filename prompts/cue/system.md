@@ -12,7 +12,7 @@ A cue is line-oriented. A statement ends at a newline, a comment starts with `//
 
 Statement order is free except that a `let` must come before the line that uses it. Every file needs at least one `state`. The first state declared is the one that plays first. One cycle is one bar; tempo and meter decide how long a bar lasts.
 
-A state contains layers. A layer is a line of exactly two spaces and then an expression. Blank lines and comments may sit between layers.
+A state contains lines of exactly two spaces and then an expression, all playing together. Blank lines and comments may sit between them.
 
 ## Statements
 
@@ -22,8 +22,9 @@ A state contains layers. A layer is a line of exactly two spaces and then an exp
 | `seed` | `seed 42` | Seed for every random choice. At most one per file. |
 | `let` | `let name = expr` | A reusable pattern or transform. Lets are read in file order, so declare before use. |
 | `param` | `param name lo..hi = default` or `param name = default` | A numeric game parameter. The range defaults to `0..1`, and the default must be inside the range. |
-| `state` | `state name:` then layer lines | A named section. Each layer line is exactly two spaces and an expression. The state plays the stack of its layers. |
-| `transition` | `transition from -> to [on Q] [fade F] [fill expr]` | A switch rule. `from` is a state name or `*`. The optional clauses appear in the order `on`, `fade`, `fill`. |
+| `state` | `state name:` then lines | A named section. Each line is exactly two spaces and an expression. The state plays the stack of its lines. |
+| `layer` | `layer name when param > number [margin M] [fade F]:` then lines | Inside a state, after two spaces; the lines of the layer start with four spaces. Heard only while the condition holds. `<` works too. |
+| `transition` | `transition from -> to [on Q] [fade F] [sync] [fill expr]` | A switch rule. `from` is a state name or `*`. The optional clauses appear in the order `on`, `fade`, `sync`, `fill`. With `sync` the new state enters in phase instead of starting over. |
 | `stinger` | `stinger name [on Q] [len L]: expr` | A one-shot pattern played for `L` cycles (default 1). |
 | `bind` | `bind inst.control <- param [lo..hi]` | Maps a game param continuously onto an instrument control. The range defaults to the catalog range. |
 
@@ -54,6 +55,28 @@ bind pad.lpf <- danger 400..4000
 ```
 
 The examples after this guide follow the same shape. Keep the first state simple and add energy in later states with more layers, faster rhythms or a filter that opens.
+
+## Layers and sync
+
+Use a named layer for music that comes and goes with a game value while everything else plays on, such as drums that join when danger rises. Use a state for a different piece of music. A layer plays in phase all the time and only its volume changes.
+
+```cue
+param danger 0..1 = 0
+
+state explore:
+  n("<0 2 4>").scale("D3:minor").s("pad")
+  layer drums when danger > 0.5 fade 2:
+    s("kick*4")
+    s("~ snare ~ snare")
+
+state combat:
+  n("0 0 3 4").scale("D2:minor").s("bass").fast(2)
+
+transition explore -> combat on bar fade 1 sync
+transition combat -> explore on bar fade 2 sync
+```
+
+`fade` is in bars. The condition has a margin, so a value that trembles around the number does not switch the layer back and forth. At most 16 layers in a state; a silent layer of pads or leads costs as much as a heard one, drums cost little. `bind pad.gain <- danger 0.3..1` changes the volume of an instrument continuously, also of notes that are sounding.
 
 ## Mini-notation
 
@@ -108,7 +131,7 @@ Scales are written `root[octave]:mode` with octave default 3. The modes are `maj
 - Do not use `.` foot grouping or `_` elongation in mini strings.
 - Do not use braces `{}` or `%`.
 - Put one statement on a line; do not join two statements with semicolons.
-- A layer is a line of exactly two spaces plus an expression, inside a state.
+- A line of a state is exactly two spaces plus an expression; a line of a layer is exactly four.
 - Keep comments on their own line or after a complete statement.
 
 ## Size limits
@@ -120,7 +143,7 @@ A cue that would be too heavy to play is rejected when it is loaded. Ordinary ga
 - Repeat counts and speed-ups stay at or below 1024 (`E_LIMIT_REPEAT`).
 - A `slow()` argument from a signal or `game()` value must stay away from 0, as in `slow(sine.range(1, 4))` (`E_LIMIT_DENSITY`).
 - Use at most one signal or `game()` value as a time factor in a chain: not `fast(sine.range(1, 2)).late(rand)` (`E_LIMIT_RESOLUTION`).
-- At most 128 players: one for each instrument in each state, plus those of fills and stingers (`E_LIMIT_PLAYERS`).
+- At most 128 players: one for each instrument in each state and in each layer, plus those of fills and stingers (`E_LIMIT_PLAYERS`).
 
 ## Common mistakes
 
@@ -134,7 +157,7 @@ A cue that would be too heavy to play is rejected when it is loaded. Ordinary ga
 | `s("kick")` at column 0 inside a state | `  s("kick")` | A layer needs exactly two spaces. |
 | A tab before a layer | Two spaces before a layer | Tabs are not indentation in a cue. |
 | `s("kick")` before any state | Put the layer inside a state | A layer outside a state is invalid. |
-| `transition a -> b fade 1 on bar` | `transition a -> b on bar fade 1` | Clauses go `on`, then `fade`, then `fill`. |
+| `transition a -> b fade 1 on bar` | `transition a -> b on bar fade 1` | Clauses go `on`, then `fade`, then `sync`, then `fill`. |
 | `gain(1.)` | `gain(1)` or `gain(1.0)` | A decimal point needs digits after it. |
 | `s("kick").sustain(0.5)` | `s("kick").decay(0.5)` | Drums have no `sustain`: use only the controls the table lists for the instrument. |
 
