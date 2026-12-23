@@ -28,6 +28,10 @@ private:
 	};
 
 	std::vector<DelayTap> taps;
+	// What `taps` was built from, with its size. Only update_taps() writes it.
+	float taps_base_delay = 0.0f;
+	float taps_spread = 0.0f;
+	float taps_decay = 0.0f;
 
 public:
 	// Parameter names

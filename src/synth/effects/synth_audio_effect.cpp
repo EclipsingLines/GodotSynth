@@ -74,8 +74,8 @@ float SynthAudioEffect::get_parameter_limit(const char *p_name, float p_fallback
 }
 
 float SynthAudioEffect::get_parameter_reach(const char *p_name, float p_fallback) const {
-	const Ref<ModulatedParameter> param = get_parameter(p_name);
-	if (param.is_null()) {
+	const ModulatedParameter *param = find_parameter(p_name);
+	if (!param) {
 		return p_fallback;
 	}
 	if (param->get_mod_source_ptr()) {
@@ -85,8 +85,8 @@ float SynthAudioEffect::get_parameter_reach(const char *p_name, float p_fallback
 }
 
 bool SynthAudioEffect::is_modulated(const char *p_name) const {
-	const Ref<ModulatedParameter> param = get_parameter(p_name);
-	return param.is_valid() && param->get_mod_source_ptr() != nullptr;
+	const ModulatedParameter *param = find_parameter(p_name);
+	return param && param->get_mod_source_ptr() != nullptr;
 }
 
 bool SynthAudioEffect::can_mute_output() const {
@@ -172,21 +172,20 @@ Ref<ModulatedParameter> SynthAudioEffect::get_parameter(const String &name) cons
 }
 
 Ref<ModulatedParameter> SynthAudioEffect::get_parameter(const char *name) const {
-	for (int i = 0; i < param_cache_count; i++) {
-		if (param_cache[i].key == name) {
-			return Ref<ModulatedParameter>(param_cache[i].param);
-		}
-	}
+	return Ref<ModulatedParameter>(find_parameter(name));
+}
 
+ModulatedParameter *SynthAudioEffect::find_parameter_uncached(const char *p_name) const {
 	// First lookup of this name: go through the Dictionary once and remember
 	// the result (a missing parameter is cached as null too).
-	Ref<ModulatedParameter> param = get_parameter(String(name));
+	const Ref<ModulatedParameter> param = get_parameter(String(p_name));
+	ModulatedParameter *found = param.is_valid() ? param.ptr() : nullptr;
 	if (param_cache_count < PARAM_CACHE_SIZE) {
-		param_cache[param_cache_count].key = name;
-		param_cache[param_cache_count].param = param.is_valid() ? param.ptr() : nullptr;
+		param_cache[param_cache_count].key = p_name;
+		param_cache[param_cache_count].param = found;
 		param_cache_count++;
 	}
-	return param;
+	return found;
 }
 
 Dictionary SynthAudioEffect::get_parameters() const {

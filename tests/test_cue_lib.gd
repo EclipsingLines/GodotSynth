@@ -194,7 +194,7 @@ func _test_functions() -> void:
 		var entry: Dictionary = CueLib.FUNCTIONS[key]
 		var keys: Array = entry.keys()
 		keys.sort()
-		var expected_keys: Array = ["arg_kinds", "kind", "max_args", "min_args"]
+		var expected_keys: Array = ["arg_kinds", "example", "help", "kind", "max_args", "min_args"]
 		if name == "s" or name == "n" or name == "note":
 			expected_keys.append("also_method")
 			expected_keys.sort()

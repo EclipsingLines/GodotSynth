@@ -14,7 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bind inst.gain <- param` now changes the volume of the instrument's players, also of sounding notes.
 - A `stage` argument on `schedule_gain_ramp` of `AudioSynthPlayer` and `SynthOfflineMixer`: three output gains that ramp on their own and multiply.
 - The cue demo's `explore` state has a drum layer that joins with the danger slider, and goes to `tense` in phase.
-
+- Code completion in the **Cue** dock, as you type and on Ctrl+Space: statements, functions, methods, instruments (project catalog and saved patches included), scales, notes, the states and params of the file and an instrument's controls, with a hint of the arguments inside a call (`tests/test_cue_completion.gd`, `tests/test_cue_typing.gd`)
+- Help on hover in the **Cue** dock, with signatures and examples, and wavy underlines under the words that errors and warnings are about
+- The cue language reference has a table of keywords, and its function table says what each function does.
 - `schedule_parameter_ramp(name, value, frame, ramp_frames)` on `AudioSynthPlayer` and `SynthOfflineMixer`: a sample-timed glide without stepping noise. A straight line, or equal ratios for a `cutoff`. A player runs 64 ramps at once; `get_ramp_overflow_count()` counts the ones that had to jump.
 - Master chain effects can be changed while they play, as `master.fx<i>.<param>` in `set_parameter`, `schedule_parameter`, `schedule_parameter_ramp`, `has_parameter`, note controls and cue catalog targets.
 - The music's time as a game can use it, on `CuePlayer`: the signals `beat`, `bar` and `note_played`, emitted when the thing is heard; `get_heard_cycle()`, `get_beat_phase()`, `get_bar_phase()` and `get_time_to_next()`; `judge()` for how early or late a press was, with `input_offset_ms` for the delay of the input; `get_upcoming_notes()` with the signal `upcoming_notes_changed`, for showing notes before they sound; and `calibration_offset_ms` (`tests/test_music_clock.gd`, `tests/test_music_clock_drivers.gd`). The clock stays even on drivers whose block is not the mixer's, and follows a change of the output latency.
@@ -38,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A cue with `bind x.gain <- p`, which loaded but did nothing, now changes that instrument's volume.
 - `bind` on `velocity` or `legato`, which did nothing, is refused (`E_BIND_CONTROL`).
 - A gain ramp (`schedule_gain_ramp`) that arrives late, after a long frame, still ends on its frame, over 256 frames at least, instead of taking its whole length from then on.
+- A faster sound engine with the same output, sample for sample. On x86_64 Linux, plain virtual analog voices take less than half the time they took before, and voices with a filter about a third (`tools/bench.sh`).
 - A control bound to a param in a cue glides over the scheduling window instead of stepping, live and offline. The first value is still set at once.
 - A scheduled parameter change takes one place in a player's event queue instead of one per voice.
 - `CuePlayer.state_changed` is emitted when the switch is heard (the audio clock corrected by the output latency) instead of when it is mixed, together with the `bar` and `beat` of that moment. After `stop()` a switch that was not yet heard is not reported.

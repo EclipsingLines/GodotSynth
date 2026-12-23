@@ -65,6 +65,8 @@ This builds the debug DLL with SCons, imports the project headlessly, and runs `
   - Parameters are prefixed `p_`. Properties are `set_x`/`get_x` pairs, exposed with `ClassDB::bind_method(D_METHOD(...))` plus `ADD_PROPERTY`.
 - Modulation sources implement `get_value(const Ref<SynthNoteContext>&) const`, `reset()` and `duplicate()`. Effect parameters should be `ModulatedParameter`s so they can take modulation.
 - **Audio-thread code** (anything called from the playback's mix) must not allocate, lock a mutex or call into Godot objects in the per-sample or per-block path. Hand data between threads through preallocated lock-free queues.
+- In an effect's process functions, read parameters with `find_parameter()` (a raw pointer). `get_parameter()` returns a `Ref`, and copying one calls into the engine, far too slow for every sample.
+- **Speed:** `bash tools/bench.sh release` times the engine. A change that should not be heard is proved with `tools/render_dump.gd` on both builds and `tools/render_compare.py`.
 - **Class reference:** `doc_classes/*.xml`, checked by `tests/test_class_docs.gd`. For a new class, or a new member: register it, build, run `godot --headless --path project --doctool .. --gdextension-docs`,
   fill in the empty descriptions (every member for effects, modulation sources and configurations) and add the class to `[icons]` in `godot_synth.gdextension`.
   In `git diff doc_classes`, remove the long `default="{ ... Object(ModulatedParameter ..."` that doctool adds to `parameters` in `SynthConfiguration.xml` and `ResonatorSynthConfiguration.xml`.

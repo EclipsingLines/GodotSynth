@@ -81,18 +81,18 @@ float DelayEffect::process_sample(float sample, const Ref<SynthNoteContext> &con
 	float feedback = 0.3f; // Default: 30%
 	float mix = 0.5f; // Default: 50% wet/dry
 
-	Ref<ModulatedParameter> delay_param = get_parameter(PARAM_DELAY_TIME);
-	if (delay_param.is_valid()) {
+	ModulatedParameter *delay_param = find_parameter(PARAM_DELAY_TIME);
+	if (delay_param) {
 		delay_time = delay_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> fb_param = get_parameter(PARAM_FEEDBACK);
-	if (fb_param.is_valid()) {
+	ModulatedParameter *fb_param = find_parameter(PARAM_FEEDBACK);
+	if (fb_param) {
 		feedback = fb_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> mix_param = get_parameter(PARAM_MIX);
-	if (mix_param.is_valid()) {
+	ModulatedParameter *mix_param = find_parameter(PARAM_MIX);
+	if (mix_param) {
 		mix = mix_param->get_value(context);
 	}
 
@@ -132,13 +132,13 @@ float DelayEffect::get_tail_length() const {
 	float delay_time = 0.5f; // Default: 500ms
 	float feedback = 0.3f; // Default: 30%
 
-	Ref<ModulatedParameter> delay_param = get_parameter(PARAM_DELAY_TIME);
-	if (delay_param.is_valid()) {
+	ModulatedParameter *delay_param = find_parameter(PARAM_DELAY_TIME);
+	if (delay_param) {
 		delay_time = get_parameter_reach(PARAM_DELAY_TIME, delay_time);
 	}
 
-	Ref<ModulatedParameter> fb_param = get_parameter(PARAM_FEEDBACK);
-	if (fb_param.is_valid()) {
+	ModulatedParameter *fb_param = find_parameter(PARAM_FEEDBACK);
+	if (fb_param) {
 		feedback = get_parameter_reach(PARAM_FEEDBACK, feedback);
 	}
 
