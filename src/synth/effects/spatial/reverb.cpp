@@ -168,33 +168,33 @@ Reverb::~Reverb() {
 Reverb::Settings Reverb::read_settings(const Ref<SynthNoteContext> &context) const {
     Settings s;
 
-    Ref<ModulatedParameter> room_size_param = get_parameter(PARAM_ROOM_SIZE);
-    if (room_size_param.is_valid()) {
+    ModulatedParameter *room_size_param = find_parameter(PARAM_ROOM_SIZE);
+    if (room_size_param) {
         s.room_size = room_size_param->get_value(context);
     }
 
-    Ref<ModulatedParameter> damping_param = get_parameter(PARAM_DAMPING);
-    if (damping_param.is_valid()) {
+    ModulatedParameter *damping_param = find_parameter(PARAM_DAMPING);
+    if (damping_param) {
         s.damping = damping_param->get_value(context);
     }
 
-    Ref<ModulatedParameter> width_param = get_parameter(PARAM_WIDTH);
-    if (width_param.is_valid()) {
+    ModulatedParameter *width_param = find_parameter(PARAM_WIDTH);
+    if (width_param) {
         s.width = width_param->get_value(context);
     }
 
-    Ref<ModulatedParameter> mix_param = get_parameter(PARAM_MIX);
-    if (mix_param.is_valid()) {
+    ModulatedParameter *mix_param = find_parameter(PARAM_MIX);
+    if (mix_param) {
         s.mix = mix_param->get_value(context);
     }
 
-    Ref<ModulatedParameter> pre_delay_param = get_parameter(PARAM_PRE_DELAY);
-    if (pre_delay_param.is_valid()) {
+    ModulatedParameter *pre_delay_param = find_parameter(PARAM_PRE_DELAY);
+    if (pre_delay_param) {
         s.pre_delay = pre_delay_param->get_value(context);
     }
 
-    Ref<ModulatedParameter> diffusion_param = get_parameter(PARAM_DIFFUSION);
-    if (diffusion_param.is_valid()) {
+    ModulatedParameter *diffusion_param = find_parameter(PARAM_DIFFUSION);
+    if (diffusion_param) {
         s.diffusion = diffusion_param->get_value(context);
     }
 
@@ -351,8 +351,8 @@ void Reverb::set_sample_rate(float p_sample_rate) {
 float Reverb::get_tail_length() const {
     float room_size = 0.5f; // Default value
 
-    Ref<ModulatedParameter> room_size_param = get_parameter(PARAM_ROOM_SIZE);
-    if (room_size_param.is_valid()) {
+    ModulatedParameter *room_size_param = find_parameter(PARAM_ROOM_SIZE);
+    if (room_size_param) {
         room_size = room_size_param->get_base_value();
     }
 
@@ -363,8 +363,8 @@ float Reverb::get_tail_length() const {
     const float average_late_seconds = 1666.0f / DELAY_TUNING_RATE;
     const float passes = std::log(0.001f) / std::log(feedback);
     float pre_delay = 0.02f;
-    Ref<ModulatedParameter> pre_delay_param = get_parameter(PARAM_PRE_DELAY);
-    if (pre_delay_param.is_valid()) {
+    ModulatedParameter *pre_delay_param = find_parameter(PARAM_PRE_DELAY);
+    if (pre_delay_param) {
         pre_delay = MAX(pre_delay_param->get_base_value(), 0.0f);
     }
     return passes * average_late_seconds + 1327.0f / DELAY_TUNING_RATE + pre_delay;

@@ -119,28 +119,28 @@ float ClipDistortion::process_sample(float sample, const Ref<SynthNoteContext> &
 	float threshold = 0.5f; // Default: medium threshold
 	float hardness = 0.5f; // Default: medium hardness
 
-	Ref<ModulatedParameter> drive_param = get_parameter(PARAM_DRIVE);
-	if (drive_param.is_valid()) {
+	ModulatedParameter *drive_param = find_parameter(PARAM_DRIVE);
+	if (drive_param) {
 		drive = drive_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> mix_param = get_parameter(PARAM_MIX);
-	if (mix_param.is_valid()) {
+	ModulatedParameter *mix_param = find_parameter(PARAM_MIX);
+	if (mix_param) {
 		mix = mix_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> output_gain_param = get_parameter(PARAM_OUTPUT_GAIN);
-	if (output_gain_param.is_valid()) {
+	ModulatedParameter *output_gain_param = find_parameter(PARAM_OUTPUT_GAIN);
+	if (output_gain_param) {
 		output_gain = output_gain_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> threshold_param = get_parameter(PARAM_THRESHOLD);
-	if (threshold_param.is_valid()) {
+	ModulatedParameter *threshold_param = find_parameter(PARAM_THRESHOLD);
+	if (threshold_param) {
 		threshold = threshold_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> hardness_param = get_parameter(PARAM_HARDNESS);
-	if (hardness_param.is_valid()) {
+	ModulatedParameter *hardness_param = find_parameter(PARAM_HARDNESS);
+	if (hardness_param) {
 		hardness = hardness_param->get_value(context);
 	}
 

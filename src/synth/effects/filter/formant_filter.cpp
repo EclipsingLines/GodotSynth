@@ -80,8 +80,8 @@ void FormantFilter::update_coefficients(float vowel_pos) {
 
 void FormantFilter::update_from_base_value() {
 	float vowel_pos = 0.0f;
-	Ref<ModulatedParameter> vowel_param = get_parameter(PARAM_VOWEL_POSITION);
-	if (vowel_param.is_valid()) {
+	ModulatedParameter *vowel_param = find_parameter(PARAM_VOWEL_POSITION);
+	if (vowel_param) {
 		vowel_pos = Math::clamp(vowel_param->get_base_value(), 0.0f, 4.0f);
 	}
 	update_coefficients(vowel_pos);
@@ -92,8 +92,8 @@ float FormantFilter::process_sample(float sample, const Ref<SynthNoteContext> &c
 		return sample;
 
 	// Get vowel position from parameter if available
-	Ref<ModulatedParameter> vowel_param = get_parameter(PARAM_VOWEL_POSITION);
-	if (vowel_param.is_valid()) {
+	ModulatedParameter *vowel_param = find_parameter(PARAM_VOWEL_POSITION);
+	if (vowel_param) {
 		const float vowel_pos = Math::clamp(vowel_param->get_value(context), 0.0f, 4.0f);
 		if (vowel_pos != applied_vowel) {
 			update_coefficients(vowel_pos);

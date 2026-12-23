@@ -81,6 +81,10 @@ protected:
 	// Sample of one waveform slot at the oscillator's current phases.
 	float get_wave_sample(WaveHelper::WaveType type, float pulse_width) const;
 
+	// The sample of a slot in the blend, or 0 without computing it when its
+	// weight is zero.
+	float get_blend_sample(WaveHelper::WaveType type, float pulse_width, bool heard) const;
+
 	// Helper method to get a sample from the morphed waveform
 	float get_morphed_sample(float morph_position, float pulse_width) const;
 

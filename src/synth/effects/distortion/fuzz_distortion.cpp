@@ -129,28 +129,28 @@ float FuzzDistortion::process_sample(float sample, const Ref<SynthNoteContext> &
 	float fuzz_type_val = 0.0f; // Default: Classic fuzz
 	float tone = 0.5f; // Default: Mid tone
 
-	Ref<ModulatedParameter> drive_param = get_parameter(PARAM_DRIVE);
-	if (drive_param.is_valid()) {
+	ModulatedParameter *drive_param = find_parameter(PARAM_DRIVE);
+	if (drive_param) {
 		drive = drive_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> mix_param = get_parameter(PARAM_MIX);
-	if (mix_param.is_valid()) {
+	ModulatedParameter *mix_param = find_parameter(PARAM_MIX);
+	if (mix_param) {
 		mix = mix_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> output_gain_param = get_parameter(PARAM_OUTPUT_GAIN);
-	if (output_gain_param.is_valid()) {
+	ModulatedParameter *output_gain_param = find_parameter(PARAM_OUTPUT_GAIN);
+	if (output_gain_param) {
 		output_gain = output_gain_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> fuzz_type_param = get_parameter(PARAM_FUZZ_TYPE);
-	if (fuzz_type_param.is_valid()) {
+	ModulatedParameter *fuzz_type_param = find_parameter(PARAM_FUZZ_TYPE);
+	if (fuzz_type_param) {
 		fuzz_type_val = fuzz_type_param->get_value(context);
 	}
 
-	Ref<ModulatedParameter> tone_param = get_parameter(PARAM_TONE);
-	if (tone_param.is_valid()) {
+	ModulatedParameter *tone_param = find_parameter(PARAM_TONE);
+	if (tone_param) {
 		tone = tone_param->get_value(context);
 	}
 
