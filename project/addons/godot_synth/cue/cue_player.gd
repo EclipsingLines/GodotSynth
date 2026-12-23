@@ -6,9 +6,47 @@ extends Node
 ## A loaded cue also appears as properties, so AnimationPlayer, Tween and the remote inspector can
 ## drive it: "state" (writing it is [method set_state]) and "params/<name>" ([method set_param]). A value
 ## written while stopped is kept and applies at the next [method play].
+##
+## [b]The music's time, for the game.[/b] The signals [signal beat], [signal bar],
+## [signal note_played] and [signal state_changed] and the methods [method get_heard_cycle],
+## [method get_beat_phase], [method get_bar_phase], [method get_time_to_next], [method judge] and
+## [method get_upcoming_notes] all follow one clock: the music as it is heard, that is the audio
+## clock corrected by the output latency (taken as one driver block at least, as some drivers report
+## none, and read again about once a second) and [member calibration_offset_ms]. Positions are in
+## cycles (one cycle is one bar) from the start of the cue. [method get_state] and
+## [method get_current_cycle] are ahead of it: they are where the music is being made. So
+## get_state() gives a new state before state_changed reports it, and after [method stop] no signal
+## follows, not even for a switch that get_state() had already shown.
+## [br]
+## [br]The signals are emitted in [method Node._process], in the order of the music; at the same
+## position state_changed comes first, then bar, beat and the notes. After a long frame every one
+## that was missed is emitted, each once and in that order. This includes notes the audio had to
+## skip (see [method get_skipped_note_count]), so that a gameplay marker is never lost. A handler
+## may call [method stop], [method play] or load another cue, and may free the node with
+## [method Node.queue_free]: nothing more of the old run is emitted. After a long stall a handler can
+## run thousands of times in one frame.
 
-## Emitted when the audio clock passes a state switch point (not when set_state was called).
+## Emitted when a state switch is heard: not when set_state was called, and later than
+## [method get_state] gives the new state. A switch that has not been heard by [method stop] (or by a
+## new [method play] or load) is never reported.
 signal state_changed(from_state: String, to_state: String)
+## Emitted when a beat of the cue's time signature is heard. Both count from 0; [param beat_in_bar]
+## is 0 on the first beat of a bar.
+signal beat(bar_index: int, beat_in_bar: int)
+## Emitted when the first beat of a bar is heard, before that [signal beat]. Bars count from 0.
+signal bar(bar_index: int)
+## Emitted when a note of the cue is heard: the instrument's name in the catalog, its MIDI note
+## and its velocity (with the pattern's gain, but not a crossfade's). Also for the silent
+## instruments, such as "marker". Notes of velocity 0 and those of [method play_quantized] are not
+## reported. It costs nothing while nothing is connected, and a connection made while the music
+## plays gets every note from then on.
+signal note_played(instrument: String, note: int, velocity: float)
+## Emitted when an answer of [method get_upcoming_notes] no longer holds: after [method play],
+## [method stop], [method set_state], [method stinger] or [method set_tempo], after a changed
+## [method set_param] of a param that a playing pattern reads with game() (one that only drives a
+## bind changes no note), and when a state switch has been scheduled. Ask again then. At most once a
+## frame.
+signal upcoming_notes_changed
 
 ## The cue to load as a resource. When both this and cue_path are set, this one wins.
 @export var cue: CueFile
@@ -73,6 +111,23 @@ signal state_changed(from_state: String, to_state: String)
 				return
 			_scale = parsed
 		key = value
+## How late the player's inputs reach the game, in milliseconds: the controller's and the screen's
+## delay. [method judge] takes it out of every input; nothing else is moved by it. See
+## [member calibration_offset_ms] for the sound.
+@export_range(-500.0, 500.0, 1.0, "suffix:ms") var input_offset_ms: float = 0.0:
+	set(value):
+		if is_finite(value):
+			input_offset_ms = clampf(value, -500.0, 500.0)
+## Calibration of the music's time for the player of the game, in milliseconds, on top of the
+## output latency the audio driver reports. Above 0 the sound is heard later than reported:
+## signals come later and [method judge] counts presses as that much earlier. Raising it while
+## the music plays holds the position until the music has caught up, as it never runs backwards.
+## Needed, not optional, with drivers that report no output latency (ALSA, CoreAudio and OpenSL in
+## Godot 4.7) or only a part of it (WASAPI). The delay of an input is [member input_offset_ms].
+@export_range(-500.0, 500.0, 1.0, "suffix:ms") var calibration_offset_ms: float = 0.0:
+	set(value):
+		if is_finite(value):
+			calibration_offset_ms = clampf(value, -500.0, 500.0)
 ## Audio bus of the one-shots of [method play_quantized]. Empty: they follow [member bus].
 @export var one_shot_bus: StringName = &"":
 	set(value):
@@ -98,6 +153,8 @@ const KEY_OCTAVE := -1000
 const MAX_PREBUFFER_SEC := 10.0
 ## The highest tempo set_tempo() accepts, in beats per minute.
 const MAX_TEMPO_BPM := 1000.0
+## The most cycles get_upcoming_notes() looks ahead.
+const MAX_UPCOMING_CYCLES := 16.0
 const _PREBUFFER_STEP_SEC := 0.25
 const _PREBUFFER_WAIT_MSEC := 100   # for the mixer to take events off a full queue
 
@@ -111,6 +168,11 @@ var _param_presets: Dictionary = {}   # "params/<name>" written while stopped
 var _announce: Array[Dictionary] = []    # {cycle, from, to}: switches the clock has not passed yet
 var _scale: Dictionary = {}              # CueTheory.parse_scale(key), empty without a key
 var _one_shots := CueOneShots.new()
+var _music := CueMusicClock.new()
+var _run: int = 0                        # changes with every play() and stop()
+var _upcoming_void: bool = false
+var _told_by_stop: bool = false          # upcoming_notes_changed went out since the last _process()
+var _clock_player: AudioSynthPlayer      # only for a cue with no sounding instrument
 
 ## Loads the .cue file at [param path] and creates its players. Returns the diagnostics; the cue is loaded if none of them has severity "error". A cue already loaded is unloaded first.
 func load_cue(path: String) -> Array[Dictionary]:
@@ -169,7 +231,10 @@ func load_source(source: String) -> Array[Dictionary]:
 	for group: Variant in scan:
 		var g := String(group)
 		var instruments: PackedStringArray = scan[group]
+		_sink.register_group(g)
 		for inst: String in instruments:
+			if catalog.is_silent(inst):
+				continue # a marker has no sound, and so no player
 			var p := AudioSynthPlayer.new()
 			var cfg := catalog.create_configuration(inst)
 			if cfg == null:
@@ -198,6 +263,13 @@ func load_source(source: String) -> Array[Dictionary]:
 	add_child(transport)
 	for key: Variant in players:
 		transport.players.append(players[key])
+	if players.is_empty():
+		# The clock counts the frames of a player, and a cue of markers or silence has none.
+		_clock_player = AudioSynthPlayer.new()
+		_clock_player.configuration = VASynthConfiguration.new()
+		_clock_player.name = "clock"
+		add_child(_clock_player)
+		transport.players.append(_clock_player)
 	var tempo: Dictionary = compiled["tempo"]
 	transport.reset_tempo(float(tempo["bpm"]) / 60.0 / float(tempo["beats"]))
 	conductor = CueConductor.new(compiled, catalog, _sink, transport.cycle_to_frame, pairs)
@@ -237,6 +309,9 @@ func play() -> bool:
 		return false
 	if _playing:
 		_one_shots.stop()   # what waits for the beat belongs to the run that ends here
+	_run += 1
+	_music.reset()
+	_music.start_latency()
 	transport.start()
 	if not can_process():
 		_set_players_paused(true)   # started under a paused tree: restart_stream() made them run
@@ -246,6 +321,7 @@ func play() -> bool:
 	_sink.sent_notes = 0
 	_sink.clear_held()
 	conductor.start(_state_preset)
+	conductor.scheduler.on_window = _music.add_window
 	for name: String in _param_presets:
 		conductor.set_param(name, _param_presets[name])
 	_state_preset = ""
@@ -254,10 +330,30 @@ func play() -> bool:
 	_announce.clear()
 	_one_shots.dropped = 0
 	_playing = true
+	_upcoming_void = true
 	return true
 
 ## Stops the cue and its players.
 func stop() -> void:
+	var was_playing := _playing
+	_halt()
+	if was_playing:
+		_told_by_stop = true
+		_tell_upcoming()
+
+func _tell_upcoming() -> void:
+	_upcoming_void = false
+	# Every answer is void now; the queries for the next ones note again what they read.
+	if conductor != null:
+		(conductor.scheduler.controls["read"] as Dictionary).clear()
+	upcoming_notes_changed.emit()
+
+# stop() without its signal, for leaving the tree.
+func _halt() -> void:
+	_run += 1
+	_music.reset()
+	_announce.clear()
+	_upcoming_void = false
 	var was_running := _playing or (is_instance_valid(transport) and transport.running)
 	_playing = false
 	if is_instance_valid(transport):
@@ -274,9 +370,17 @@ func set_state(name: String) -> bool:
 	if not _loaded or not _playing or conductor == null:
 		push_warning("CuePlayer: set_state before play")
 		return false
-	return conductor.set_state(name)
+	return _request_state(name)
 
-## The state that is playing, or "" while stopped.
+func _request_state(name: String) -> bool:
+	var before: Array = [conductor.get_pending_state(), conductor.get_pending_cycle()]
+	var accepted := conductor.set_state(name)
+	if before != [conductor.get_pending_state(), conductor.get_pending_cycle()]:
+		_upcoming_void = true
+	return accepted
+
+## The state the music is being made in, or "" while stopped. It runs ahead of what is heard: it
+## changes when a switch is scheduled, [signal state_changed] comes when the switch is heard.
 func get_state() -> String:
 	if _loaded and _playing and conductor != null:
 		return conductor.get_state()
@@ -293,14 +397,25 @@ func stinger(name: String) -> bool:
 	if not _loaded or not _playing or conductor == null:
 		push_warning("CuePlayer: stinger before play")
 		return false
-	return conductor.stinger(name)
+	var accepted := conductor.stinger(name)
+	if accepted:
+		_upcoming_void = true
+	return accepted
 
 ## Sets the cue param [param name]. Returns false before [method play], for an unknown name or for a value that is not finite.
 func set_param(name: String, value: float) -> bool:
 	if not _loaded or not _playing or conductor == null:
 		push_warning("CuePlayer: set_param before play")
 		return false
-	return conductor.set_param(name, value)
+	return _change_param(name, value)
+
+func _change_param(name: String, value: float) -> bool:
+	var params: Dictionary = conductor.scheduler.controls["params"]
+	var before: Variant = params.get(name)
+	var accepted := conductor.set_param(name, value)
+	if accepted and params[name] != before and (conductor.scheduler.controls["read"] as Dictionary).has(name):
+		_upcoming_void = true
+	return accepted
 
 ## The value of the cue param [param name], or 0.0 with nothing loaded.
 func get_param(name: String) -> float:
@@ -324,6 +439,8 @@ func set_tempo(bpm: float) -> bool:
 		push_warning("CuePlayer: this cue is too heavy to play above %d bpm, got %f" % [
 				int(_max_cps * 60.0 * conductor.beats_per_bar), bpm])
 		return false
+	if not is_equal_approx(cps, transport.get_cps()):
+		_upcoming_void = true
 	transport.set_cps(cps)
 	return true
 
@@ -338,6 +455,111 @@ func get_current_cycle() -> float:
 	if is_instance_valid(transport):
 		return transport.get_current_cycle()
 	return 0.0
+
+## The position of the music as it is heard, in cycles (bars) from the start of the cue: it moves
+## smoothly between audio blocks, never runs backwards while playing, stands still while the node
+## is paused, and is 0 before the first beat is heard and while stopped. For the position the
+## cue's state and params act on, which runs ahead, see [method get_current_cycle].
+func get_heard_cycle() -> float:
+	return maxf(0.0, _heard())
+
+## Where the heard music is within its beat, 0 on the beat up to 1 at the next. 0 while stopped.
+func get_beat_phase() -> float:
+	if conductor == null:
+		return 0.0
+	return fposmod(get_heard_cycle() * float(conductor.beats_per_bar), 1.0)
+
+## Where the heard music is within its bar, 0 on the first beat up to 1 at the next. 0 while stopped.
+func get_bar_phase() -> float:
+	return fposmod(get_heard_cycle(), 1.0)
+
+## Seconds until the next grid point is heard, 0 on it, through any tempo change already made.
+## [param quant] is a word of [method play_quantized]: "beat", "bar", "beat/N" or "now" (0).
+## INF while not playing or for another word. For visuals and animation: to play a sound on the
+## grid use [method play_quantized], which counts on the clock that is mixed, not the heard one.
+func get_time_to_next(quant: String = "beat") -> float:
+	var steps := _grid_steps(quant)
+	if steps < 0 or not _playing or not is_instance_valid(transport):
+		return INF
+	if steps == 0:
+		return 0.0
+	var now := _heard()
+	if now == -INF:
+		now = minf(0.0, transport.frame_to_cycle(roundi(_music.raw_frame(transport, calibration_offset_ms))))
+	var index := maxf(0.0, ceilf(now * float(steps) - 1.0e-6))
+	var frames := transport.cycle_to_frame(index / float(steps)) - transport.cycle_to_frame(now)
+	var seconds := float(frames) / float(transport.sample_rate)
+	# At an absurd tempo the next point is days away, or past what a frame number holds.
+	if seconds > 86400.0 or seconds < -1.0:
+		return INF
+	return maxf(0.0, seconds)
+
+## How far an input was from the beat that is heard: milliseconds from the nearest point of the
+## grid [param quant] ("beat", "bar" or "beat/N") to [param time_usec], below 0 early and above 0
+## late. INF (so that no timing window accepts it) while stopped or paused, and for another word.
+##
+## [param time_usec] is a [method Time.get_ticks_usec] value, -1 for now. Godot's input events
+## carry no time of their own, so take it in [method Node._input] and pass it on: it is when the
+## game got the event, up to a frame after the press. That delay, and the controller's and the
+## screen's, are what [member input_offset_ms] takes out.
+## [codeblock]
+## func _input(event: InputEvent) -> void:
+##     if event.is_action_pressed("hit"):
+##         var off_ms := music.judge("beat/2", Time.get_ticks_usec())
+##         if absf(off_ms) < 60.0:
+##             score += 1
+## [/codeblock]
+func judge(quant: String = "beat", time_usec: int = -1) -> float:
+	var steps := _grid_steps(quant)
+	if steps == 0:
+		_one_shots.warn_once("judge() needs a grid: \"beat\", \"bar\" or \"beat/N\"")
+	if steps <= 0 or not _playing or not can_process() or not is_instance_valid(transport) \
+			or conductor.get_scheduled_to() <= 0.0:
+		return INF
+	return _music.offset_from_grid_ms(transport, calibration_offset_ms, steps,
+			(time_usec if time_usec >= 0 else _music.now_usec()) - roundi(input_offset_ms * 1000.0))
+
+## The notes of the catalog instrument [param instrument] that will be heard within the next
+## [param cycles] cycles (at most MAX_UPCOMING_CYCLES), for showing them before they sound.
+##
+## Returns {"notes": an Array of {"cycle", "note", "velocity"} in the order they are heard,
+## "until_cycle": the cycle up to which this answer is complete}. Compare "cycle" with
+## [method get_heard_cycle]. The notes are those that then sound, random choices included.
+## "until_cycle" is short of what was asked while a state switch is waiting, and the answer is void
+## once [signal upcoming_notes_changed] is emitted: ask again then, and as the music moves on.
+## Only calls on this node emit it, not ones made on [member conductor] directly.
+##
+## It queries the pattern, at a cost like that of scheduling the same stretch: call it on the
+## signal or once a bar rather than every frame. Empty, with "until_cycle" 0, while stopped.
+func get_upcoming_notes(instrument: String, cycles: float = 2.0) -> Dictionary:
+	var notes: Array[Dictionary] = []
+	var out := {"notes": notes, "until_cycle": 0.0}
+	if not _playing or not is_instance_valid(transport) or not is_finite(cycles):
+		return out
+	if not catalog.has_instrument(instrument):
+		_one_shots.warn_once("unknown instrument '%s'" % instrument)
+		return out
+	var end := get_heard_cycle() + clampf(cycles, 0.0, MAX_UPCOMING_CYCLES)
+	var pending := conductor.get_pending_cycle()
+	if pending >= 0.0:
+		end = minf(end, pending)
+	notes.assign(_music.upcoming(transport, conductor.scheduler, conductor.get_scheduled_to(), instrument, end))
+	out["until_cycle"] = end
+	return out
+
+# The heard position, brought up to date unless paused; -INF before anything is scheduled.
+func _heard() -> float:
+	if not _playing or not is_instance_valid(transport) or conductor.get_scheduled_to() <= 0.0:
+		return -INF
+	if can_process():
+		return _music.advance(transport, calibration_offset_ms)
+	return _music.get_cycle()
+
+func _grid_steps(quant: String) -> int:
+	var steps := CueOneShots.steps_per_bar(quant, conductor.beats_per_bar if conductor != null else 4)
+	if steps < 0:
+		_one_shots.warn_once("'%s' is not a quant: use \"now\", \"beat\", \"bar\" or \"beat/N\"" % quant)
+	return steps
 
 ## Names of the states of the loaded cue.
 func get_state_names() -> PackedStringArray:
@@ -618,16 +840,25 @@ func _schedule_window(at_least_sec: float = 0.0) -> void:
 			var e: Dictionary = log[i]
 			if e["type"] == "switch":
 				_announce.append({"cycle": e["cycle"], "from": e["from"], "to": e["to"]})
+				_upcoming_void = true
 		_log_seen = dropped + log.size()
 
 func _process(_delta: float) -> void:
+	# What stop() told at once counts for this frame: the next telling waits one.
+	var told := _told_by_stop
+	_told_by_stop = false
 	if not _playing or not is_instance_valid(transport): # other code may have freed the children
+		if not _playing and _upcoming_void and not told:
+			_tell_upcoming()
 		return
 	_pump()
-	var now := transport.get_current_cycle()
-	while not _announce.is_empty() and now >= float(_announce[0]["cycle"]):
-		var a: Dictionary = _announce.pop_front()
-		state_changed.emit(a["from"], a["to"])
+	_heard()
+	# Nothing of this node may be touched after a signal without checking: a handler may free it.
+	var run := _run
+	var music := _music
+	music.dispatch(self)
+	if is_instance_valid(self) and _run == run and _upcoming_void and not told:
+		_tell_upcoming()
 
 func _get_property_list() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
@@ -669,7 +900,7 @@ func _set(property: StringName, value: Variant) -> bool:
 	if name == "" or not (value is float or value is int):
 		return false
 	if _playing:
-		conductor.set_param(name, float(value))
+		_change_param(name, float(value))
 	else:
 		var limits := get_param_range(name)
 		_param_presets[name] = clampf(float(value), limits.x, limits.y)
@@ -686,7 +917,7 @@ func _write_state(name: String) -> void:
 	elif name != conductor.get_pending_state():
 		# An animation may write the same value every frame: asking again for the pending state
 		# would move its switch point each time.
-		conductor.set_state(name)
+		_request_state(name)
 
 ## Godot would pause the child players one at a time, and a mix step falling in between leaves
 ## their clocks a block apart for good. A parent is notified before its children, so pausing all
@@ -699,7 +930,8 @@ func _notification(what: int) -> void:
 		_set_players_paused(false)
 
 func _set_players_paused(paused: bool) -> void:
-	var all := _live(players.values() + _one_shots.players.values())
+	_music.forget_mix()
+	var all := _live(players.values() + _one_shots.players.values() + [_clock_player])
 	if all.is_empty():
 		return
 	AudioServer.lock()
@@ -719,10 +951,11 @@ func _ready() -> void:
 			push_warning(String(ds[0]["message"]))
 
 func _exit_tree() -> void:
-	stop()
+	_halt()
 
 func _unload() -> void:
-	stop()
+	var was_playing := _playing
+	_halt()
 	for child: Node in get_children(): # the one-shot players are internal: they stay
 		var in_tree := child.is_inside_tree()
 		remove_child(child)
@@ -734,6 +967,7 @@ func _unload() -> void:
 	pairs.clear()
 	transport = null
 	conductor = null
+	_clock_player = null
 	_sink = null
 	_loaded = false
 	_playing = false
@@ -741,6 +975,8 @@ func _unload() -> void:
 	_log_seen = 0
 	_state_preset = ""
 	_param_presets.clear()
+	# Told on the next frame: a handler must not run in the middle of a load.
+	_upcoming_void = was_playing
 	notify_property_list_changed()
 
 ## The audio server deletes a stopped playback on its next mix step, and nothing

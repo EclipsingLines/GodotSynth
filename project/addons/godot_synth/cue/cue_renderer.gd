@@ -242,7 +242,10 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog) ->
 		for instrument: Variant in instruments:
 			names.append(String(instrument))
 		names.sort()
+		offline.register_group(group)
 		for instrument: String in names:
+			if catalog.is_silent(instrument):
+				continue
 			var config: SynthConfiguration = catalog.create_configuration(instrument)
 			if config == null:
 				diagnostics.append(_diag("cannot create a configuration for '" + instrument + "': " + catalog.last_error))

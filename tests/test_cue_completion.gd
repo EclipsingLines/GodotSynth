@@ -442,7 +442,8 @@ func test_help() -> void:
 	missing.clear()
 	for name: String in CueCatalog.load_default().instrument_names():
 		var help := help_at(base + "  s(\"%s bass\")" % name, "\"%s bass" % name, 1)
-		if not (help.begins_with(name + ": instrument") and help.contains("Preset: ") and help.contains("Controls: ")):
+		var sound := "Silent: " if CueCatalog.load_default().is_silent(name) else "Preset: "
+		if not (help.begins_with(name + ": instrument") and help.contains(sound) and help.contains("Controls: ")):
 			missing.append(name)
 	for name: String in CueTheory.SCALES:
 		var help := help_at("state a:\n  n(\"0\").scale(\"D4:%s\")" % name, "D4:", 4)
@@ -537,7 +538,7 @@ func test_typing() -> void:
 	await frames()
 	check("Enter takes the entry", marked_text(code) == a + "stack(¦)" and not code.is_completing(), marked_text(code).c_escape())
 	await type_text("s(\"")
-	check("new quotes offer the instruments", code.is_completing() and code.get_code_completion_options().size() == 7,
+	check("new quotes offer the instruments", code.is_completing() and code.get_code_completion_options().size() == CueCatalog.load_default().instrument_names().size(),
 			marked_text(code).c_escape())
 	key(KEY_ENTER)
 	await frames()

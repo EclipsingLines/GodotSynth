@@ -6,6 +6,10 @@ var catalog: CueCatalog
 var sink: CueSink
 var cycle_to_frame: Callable          # float cycle -> int frame (relative to cycle 0)
 var controls: Dictionary = {}         # passed to every pattern query, e.g. {"params": {"danger": 0.5}}
+## game() notes under "read" the params it read, when that dictionary is there.
+## Called as (entries, to_c) with each window process_window() has handed to the sink: the entries
+## of collect(), which the caller may keep. For [CueMusicClock].
+var on_window: Callable = Callable()
 
 var _sources: Array[Dictionary] = []
 var _warned: Dictionary = {}
@@ -49,10 +53,9 @@ func get_sources() -> Array[Dictionary]:
 		out.append(src.duplicate())
 	return out
 
-## Emits the note events of every source for [from_c, to_c).
-func process_window(from_c: float, to_c: float) -> void:
-	if to_c <= from_c:
-		return
+## The onsets of every source in [from_c, to_c), in the order they are emitted: {on: cycle, si, hi,
+## hap, src}. It changes nothing: the same sources and controls give the same entries again.
+func collect(from_c: float, to_c: float) -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
 	for si in _sources.size():
 		var src: Dictionary = _sources[si]
@@ -71,7 +74,13 @@ func process_window(from_c: float, to_c: float) -> void:
 		if a["si"] != b["si"]:
 			return a["si"] < b["si"]
 		return a["hi"] < b["hi"])
+	return entries
 
+## Emits the note events of every source for [from_c, to_c).
+func process_window(from_c: float, to_c: float) -> void:
+	if to_c <= from_c:
+		return
+	var entries := collect(from_c, to_c)
 	for entry in entries:
 		var hap: CueHap = entry["hap"]
 		var v: Variant = hap.value
@@ -84,14 +93,10 @@ func process_window(from_c: float, to_c: float) -> void:
 				_warned[s] = true
 				push_warning("CueScheduler: unknown instrument '%s'" % s)
 			continue
-		var pitch: float
-		if value.has("note"):
-			pitch = _num(value["note"], 0.0)
-		elif value.has("n"):
-			pitch = _num(value["n"], 0.0) + 60.0
-		else:
-			pitch = float(catalog.default_note(s))
-		var velocity := clampf(_num(value.get("velocity", 0.8), 0.8) * _num(value.get("gain", 1.0), 1.0), 0.0, 1.0)
+		if catalog.is_silent(s):
+			continue # a marker: only the game hears of it, through on_window
+		var pitch := pitch_of(catalog, s, value)
+		var velocity := velocity_of(value)
 		var legato := _num(value.get("legato", 1.0), 1.0)
 		var on_c: float = entry["on"]
 		var dur := hap.whole.end.to_float() - hap.whole.begin.to_float()
@@ -102,10 +107,25 @@ func process_window(from_c: float, to_c: float) -> void:
 		var src: Dictionary = entry["src"]
 		sink.note(String(src["group"]) + "/" + s, pitch, velocity, on_frame, off_frame, catalog.map_controls(s, value))
 
+	if on_window.is_valid():
+		on_window.call(entries, to_c)
+
 	# Sources past their end can never produce another onset.
 	for i in range(_sources.size() - 1, -1, -1):
 		if float(_sources[i]["end"]) <= to_c:
 			_sources.remove_at(i)
+
+## The MIDI note (not yet rounded) of a hap value that plays [param instrument].
+static func pitch_of(from: CueCatalog, instrument: String, value: Dictionary) -> float:
+	if value.has("note"):
+		return _num(value["note"], 0.0)
+	if value.has("n"):
+		return _num(value["n"], 0.0) + 60.0
+	return float(from.default_note(instrument))
+
+## The velocity of a hap value: "velocity" times "gain", 0 to 1.
+static func velocity_of(value: Dictionary) -> float:
+	return clampf(_num(value.get("velocity", 0.8), 0.8) * _num(value.get("gain", 1.0), 1.0), 0.0, 1.0)
 
 static func next_boundary(c: float, quant: Dictionary, beats_per_bar: int) -> float:
 	var bpb := maxi(1, beats_per_bar)

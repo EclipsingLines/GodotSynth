@@ -17,7 +17,7 @@ func near(a: float, b: float) -> bool:
 func _initialize() -> void:
 	var cat = CatalogScript.load_default()
 	check("default loads without errors", cat.errors.is_empty(), str(cat.errors))
-	check("instrument names sorted", Array(cat.instrument_names()) == ["arp", "bass", "hat", "kick", "lead", "pad", "snare"], str(cat.instrument_names()))
+	check("instrument names sorted", Array(cat.instrument_names()) == ["arp", "bass", "hat", "kick", "lead", "marker", "pad", "snare"], str(cat.instrument_names()))
 	check("has_instrument", cat.has_instrument("bass") and not cat.has_instrument("crash"), "")
 
 	# Table of expected values: role, polyphony, default note, validator controls.
@@ -31,7 +31,7 @@ func _initialize() -> void:
 		"arp": ["arp", 6, 72, ["gain", "velocity", "legato", "detune"]],
 	}
 	var vc: Dictionary = cat.validator_catalog()
-	check("validator catalog keys", Array(vc.keys()) == ["bass", "lead", "pad", "kick", "snare", "hat", "arp"], str(vc.keys()))
+	check("validator catalog keys", Array(vc.keys()) == ["bass", "lead", "pad", "kick", "snare", "hat", "arp", "marker"], str(vc.keys()))
 	for n: String in want:
 		var w: Array = want[n]
 		check(n + " role", cat.role(n) == w[0], cat.role(n))
@@ -88,8 +88,8 @@ func _initialize() -> void:
 
 	# Prompt table.
 	var lines: PackedStringArray = cat.to_prompt_table().split("\n")
-	check("prompt table has 7 lines", lines.size() == 7, str(lines.size()))
-	check("prompt table sorted", lines[0].begins_with("arp | ") and lines[6].begins_with("snare | "), lines[0])
+	check("prompt table has 8 lines", lines.size() == 8, str(lines.size()))
+	check("prompt table sorted", lines[0].begins_with("arp | ") and lines[7].begins_with("snare | "), lines[0])
 	check("prompt table bass line", lines[1] == "bass | bass | low, warm | gain, velocity, legato, lpf, lpq, detune | Low bass: square, sine and triangle layers, low-pass filter, light overdrive.", lines[1])
 	check("prompt table has no trailing newline", not cat.to_prompt_table().ends_with("\n"), "")
 

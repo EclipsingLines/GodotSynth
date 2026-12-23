@@ -89,6 +89,13 @@
       "controls": {
         "detune": {"target": "pitch", "lo": -100, "hi": 100, "curve": "linear", "out_lo": -1, "out_hi": 1}
       }
+    },
+    "marker": {
+      "silent": true,
+      "role": "marker",
+      "tags": ["silent", "gameplay"],
+      "description": "Silent marker: no sound, the game gets each one as CuePlayer.note_played.",
+      "default_note": 60
     }
   }
 }

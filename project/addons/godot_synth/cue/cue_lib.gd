@@ -630,6 +630,9 @@ static func _game_pattern(param_name: String) -> CuePattern:
 		var controls: Dictionary = state.get("controls", {})
 		var params: Dictionary = controls.get("params", {})
 		var value := float(params.get(param_name, 0.0))
+		# For CuePlayer: a change of a param that no query has read leaves its preview standing.
+		if controls.has("read"):
+			controls["read"][param_name] = true
 		var span: CueSpan = state["span"]
 		var out: Array[CueHap] = []
 		out.append(CueHap.make(null, span, value))

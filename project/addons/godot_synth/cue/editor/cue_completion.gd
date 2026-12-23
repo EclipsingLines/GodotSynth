@@ -305,8 +305,11 @@ func instrument_help(name: String) -> String:
 		var control_range := _range(name, control)
 		controls.append(control if control_range.is_empty() else "%s %s" % [control, control_range])
 	var path := catalog.config_path(name)
+	var sound := "Patch: " + path if not path.is_empty() else "Preset: " + catalog.preset_name(name)
+	if catalog.is_silent(name):
+		sound = "Silent: no sound, a marker for the game"
 	return _join([name + ": instrument, " + catalog.role(name), catalog.description(name),
-			"Patch: " + path if not path.is_empty() else "Preset: " + catalog.preset_name(name),
+			sound,
 			"Controls: " + ", ".join(controls), "Example: s(\"%s\")" % name])
 
 
