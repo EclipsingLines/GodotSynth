@@ -220,6 +220,9 @@ public:
 	// Mixes p_frames on the calling thread. Only for a playback that is NOT registered with
 	// the AudioServer (one made with SynthAudioStreamPlayback.new()): it calls _mix directly.
 	PackedVector2Array render_offline(int p_frames);
+	// Only for a playback the AudioServer does not mix: takes the queued events in,
+	// as the next mix would, to make room in the queue.
+	void take_queued_events() { process_events(mixed_frames.load(std::memory_order_relaxed)); }
 	// Test/offline helper: builds a voice and context from p_config (see Context), queues
 	// START_VOICE then NOTE_ON (frame -1) and returns the context, or null on failure.
 	Ref<SynthNoteContext> queue_note(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity);
