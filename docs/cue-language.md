@@ -330,6 +330,7 @@ $CuePlayer.load_source(cue.source)
 
 **Exporting.** With the default export mode, "Export all resources in the project", `.cue` files are included without an include filter. The source text is what ends up in the game, so `FileAccess` and `load_cue` work on the same `res://` paths as in the editor. In the "selected scenes" and "selected resources" modes:
 
+- These modes take only what the selection depends on, and Godot does not count the GodotSynth extension, the addon's scripts or its instrument catalog. Without them the exported game fails with parse errors such as `Could not find type "AudioSynthPlayer"`. This holds for any use of the addon, with or without cues. Add `addons/godot_synth/*.gdextension,addons/godot_synth/*.gd,addons/godot_synth/*.json` to the preset's non-resource include filter.
 - A cue assigned to a `cue` property is exported with its scene. A cue that is only loaded by path has to be selected yourself.
 - Godot does not follow script class names, so also select the `addons/godot_synth` scripts, `godot_synth.gdextension` and `cue/catalog/instruments.json`.
 - The project catalog and the patches it names are added by the plugin, so it has to be enabled. In the exported copy of the catalog, `uid://` paths are written as `res://` paths.
