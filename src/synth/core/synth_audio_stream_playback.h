@@ -145,6 +145,12 @@ private:
 	// from the queue (see takes_pending_slot()). Producers add, the audio thread subtracts. Keeping it within PENDING_EVENT_CAPACITY means pending_events never overflows.
 	std::atomic<int> outstanding_events{ 0 };
 
+	// The pools with notes for update_mono() to look after: mono and legato ones,
+	// and those that glide from the last note. Audio thread.
+	static const int TRACKED_POOLS = 8;
+	Ref<SynthVoicePool> tracked_pools[TRACKED_POOLS];
+	int tracked_count = 0;
+
 	std::atomic<double> current_time{ 0.0 };
 	// Frames mixed so far, advanced by every _mix call whether or not anything is playing.
 	std::atomic<int64_t> mixed_frames{ 0 };
@@ -253,6 +259,18 @@ private:
 	static void clear_event(SynthNoteEvent &p_event);
 	void start_voice(const Ref<SynthVoice> &p_voice, const Ref<SynthNoteContext> &p_context);
 	void remove_active_voice_at(int p_index);
+	void start_voice(const Ref<SynthVoice> &p_voice, const Ref<SynthNoteContext> &p_context, bool p_keep_previous);
+
+	// Mono, legato and glide (synth_mono.cpp). Audio thread.
+	bool track_pool(const Ref<SynthVoicePool> &p_pool);
+	void wait_for_note(const Ref<SynthVoicePool> &p_pool, const Ref<SynthNoteContext> &p_context, int p_voice);
+	void update_mono();
+	void update_pool(const Ref<SynthVoicePool> &p_pool);
+	void mono_note(const Ref<SynthVoicePool> &p_pool, const Ref<SynthNoteContext> &p_context);
+	void mono_return(const Ref<SynthVoicePool> &p_pool, const Ref<SynthNoteContext> &p_context);
+	void apply_note_control(const Ref<SynthVoicePool> &p_pool, int p_slot, const SynthNoteContext *p_context, float p_value);
+	void release_held();
+	void drop_tracked();
 
 	// A master chain is installed as it is read from the queue and never waits in pending_events.
 	static bool takes_pending_slot(const SynthNoteEvent &p_event) { return p_event.type != SynthNoteEvent::SET_MASTER_CHAIN; }

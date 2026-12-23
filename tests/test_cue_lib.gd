@@ -15,7 +15,7 @@ const FUNCTION_NAMES: Array[String] = [
 	"degradeBy", "sometimesBy", "sometimes", "often", "rarely", "almostNever",
 	"almostAlways", "someCyclesBy", "someCycles", "every", "superimpose", "off",
 	"scale", "transpose", "add", "gain", "velocity", "legato", "lpf", "hpf",
-	"lpq", "attack", "decay", "sustain", "release", "pan", "detune",
+	"lpq", "attack", "decay", "sustain", "release", "pan", "glide", "detune",
 ]
 
 const ALLOWED_KINDS: Array[String] = ["constructor", "method", "signal"]

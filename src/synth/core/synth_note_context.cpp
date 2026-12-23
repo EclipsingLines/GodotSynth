@@ -280,6 +280,7 @@ void SynthNoteContext::end_note() {
 	if (is_note_active) {
 		note_off_time = absolute_time;
 		is_note_active = false;
+		ended_held = true;
 	}
 	_is_releasing = true;
 	_is_fully_released = true;
@@ -293,6 +294,33 @@ void SynthNoteContext::drop() {
 	has_active_tail = false;
 	set_note_state(NOTE_STATE_FINISHED);
 	dropped = true;
+}
+
+void SynthNoteContext::continue_from(const SynthNoteContext &p_old) {
+	absolute_time = p_old.absolute_time;
+	note_on_time = p_old.note_on_time;
+	note_time = p_old.note_time;
+	// Set if p_old was never rendered: the engine has yet to start the note.
+	is_note_triggered = p_old.is_note_triggered;
+	current_amplitude = p_old.current_amplitude;
+	release_level = 0.0f;
+	_is_releasing = false;
+	_is_fully_released = false;
+	is_note_active = true;
+	note_off_time = 0.0;
+	ended_held = false;
+	has_active_tail = p_old.has_active_tail;
+	note_state = NOTE_STATE_ACTIVE;
+}
+
+void SynthNoteContext::finish_now() {
+	if (is_note_active) {
+		note_off_time = absolute_time;
+		is_note_active = false;
+	}
+	is_note_triggered = false;
+	has_active_tail = false;
+	set_note_state(NOTE_STATE_FINISHED);
 }
 
 // New release state methods
@@ -400,6 +428,8 @@ void SynthNoteContext::reset() {
 	note_time = 0.0;
 	has_active_tail = false;
 	is_note_triggered = false;
+	ended_held = false;
+	glide_offset = 0.0f;
 
 	// Reset to READY state
 	set_note_state(NOTE_STATE_READY);

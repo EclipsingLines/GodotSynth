@@ -173,6 +173,58 @@ A note gets its voice on the frame it starts, however far ahead it was scheduled
 
 `steal_policy` set to `STEAL_OLDEST` replaces steps 3 and 4 with the oldest note, held or not; `STEAL_DROP_NEW` drops the new note instead. `get_stolen_note_count()` counts the notes cut off or dropped. A stolen note reads as finished at once. Its sound fades out over 3 ms under the start of the new note (a resonator voice lets its last sample die away), so there is no click; the voice's effects and their tails are kept. A voice with a runaway or broken effect is reset without a fade.
 
+### Mono, legato and glide
+
+`SynthConfiguration.voice_mode` makes a sound play one note at a time, as basses and leads do:
+
+- `VOICE_MONO`: a new note takes over with a new attack. The one before fades out over 3 ms.
+- `VOICE_LEGATO`: a note that starts **while another is held** takes over without a new attack; envelopes, LFOs and the oscillators run on, and the sound keeps its velocity. A note that starts with no key held, also during the release, is a new attack.
+
+`glide_time` (seconds, 0 is off) slides the pitch to each note that overlaps the one before, in a straight line in semitones that takes the same time for any interval. With `glide_mode` `GLIDE_ALWAYS` it slides from the last note also after a gap, and works in `VOICE_POLY` too. A note can set its own time with the `glide` control, and `KeyboardTrackingModSource` follows the pitch as heard.
+
+```gdscript
+var sound := VASynthConfiguration.new()
+sound.voice_mode = SynthConfiguration.VOICE_LEGATO
+sound.glide_time = 0.08
+var player := AudioSynthPlayer.new()
+player.configuration = sound
+add_child(player)
+
+var now := player.get_mixed_frames() + 2048
+var rate := int(AudioServer.get_mix_rate())
+player.schedule_note(45, 0.9, now, now + rate)
+# Starts while the first is held: no new attack, a slide up.
+player.schedule_note(57, 0.9, now + rate / 2, now + rate * 2)
+# This one takes its own time.
+player.schedule_note(52, 0.9, now + rate * 3 / 2, now + rate * 3, {"glide": 0.4})
+```
+
+For a tone that follows a game value (an engine, a siren, a charge-up), start a new note whenever the value moves and leave the earlier ones held: each slides from where the pitch is. The voice forgets all but the last 16, and `stop_all_notes()` ends the tone.
+
+```gdscript
+# `sound` as above, with glide_time = 0.3.
+func set_tone(midi_note: float) -> void:
+	player.get_context().note_on(midi_note, 1.0)  # A fraction is fine.
+
+func stop_tone() -> void:
+	player.stop_all_notes()
+```
+
+Releasing the old note in the same frame as starting the new one would not overlap them, so there would be no slide.
+
+While the sounding note is released and others are held, the voice goes back to the last of them. What a note's context reads as:
+
+| Note | `is_note_finished()` |
+|---|---|
+| sounding | as in polyphonic playing |
+| held under another | `false`, and `is_note_on()` is `true` |
+| released while under another, or released with another to go back to | `true` at once |
+| more than 16 held: the oldest | `true` |
+| velocity 0 (not played, so it does not cut the held note) | `true` |
+| a one-shot (sustain 0) that ended by itself | `true`, and so are the notes held under it |
+
+`stop_all_notes()` releases the sounding note and finishes the held ones. Mono and legato notes are never counted as stolen. Only the virtual analog engine glides. `ChordSynthConfiguration` voices take over in legato without gliding; resonator voices can not take over without a new attack, since a plucked string or struck object can not be retuned cleanly. A note returned to starts from the sound's own settings: per-note controls it had are gone.
+
 ### Engines
 
 An engine tells the context when its note is over, with the context's `update_amplitude()` (after note-off, below 0.001 ends the note) and, if it ends a note that was not released, `start_release()` first. Modulation sources do not do this for it. In C++, `NoteEnding` (`core/note_ending.h`) applies the rules above, as the virtual analog engine does.

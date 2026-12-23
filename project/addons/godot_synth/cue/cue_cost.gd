@@ -45,7 +45,7 @@ const BUILD_COST: float = 1.0
 ## Methods that change values only: the argument is sampled once per hap.
 const CONTROL_LIKE: Array[String] = [
 	"s", "n", "note", "scale", "transpose", "add", "gain", "velocity", "legato",
-	"lpf", "hpf", "lpq", "attack", "decay", "sustain", "release", "pan", "detune",
+	"lpf", "hpf", "lpq", "attack", "decay", "sustain", "release", "pan", "glide", "detune",
 ]
 
 var diags: Array[Dictionary] = []

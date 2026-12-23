@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Mono and legato voices with glide: `SynthConfiguration.voice_mode` (poly, mono, legato), `glide_time` and `glide_mode`, a per-note `glide` control, and `glide(seconds)` in cues for saved patches with such a voice. Legato takes over without a new attack, releasing the sounding note goes back to the last one held, and glides are the same live and offline at any block size. Off by default; polyphonic sounds are unchanged. See [Mono, legato and glide](docs/modulation.md#mono-legato-and-glide) (`tests/test_mono_glide.gd`).
 - Positional sound: `AudioSynthPlayer.host_path` (or `set_host()`) plays the synth through an `AudioStreamPlayer2D` or `AudioStreamPlayer3D`, with notes, scheduling and the frame clock unchanged. The host's `pitch_scale` and Doppler change the pitch of the voices; the host gets a mono mix. See [Positional Audio](docs/positional-audio.md) (`tests/test_positional.gd`).
 - `CuePlayer.set_track_emitter(instrument, node)` lets one instrument of a cue be heard from a 2D or 3D player, in time with the rest.
 - A demo, `positional/positional_demo.tscn`.

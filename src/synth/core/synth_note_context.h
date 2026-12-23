@@ -58,6 +58,8 @@ private:
 	bool started_silent = false; ///< note_on() was called with velocity 0 or a negative note
 	bool dropped = false; ///< See drop()
 	double end_time = 0.0; ///< Absolute time at which the note entered RELEASED or FINISHED
+	bool ended_held = false; ///< See was_ended_while_held()
+	float glide_offset = 0.0f; ///< Semitones from the note to the pitch heard during a glide
 
 protected:
 	static void _bind_methods();
@@ -209,6 +211,17 @@ public:
 	void drop();
 
 	bool was_started_silent() const { return started_silent; }
+	// True when the note's sound ended by itself while its key was still down.
+	bool was_ended_while_held() const { return ended_held; }
+
+	float get_glide_offset() const { return glide_offset; }
+	void set_glide_offset(float p_semitones) { glide_offset = p_semitones; }
+
+	// Audio thread, mono and legato. This note goes on where p_old is: same
+	// times and level, so that envelopes and LFOs run on. Keeps note and velocity.
+	void continue_from(const SynthNoteContext &p_old);
+	// The note is over at once and no voice plays it (again).
+	void finish_now();
 	/** @brief Absolute time at which the note's amplitude ended (RELEASED or FINISHED). */
 	double get_end_time() const { return end_time; }
 

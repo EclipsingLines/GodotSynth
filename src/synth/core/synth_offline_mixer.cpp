@@ -54,6 +54,7 @@ int SynthOfflineMixer::add_track(const Ref<SynthConfiguration> &p_config, int p_
 	track.playback->set_output_stage(p_config->get_soft_clip(), p_config->get_headroom_db());
 	track.pool.instantiate();
 	track.pool->set_steal_policy(p_steal_policy);
+	track.pool->set_voice_settings(p_config->get_voice_mode(), p_config->get_glide_time(), p_config->get_glide_mode());
 	track.macros = std::make_shared<SynthMacroBlock>();
 	track.macros->declare(p_config);
 	track.playback->set_macro_block(track.macros);

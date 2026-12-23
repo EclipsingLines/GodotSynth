@@ -32,6 +32,8 @@ private:
 	Ref<SynthNoteContext> context;
 	// Where the voice is in the stereo field.
 	SynthPan pan;
+	// A note's own glide time in seconds, or else the configuration's.
+	std::shared_ptr<SynthNoteValue> glide = std::make_shared<SynthNoteValue>(0.0f);
 
 	// Audio thread only (see screen()). A muted voice still runs, so its note
 	// ends and it is freed as usual; its output is silence until the next note.
@@ -94,10 +96,14 @@ public:
 
 	void set_engine(const Ref<AudioStreamGeneratorEngine> &p_engine);
 	Ref<AudioStreamGeneratorEngine> get_engine() const;
-	// Main thread: AudioStreamGeneratorEngine::resolve_target(), and "pan".
+	static constexpr const char *GLIDE_NAME = "glide";
+	static constexpr float MAX_GLIDE_SECONDS = 60.0f;
+
+	// Main thread: AudioStreamGeneratorEngine::resolve_target(), "pan" and "glide".
 	SynthTarget resolve_target(const String &p_name) const;
 	// Audio thread.
 	SynthPan &get_pan() { return pan; }
+	float get_glide_time(float p_default) const { return glide->is_changed() ? glide->value : p_default; }
 	bool is_active() const;
 	bool is_finished() const;
 
@@ -170,7 +176,11 @@ public:
 	// engine's note_start() runs here, so live and offline renders share it. A
 	// note the voice still plays is cut off: its context reads as finished, and
 	// the engine fades its sound out (AudioStreamGeneratorEngine::fade_out_note).
-	void start(const Ref<SynthNoteContext> &p_context);
+	// With p_keep_previous the note before is not dropped (mono: it is still held).
+	void start(const Ref<SynthNoteContext> &p_context, bool p_keep_previous = false);
+	// Audio thread, legato: an active voice goes on with another note, without a
+	// new attack.
+	void takeover(const Ref<SynthNoteContext> &p_context);
 
 	// Only while the audio thread is not mixing this voice: frees it, and lets go
 	// of its note, which reads as finished.

@@ -13,7 +13,22 @@ class EffectChain;
 class SynthConfiguration : public Resource {
 	GDCLASS(SynthConfiguration, Resource);
 
+public:
+	// How many notes sound at once, and what a note does to the one before.
+	enum VoiceMode {
+		VOICE_POLY, ///< Each note has its own voice.
+		VOICE_MONO, ///< One voice; each note starts a new attack.
+		VOICE_LEGATO, ///< One voice; a note that starts while another is held takes over without a new attack.
+	};
+	enum GlideMode {
+		GLIDE_OVERLAP, ///< Only when notes overlap.
+		GLIDE_ALWAYS, ///< From the last note played, also after a gap.
+	};
+
 private:
+	VoiceMode voice_mode = VOICE_POLY;
+	float glide_time = 0.0f;
+	GlideMode glide_mode = GLIDE_OVERLAP;
 	Dictionary parameters;
 	Ref<EffectChain> effect_chain;
 	// Optional. Runs once on the stereo mix of all voices (after the per-voice
@@ -72,7 +87,17 @@ public:
 	void set_reset_phase_on_note(bool p_enabled);
 	bool get_reset_phase_on_note() const;
 
+	void set_voice_mode(VoiceMode p_mode);
+	VoiceMode get_voice_mode() const { return voice_mode; }
+	// Seconds a note takes to slide to its pitch, 0 for none.
+	void set_glide_time(float p_seconds);
+	float get_glide_time() const { return glide_time; }
+	void set_glide_mode(GlideMode p_mode);
+	GlideMode get_glide_mode() const { return glide_mode; }
+
 	virtual Ref<AudioStreamGeneratorEngine> create_engine() const;
 };
 
 } // namespace godot
+VARIANT_ENUM_CAST(godot::SynthConfiguration::VoiceMode);
+VARIANT_ENUM_CAST(godot::SynthConfiguration::GlideMode);
