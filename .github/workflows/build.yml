@@ -146,23 +146,30 @@ jobs:
       # Headless test suite against the freshly built library: tests/verify.sh,
       # the same entry point as local runs (perf tests are left out).
       # The export-test job below also loads the Linux template_release library.
-      - name: Headless Test Suite (Linux debug)
-        if: ${{ matrix.identifier == 'linux' && matrix.target == 'debug' }}
+      - name: Headless Test Suite (Linux and Windows debug)
+        if: ${{ (matrix.identifier == 'linux' || matrix.identifier == 'windows') && matrix.target == 'debug' }}
         shell: bash
+        timeout-minutes: 45
         env:
           GODOT_VERSION: 4.7-stable
         run: |
           set -euo pipefail
-          GODOT_DIR="$RUNNER_TEMP/godot"
+          if [ "${{ matrix.identifier }}" = windows ]; then
+            GODOT_DIR="$(cygpath -u "$RUNNER_TEMP")/godot"
+            zip="Godot_v${GODOT_VERSION}_win64.exe.zip"
+            GODOT="$GODOT_DIR/Godot_v${GODOT_VERSION}_win64_console.exe"
+          else
+            GODOT_DIR="$RUNNER_TEMP/godot"
+            zip="Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+            GODOT="$GODOT_DIR/Godot_v${GODOT_VERSION}_linux.x86_64"
+          fi
           mkdir -p "$GODOT_DIR"
           cd "$GODOT_DIR"
           base="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}"
-          zip="Godot_v${GODOT_VERSION}_linux.x86_64.zip"
           curl -fsSL -o "$zip" "$base/$zip"
           curl -fsSL -o SHA512-SUMS.txt "$base/SHA512-SUMS.txt"
           grep " $zip\$" SHA512-SUMS.txt | sha512sum -c -
           unzip -q "$zip"
-          GODOT="$GODOT_DIR/Godot_v${GODOT_VERSION}_linux.x86_64"
           chmod +x "$GODOT"
           cd "$GITHUB_WORKSPACE"
           GODOT_BIN="$GODOT" PYTHON_BIN="$(command -v python)" bash tests/verify.sh --no-build
