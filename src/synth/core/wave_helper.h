@@ -30,8 +30,14 @@ public:
 
 #define WAVE_ENUM_VALUES "Sine,Square,Triangle,Saw,Log Saw,Exp Saw,Pulse,Noise,Super Saw,Sub Square,Pulse Train,Sine Fold,Additive,Sync Saw"
 
+	// Math::fposmod(phase, 1.0f), without the call into libm for a phase that
+	// is already in range. Adding 0 turns -0 into 0, as fposmod does.
+	static float wrap_phase(float phase) {
+		return phase >= 0.0f && phase < 1.0f ? phase + 0.0f : Math::fposmod(phase, 1.0f);
+	}
+
 	static float get_wave_sample(float phase, WaveType wave_type, float pulse_width = 0.5f, bool unipolar = false) {
-		phase = Math::fposmod(phase, 1.0f); // Ensure phase is 0-1
+		phase = wrap_phase(phase); // Ensure phase is 0-1
 		pulse_width = Math::clamp(pulse_width, 0.01f, 0.99f); // Keep pulse width in valid range
 
 		switch (wave_type) {
@@ -263,17 +269,17 @@ public:
 				// The pulse-width warp only bends the ramp; the only step is
 				// the 1 -> -1 drop at the end of the cycle.
 				float value = get_wave_sample(phase, SAW, pulse_width);
-				phase = Math::fposmod(phase, 1.0f);
+				phase = wrap_phase(phase);
 				return value - poly_blep(phase, dt);
 			}
 			case SQUARE:
 			case PULSE:
 			case SUB_SQUARE: {
-				phase = Math::fposmod(phase, 1.0f);
+				phase = wrap_phase(phase);
 				pulse_width = Math::clamp(pulse_width, 0.01f, 0.99f);
 				float value = (phase < pulse_width) ? 1.0f : -1.0f;
 				value += poly_blep(phase, dt); // Rising step at 0
-				value -= poly_blep(Math::fposmod(phase - pulse_width, 1.0f), dt); // Falling step at pulse_width
+				value -= poly_blep(wrap_phase(phase - pulse_width), dt); // Falling step at pulse_width
 				return value;
 			}
 			default:
