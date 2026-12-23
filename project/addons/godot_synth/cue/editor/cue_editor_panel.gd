@@ -30,10 +30,15 @@ class Entry:
 	var missing: bool = false
 	var read_only: bool = false
 	var error: String = ""
+	## Offers that were restored into this tab. Their files stay until the text
+	## is saved or discarded.
+	var drafts: Array[Dictionary] = []
 
 
-## Where shutdown() keeps unsaved text for the next session.
-var recovery_dir: String = "user://cue_editor_recovery"
+## Where shutdown() keeps unsaved text for the next session. user:// is shared by
+## copies of a project (it goes by the project's name), so the folder's name has
+## the project's path in it.
+var recovery_dir: String = new_recovery_dir()
 var entries: Array[Entry] = []
 var tabs: TabBar
 var bar: HBoxContainer
@@ -51,6 +56,10 @@ var _recovery_label: Label
 var _offers: Array[Dictionary] = []
 var _closing: Entry
 var _style: Dictionary = {}
+
+
+static func new_recovery_dir() -> String:
+	return "user://cue_editor_recovery/" + ProjectSettings.globalize_path("res://").md5_text()
 
 
 func _init() -> void:
@@ -137,7 +146,8 @@ func new_file(path: String) -> bool:
 	if path.get_extension().to_lower() != "cue":
 		path += ".cue"
 	if not FileAccess.file_exists(path):
-		var error := DocumentScript.new(path).write(EXAMPLE)
+		var doc := DocumentScript.new(path)
+		var error := doc.write(EXAMPLE)
 		if error != OK:
 			push_warning("Cue editor: cannot create %s: %s" % [path, error_string(error)])
 			return false
@@ -150,12 +160,20 @@ func save_current() -> Error:
 	return OK if entry == null else save_entry(entry)
 
 
-## Saves every changed file. Returns the paths that could not be written.
+## Saves every changed file, as when a scene is saved. Returns the paths that
+## could not be written. A deleted file is not brought back by this: that takes
+## Ctrl+S in the dock or a button.
 func save_all() -> PackedStringArray:
 	var failed := PackedStringArray()
 	for entry: Entry in entries:
+		if entry.editor.is_modified():
+			check_disk_entry(entry)
+			if entry.missing and entry.editor.is_modified():
+				failed.append(entry.doc.path)
+				continue
 		if save_entry(entry) != OK:
 			failed.append(entry.doc.path)
+	_refresh()
 	return failed
 
 
@@ -176,16 +194,27 @@ func save_entry(entry: Entry, force: bool = false) -> Error:
 	if entry.doc.lossy or entry.doc.is_read_only():
 		entry.read_only = true
 		entry.error = "Not saved: the file is read-only."
+		if entry.doc.lossy:
+			entry.error = "Not saved: the file on disk is not plain UTF-8 text, so it is not written over. " \
+					+ "Copy your text into another file, or repair the file and save again."
 		_refresh()
 		return ERR_FILE_CANT_WRITE
 	var text := entry.editor.get_text()
 	var error := entry.doc.write(text)
 	if error != OK:
 		entry.error = "Not saved: " + error_string(error)
+		if entry.doc.kept_copy != "":
+			# The old file is gone too; say where the text is.
+			entry.error = "Not saved. The file is gone; a copy of your text is in " \
+					+ ProjectSettings.globalize_path(entry.doc.kept_copy)
+			entry.missing = true
+		push_warning("Cue editor: %s: %s" % [path, entry.error])
 		_refresh()
 		return error
 	entry.missing = false
 	entry.editor.set_saved_text(text)
+	_apply_read_only(entry)
+	_settle_drafts(entry, text)
 	_update_resource(path)
 	file_saved.emit(path)
 	_refresh()
@@ -212,13 +241,21 @@ func check_disk_entry(entry: Entry) -> void:
 	entry.missing = state == DocumentScript.DiskState.MISSING
 	if state != DocumentScript.DiskState.CHANGED:
 		entry.conflict = false
+		# The read-only attribute can change without the content.
+		if state == DocumentScript.DiskState.SAME:
+			_apply_read_only(entry)
+			if not entry.read_only and entry.error.begins_with("Not saved: the file is read-only"):
+				entry.error = ""
 		return
 	var fresh := DocumentScript.new(entry.doc.path)
 	if not fresh.read():
+		entry.conflict = true   # there, but not seen: not to be written over
 		return
 	var text := fresh.get_text()
 	# The same text as before or as typed (other line endings, for example).
-	if text == entry.doc.get_text() or text == entry.editor.get_text():
+	# Not for a lossy version under unsaved text, which only looks the same.
+	var same := text == entry.doc.get_text() or text == entry.editor.get_text()
+	if same and not (fresh.lossy and entry.editor.is_modified()):
 		_adopt(entry, fresh)
 	elif not entry.editor.is_modified():
 		entry.editor.replace_text(text)
@@ -235,6 +272,7 @@ func reload(entry: Entry) -> void:
 	if fresh.read():
 		entry.editor.replace_text(fresh.get_text())
 		_adopt(entry, fresh)
+		_release_drafts(entry)
 	_refresh()
 
 
@@ -295,6 +333,7 @@ func close(entry: Entry) -> void:
 	var index := entries.find(entry)
 	if index < 0:
 		return
+	_release_drafts(entry)
 	var current := current_entry()
 	entries.remove_at(index)
 	entry.editor.shutdown()
@@ -313,7 +352,10 @@ func close(entry: Entry) -> void:
 func shutdown() -> void:
 	for entry: Entry in entries:
 		if entry.editor.is_modified():
-			_keep_for_later(entry.doc.path, entry.editor.get_text())
+			var text := entry.editor.get_text()
+			var kept := _keep_for_later(entry.doc.path, text, entry.doc.bytes)
+			if kept != "":
+				_settle_drafts(entry, text, kept)
 		entry.editor.shutdown()
 
 
@@ -325,37 +367,63 @@ func apply_style(style: Dictionary) -> void:
 		_style_editor(entry.editor)
 
 
-## Reads the text that an earlier session left unsaved.
+## Reads the text that an earlier session left unsaved, newest first.
 func load_offers() -> void:
 	_offers.clear()
 	if DirAccess.dir_exists_absolute(recovery_dir):
 		for name: String in DirAccess.get_files_at(recovery_dir):
+			if name.get_extension() != "json":
+				continue
 			var file := recovery_dir.path_join(name)
 			var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(file))
-			if not (data is Dictionary and data.get("path") is String and data.get("text") is String):
+			if not (data is Dictionary and data.get("path") is String and data.get("text") is String
+					and data.get("base") is String and data.get("time") is float):
 				continue
+			var text := _from_base64(data["text"]).get_string_from_utf8()
 			var doc := DocumentScript.new(data["path"])
-			if doc.read() and doc.get_text() == data["text"]:
+			if doc.read() and doc.get_text() == text:
 				DirAccess.remove_absolute(file)   # saved after all
 				continue
-			_offers.append({"file": file, "path": data["path"], "text": data["text"]})
+			_offers.append({"file": file, "path": data["path"], "text": text,
+					"base": _from_base64(data["base"]), "time": data["time"]})
+	_sort_offers()
 	_refresh()
+	if not _offers.is_empty():
+		var paths := PackedStringArray()
+		for offer: Dictionary in _offers:
+			if not offer["path"] in paths:
+				paths.append(offer["path"])
+		print("Cue editor: text that was not saved last time is waiting in the Cue dock: ", ", ".join(paths))
 
 
-## Puts the offered text into the file's tab as an unsaved edit.
+## Puts the offered text into the file's tab as an unsaved edit. The offer's file
+## stays until that text is saved or discarded.
 func restore_offer() -> void:
 	if _offers.is_empty():
 		return
-	var offer: Dictionary = _offers[0]
+	var offer: Dictionary = _offers.pop_front()
 	var path: String = offer["path"]
-	if find_entry(path) == null and not open_file(path):
+	if find_entry(path) == null and not (FileAccess.file_exists(path) and open_file(path)):
 		var doc := DocumentScript.new(path)   # the file is gone
+		doc.set_bytes(offer["base"])
 		_add_entry(doc)
 		current_entry().missing = true
 	var entry := find_entry(path)
 	tabs.current_tab = entries.find(entry)
+	# An offer restored here before is not in the text any more.
+	_release_drafts(entry)
+	offer["before"] = entry.editor.get_text()
+	offer["undone"] = false
 	entry.editor.replace_text(offer["text"])
-	discard_offer()
+	# The version the text was based on: a newer one on disk is a conflict.
+	entry.doc.set_bytes(offer["base"])
+	check_disk_entry(entry)
+	_apply_read_only(entry)
+	if entry.editor.is_modified() or entry.missing:
+		entry.drafts.append(offer)
+	else:
+		DirAccess.remove_absolute(offer["file"])   # the file has this text
+	_refresh()
 
 
 func discard_offer() -> void:
@@ -366,14 +434,57 @@ func discard_offer() -> void:
 	_refresh()
 
 
-func _keep_for_later(path: String, text: String) -> void:
-	DirAccess.make_dir_recursive_absolute(recovery_dir)
+# Returns the recovery file, or "" when it could not be written.
+func _keep_for_later(path: String, text: String, base: PackedByteArray) -> String:
 	# Named after the text too, so an offer that was not answered is not lost.
-	var file := FileAccess.open(recovery_dir.path_join("%s-%s.json" % [path.md5_text(), text.md5_text()]), FileAccess.WRITE)
-	if file == null:
-		push_warning("Cue editor: could not keep the unsaved text of " + path)
+	var file := recovery_dir.path_join("%s-%s.json" % [path.md5_text(), text.md5_text()])
+	# Base64, because JSON.parse_string() rejects some escapes of JSON.stringify().
+	var data := JSON.stringify({"path": path, "time": Time.get_unix_time_from_system(),
+			"text": _to_base64(text.to_utf8_buffer()), "base": _to_base64(base)})
+	var doc := DocumentScript.new(file)
+	if doc.write(data) != OK:
+		push_warning(("Cue editor: could not keep the unsaved text of %s %s" % [path, doc.kept_copy]).strip_edges())
+		return ""
+	return file
+
+
+# The text of the tab was saved, discarded or kept for later: its restored offers
+# are done with, unless the user went back to what was there before.
+func _settle_drafts(entry: Entry, text: String, keep_file: String = "") -> void:
+	for offer: Dictionary in entry.drafts.duplicate():
+		if text != offer["before"] and not offer.get("undone", false):
+			if offer["file"] != keep_file:
+				DirAccess.remove_absolute(offer["file"])
+			entry.drafts.erase(offer)
+	_release_drafts(entry)
+
+
+# Offers again what was restored but neither saved nor discarded.
+func _release_drafts(entry: Entry) -> void:
+	if entry.drafts.is_empty():
 		return
-	file.store_string(JSON.stringify({"path": path, "text": text}))
+	_offers.append_array(entry.drafts)
+	entry.drafts.clear()
+	_sort_offers()
+
+
+func _sort_offers() -> void:
+	_offers.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["time"] > b["time"])
+
+
+# Marshalls reports an error for an empty array.
+static func _to_base64(bytes: PackedByteArray) -> String:
+	return "" if bytes.is_empty() else Marshalls.raw_to_base64(bytes)
+
+
+static func _from_base64(text: String) -> PackedByteArray:
+	return PackedByteArray() if text.is_empty() else Marshalls.base64_to_raw(text)
+
+
+# "2026-01-31 18:05", in local time.
+static func _local_time(unix_time: float) -> String:
+	var bias: int = Time.get_time_zone_from_system()["bias"]
+	return Time.get_datetime_string_from_unix_time(int(unix_time) + bias * 60, true).left(16)
 
 
 func _add_entry(doc: DocumentScript) -> void:
@@ -390,6 +501,7 @@ func _add_entry(doc: DocumentScript) -> void:
 	doc.lossy = doc.lossy or entry.editor.get_text() != text
 	entry.editor.modified_changed.connect(func(_modified: bool) -> void: _refresh())
 	entry.editor.save_requested.connect(func() -> void: save_entry(entry))
+	entry.editor.text_changed.connect(_on_entry_text_changed.bind(entry))
 	entries.append(entry)
 	_apply_read_only(entry)
 	tabs.set_block_signals(true)
@@ -450,12 +562,13 @@ func _refresh() -> void:
 			message = "%s changed on disk, and you have unsaved changes." % current.doc.path.get_file()
 			buttons = ["reload", "keep"]
 		elif current.missing:
-			message = "%s was moved or deleted. The text is still here." % current.doc.path
+			message = current.error if current.error != "" \
+					else "%s was moved or deleted. The text is still here." % current.doc.path
 			buttons = ["recreate"]
 		elif current.error != "":
 			message = current.error
 		elif current.doc.lossy:
-			message = "This file is not plain UTF-8 text, so it is read-only here."
+			message = "This file is not plain UTF-8 text (or has a lone carriage return), so it is read-only here."
 		elif current.read_only:
 			message = "This file is read-only."
 	bar.visible = message != ""
@@ -465,7 +578,11 @@ func _refresh() -> void:
 
 	recovery_bar.visible = not _offers.is_empty()
 	if not _offers.is_empty():
-		_recovery_label.text = "Unsaved text of %s from an earlier session." % _offers[0]["path"]
+		var offer: Dictionary = _offers[0]
+		_recovery_label.text = "Not saved last time (%s): %s" % [_local_time(offer["time"]), offer["path"]]
+		if _offers.size() > 1:
+			_recovery_label.text += "  (1 of %d)" % _offers.size()
+		_recovery_label.tooltip_text = _recovery_label.text
 
 
 func _style_editor(editor: CodeEditorScript) -> void:
@@ -486,6 +603,16 @@ func _style_editor(editor: CodeEditorScript) -> void:
 		editor.code.add_theme_color_override("font_color", _style["colors"]["text"])
 
 
+# A restore that was undone does not count as used, whatever is saved later.
+func _on_entry_text_changed(entry: Entry) -> void:
+	for offer: Dictionary in entry.drafts:
+		var text := entry.editor.get_text()
+		if text == offer["before"]:
+			offer["undone"] = true
+		elif text == offer["text"]:
+			offer["undone"] = false
+
+
 func _on_tab_changed(_index: int) -> void:
 	var entry := current_entry()
 	if entry != null:
@@ -503,6 +630,7 @@ func _on_close_save() -> void:
 
 func _on_close_action(action: StringName) -> void:
 	if action == &"discard" and _closing != null:
+		_settle_drafts(_closing, _closing.editor.get_text())
 		close(_closing)
 		_closing = null
 		close_dialog.hide()
@@ -555,5 +683,6 @@ static func _make_bar_label(parent: Control) -> Label:
 	var label := Label.new()
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.clip_text = true
+	label.mouse_filter = Control.MOUSE_FILTER_PASS   # for the tooltip
 	parent.add_child(label)
 	return label

@@ -55,10 +55,11 @@ With the Godot Synth plugin enabled, double-click a `.cue` file in the FileSyste
 - Errors and warnings appear shortly after you stop typing: the line is marked, and the list below the text gives line, column and code. Click a message to jump there. A syntax error is reported one at a time.
 - Ctrl+S saves the cue you are typing in, and saving the scene saves every changed cue. Undo and redo belong to the text. Ctrl+K (or Ctrl+/) comments lines out and Ctrl+F finds (Cmd on macOS).
 - A file changed by another program is reloaded if you have no unsaved text (undo brings the old text back). Otherwise the dock asks whether to reload or keep yours.
-- A moved file keeps its tab. A deleted one keeps its text until you save it again or close the tab.
-- Text left unsaved when the editor closes or the plugin is disabled is offered again the next time.
+- A moved file keeps its tab. A deleted one keeps its text; saving the scene does not bring the file back, only Ctrl+S in the dock or **Save it again** does.
+- Text left unsaved when the editor closes or the plugin is disabled (also after **Don't save**) is offered again the next time, with the time it was kept. The Output panel says so. The copy is kept until you save or discard the text.
+- A file that is not plain UTF-8, or that has a lone carriage return, is shown read-only.
 
-There is no code completion, hover help or playback in the editor yet. The text control, `addons/godot_synth/cue/editor/cue_code_editor.gd`, does not depend on the Godot editor, so a game can use it too.
+There is no code completion, hover help or playback in the editor yet.
 
 ## 2. Change state
 

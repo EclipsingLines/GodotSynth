@@ -45,6 +45,12 @@ func _run() -> void:
 	test_changed_on_disk()
 	test_files()
 	test_recovery()
+	test_failed_writes()
+	test_links_and_permissions()
+	await test_lone_return()
+	test_tabs_that_keep_text()
+	await test_deleted_and_read_only()
+	await test_drafts()
 	await test_shutdown()
 	await process_frame
 	await process_frame
@@ -97,9 +103,19 @@ func test_highlighting() -> void:
 	for line: String in broken:
 		var last := -1
 		for span: Array in h.scan(line):
-			ok = ok and span[0] > last and span[0] < line.length() and HighlighterScript.DARK.has(span[1])
+			ok = ok and span[0] > last and span[0] < line.length() and HighlighterScript.KINDS.has(span[1])
 			last = span[0]
 	check("broken lines give ascending, known spans", ok)
+
+	var edit := CodeEdit.new()
+	edit.syntax_highlighter = h
+	h.set_colors({"text": Color.RED, "keyword": Color.GREEN})
+	edit.text = "state a:\n" + "state ".repeat(HighlighterScript.LONG_LINE)
+	check("a very long line is left in one colour",
+			not h.get_line_syntax_highlighting(0).is_empty() and h.get_line_syntax_highlighting(1).is_empty())
+	check("a colour that is left out is the text colour",
+			h.get_color("number") == Color.RED and h.get_color("keyword") == Color.GREEN)
+	edit.free()
 
 	var missing: Array[String] = []
 	for word: String in CueLib.FUNCTIONS:
@@ -115,7 +131,6 @@ func test_highlighting() -> void:
 		if kind_at(h, "s(\"%s\")" % word, word) != "instrument":
 			missing.append(word)
 	check("every word of the language tables is coloured", missing.is_empty(), str(missing))
-	check("both palettes name the same colours", HighlighterScript.DARK.keys() == HighlighterScript.LIGHT.keys())
 
 
 func wait_checked(editor: CodeScript) -> void:
@@ -153,6 +168,7 @@ func test_corpus() -> void:
 func test_diagnostics() -> void:
 	var editor := CodeScript.new()
 	root.add_child(editor)
+	editor.set_mark_icons(GradientTexture1D.new(), GradientTexture2D.new())
 	editor.set_text("let unused = s(\"kick\")\nstate a:\n  s(\"gong\")\n")
 	await wait_checked(editor)
 	var code := editor.code
@@ -465,6 +481,404 @@ func test_recovery() -> void:
 	panel.free()
 
 
+func bytes_of(path: String) -> PackedByteArray:
+	return FileAccess.get_file_as_bytes(path)
+
+
+func hidden_files(dir: String) -> PackedStringArray:
+	var access := DirAccess.open(dir)
+	access.include_hidden = true
+	var out := PackedStringArray()
+	for name: String in access.get_files():
+		if name.begins_with("."):
+			out.append(name)
+	return out
+
+
+# A folder of its own with one cue in it, and no recovery files from before.
+func fresh_file(folder: String, text: String) -> String:
+	var dir := DIR.path_join(folder)
+	remove_tree(dir)
+	remove_tree(DIR.path_join("recovery"))
+	DirAccess.make_dir_recursive_absolute(dir)
+	write(dir.path_join("x.cue"), text)
+	return dir.path_join("x.cue")
+
+
+func recovery_files() -> PackedStringArray:
+	var dir := DIR.path_join("recovery")
+	return DirAccess.get_files_at(dir) if DirAccess.dir_exists_absolute(dir) else PackedStringArray()
+
+
+func drop(panel: PanelScript) -> void:
+	panel.shutdown()
+	panel.free()
+
+
+# A disk that takes only the first `room` bytes of a file and says nothing.
+func full_disk(room: int) -> Callable:
+	return func(path: String, bytes: PackedByteArray) -> void:
+		var file := FileAccess.open(path, FileAccess.WRITE)
+		file.store_buffer(bytes.slice(0, room))
+		file.close()
+
+
+func test_failed_writes() -> void:
+	var path := fresh_file("writes", GOOD)
+	var dir := path.get_base_dir()
+	var saved: Array = []
+	var panel := make_panel(saved)
+	panel.open_file(path)
+	var long := "// " + "a long line of text\n// ".repeat(1000) + "\n"
+	type(panel, long)
+	for room: int in [0, 4096]:
+		DocumentScript.store_hook = full_disk(room)
+		var error := panel.save_current()
+		panel.check_disk()
+		check("a full disk (%d bytes fit) fails the save and keeps file and text" % room,
+				error != OK and read(path) == GOOD and text_of(panel) == long + GOOD
+				and panel.unsaved_paths().size() == 1 and saved.is_empty() and panel.bar.visible
+				and hidden_files(dir).is_empty(), "%s %d %d" % [error_string(error), read(path).length(), text_of(panel).length()])
+	panel.shutdown()
+	check("a full disk at quit leaves no broken recovery file", recovery_files().is_empty(), str(recovery_files()))
+	DocumentScript.store_hook = Callable()
+	check("a long text is stored whole", panel.save_current() == OK and read(path) == long + GOOD, str(read(path).length()))
+
+	# A rename that is refused, as when another program holds the file.
+	type(panel, "// held\n")
+	DocumentScript.rename_hook = func(_from: String, _to: String) -> Error: return FAILED
+	check("a refused rename keeps the old file and leaves nothing",
+			panel.save_current() != OK and read(path) == long + GOOD and panel.unsaved_paths().size() == 1
+			and hidden_files(dir).is_empty(), str(hidden_files(dir)))
+
+	# Windows: the old file is deleted, then the move fails.
+	var names: Array = []
+	DocumentScript.rename_hook = func(from: String, to: String) -> Error:
+		names.append(from)
+		DirAccess.remove_absolute(to)
+		return FAILED
+	var error := panel.save_current()
+	var kept := hidden_files(dir)
+	check("when the old file is gone the new copy is kept",
+			error != OK and not FileAccess.file_exists(path) and kept.size() == 1
+			and read(dir.path_join(kept[0])) == "// held\n" + long + GOOD, str(kept))
+	check("the rename was tried again", names.size() == DocumentScript.RENAME_TRIES, str(names.size()))
+	check("and the panel says where the copy is",
+			kept.size() == 1 and panel.bar.visible and kept[0] in panel.bar_label.text
+			and panel.current_entry().missing and panel.unsaved_paths().size() == 1, panel.bar_label.text)
+	panel.check_disk()
+	check("also after looking at the disk again", kept.size() == 1 and kept[0] in panel.bar_label.text, panel.bar_label.text)
+
+	# A leftover like that one must not be in the way.
+	DocumentScript.rename_hook = Callable()
+	check("a leftover does not block the next save",
+			panel.save_entry(panel.current_entry(), true) == OK and read(path) == "// held\n" + long + GOOD
+			and hidden_files(dir) == kept, str(hidden_files(dir)))
+
+	var tries: Array = []
+	DocumentScript.rename_hook = func(from: String, to: String) -> Error:
+		tries.append(from)
+		if tries.size() == 1:
+			DirAccess.remove_absolute(to)
+			return FAILED
+		return DirAccess.rename_absolute(from, to)
+	type(panel, "// once\n")
+	check("a rename that works the second time saves", panel.save_current() == OK and read(path).begins_with("// once\n"))
+
+	var temps: Array = []
+	DocumentScript.rename_hook = func(from: String, to: String) -> Error:
+		temps.append(from.get_file())
+		return DirAccess.rename_absolute(from, to)
+	DocumentScript.new(dir.path_join("y.cue")).write(GOOD)
+	DocumentScript.new(dir.path_join("z.cue")).write(GOOD)
+	check("temporary names are hidden, apart and not cues",
+			temps.size() == 2 and temps[0] != temps[1] and temps[0].begins_with(".") and temps[1].begins_with(".")
+			and temps[0].get_extension() == "saving" and temps[1].get_extension() == "saving", str(temps))
+	DocumentScript.rename_hook = Callable()
+	drop(panel)
+
+
+func test_links_and_permissions() -> void:
+	if OS.get_name() == "Windows":
+		return
+	var path := fresh_file("links", GOOD)
+	var dir := path.get_base_dir()
+	var access := DirAccess.open(dir)
+	DirAccess.make_dir_recursive_absolute(dir.path_join("in"))
+	var real := ProjectSettings.globalize_path(path)
+	# A relative link in a folder, and a link to that link.
+	access.create_link("../x.cue", ProjectSettings.globalize_path(dir.path_join("in/one.cue")))
+	access.create_link("in/one.cue", ProjectSettings.globalize_path(dir.path_join("two.cue")))
+	var mode := FileAccess.UNIX_READ_OWNER | FileAccess.UNIX_WRITE_OWNER
+	FileAccess.set_unix_permissions(real, mode)
+	var doc := DocumentScript.new(dir.path_join("two.cue"))
+	doc.read()
+	check("saving through symbolic links writes the file and keeps the links",
+			doc.write(OTHER) == OK and read(path) == OTHER and access.is_link(dir.path_join("two.cue"))
+			and access.is_link(dir.path_join("in/one.cue")), read(path))
+	check("and keeps the permissions", FileAccess.get_unix_permissions(path) == mode, str(FileAccess.get_unix_permissions(path)))
+
+
+func test_lone_return() -> void:
+	for other: String in ["a\rb\n", "a\r\r\nb\n"]:
+		var path := fresh_file("cr", "start\n")
+		var panel := make_panel()
+		panel.open_file(path)
+		write(path, other)
+		panel.check_disk()
+		await process_frame
+		panel.save_all()
+		check("a lone return that appears on disk is never written back (%s)" % other.c_escape(),
+				read(path) == other and panel.current_entry().read_only and not panel.current_entry().editor.code.editable
+				and panel.unsaved_paths().is_empty(), read(path).c_escape())
+		drop(panel)
+
+	var path := fresh_file("cr", "start\n")
+	var panel := make_panel()
+	panel.open_file(path)
+	type(panel, "// mine\n")
+	write(path, "sta\rrt\n")   # reads like the text that was opened
+	panel.check_disk()
+	check("such a version under unsaved text is a conflict", panel.current_entry().conflict)
+	panel.keep_mine(panel.current_entry())
+	check("keeping the text does not write over it, and says why",
+			panel.save_current() != OK and read(path) == "sta\rrt\n" and text_of(panel) == "// mine\nstart\n"
+			and "UTF-8" in panel.bar_label.text, panel.bar_label.text)
+	drop(panel)
+
+
+func test_tabs_that_keep_text() -> void:
+	var path := fresh_file("tabs", GOOD)
+	var panel := make_panel()
+	panel.open_file(path)
+	write(path, GOOD.replace("kick", "bass"))
+	panel.check_disk()
+	check("a change of the same length is noticed", text_of(panel) == GOOD.replace("kick", "bass"), text_of(panel))
+
+	var other := path.get_base_dir().path_join("y.cue")
+	write(other, OTHER)
+	panel.open_file(other)
+	type(panel, "// y\n")
+	panel.move_file(path, other)
+	var texts: Array = panel.entries.map(func(e: PanelScript.Entry) -> String: return e.editor.get_text())
+	check("a file moved onto an unsaved tab does not close it", "// y\n" + OTHER in texts, str(texts))
+
+	panel.close(panel.entries[0])
+	var disk := read(other)
+	write(other, BAD)
+	panel.request_close(0)
+	panel.close_dialog.confirmed.emit()
+	check("a tab stays open when its Save on closing fails",
+			panel.entries.size() == 1 and text_of(panel) == "// y\n" + OTHER and read(other) == BAD, disk)
+	drop(panel)
+
+	var mixed := "a\r\nb\r\nc\nd\r\n"
+	path = fresh_file("tabs", mixed)
+	panel = make_panel()
+	panel.open_file(path)
+	type(panel, "x")
+	panel.save_current()
+	check("mixed line endings are saved with the more common one", read(path) == "xa\r\nb\r\nc\r\nd\r\n", read(path).c_escape())
+	drop(panel)
+
+
+func test_deleted_and_read_only() -> void:
+	var path := fresh_file("gone", GOOD)
+	var panel := make_panel()
+	panel.open_file(path)
+	type(panel, "// mine\n")
+	DirAccess.remove_absolute(path)
+	var failed := panel.save_all()
+	check("saving a scene does not bring back a deleted file with unsaved text",
+			failed == PackedStringArray([path]) and not FileAccess.file_exists(path)
+			and panel.current_entry().missing and panel.unsaved_paths().size() == 1, str(failed))
+	press(panel.current_entry().editor, KEY_S)
+	check("Ctrl+S in the dock does", read(path) == "// mine\n" + GOOD, read(path))
+
+	var editor := panel.current_entry().editor
+	var saves: Array = []
+	editor.save_requested.connect(func() -> void: saves.append(true))
+	var key := InputEventKey.new()
+	key.keycode = KEY_S
+	key.ctrl_pressed = true
+	key.meta_pressed = OS.get_name() == "macOS"
+	key.pressed = true
+	editor.find_field.gui_input.emit(key)
+	editor.messages.gui_input.emit(key)
+	check("Ctrl+S also saves from the find field and the message list", saves.size() == 2, str(saves.size()))
+
+	var read_only := FileAccess.UNIX_READ_OWNER
+	var writable := FileAccess.UNIX_READ_OWNER | FileAccess.UNIX_WRITE_OWNER
+	if FileAccess.set_unix_permissions(path, read_only) != OK:
+		drop(panel)
+		return
+	type(panel, "// more\n")
+	await process_frame
+	panel.check_disk()
+	check("unsaved text stays editable when its file turns read-only",
+			panel.current_entry().read_only and panel.current_entry().editor.code.editable)
+	check("but is not written", panel.save_current() != OK and read(path) == "// mine\n" + GOOD)
+	FileAccess.set_unix_permissions(path, writable)
+	check("after a successful save the tab is no longer read-only",
+			panel.save_current() == OK and not panel.current_entry().read_only and not panel.bar.visible
+			and not panel.tabs.get_tab_title(0).contains("read-only"), panel.tabs.get_tab_title(0))
+	FileAccess.set_unix_permissions(path, read_only)
+	panel.check_disk()
+	check("an unchanged tab locks", not panel.current_entry().editor.code.editable)
+	FileAccess.set_unix_permissions(path, writable)
+	panel.check_disk()
+	check("and unlocks when the file is writable again",
+			panel.current_entry().editor.code.editable and not panel.current_entry().read_only and not panel.bar.visible)
+
+	# Read-only, then deleted, then written anew.
+	FileAccess.set_unix_permissions(path, read_only)
+	panel.check_disk()
+	FileAccess.set_unix_permissions(path, writable)
+	DirAccess.remove_absolute(path)
+	panel.check_disk()
+	check("a read-only file that is deleted and saved again is not read-only any more",
+			panel.save_entry(panel.current_entry(), true) == OK and not panel.current_entry().read_only
+			and panel.current_entry().editor.code.editable and not panel.bar.visible, panel.tabs.get_tab_title(0))
+	drop(panel)
+
+
+# One session that leaves `text` unsaved in the file and ignores any offer.
+func leave_unsaved(path: String, text: String) -> void:
+	var panel := make_panel()
+	panel.open_file(path)
+	panel.current_entry().editor.replace_text(text)
+	drop(panel)
+	OS.delay_msec(20)
+
+
+func test_drafts() -> void:
+	check("the recovery folder is of this project's path",
+			PanelScript.new_recovery_dir().get_file() == ProjectSettings.globalize_path("res://").md5_text())
+
+	var path := fresh_file("drafts", GOOD)
+	var odd := "// a" + String.chr(11) + "b" + String.chr(12) + " é 🎵\n"
+	leave_unsaved(path, odd)
+	var panel := make_panel()
+	panel.restore_offer()
+	check("text with a vertical tab is recovered", panel.current_entry() != null and text_of(panel) == odd,
+			str(recovery_files()))
+	drop(panel)
+
+	path = fresh_file("drafts", GOOD)
+	leave_unsaved(path, "")
+	panel = make_panel()
+	panel.restore_offer()
+	check("so is an emptied text", panel.current_entry() != null and text_of(panel).is_empty())
+	drop(panel)
+
+	path = fresh_file("drafts", GOOD)
+	leave_unsaved(path, "// draft\n")
+	write(path, OTHER)
+	panel = make_panel()
+	panel.restore_offer()
+	check("a draft older than the file is a conflict, not a save over it",
+			panel.current_entry().conflict and panel.save_current() == ERR_BUSY and read(path) == OTHER
+			and panel.save_all().size() == 1 and read(path) == OTHER and text_of(panel) == "// draft\n", read(path))
+	check("its file is still there", recovery_files().size() == 1, str(recovery_files()))
+	drop(panel)
+	panel = make_panel()
+	panel.restore_offer()
+	check("and the conflict is there again next time", panel.current_entry().conflict and recovery_files().size() == 1)
+	panel.keep_mine(panel.current_entry())
+	check("saving it deletes the recovery file",
+			panel.save_current() == OK and read(path) == "// draft\n" and recovery_files().is_empty(), str(recovery_files()))
+	drop(panel)
+
+	path = fresh_file("drafts", GOOD)
+	leave_unsaved(path, "// draft\n")
+	panel = make_panel()
+	panel.restore_offer()
+	var kept := recovery_files()
+	check("Restore does not delete the recovery file", kept.size() == 1 and not panel.recovery_bar.visible, str(kept))
+	panel.request_close(0)
+	panel.close_dialog.custom_action.emit(&"discard")
+	check("discarding the text does", recovery_files().is_empty(), str(recovery_files()))
+	drop(panel)
+
+	# Neither saved nor discarded: undone, then something else is saved.
+	leave_unsaved(path, "// draft\n")
+	panel = make_panel()
+	panel.restore_offer()
+	await process_frame
+	panel.current_entry().editor.code.undo()
+	await process_frame
+	panel.save_current()
+	type(panel, "// other\n")
+	await process_frame
+	panel.save_current()
+	check("a restore that was undone keeps its file through a save",
+			recovery_files().size() == 1 and panel.recovery_bar.visible, str(recovery_files()))
+	panel.restore_offer()
+	panel.reload(panel.current_entry())
+	panel.close(panel.current_entry())
+	check("so does closing a tab without saving or discarding",
+			recovery_files().size() == 1 and panel.recovery_bar.visible)
+	drop(panel)
+
+	panel = make_panel()
+	panel.restore_offer()
+	await process_frame
+	panel.current_entry().editor.code.undo()
+	await process_frame
+	panel.close(panel.current_entry())
+	check("closing after undoing a restore offers the draft again", panel.recovery_bar.visible)
+	panel.restore_offer()
+	type(panel, "// newer\n")
+	await process_frame
+	DocumentScript.store_hook = full_disk(4)
+	panel.shutdown()
+	panel.free()
+	DocumentScript.store_hook = Callable()
+	check("a draft stays when the newer text cannot be kept at quit", recovery_files().size() == 1, str(recovery_files()))
+
+	# Restored, edited on and left unsaved: only the newer text is kept.
+	panel = make_panel()
+	panel.restore_offer()
+	type(panel, "// further\n")
+	await process_frame
+	drop(panel)
+	panel = make_panel()
+	panel.restore_offer()
+	check("a restored and edited text replaces its draft",
+			recovery_files().size() == 1 and text_of(panel) == "// further\n// draft\n", str(recovery_files()))
+	drop(panel)
+
+	path = fresh_file("drafts", GOOD)
+	for text: String in ["// one\n", "// two\n", "// one\n"]:
+		leave_unsaved(path, text)
+		OS.delay_msec(1000)
+	panel = make_panel()
+	check("different drafts are all kept, the same one once", recovery_files().size() == 2, str(recovery_files()))
+	check("the label has the time and says the text was not saved",
+			panel.recovery_bar.visible and panel._recovery_label.text.begins_with("Not saved last time (20")
+			and "(1 of 2)" in panel._recovery_label.text, panel._recovery_label.text)
+	panel.restore_offer()
+	var first := text_of(panel)
+	panel.restore_offer()
+	check("the newest is offered first", first == "// one\n" and text_of(panel) == "// two\n", first + text_of(panel))
+	check("and the one it replaced is offered again", panel.recovery_bar.visible and recovery_files().size() == 2)
+	panel.save_current()
+	check("saving deletes only the draft that was saved", recovery_files().size() == 1, str(recovery_files()))
+	drop(panel)
+
+	path = fresh_file("drafts", "a\r\nb\r\n")
+	leave_unsaved(path, "a\nc\n")
+	DirAccess.remove_absolute(path)
+	panel = make_panel()
+	panel.restore_offer()
+	check("a draft of a deleted file is restored", panel.current_entry() != null and text_of(panel) == "a\nc\n"
+			and panel.current_entry().missing and recovery_files().size() == 1)
+	check("and saved with the line endings it had",
+			panel.save_current() == OK and read(path) == "a\r\nc\r\n" and recovery_files().is_empty(), read(path).c_escape())
+	drop(panel)
+	remove_tree(DIR.path_join("recovery"))
+
+
 # Freed while a check runs, and taken out of the tree and put back (a moved dock).
 func test_shutdown() -> void:
 	var long := "state a:\n" + "  s(\"bass\").slow(64)\n".repeat(600)
@@ -488,9 +902,11 @@ func test_shutdown() -> void:
 func remove_tree(path: String) -> void:
 	if not DirAccess.dir_exists_absolute(path):
 		return
-	for name: String in DirAccess.get_files_at(path):
+	var access := DirAccess.open(path)
+	access.include_hidden = true   # temporary files and links
+	for name: String in access.get_files():
 		FileAccess.set_unix_permissions(path.path_join(name), FileAccess.UNIX_READ_OWNER | FileAccess.UNIX_WRITE_OWNER)
 		DirAccess.remove_absolute(path.path_join(name))
-	for name: String in DirAccess.get_directories_at(path):
+	for name: String in access.get_directories():
 		remove_tree(path.path_join(name))
 	DirAccess.remove_absolute(path)

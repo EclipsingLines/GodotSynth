@@ -1,12 +1,9 @@
 @tool
 extends VBoxContainer
 ## A text editor for one cue: CodeEdit with cue highlighting, comment toggling,
-## find, and the diagnostics of CueChecker while typing. It knows nothing of the
-## Godot editor, so a game can use it too:
-##
-##     var editor = preload("res://addons/godot_synth/cue/editor/cue_code_editor.gd").new()
-##     add_child(editor)
-##     editor.set_text(FileAccess.get_file_as_string("user://song.cue"))
+## find, and the diagnostics of CueChecker while typing. It does not use
+## EditorInterface, so the tests can run it headless. Colours and icons come from
+## the panel's style.
 ##
 ## Keys: Ctrl+S asks to save, Ctrl+K or Ctrl+/ toggles comments, Ctrl+F finds
 ## (Cmd on macOS).
@@ -51,9 +48,6 @@ func _init() -> void:
 	_runner = RunnerScript.new(catalog.validator_catalog())
 	_runner.finished.connect(_on_checked)
 	_highlighter = HighlighterScript.new(catalog.instrument_names())
-	_error_icon = _make_icon(Color("ff5f5f"), false)
-	_warning_icon = _make_icon(Color("ffcc4d"), true)
-
 	var split := VSplitContainer.new()
 	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_child(split)
@@ -85,6 +79,7 @@ func _init() -> void:
 	messages.custom_minimum_size.y = 64.0
 	messages.item_selected.connect(_on_message_selected)
 	messages.item_activated.connect(_on_message_selected)
+	messages.gui_input.connect(_on_save_key.bind(messages))
 	split.add_child(messages)
 
 	_build_find_bar()
@@ -282,7 +277,7 @@ func find(backwards: bool = false) -> bool:
 
 
 ## Colours by the names of cue_highlighter.gd. An empty dictionary goes back to
-## the default, which follows the theme.
+## the default: no highlighting, in the theme's font colour.
 func set_colors(colors: Dictionary) -> void:
 	_custom_colors = not colors.is_empty()
 	if _custom_colors:
@@ -299,9 +294,7 @@ func set_mark_icons(error_icon: Texture2D, warning_icon: Texture2D) -> void:
 
 
 func _use_default_colors() -> void:
-	# Light text means a dark background.
-	var font_color := code.get_theme_color("font_color")
-	_highlighter.set_colors(HighlighterScript.DARK if font_color.get_luminance() > 0.5 else HighlighterScript.LIGHT)
+	_highlighter.set_colors({"text": code.get_theme_color("font_color")})
 	code.queue_redraw()
 
 
@@ -381,6 +374,16 @@ func _on_code_input(event: InputEvent) -> void:
 	code.accept_event()
 
 
+# Ctrl+S in the message list or the find field is meant for this cue too; left
+# to the editor it would only save the scene.
+func _on_save_key(event: InputEvent, control: Control) -> void:
+	var key := event as InputEventKey
+	if key != null and key.pressed and key.keycode == KEY_S and key.is_command_or_control_pressed() \
+			and not key.alt_pressed and not key.shift_pressed:
+		save_requested.emit()
+		control.accept_event()
+
+
 func _build_find_bar() -> void:
 	find_bar = HBoxContainer.new()
 	find_bar.hide()
@@ -390,6 +393,7 @@ func _build_find_bar() -> void:
 	find_field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	find_field.text_changed.connect(func(text: String) -> void: code.set_search_text(text))
 	find_field.gui_input.connect(_on_find_input)
+	find_field.gui_input.connect(_on_save_key.bind(find_field))
 	find_bar.add_child(find_field)
 	for entry: Array in [["Previous", find.bind(true)], ["Next", find.bind(false)], ["Close", close_find]]:
 		var button := Button.new()
@@ -409,15 +413,3 @@ func _on_find_input(event: InputEvent) -> void:
 	else:
 		return
 	find_field.accept_event()
-
-
-static func _make_icon(color: Color, triangle: bool) -> Texture2D:
-	var image := Image.create_empty(16, 16, false, Image.FORMAT_RGBA8)
-	for y: int in 16:
-		for x: int in 16:
-			var inside := Vector2(x - 7.5, y - 7.5).length() <= 6.0
-			if triangle:
-				inside = y >= 2 and y <= 13 and absf(x - 7.5) <= (y - 1) * 0.55
-			if inside:
-				image.set_pixel(x, y, color)
-	return ImageTexture.create_from_image(image)

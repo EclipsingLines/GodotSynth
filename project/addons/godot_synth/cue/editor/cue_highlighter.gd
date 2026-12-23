@@ -8,22 +8,13 @@ extends SyntaxHighlighter
 ## CueLib.FUNCTIONS, CueTheory.SCALES and the instrument catalog.
 
 ## The colour names set_colors() takes.
-const DARK: Dictionary = {
-	"text": Color("cdced2"), "symbol": Color("abc9ff"), "keyword": Color("ff7085"),
-	"function": Color("57b3ff"), "instrument": Color("8fffdb"), "scale": Color("c7ffed"),
-	"number": Color("a1ffe0"), "comment": Color("7b818c"), "string": Color("ffeda1"),
-	"rest": Color("8b93a3"), "bracket": Color("ffb373"), "repeat": Color("ff8ccc"),
-	"alternation": Color("c99bff"), "probability": Color("a5e075"),
-}
-const LIGHT: Dictionary = {
-	"text": Color("2a2c30"), "symbol": Color("1d4f9e"), "keyword": Color("b3123c"),
-	"function": Color("005fb8"), "instrument": Color("006b5b"), "scale": Color("2f7a4a"),
-	"number": Color("0f7d55"), "comment": Color("6c7078"), "string": Color("7a5c00"),
-	"rest": Color("70757f"), "bracket": Color("a84d00"), "repeat": Color("a3126e"),
-	"alternation": Color("6a2fbf"), "probability": Color("3f7a00"),
-}
+const KINDS: PackedStringArray = ["text", "symbol", "keyword", "function", "instrument", "scale",
+		"number", "comment", "string", "rest", "bracket", "repeat", "alternation", "probability"]
+## Longer lines are left in one colour: nobody reads them, and colouring one
+## would slow down every key.
+const LONG_LINE: int = 4000
 
-var _colors: Dictionary = DARK.duplicate()
+var _colors: Dictionary = {}
 var _keywords: Dictionary = {}
 var _scales: Dictionary = {}
 var _instruments: Dictionary = {}
@@ -38,25 +29,27 @@ func _init(instruments: PackedStringArray = PackedStringArray()) -> void:
 		_instruments[word] = true
 
 
-## Replaces the colours. Names that are left out keep their dark default.
+## Replaces the colours. Names that are left out get the colour of "text".
 func set_colors(colors: Dictionary) -> void:
-	_colors = DARK.duplicate()
-	_colors.merge(colors, true)
+	_colors = colors.duplicate()
 	clear_highlighting_cache()
 
 
 func get_color(kind: String) -> Color:
-	return _colors[kind]
+	return _colors.get(kind, _colors.get("text", Color.WHITE))
 
 
 func _get_line_syntax_highlighting(line: int) -> Dictionary:
 	var out: Dictionary = {}
 	var last := ""
-	for span: Array in scan(get_text_edit().get_line(line)):
+	var text := get_text_edit().get_line(line)
+	if text.length() > LONG_LINE:
+		return out
+	for span: Array in scan(text):
 		# TextEdit wants {column: {"color": Color}} in ascending column order.
 		if span[1] != last:
 			last = span[1]
-			out[span[0]] = {"color": _colors[last]}
+			out[span[0]] = {"color": get_color(last)}
 	return out
 
 
