@@ -6,6 +6,7 @@ var catalog: CueCatalog
 var sink: CueSink
 var cycle_to_frame: Callable          # float cycle -> int frame (relative to cycle 0)
 var controls: Dictionary = {}         # passed to every pattern query, e.g. {"params": {"danger": 0.5}}
+## game() notes under "read" the params it read, when that dictionary is there.
 ## Called as (entries, to_c) with each window process_window() has handed to the sink: the entries
 ## of collect(), which the caller may keep. For [CueMusicClock].
 var on_window: Callable = Callable()

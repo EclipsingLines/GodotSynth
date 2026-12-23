@@ -6,16 +6,20 @@ extends RefCounted
 ## [SynthTransport] counts the frames the mixer has made. That count moves in whole driver buffers
 ## and runs ahead of the speakers. The heard frame is
 ## [codeblock]
-## mixed frames + (min(since - behind, 0) - calibration) * mix rate
-## behind = max(output latency, length of the last mix buffer)
+## min(estimate - behind, mixed frames) - calibration * mix rate
+## behind = max(output latency, driver block and the slack of its mix count)
 ## [/codeblock]
-## where "since" is the time since the last mix. AudioServer answers that only after a mix in
-## progress has finished, which would hold up the game for as long as mixing takes, so it is asked
-## in a quiet moment after a mix and counted on from there with the system clock.
+## The estimate is "mixed frames + time since the last mix", followed smoothly. AudioServer answers
+## that time only after a mix in progress has finished, which would hold up the game for as long as
+## mixing takes, so it is asked in a quiet moment after a mix (an "anchor") and counted on from there
+## with the system clock. One reading is off by up to a mix step of 512 frames, because the driver's
+## block need not be a multiple of it (WASAPI takes 480), and by the lateness of the driver's thread.
+## So each anchor only moves the estimate part of the way. The output latency is read again about once
+## a second, and a changed one is glided to.
 ##
 ## With a latency of at least one buffer this is Godot's recipe for syncing gameplay with audio.
 ## Some drivers report less, even 0, and what has just been mixed cannot have been heard yet: the
-## buffer's length is then used instead, so the position still moves smoothly and never passes what
+## block's length is then used instead, so the position still moves smoothly and never passes what
 ## has been mixed. Its cycle never runs backwards within one run.
 ##
 ## Events are reported from two sources: beats and bars are counted from the position, notes are
@@ -26,12 +30,34 @@ extends RefCounted
 const _EPS := 1.0e-9
 # More than half a frame at any tempo a cue can have.
 const _ROUNDING_CYCLES := 0.001
-# A new mix count that has stood this long is taken as a finished mix: asking will not wait.
+# A new mix count that has stood this long is taken as a finished mix: asking will not wait. Only
+# with a long buffer: a short one is soon mixed, and waiting for the count to stand would pick the
+# blocks that mixed less than usual, which puts the estimate off.
 const _SETTLED_USEC := 8000
-# Past this the mix times are asked for even if the count keeps moving, as with very short buffers.
+const _LONG_BUFFER_SEC := 0.04
+# Past this the mix times are asked for even if the count keeps moving, and with a short buffer they
+# are asked for only then.
 const _ANCHOR_USEC := 250000
 # A mix count this far ahead of what the time passed explains is asked about at once.
 const _UNEXPLAINED_SEC := 0.05
+# Seconds over which the estimate follows the anchors: long against the unevenness of one reading,
+# short enough for a clock that drifts 1000 ppm to stay 2 ms close.
+const _FOLLOW_SEC := 2.0
+# An anchor this far from the estimate says the audio stopped for a while: it is adopted.
+const _LOST_SEC := 0.03
+# How often the driver is asked for its latency, and sooner after an answer far from the last ones.
+const _LATENCY_USEC := 1000000
+const _RECHECK_USEC := 250000
+# An answer within this of the last ones is averaged in (PulseAudio's swings by 20 ms), one further
+# off is another output device: it is taken once a second answer agrees.
+const _LATENCY_JUMP_SEC := 0.03
+const _LATENCY_READS := 10
+# How fast the position gets to a changed latency, in seconds per second: it then runs at 3/4 or 5/4.
+const _GLIDE := 0.25
+# The frames AudioServer mixes at a time, which is how the player's mix count moves.
+const _MIX_STEP := 512
+# A driver block is up to this many mix buffers where the driver asks for it in parts.
+const _MAX_PARTS := 4
 # How long the tempo map is kept behind the heard position, for judging an input that is older.
 const _KEPT_BEHIND_SEC := 1.0
 
@@ -40,7 +66,13 @@ const _KEPT_BEHIND_SEC := 1.0
 var mix_times_source: Callable = Callable()
 ## Returns the current time in microseconds. Default: Time.get_ticks_usec. For tests.
 var ticks_source: Callable = Callable()
-## Output latency of the audio driver in seconds, read at each start (it is costly to ask).
+## Returns the output latency in seconds. Default: AudioServer, and nothing is asked with a
+## [member SynthTransport.frame_source] of your own. For tests.
+var latency_source: Callable = Callable()
+## Returns the rate the mixer runs at now. Default: AudioServer, and [member SynthTransport.sample_rate]
+## with a frame_source of your own. For tests.
+var mix_rate_source: Callable = Callable()
+## Output latency of the audio driver in seconds, smoothed. It is kept from one run to the next.
 var latency_sec: float = 0.0
 
 var _cycle: float = -INF          # the furthest heard position of this run, negative during the count-in
@@ -49,12 +81,23 @@ var _next_note: int = 0           # index into _windows[0].entries
 var _next_beat: int = 0           # counted from the start of the cue
 var _bar_sent: bool = false       # the bar signal of _next_beat
 var _done_frame: int = -1         # events up to this frame were passed with nobody listening
-# The anchor: the mix count, when that mix was and how long its buffer lasts.
+# The last anchor: its mix count and time, and the estimate then, of "mixed + since" in frames.
 var _anchor_mixed: int = -1
 var _anchor_usec: int = 0
-var _buffer_sec: float = 0.0
+var _at_frame: float = 0.0
+var _anchors: int = 0             # followed since the estimate was last adopted
+var _buffer_sec: float = 0.0      # how long the buffer of the last mix lasts
+var _mix_rate: float = 0.0        # at the last anchor: a changed output device may have changed it
+var _parts: int = 1               # and how many of them make a driver block
+var _sinces: PackedFloat64Array = []  # "since" of the last anchors, in buffers
+var _steps: PackedInt64Array = []     # the last steps of the mix count, in frames
 var _seen_mixed: int = -1         # the newest mix count, and since when
 var _seen_usec: int = 0
+var _lag_sec: float = -1.0        # "behind" as applied, gliding; -1: take it as it is
+var _lag_usec: int = 0
+var _latency_reads: int = 0       # answers averaged in latency_sec
+var _latency_odd: bool = false    # the last answer was far from it
+var _latency_usec: int = 0        # when the driver was last asked
 
 ## Forgets the run.
 func reset() -> void:
@@ -64,12 +107,50 @@ func reset() -> void:
 	_next_beat = 0
 	_bar_sent = false
 	_done_frame = -1
+	_parts = 1
+	_sinces.clear()
+	_steps.clear()
 	forget_mix()
 
 ## Asks for the mix times anew at the next reading: after a pause the old ones say nothing.
 func forget_mix() -> void:
 	_anchor_mixed = -1
 	_seen_mixed = -1
+	_lag_sec = -1.0
+
+## Reads the output latency for a run that starts: nothing is heard yet, so a changed one is taken
+## at once. Without a [member latency_source] this asks AudioServer.
+func start_latency() -> void:
+	var latency := _latency()
+	if _latency_reads > 0 and absf(latency - latency_sec) <= _LATENCY_JUMP_SEC:
+		_average_latency(latency)
+	else:
+		latency_sec = latency
+		_latency_reads = 1
+	_latency_odd = false
+	_latency_usec = now_usec()
+
+func _latency() -> float:
+	return float(latency_source.call()) if latency_source.is_valid() else AudioServer.get_output_latency()
+
+func _average_latency(latency: float) -> void:
+	_latency_reads = mini(_latency_reads + 1, _LATENCY_READS)
+	latency_sec += (latency - latency_sec) / float(_latency_reads)
+
+# The latency of a playing run, read again.
+func _hear_latency(now: int) -> void:
+	var latency := _latency()
+	_latency_usec = now
+	if absf(latency - latency_sec) <= _LATENCY_JUMP_SEC:
+		_average_latency(latency)
+		_latency_odd = false
+	elif _latency_odd:
+		latency_sec = latency
+		_latency_reads = 1
+		_latency_odd = false
+	else:
+		_latency_odd = true
+		_latency_usec = now - _LATENCY_USEC + _RECHECK_USEC
 
 ## Takes the notes of one scheduling window ([member CueScheduler.on_window]).
 func add_window(entries: Array[Dictionary], to_c: float) -> void:
@@ -85,23 +166,97 @@ func raw_frame(transport: SynthTransport, offset_ms: float) -> float:
 		return float(mixed - transport.origin_frame) - (latency_sec + offset_ms / 1000.0) * rate
 	var now := now_usec()
 	if mixed != _seen_mixed:
+		if _seen_mixed >= 0 and mixed > _seen_mixed:
+			_keep(_steps, mixed - _seen_mixed)
 		_seen_mixed = mixed
 		_seen_usec = now
 	if _anchor_mixed < 0 or mixed != _anchor_mixed \
-			and (now - _seen_usec >= _SETTLED_USEC or now - _anchor_usec >= _ANCHOR_USEC
+			and (now - _seen_usec >= _SETTLED_USEC and (_buffer_sec <= 0.0 or _buffer_sec >= _LONG_BUFFER_SEC)
+			or now - _anchor_usec >= _ANCHOR_USEC
 			or float(mixed - _anchor_mixed) / rate > float(now - _anchor_usec) / 1000000.0 + 2.0 * _buffer_sec + _UNEXPLAINED_SEC):
-		# Both under the lock: a mix between the two readings would put them a whole buffer apart.
+		# All under the lock: a mix between two readings would put them a whole buffer apart, and the
+		# driver's latency takes the same lock, which is free right now.
 		AudioServer.lock()
 		mixed = transport.now_frame()
 		var times := _mix_times()
 		now = now_usec()
+		if (latency_source.is_valid() or transport.frame_source.is_null()) and now - _latency_usec >= _LATENCY_USEC:
+			_hear_latency(now)
 		AudioServer.unlock()
-		_anchor_mixed = mixed
-		_anchor_usec = now - int(maxf(times.x, 0.0) * 1000000.0)
-		_buffer_sec = times.y
-	var elapsed := float(now - _anchor_usec) / 1000000.0
-	var frame := float(_anchor_mixed) + (elapsed - maxf(latency_sec, _buffer_sec)) * rate
+		var before := _mix_rate
+		if mix_rate_source.is_valid():
+			_mix_rate = mix_rate_source.call()
+		else:
+			_mix_rate = AudioServer.get_mix_rate() if transport.frame_source.is_null() else rate
+		if _mix_rate != before:
+			_anchor_mixed = -1   # the estimate was counted on at another rate
+		_follow(mixed, times, now)
+	var behind := maxf(latency_sec, _block_sec())
+	# Glided to from a distance that knew the block: before that there is nothing to keep.
+	if _lag_sec < 0.0 or _buffer_sec <= 0.0:
+		_lag_sec = behind
+	else:
+		# A long frame counts as a tenth of a second: the position does not leap after it.
+		_lag_sec = move_toward(_lag_sec, behind, minf(float(now - _lag_usec) / 1000000.0, 0.1) * _GLIDE)
+	_lag_usec = now
+	var frame := _at_frame + (float(now - _anchor_usec) / 1000000.0 - _lag_sec) * _mix_rate
+	if _buffer_sec <= 0.0:
+		_lag_sec = -1.0
 	return minf(frame, float(mixed)) - float(transport.origin_frame) - offset_ms / 1000.0 * rate
+
+# How far behind the estimate the position has to stay, so that it does not run into what has been
+# mixed: a driver block, and where that is no multiple of the mix step, half of what the count can
+# then be ahead of the driver at most, which the estimate holds on average (WASAPI: 5 ms).
+func _block_sec() -> float:
+	var frames := roundi(_buffer_sec * _mix_rate) * _parts
+	if frames <= 0:
+		return _buffer_sec
+	var common := _MIX_STEP
+	var rest := frames % common
+	while rest > 0:
+		var next := common % rest
+		common = rest
+		rest = next
+	return float(frames + (_MIX_STEP - common) / 2) / _mix_rate
+
+# Takes an anchor: moves the estimate towards "mixed + since", and learns the driver's block.
+func _follow(mixed: int, times: Vector2, now: int) -> void:
+	var seen := float(mixed) + maxf(times.x, 0.0) * _mix_rate
+	var passed := float(now - _anchor_usec) / 1000000.0
+	var expected := _at_frame + passed * _mix_rate
+	if _anchor_mixed < 0 or absf(seen - expected) > _LOST_SEC * _mix_rate:
+		_at_frame = seen
+		_anchors = 1
+	else:
+		# The first ones are averaged, so that a run settles quickly.
+		_anchors += 1
+		_at_frame = expected + clampf(maxf(passed / _FOLLOW_SEC, 1.0 / _anchors), 0.0, 1.0) * (seen - expected)
+	_anchor_mixed = mixed
+	_anchor_usec = now
+	if not is_equal_approx(times.y, _buffer_sec):
+		_buffer_sec = times.y
+		_parts = 1
+		_sinces.clear()
+		_steps.clear()
+	# A driver that asks for its block in parts (CoreAudio can) reports the last part only. It shows
+	# as a mix that is often longer ago than its buffer lasts, while the mix count moves in steps as
+	# large. Either alone also happens without it: late callbacks, and several blocks in a frame.
+	if _buffer_sec > 0.0:
+		_keep(_sinces, times.x / _buffer_sec)
+		if _sinces.size() >= 3 and _steps.size() >= 4:
+			var sinces := _sinces.duplicate()
+			sinces.sort()
+			var steps := _steps.duplicate()
+			steps.sort()
+			var parts := mini(ceili(sinces[-3] - 0.5), floori(float(steps[3]) / (_buffer_sec * _mix_rate) + 0.25))
+			if parts <= _MAX_PARTS:
+				_parts = maxi(_parts, parts)
+
+# Appends to one of the two short histories. Packed arrays are passed by reference.
+func _keep(history: Variant, value: Variant) -> void:
+	history.append(value)
+	if history.size() > 16:
+		history.remove_at(0)
 
 ## Moves the position to what is heard now (never back) and returns it, in cycles.
 func advance(transport: SynthTransport, offset_ms: float) -> float:

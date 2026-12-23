@@ -197,7 +197,7 @@ func _make_scheduler() -> void:
 	var params: Dictionary = compiled["params"]
 	for name: String in params:
 		defaults[name] = float(params[name]["default"])
-	scheduler.controls = {"params": defaults}
+	scheduler.controls = {"params": defaults, "read": {}}
 
 func _new_id(prefix: String, name: String) -> String:
 	var id := "%s:%s:%d" % [prefix, name, _counter]

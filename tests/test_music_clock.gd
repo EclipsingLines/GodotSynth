@@ -233,6 +233,90 @@ func _drive(wall: int, block: int, mixed_at: int) -> void:
 	since = float(wall - mixed_at) / RATE
 	extra_usec = roundi((wall + cp.transport.origin_frame - clock) * 1000000.0 / RATE)
 
+# The output latency as play() and the running clock get it.
+func _test_latency_read() -> void:
+	_make(PLAIN, [], false)
+	cp._music.latency_source = func() -> float: return 0.123
+	cp.play()
+	check("play() reads the output latency", is_equal_approx(cp._music.latency_sec, 0.123), str(cp._music.latency_sec))
+	# The mix count, the mix times and the latency are read under one lock: a mix between them would
+	# put them a buffer apart. Another thread cannot take the lock meanwhile.
+	var other := Thread.new()
+	var held := []
+	cp._music.mix_times_source = func() -> Vector2:
+		if held.is_empty():
+			other.start(func() -> void:
+				AudioServer.lock()
+				AudioServer.unlock())
+			OS.delay_msec(50)
+			held.append(other.is_alive())
+		return Vector2.ZERO
+	cp._music.forget_mix()
+	_frame()
+	cp.get_heard_cycle()
+	check("the clock readings are taken under the audio lock", held == [true], str(held))
+	if other.is_started():
+		other.wait_to_finish()
+
+# Asking the driver costs: a paused or stopped player does not.
+func _test_latency_not_asked() -> void:
+	_make(PLAIN, [])
+	var asked := [0]
+	cp._music.latency_source = func() -> float:
+		asked[0] += 1
+		return 0.0
+	_run_to(3 * RATE, 4000)
+	var while_playing: int = asked[0]
+	var ask_everything := func() -> void:
+		for i in 10:
+			extra_usec += 2_000_000
+			cp._process(0.0)
+			cp.get_heard_cycle()
+			cp.get_time_to_next()
+			cp.judge()
+	paused = true
+	ask_everything.call()
+	var while_paused: int = asked[0] - while_playing
+	paused = false
+	cp.stop()
+	ask_everything.call()
+	check("the latency is asked while playing, not while paused or stopped", while_playing >= 2 and while_paused == 0
+			and asked[0] == while_playing, "%d %d %d" % [while_playing, while_paused, asked[0]])
+
+func _test_input_offset() -> void:
+	_make(PLAIN, ["beat"])
+	_run_to(16000)
+	var heard := _heard_frame(cp)
+	# Below 0 first: a clock moved ahead by it would show, one held back is hidden by "never back".
+	cp.input_offset_ms = -30.0
+	check("the input offset moves nothing else", _heard_frame(cp) == heard and absf(cp.get_time_to_next("beat") - (22050 - 16000) / float(RATE)) < 0.001,
+			"%d %d" % [_heard_frame(cp), heard])
+	cp.input_offset_ms = 30.0
+	check("judge takes the input offset out of a press", absf(_judge_ms(11025) + 30.0) < 0.1, str(_judge_ms(11025)))
+	check("and out of one without a time", absf(cp.judge() - ((16000 - 11025) * 1000.0 / RATE - 30.0)) < 0.1, str(cp.judge()))
+	cp.input_offset_ms = 5000.0
+	cp.input_offset_ms = NAN
+	check("the input offset is clamped, and NaN ignored", cp.input_offset_ms == 500.0, str(cp.input_offset_ms))
+
+# A switch that get_state() already shows, stopped before it is heard.
+func _test_switch_then_stop() -> void:
+	_make(PLAIN, ["state"])
+	cp._music.latency_sec = 0.3
+	_run_to(1000)
+	cp.set_state("b")
+	while cp.get_state() != "b" and clock < 10 * RATE:
+		clock += 700
+		_frame()
+	check("get_state() runs ahead of state_changed", cp.get_state() == "b" and _of("state").is_empty(), str(_of("state")))
+	cp.stop()
+	for i in 30:
+		clock += 700
+		_frame()
+	check("after stop() the switch is not reported", _of("state").is_empty() and cp.get_state() == "", str(_of("state")))
+	_play()
+	_run_to_cycle(2.0)
+	check("nor in the next run", _of("state").is_empty(), str(_of("state")))
+
 func _test_between_blocks() -> void:
 	_make(PLAIN, ["beat"])
 	_frame()
@@ -749,11 +833,56 @@ func _test_preview() -> void:
 	_frame()
 	check("a load while playing voids on the next frame", voided == count2 + 1, "%d %d" % [voided, count2])
 
+# A param that only drives a bind changes no note; and telling is once a frame at most.
+func _test_preview_voiding() -> void:
+	_make("tempo 240\nparam bright 0..1 = 0.5\nparam busy 0..1 = 0.5\nstate a:\n  s(\"pad\")\n  s(\"marker*8\").degradeBy(game(\"busy\"))\nbind pad.lpf <- bright 400..4000\n", [])
+	_run_to(3000)
+	var count := voided
+	for i in 20:
+		cp.set_param("bright", i / 20.0)
+		_run_to(3000 + 700 * (i + 1))
+	check("a param that only drives a bind does not void", voided == count, str(voided - count))
+	cp.set_param("busy", 0.1)
+	cp.set_param("busy", 0.2)
+	_frame()
+	_frame()
+	check("one a pattern reads does, once", voided == count + 1, str(voided - count))
+	# Read by the preview's own query only: the answer depends on it just the same.
+	_make("tempo 240\nparam busy 0..1 = 0.5\nstate a:\n  cat(s(\"kick\"), s(\"marker*4\").degradeBy(game(\"busy\")))\n", [])
+	_run_to(3000)
+	count = voided
+	cp.get_upcoming_notes("marker", 4.0)
+	cp.set_param("busy", 0.1)
+	_frame()
+	check("a param that only the preview has read voids it", voided == count + 1, str(voided - count))
+	count = voided
+	cp.stop()
+	cp.play()
+	cp._music.latency_sec = 0.0
+	_frame()
+	check("stop() and play() in one frame are told once in it", voided == count + 1, str(voided - count))
+	_frame()
+	check("and the rest a frame later", voided == count + 2, str(voided - count))
+
+# A note that has just been heard is not upcoming.
+func _test_preview_past() -> void:
+	_make(PLAIN, [])
+	for late: int in [1, 200, 1900]:
+		_run_to(11025 * (2 if late == 1 else 3 if late == 200 else 5) + late)
+		var notes: Array = cp.get_upcoming_notes("kick", 1.0)["notes"]
+		var first: int = cp.transport.cycle_to_frame(notes[0]["cycle"]) if not notes.is_empty() else -1
+		check("a note heard %d frames ago is not in the preview" % late, first > _heard_frame(cp), "%d %d" % [first, _heard_frame(cp)])
+
 func _test_markers() -> void:
 	_make("tempo 240\nstate a:\n  s(\"marker*2\")\n  s(\"marker:2*2\").gain(\"1 0\")\n")
 	_run_to_cycle(1.9)
 	var notes: Array = _of("note").map(func(g: Dictionary) -> String: return "%s %d %.2f" % [g["a"], g["b"], g["c"]])
 	check("markers are reported, velocity 0 is not", notes.slice(0, 3) == ["marker 60 0.80", "marker 62 0.80", "marker 60 0.80"] and notes.size() == 6, str(notes))
+	# All players are paused under one lock, before Godot gets to the children one by one.
+	cp._set_players_paused(true)
+	var stopped: bool = cp._clock_player.stream_paused
+	cp._set_players_paused(false)
+	check("the hidden clock player is paused with the node", stopped and not cp._clock_player.stream_paused)
 	check("a marker has no player, the cue still has a clock", cp.players.is_empty() and cp.transport.players.size() == 1 and _of("beat").size() == 8,
 			"%d %d" % [cp.players.size(), _of("beat").size()])
 	check("nothing is sent to the sink for a marker", recording.of_type("note").is_empty())
@@ -813,6 +942,10 @@ func _test_own_clock() -> void:
 func _test_controlled() -> void:
 	_test_beats_and_notes()
 	_test_latency_and_calibration()
+	_test_latency_read()
+	_test_latency_not_asked()
+	_test_input_offset()
+	_test_switch_then_stop()
 	_test_between_blocks()
 	_test_tempo()
 	_test_stalls()
@@ -823,6 +956,8 @@ func _test_controlled() -> void:
 	_test_listeners()
 	_test_queries()
 	_test_preview()
+	_test_preview_voiding()
+	_test_preview_past()
 	_test_markers()
 	_test_absurd_tempo()
 	_test_own_clock()

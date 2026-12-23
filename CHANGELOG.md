@@ -8,7 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- The music's time as a game can use it, on `CuePlayer`: the signals `beat`, `bar` and `note_played`, emitted when the thing is heard; `get_heard_cycle()`, `get_beat_phase()`, `get_bar_phase()` and `get_time_to_next()`; `judge()` for how early or late a press was; `get_upcoming_notes()` with the signal `upcoming_notes_changed`, for showing notes before they sound; and `calibration_offset_ms` (`tests/test_music_clock.gd`).
+
+- The music's time as a game can use it, on `CuePlayer`: the signals `beat`, `bar` and `note_played`, emitted when the thing is heard; `get_heard_cycle()`, `get_beat_phase()`, `get_bar_phase()` and `get_time_to_next()`; `judge()` for how early or late a press was, with `input_offset_ms` for the delay of the input; `get_upcoming_notes()` with the signal `upcoming_notes_changed`, for showing notes before they sound; and `calibration_offset_ms` (`tests/test_music_clock.gd`, `tests/test_music_clock_drivers.gd`). The clock stays even on drivers whose block is not the mixer's, and follows a change of the output latency.
 - Silent instruments: the built-in `marker`, and `"silent": true` in a catalog, for gameplay events written as a pattern.
 - A demo of the above, `cue/demo/music_clock_demo.tscn`.
 - `BabbleVoice` and `BabbleCharacter`: characters that babble their dialogue, one short voiced sound per syllable, with the text revealed in step in a `RichTextLabel` or `Label`. Five ready characters, voices derived from a name, and a demo scene.
@@ -24,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `CuePlayer.state_changed` is emitted when the switch is heard (the audio clock corrected by the output latency) instead of when it is mixed, together with the `bar` and `beat` of that moment.
+- `CuePlayer.state_changed` is emitted when the switch is heard (the audio clock corrected by the output latency) instead of when it is mixed, together with the `bar` and `beat` of that moment. After `stop()` a switch that was not yet heard is not reported.
 - `E_UNKNOWN_CONTROL` now says which controls the instrument has.
 - A catalog reports instrument names a cue cannot write, and leaves those entries out.
 - A catalog reports unknown keys and control names. A control named `gain`, `velocity` or `legato` is left out.
