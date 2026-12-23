@@ -5,6 +5,7 @@
 #include "modulated_parameter.h"
 #include "synth_master_bus.h"
 #include "synth_note_context.h"
+#include "synth_parameter_ramps.h"
 #include "synth_voice.h"
 #include "synth_voice_pool.h"
 #include <atomic>
@@ -13,7 +14,9 @@
 #include <godot_cpp/variant/packed_float32_array.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
 #include <godot_cpp/variant/typed_array.hpp>
+#include <memory>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 namespace godot {
@@ -21,7 +24,7 @@ namespace godot {
 class SynthConfiguration;
 
 /**
- * @brief A note event handed from the main thread to the audio thread.
+ * @brief A note or parameter event handed from the main thread to the audio thread.
  *
  * Events are pushed by AudioSynthPlayer (main thread) and applied by
  * SynthAudioStreamPlayback::_mix (audio thread), in the order they were pushed.
@@ -41,7 +44,8 @@ struct SynthNoteEvent {
 		NOTE_ON, ///< Call context->note_on(note, velocity).
 		NOTE_OFF, ///< Call context->note_off(context->get_absolute_time()).
 		RELEASE_ALL, ///< Call note_off on the context of every voice in the mix.
-		SET_PARAMETER, ///< Call parameter->set_base_value(value).
+		SET_PARAMETER, ///< Set every parameter of `targets` to `value`, ending their ramp.
+		RAMP_PARAMETER, ///< Ramp the parameters of `targets` to `value` over `ramp_frames` frames, starting at `frame`.
 		SET_MASTER_CHAIN, ///< Install `chain` as the master chain (`value` = its tail in seconds).
 		GAIN_RAMP, ///< Ramp the output gain to `value` over `ramp_frames` frames, starting at `frame`.
 	};
@@ -50,9 +54,8 @@ struct SynthNoteEvent {
 	int64_t frame = -1;
 	Ref<SynthVoice> voice;
 	Ref<SynthNoteContext> context;
-	Ref<ModulatedParameter> parameter;
-	// Also on a SET_PARAMETER for a parameter of one of its voices, so that the
-	// voices outlive the event.
+	std::shared_ptr<SynthParameterSet> targets;
+	// START_NOTE and SET_NOTE_PARAMETER: the voices to choose from.
 	Ref<SynthVoicePool> pool;
 	// SET_MASTER_CHAIN: the new chain going in. The audio thread leaves the
 	// previous chain in this slot, so it's released by the next push into the
@@ -61,8 +64,9 @@ struct SynthNoteEvent {
 	float note = 0.0f;
 	float velocity = 0.0f;
 	float value = 0.0f;
+	uint32_t chain_number = 0; // SET_MASTER_CHAIN
 	union {
-		int32_t ramp_frames = 0; // GAIN_RAMP
+		int32_t ramp_frames = 0; // GAIN_RAMP, RAMP_PARAMETER
 		int32_t slot; // SET_NOTE_PARAMETER
 	};
 };
@@ -105,6 +109,7 @@ private:
 	std::vector<Ref<SynthNoteContext>> kept_contexts;
 	std::vector<Ref<SynthVoice>> kept_voices; // Those of START_VOICE events
 	std::vector<Ref<SynthVoicePool>> kept_pools;
+	std::vector<std::shared_ptr<SynthParameterSet>> kept_sets;
 	size_t collect_at = 64;
 	// Notes cut off or not played because every voice was busy.
 	std::atomic<int64_t> stolen_notes{ 0 };
@@ -145,6 +150,17 @@ private:
 
 	// Master effect chain on the mix (audio thread; installed by events).
 	SynthMasterBus master_bus;
+	uint32_t master_chain_number = 0; // Of the installed chain
+
+	// The chain last queued, for resolving parameter names (guarded by producer_mutex).
+	Ref<EffectChain> queued_chain;
+	uint32_t queued_chain_number = 0;
+	std::vector<std::pair<String, std::shared_ptr<SynthParameterSet>>> master_sets;
+
+	// Audio thread.
+	SynthParameterRamps parameter_ramps;
+	std::atomic<int64_t> ramp_overflows{ 0 };
+	bool master_changed = false; // An event touched the master chain: measure its tail
 
 	// Output gain (audio thread only; GAIN_RAMP events). `gain_current` is the
 	// gain at the start of the next chunk's first sample.
@@ -197,6 +213,8 @@ public:
 	double get_current_time() const;
 	int64_t get_mixed_frames() const;
 	int64_t get_late_event_count() const;
+	// Ramps that found the table full and jumped to their target.
+	int64_t get_ramp_overflow_count() const;
 	// Notes cut off, or with STEAL_DROP_NEW not played, because every voice was busy.
 	int64_t get_stolen_note_count() const;
 	int get_pending_event_count() const;
@@ -266,6 +284,23 @@ public:
 	// Queues a note_off for every voice in the mix (they ring out through their
 	// release). Returns false if the queue is full.
 	bool release_all_voices(int64_t p_frame = -1);
+	// Main thread: the left and right parameters p_name ("fx<i>.<param>") of the
+	// master chain last queued, or null.
+	std::shared_ptr<SynthParameterSet> master_parameter_set(const String &p_name);
+	// Takes in what the next mix would start with, on the calling thread: the queued
+	// events, and those due on the next frame. Events for later frames go on waiting.
+	// For a paused stream, so that a change asked for before a set_parameter() cannot
+	// undo it on resume. Only with AudioServer::lock() held, and not once abandoned.
+	void apply_due_events();
+	// Sets p_targets at once, ending their ramp. Only while the audio thread is not
+	// mixing (AudioServer::lock() held).
+	void set_parameter_now(const SynthParameterSet &p_targets, float p_value) {
+		parameter_ramps.step(p_targets, p_value);
+		if (p_targets.pool == 0) {
+			master_bus.parameters_moved(sample_rate);
+		}
+	}
+
 	// Main thread: queues a new master effect chain (a private copy of
 	// p_source; null or empty removes it). Returns false if the queue is full.
 	bool set_master_effect_chain(const Ref<EffectChain> &p_source);

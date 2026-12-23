@@ -6,6 +6,7 @@
 #include "modulation_source.h"
 #include "output_stage.h"
 #include "synth_note_context.h"
+#include "synth_parameter_ramps.h"
 #include <cmath>
 #include <cstring>
 #include <godot_cpp/core/class_db.hpp>
@@ -152,8 +153,28 @@ void SynthVoice::follow_tail(float *out, int frames) {
 	// Counted in samples from the note's end, so that block sizes do not matter.
 	const int64_t since_end = (int64_t)Math::round((context->get_absolute_time() - context->get_end_time()) * rate);
 	rung_frames = (int32_t)CLAMP(since_end, (int64_t)0, (int64_t)INT32_MAX);
+	const int64_t fade = (int64_t)(LIMIT_FADE_SECONDS * rate);
+	// The tail is asked for when the ring-out starts, in the block that holds each
+	// TAIL_FRAMES-th frame of it (the same block whatever the block size), and on
+	// every block once the limit is near.
+	const int64_t every = SynthParameterRamps::TAIL_FRAMES;
+	bool fresh = ring_limit <= 0.0 || since_end / every != (since_end - frames) / every || since_end + every > (int64_t)(ring_limit * rate) - fade;
+	if (fresh) {
+		tail_seconds = engine->get_tail_length();
+	}
+
+	bool muting = false;
+	const float gaps = engine->get_echo_sum(muting);
+	const auto hold_frames = [&](float p_tail) {
+		return (int64_t)(((muting ? MAX(gaps, p_tail) : gaps) + SILENCE_MARGIN) * rate);
+	};
 	const int64_t quiet = MIN(silent_frames, since_end);
-	const int64_t hold = (int64_t)((engine->get_echo_gap() + SILENCE_MARGIN) * rate);
+	int64_t hold = hold_frames(tail_seconds);
+	if (muting && !fresh && quiet >= hold) {
+		// About to leave: the tail may have grown since it was asked for.
+		tail_seconds = engine->get_tail_length();
+		hold = MAX(hold, hold_frames(tail_seconds));
+	}
 	if (quiet >= hold) {
 		const int64_t after = MIN(quiet - hold, (int64_t)frames);
 		std::memset(out + frames - after, 0, sizeof(float) * after);
@@ -161,10 +182,9 @@ void SynthVoice::follow_tail(float *out, int frames) {
 		return;
 	}
 
-	const int64_t fade = (int64_t)(LIMIT_FADE_SECONDS * rate);
 	// The limit never shrinks during a ring-out: feedback or a delay time turned
 	// down must not cut what still sounds. So it is asked for from the start.
-	ring_limit = MAX(ring_limit, MIN(LIMIT_SECONDS + 2.0 * engine->get_tail_length(), MAX_LIMIT_SECONDS));
+	ring_limit = MAX(ring_limit, MIN(LIMIT_SECONDS + 2.0 * tail_seconds, MAX_LIMIT_SECONDS));
 	const int64_t limit = (int64_t)(ring_limit * rate);
 	if (since_end > limit - fade) {
 		for (int i = 0; i < frames; i++) {
