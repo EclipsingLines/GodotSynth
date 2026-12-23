@@ -25,8 +25,14 @@ func _init(instruments: PackedStringArray = PackedStringArray()) -> void:
 		_keywords[word] = true
 	for word: String in CueTheory.SCALES:
 		_scales[word] = true
-	for word: String in instruments:
+	set_instruments(instruments)
+
+
+func set_instruments(names: PackedStringArray) -> void:
+	_instruments.clear()
+	for word: String in names:
 		_instruments[word] = true
+	clear_highlighting_cache()
 
 
 ## Replaces the colours. Names that are left out get the colour of "text".

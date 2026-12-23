@@ -44,7 +44,7 @@ var _custom_colors: bool = false
 
 
 func _init() -> void:
-	var catalog := CatalogScript.load_default()
+	var catalog := CatalogScript.load_project()
 	_runner = RunnerScript.new(catalog.validator_catalog())
 	_runner.finished.connect(_on_checked)
 	_highlighter = HighlighterScript.new(catalog.instrument_names())
@@ -116,6 +116,15 @@ func _process(_delta: float) -> void:
 	_runner.poll()
 	if not _runner.is_busy():
 		set_process(false)
+
+
+## Reads the project's instruments again and checks the text against them.
+func reload_catalog() -> void:
+	var catalog := CatalogScript.load_project()
+	_runner.set_catalog(catalog.validator_catalog())
+	_highlighter.set_instruments(catalog.instrument_names())
+	_checked = false
+	check_now()
 
 
 ## Loads a text as the unmodified one, with an empty undo history.

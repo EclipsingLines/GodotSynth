@@ -226,26 +226,85 @@ Every diagnostic is `{code, message, line, col, severity}` with 1-based line and
 | `E_LIMIT_SOURCE` `E_LIMIT_DEPTH` `E_LIMIT_REPEAT` `E_LIMIT_NUMBER` `E_LIMIT_DENSITY` `E_LIMIT_COMPLEXITY` `E_LIMIT_RESOLUTION` `E_LIMIT_PLAYERS` `E_LIMIT_TEMPO` | The cue is past a safety limit (section 10). |
 | `W_N_WITHOUT_SCALE` | `n()` is used without `scale()`. |
 | `W_UNUSED_LET` | A let is never used. |
+| `W_CATALOG` | Given when a cue is loaded or rendered, not by `cue_check`: a control of an instrument it plays has a `target` the sound does not have, or a catalog of your own given as `CuePlayer.catalog` or `--catalog` has an unknown key or control name. |
 
 `tools/cue_check.gd` prints one JSON line per file, and `tools/cue_render.gd` renders a cue plus a scenario to WAV.
 
 ## 8. Instruments
 
-Instruments come from the catalog. The table columns are `name | role | tags | controls | description`. The controls `gain velocity legato` work on every instrument, `lpf hpf lpq` exist only where the preset has that filter, and `attack decay sustain release pan detune` are not available and are reported as `E_UNKNOWN_CONTROL`.
+Instruments come from the catalog: the built-in ones below, plus those of your [project catalog](#project-catalog). The table columns are `name | role | tags | controls | description`. The controls `gain velocity legato` work on every instrument. `lpf hpf lpq` exist only where the preset has that filter, and `detune` (in cents, -100 to 100) on the pitched instruments `arp bass lead pad`. No built-in instrument has `attack decay sustain release pan`: envelope times are not parameters a note can set, and the engines have no pan.
+
+A `bind` to a control the instrument does not have is an `E_UNKNOWN_CONTROL` that lists the ones it has. A pattern that sets such a control is not reported, and the setting does nothing on that instrument. A control set on a note stays on the voice that played it until a later note sets it again, so when some notes of an instrument use a control, set it on the others too (`detune(0)`).
 
 Catalog instruments are level matched with an optional `trim_db` (0 or negative) in `catalog/instruments.json`, which becomes the configuration's `headroom_db`: sustained instruments sit at -19 LUFS on a held note, percussive ones peak at -10 dBFS. The hi-hat has no trim while its preset is silent.
 
 <!-- BEGIN GENERATED: instruments -->
 ```text
-arp | arp | plucky, bright | gain, velocity, legato | Plucky arpeggio voice: pulse, triangle and sine layers, band-pass filter, ping-pong delay.
-bass | bass | low, warm | gain, velocity, legato, lpf, lpq | Low bass: square, sine and triangle layers, low-pass filter, light overdrive.
+arp | arp | plucky, bright | gain, velocity, legato, detune | Plucky arpeggio voice: pulse, triangle and sine layers, band-pass filter, ping-pong delay.
+bass | bass | low, warm | gain, velocity, legato, lpf, lpq, detune | Low bass: square, sine and triangle layers, low-pass filter, light overdrive.
 hat | drums | bright, noisy, short | gain, velocity, legato, hpf | Closed hi-hat: noise and square layers, high-pass filter, bitcrush.
 kick | drums | punchy, low | gain, velocity, legato, lpf, lpq | Kick drum: sine and square body with a noise click, fast pitch drop, low-pass filter, clip distortion.
-lead | lead | bright, sustained | gain, velocity, legato | Bright lead: pulse, sine and triangle layers, band-pass filter, vibrato, ping-pong delay.
-pad | pad | soft, slow, ambient | gain, velocity, legato, lpf, lpq | Slow pad: 1.5 s attack, 2 s release, sine and triangle layers, low-pass filter, reverb.
+lead | lead | bright, sustained | gain, velocity, legato, detune | Bright lead: pulse, sine and triangle layers, band-pass filter, vibrato, ping-pong delay.
+pad | pad | soft, slow, ambient | gain, velocity, legato, lpf, lpq, detune | Slow pad: 1.5 s attack, 2 s release, sine and triangle layers, low-pass filter, reverb.
 snare | drums | punchy, noisy | gain, velocity, legato, hpf | Snare drum: noise and square layers, high-pass filter, clip distortion, short reverb.
 ```
 <!-- END GENERATED: instruments -->
+
+<a id="project-catalog"></a>
+
+### Project catalog
+
+The project setting `godot_synth/cue/project_catalog` names a JSON file of your own instruments. It is merged over the default catalog: a new name is added, and a name that exists is replaced as a whole. `CuePlayer`, `CueRenderer`, `tools/cue_check.gd`, the editor's check on save and `tools/cue_prompt.gd` all use the merged catalog. A catalog given explicitly (`CuePlayer.catalog`, `--catalog`) is used alone. In a script, `CueCatalog.load_project()` returns the merged catalog and `CueCatalog.load_default()` the built-in one.
+
+```json
+{
+  "version": 1,
+  "instruments": {
+    "choir": {
+      "config": "res://sounds/choir.tres",
+      "role": "pad",
+      "tags": ["soft"],
+      "description": "My choir pad.",
+      "polyphony": 4,
+      "default_note": 60,
+      "trim_db": -3,
+      "controls": {
+        "lpf": {"target": "fx0.cutoff", "lo": 20, "hi": 20000},
+        "detune": {"target": "pitch", "lo": -100, "hi": 100, "out_lo": -1, "out_hi": 1}
+      }
+    }
+  }
+}
+```
+
+The file holds `version` (1) and `instruments`. An instrument's name starts with a letter and continues with letters, digits or `_`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `preset` | | A built-in `VASynthPreset` class, such as `"PadSynthPreset"`. An entry has either `preset` or `config`. |
+| `config` | | A `res://` or `uid://` path of a saved `SynthConfiguration` (virtual analog or resonator), in a file of its own: a resource saved inside a scene is not supported. Every player loads its own copy from the file, so a cue changes neither the file nor your own nodes. |
+| `role` | `""` | What the instrument is for, such as `bass` or `drums`. |
+| `tags` | `[]` | Words that describe the sound. |
+| `description` | `""` | One sentence, shown in the prompt table. |
+| `polyphony` | 4 | Voices per player, 1 to 32. |
+| `default_note` | 60 | The MIDI note of an event without `n` or `note`. |
+| `trim_db` | 0 | Level trim, -24 to 0 dB. It adds to the configuration's `headroom_db` (at most 24 dB together). |
+| `controls` | `{}` | The controls beyond `gain velocity legato`, by name: `lpf`, `hpf`, `lpq`, `attack`, `decay`, `sustain`, `release`, `pan` or `detune`. |
+
+A control is an object:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `target` | | A parameter of the sound: one of the engine's (`pitch`, `pulse_width`, a resonator's `decay` or `release`) or `fx<i>.<name>` for effect `i` of the voice effect chain, such as `fx0.cutoff`. |
+| `lo`, `hi` | | The range a cue writes. Values outside it are clamped. |
+| `curve` | `"linear"` | `"linear"` or `"log"` (with `lo` above 0). |
+| `out_lo`, `out_hi` | `lo`, `hi` | The parameter values that `lo` and `hi` give. |
+
+A control sets the parameter's base value, so it replaces what the patch saved there, and the parameter's modulation still applies on top.
+
+A control whose `target` the sound does not have is left out of patterns and binds, and loading a cue that plays the instrument says so once (`W_CATALOG`). Unknown keys of an entry are ignored with a warning. So is a control named `gain`, `velocity` or `legato`. A control with a name the language does not have is warned about too: no pattern can set it, though a `bind` can.
+
+Problems in the project catalog are warned about once, and the built-in instruments keep working. A patch that cannot be loaded stops a cue that plays it from loading, with an `E_CATALOG` diagnostic that says why. `CueCatalog.load_project().validate_presets()` loads every instrument and lists what is wrong, including control targets a sound does not have.
 
 ## 9. Using and exporting cue files
 
@@ -273,6 +332,7 @@ $CuePlayer.load_source(cue.source)
 
 - A cue assigned to a `cue` property is exported with its scene. A cue that is only loaded by path has to be selected yourself.
 - Godot does not follow script class names, so also select the `addons/godot_synth` scripts, `godot_synth.gdextension` and `cue/catalog/instruments.json`.
+- The project catalog and the patches it names are added by the plugin, so it has to be enabled. In the exported copy of the catalog, `uid://` paths are written as `res://` paths.
 
 If you export a project that has no `.godot/` folder yet (a fresh clone or a CI job), either run `godot --headless --import` first or keep the plugin enabled. Godot's first scan does not know the `.cue` extension, and without one of those two the export silently leaves the files out. With the plugin, the preset's export mode and filters apply to cues as they do in an imported project.
 

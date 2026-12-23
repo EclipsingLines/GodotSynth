@@ -51,6 +51,7 @@ func _run() -> void:
 	test_tabs_that_keep_text()
 	await test_deleted_and_read_only()
 	await test_drafts()
+	await test_project_catalog()
 	await test_shutdown()
 	await process_frame
 	await process_frame
@@ -880,6 +881,36 @@ func test_drafts() -> void:
 
 
 # Freed while a check runs, and taken out of the tree and put back (a moved dock).
+# The instruments of the project's own catalog, also when it changes while a cue is open.
+func test_project_catalog() -> void:
+	var path := DIR.path_join("own.cue")
+	var own := DIR.path_join("own_catalog.json")
+	write(path, "state a:\n  s(\"mypad\")\n")
+	write(own, JSON.stringify({"version": 1, "instruments": {"mypad": {"preset": "PadSynthPreset"}}}))
+	var panel := make_panel()
+	panel.open_file(path)
+	var editor: CodeScript = panel.current_entry().editor
+	await wait_checked(editor)
+	check("an unknown instrument is an error", editor.diagnostics.size() == 1, str(editor.diagnostics))
+	panel.refresh_catalog()
+	check("the same catalog is not checked again", not editor.is_checking())
+	ProjectSettings.set_setting(CatalogScript.PROJECT_SETTING, own)
+	panel.refresh_catalog()
+	await wait_checked(editor)
+	check("an instrument of the project catalog is known", editor.diagnostics.is_empty(), str(editor.diagnostics))
+	check("and has the colour of one", kind_at(editor.code.syntax_highlighter, "s(\"mypad\")", "mypad") == "instrument")
+	var watch := EditorCheckScript.new()
+	watch.mark_checked(path)
+	write(own, JSON.stringify({"version": 1, "instruments": {"other": {"preset": "PadSynthPreset"}}}))
+	check("a file marked as checked is reported when the catalog changes",
+			watch.check_paths(PackedStringArray([path])).size() == 1)
+	panel.refresh_catalog()
+	await wait_checked(editor)
+	check("an instrument taken out of it is an error again", editor.diagnostics.size() == 1, str(editor.diagnostics))
+	ProjectSettings.set_setting(CatalogScript.PROJECT_SETTING, "")
+	panel.free()
+
+
 func test_shutdown() -> void:
 	var long := "state a:\n" + "  s(\"bass\").slow(64)\n".repeat(600)
 	var editor := CodeScript.new()

@@ -274,7 +274,7 @@ func _emit_binds(from_c: float) -> void:
 		if not params.has(b["param"]) or not compiled["params"].has(b["param"]):
 			continue
 		var target: String = catalog.control_target(inst, control)
-		if target == "":
+		if target == "" or catalog.is_dead_control(inst, control):
 			continue
 		var p: Dictionary = compiled["params"][b["param"]]
 		var pmin := float(p["lo"])

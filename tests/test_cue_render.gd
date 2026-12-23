@@ -126,7 +126,7 @@ func _initialize() -> void:
 		"kick": {"preset": "BassPreset", "polyphony": 2},
 		"hat": {"preset": "BassPreset", "polyphony": 4},
 	}})
-	check("deterministic catalog loads", det_catalog.errors.is_empty(), str(det_catalog.errors))
+	check("deterministic catalog loads", det_catalog.errors.is_empty() and det_catalog.warnings.is_empty(), str(det_catalog.errors + det_catalog.warnings))
 	var d1: Dictionary = RendererScript.render(cue_text(), scenario(), det_catalog)
 	var d2: Dictionary = RendererScript.render(cue_text(), scenario(), det_catalog)
 	check("two renders are bit-identical", d1.ok and d2.ok and d1.frames == d2.frames and d1.events == d2.events, str(d1.diagnostics) + " " + str(d2.diagnostics))

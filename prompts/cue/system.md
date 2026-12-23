@@ -88,7 +88,7 @@ Structure functions reshape rhythm: `struct mask euclid euclidRot`.
 Random functions are seeded: `degrade degradeBy sometimesBy sometimes often rarely almostNever almostAlways someCyclesBy someCycles`.
 Higher-order functions apply a transform: `every superimpose off`.
 Pitch functions map notes: `scale transpose add`.
-Controls set note values and instrument parameters: `gain velocity legato lpf hpf lpq`.
+Controls set note values and instrument parameters: `gain velocity legato lpf hpf lpq detune`. `detune` is in cents. When some notes of an instrument set it, set it on the others too (`detune(0)`).
 
 A chain link always has parentheses: `.rev()`, `.gain(0.7)`, `.fast(2)`. A transform goes only where a function expects one, for example `every(4, fast(2))`, `sometimesBy(0.3, rev())` or `off(0.25, add(7))`. Never write an arrow function. A method called on its own returns a transform; a constructor called on its own returns a pattern.
 

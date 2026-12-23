@@ -12,6 +12,7 @@ extends VBoxContainer
 signal file_saved(path: String)
 
 const CodeEditorScript = preload("res://addons/godot_synth/cue/editor/cue_code_editor.gd")
+const EditorCheckScript = preload("res://addons/godot_synth/cue/cue_editor_check.gd")
 const DocumentScript = preload("res://addons/godot_synth/cue/editor/cue_document.gd")
 
 const EXAMPLE: String = """// A new cue. One cycle is one bar.
@@ -56,6 +57,7 @@ var _recovery_label: Label
 var _offers: Array[Dictionary] = []
 var _closing: Entry
 var _style: Dictionary = {}
+var _catalog_hash: int = EditorCheckScript.catalog_hash()
 
 
 static func new_recovery_dir() -> String:
@@ -227,6 +229,16 @@ func unsaved_paths() -> PackedStringArray:
 		if entry.editor.is_modified():
 			out.append(entry.doc.path)
 	return out
+
+
+## Checks the open texts again when the project catalog was changed.
+func refresh_catalog() -> void:
+	var current := EditorCheckScript.catalog_hash()
+	if current == _catalog_hash:
+		return
+	_catalog_hash = current
+	for entry: Entry in entries:
+		entry.editor.reload_catalog()
 
 
 ## Looks for files that were changed or deleted by someone else.

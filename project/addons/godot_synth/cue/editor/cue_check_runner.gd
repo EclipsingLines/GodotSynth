@@ -21,6 +21,11 @@ func _init(catalog: Dictionary) -> void:
 	_catalog = catalog
 
 
+## For the next request. A running task keeps the one it was started with.
+func set_catalog(catalog: Dictionary) -> void:
+	_catalog = catalog
+
+
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE and _task != -1:
 		WorkerThreadPool.wait_for_task_completion(_task)
