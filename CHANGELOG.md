@@ -8,11 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+
 - Cue catalog entries can name a saved patch (`config`: a saved `VASynthConfiguration` or `ResonatorSynthConfiguration`) instead of a built-in `preset`.
 - Project setting `godot_synth/cue/project_catalog`: your own catalog, merged over the default one. Exports with selected scenes or resources include it and its patches.
 - `detune` control (cents) on the `arp`, `bass`, `lead` and `pad` instruments.
+- A cue editor in the **Cue** bottom dock: double-click a `.cue` file to edit it with highlighting, comment toggling and find. Errors and warnings from the same check as `cue_check` mark their lines while you type and are listed below the text. It handles several open files, files changed, moved or deleted by other programs, and read-only files; text left unsaved is offered again the next time (`tests/test_cue_editor.gd`)
 
 ### Changed
+
 - `E_UNKNOWN_CONTROL` now says which controls the instrument has.
 - A catalog reports instrument names a cue cannot write, and leaves those entries out.
 - A catalog reports unknown keys and control names. A control named `gain`, `velocity` or `legato` is left out.
