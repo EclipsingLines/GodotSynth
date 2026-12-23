@@ -20,6 +20,7 @@ const CACHED := {
 	"MultiTapDelay base_delay": ["MultiTapDelay", "base_delay", 0.06, 0.1, {"feedback": 0.0}],
 	"MultiTapDelay spread": ["MultiTapDelay", "spread", 0.5, 1.0, {"feedback": 0.0, "base_delay": 0.02}],
 	"MultiTapDelay taps": ["MultiTapDelay", "taps", 3.0, 6.0, {"feedback": 0.0, "base_delay": 0.02}],
+	"MultiTapDelay fewer taps": ["MultiTapDelay", "taps", 6.0, 3.0, {"feedback": 0.0, "base_delay": 0.02}],
 	"MultiTapDelay decay": ["MultiTapDelay", "decay", 0.3, 0.8, {"feedback": 0.0, "base_delay": 0.02}],
 	"FilteredDelay lp_freq": ["FilteredDelay", "lp_freq", 0.1, 0.9, {"feedback": 0.0, "delay_time": 0.02}],
 	"FilteredDelay hp_freq": ["FilteredDelay", "hp_freq", 0.1, 0.7, {"feedback": 0.0, "delay_time": 0.02}],
@@ -153,7 +154,7 @@ func check_reused_voice(label: String, cls: String, name: String, old: float, ne
 	check(label + " follows in a reused voice", worst < 1.0e-4, "off by %.8f" % worst)
 
 # A parameter object put in place of another one has to be the one that is read.
-func check_replaced_parameters() -> void:
+func check_replaced_parameters(setter: String) -> void:
 	var classes := Array(ClassDB.get_inheriters_from_class("SynthAudioEffect"))
 	classes.sort()
 	var input := noise(3000, 3)
@@ -168,7 +169,7 @@ func check_replaced_parameters() -> void:
 			# Far from the default, inside the range.
 			var middle := 0.5 * (replacement.mod_min + replacement.mod_max)
 			replacement.base_value = replacement.mod_max * 0.9 if replacement.base_value <= middle else replacement.mod_min + 0.1 * (replacement.mod_max - replacement.mod_min)
-			used.set_parameter(name, replacement)
+			used.call(setter, name, replacement)
 			used.reset()
 			var fresh: SynthAudioEffect = ClassDB.instantiate(cls)
 			fresh.set_parameter(name, replacement.duplicate())
@@ -176,7 +177,7 @@ func check_replaced_parameters() -> void:
 			fresh.reset()
 			if run(used, input) != run(fresh, input):
 				wrong.append(name)
-		check(cls + " reads a replaced parameter", wrong.is_empty(), "stale: %s" % ", ".join(wrong) if not wrong.is_empty() else "all of them")
+		check("%s reads a parameter replaced with %s()" % [cls, setter], wrong.is_empty(), "stale: %s" % ", ".join(wrong) if not wrong.is_empty() else "all of them")
 
 func voice(bottom: int, middle: int, top: int, morph: float) -> PackedFloat32Array:
 	var config := VASynthConfiguration.new()
@@ -192,8 +193,9 @@ func voice(bottom: int, middle: int, top: int, morph: float) -> PackedFloat32Arr
 	return SynthOfflineRenderer.render_note(config, 57.0, 1.0, 0.1)
 
 func check_blend() -> void:
-	# [position, the slots heard there]
-	for case: Array in [[0.0, [0]], [0.25, [0, 1]], [0.5, [1]], [0.75, [1, 2]], [1.0, [2]]]:
+	# [position, the slots heard there]. Close to a pure waveform its neighbour is still in it.
+	for case: Array in [[0.0, [0]], [0.0025, [0, 1]], [0.25, [0, 1]], [0.4975, [0, 1]], [0.5, [1]],
+			[0.5025, [1, 2]], [0.75, [1, 2]], [0.9975, [1, 2]], [1.0, [2]]]:
 		var morph: float = case[0]
 		var heard: Array = case[1]
 		var slots := [SINE, SQUARE, SAW]
@@ -203,18 +205,19 @@ func check_blend() -> void:
 			other[slot] = TRIANGLE
 			var same := voice(other[0], other[1], other[2], morph) == reference
 			if heard.has(slot):
-				check("blend %.2f, slot %d is heard" % [morph, slot], not same, "")
+				check("blend %.4f, slot %d is heard" % [morph, slot], not same, "")
 			else:
-				check("blend %.2f, slot %d is silent" % [morph, slot], same, "")
+				check("blend %.4f, slot %d is silent" % [morph, slot], same, "")
 		# Against the two waveforms rendered on their own.
 		var alone: Array[PackedFloat32Array] = []
 		for slot: int in heard:
 			alone.append(voice(slots[slot], slots[slot], slots[slot], 0.0))
+		var weight := fmod(morph, 0.5) * 2.0 # of the upper one of two
 		var worst := 0.0
 		for i in reference.size():
-			var want := alone[0][i] if alone.size() == 1 else 0.5 * (alone[0][i] + alone[1][i])
+			var want := alone[0][i] if alone.size() == 1 else lerpf(alone[0][i], alone[1][i], weight)
 			worst = maxf(worst, absf(reference[i] - want))
-		check("blend %.2f mixes what it should" % morph, worst < 1.0e-6, "off by %.8f" % worst)
+		check("blend %.4f mixes what it should" % morph, worst < 1.0e-6, "off by %.8f" % worst)
 
 # Phases outside 0..1 take the slow path of the wrap; a saw shows the result.
 func check_phase_wrap() -> void:
@@ -239,7 +242,8 @@ func _initialize() -> void:
 	for label: String in CACHED:
 		var c: Array = CACHED[label]
 		check_cached(label, c[0], c[1], c[2], c[3], c[4])
-	check_replaced_parameters()
+	check_replaced_parameters("set_parameter")
+	check_replaced_parameters("add_parameter")
 	check_blend()
 	check_phase_wrap()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))

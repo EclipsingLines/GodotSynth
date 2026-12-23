@@ -2,7 +2,7 @@
 """Compares two folders written by tools/render_dump.gd, sample by sample.
 
 Usage: python3 tools/render_compare.py <reference folder> <other folder>
-Exits 0 only when every render is bit-identical. Otherwise it lists each one that
+Exits 0 only when there are renders and all are bit-identical. Otherwise it lists each one that
 differs, with the largest difference in dB relative to full scale.
 """
 
@@ -55,7 +55,7 @@ def main():
         level = 20.0 * math.log10(largest) if largest > 0.0 else -math.inf
         print(f"DIFF {name}: {count} samples, largest {level:.1f} dBFS")
     print(f"{len(names)} renders, {different} differ, {silent} are silent in the reference")
-    return 1 if different else 0
+    return 1 if different or not names else 0
 
 
 if __name__ == "__main__":

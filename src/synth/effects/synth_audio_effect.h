@@ -46,7 +46,8 @@ protected:
 
 	// Audio thread: the parameter under a name with static storage, or null.
 	// Takes no reference (copying a Ref calls into the engine, too slow for
-	// every sample); `parameters` owns it. See param_cache.
+	// every sample); `parameters` owns it, so it is valid only while no other
+	// thread calls set_parameter() or add_parameter(). See param_cache.
 	ModulatedParameter *find_parameter(const char *p_name) const {
 		for (int i = 0; i < param_cache_count; i++) {
 			if (param_cache[i].key == p_name) {
