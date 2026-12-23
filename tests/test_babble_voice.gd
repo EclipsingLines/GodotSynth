@@ -7,6 +7,7 @@ extends SceneTree
 # Run: Godot --headless --audio-driver Dummy --path project -s ../tests/test_babble_voice.gd
 
 const TextScript = preload("res://addons/godot_synth/babble/babble_text.gd")
+const LevelScript = preload("res://addons/godot_synth/babble/babble_level.gd")
 const Analysis = preload("res://addons/godot_synth/cue/cue_audio_analysis.gd")
 const DEMO := "res://addons/godot_synth/babble/demo/babble_demo.tscn"
 const STEP := 441 # frames mixed between two calls of the voice's _process
@@ -78,13 +79,13 @@ func check_rules() -> void:
 	var scripts := {
 		"German": "Straße über Öl", "French": "ça où été", "Cyrillic": "Привет, мир!", "Greek": "Καλημέρα κόσμε",
 		"Chinese": "你好，世界。", "Japanese": "こんにちは、せかい", "Korean": "안녕하세요", "Arabic": "مرحبا بالعالم",
-		"Hebrew": "שלום עולם", "Thai": "สวัสดี", "Hindi": "नमस्ते दुनिया", "emoji": "😀😀👍🏽👨‍👩‍👧",
+		"Hebrew": "שלום עולם", "Thai": "สวัสดีครับ", "Hindi": "नमस्ते दुनिया", "emoji": "😀😀👍🏽👨‍👩‍👧",
 		"symbols": "@#$% &*+=", "digits": "1234567890", "full width": "ＡＢＣ１２３", "Arabic digits": "١٢٣",
 	}
 	for name: String in scripts:
 		var count := TextScript.parse(scripts[name]).size()
 		check(name + " makes sounds", count >= 3 and broken(scripts[name], false) == "", "%d syllables %s" % [count, broken(scripts[name], false)])
-	check("an emoji family is one syllable per person", TextScript.parse("👨‍👩‍👧").size() == 3, str(syllables_of("👨‍👩‍👧")))
+	check_reveal()
 	for text: String in ["", "   ", "...", "?!\n\n", "—, —", "\u200b\ufe0f"]:
 		check("only pauses: " + var_to_str(text), TextScript.parse(text).is_empty(), str(syllables_of(text)))
 
@@ -114,6 +115,32 @@ func check_rules() -> void:
 	check("a random line with a letter is never silent", silent == "", silent)
 
 
+# What the text shows after each syllable of a line.
+func revealed(text: String) -> Array:
+	return TextScript.parse(text).map(func(s: Dictionary) -> String: return text.left(s.shown))
+
+
+func check_reveal() -> void:
+	for entry: Array in [
+		["punctuation shows with its syllable", "Hello there! Go?", ["He", "Hello", "Hello the", "Hello there!", "Hello there! Go?"]],
+		["closing quotes and brackets too, opening ones later", "(\"no\"), 'go'.", ["(\"no\"),", "(\"no\"), 'go'."]],
+		["French punctuation after a space", "Va ? « Si ! » ou", ["Va ?", "Va ? « Si ! »", "Va ? « Si ! » ou"]],
+		["a combining mark with its letter", "cafe\u0301 au", ["ca", "cafe\u0301", "cafe\u0301 au"]],
+		["a skin tone with its emoji", "👍🏽!", ["👍🏽!"]],
+		["a joined family at once", "👨‍👩‍👧 a", ["👨‍👩‍👧", "👨‍👩‍👧 a"]],
+		["flags whole", "🇩🇪🇫🇷", ["🇩🇪", "🇩🇪🇫🇷"]],
+		["a keycap whole", "1\ufe0f\u20e3 2", ["1\ufe0f\u20e3", "1\ufe0f\u20e3 2"]],
+	]:
+		check(entry[0], revealed(entry[1]) == entry[2], str(revealed(entry[1])))
+	for text: String in ['[otf=liga]Hello[/otf] you', '[url="a]b"]Hello[/url] you', "[hint='[x] y']Hello[/hint] you"]:
+		var rich := RichTextLabel.new()
+		rich.bbcode_enabled = true
+		rich.text = text
+		check("skipped like the label does: " + var_to_str(text), syllables_of(text, true) == ["He", "llo", "you"] and rich.get_parsed_text() == "Hello you",
+				"%s, label shows '%s'" % [str(syllables_of(text, true)), rich.get_parsed_text()])
+		rich.free()
+
+
 func check_bbcode() -> void:
 	var text := "[b]Hi[/b] [color=#ff0000]you[/color]"
 	check("BBCode tags are skipped on request", syllables_of(text, true) == ["Hi", "you"], str(syllables_of(text, true)))
@@ -141,7 +168,7 @@ func check_bbcode() -> void:
 				if c != "\t" and visible_text.length() < syllable.shown:
 					visible_text += c
 			var said := source.substr(syllable.from, syllable.to - syllable.from)
-			if not said.begins_with("[") and not visible_text.ends_with(said.substr(said.length() - 1)):
+			if not said.begins_with("[") and not visible_text.rstrip("].,!?").ends_with(said.rstrip("].,!?").right(1)):
 				wrong = "'%s' ends at '%s'" % [said, visible_text]
 		var last: int = syllables[-1].shown
 		check("label positions: " + var_to_str(source), wrong == "" and last <= rich.get_total_character_count(), "%s last %d of %d" % [wrong, last, rich.get_total_character_count()])
@@ -164,6 +191,274 @@ func check_characters() -> void:
 	var bert := BabbleCharacter.from_name("Bert")
 	check("a name always gives the same voice", ada.base_pitch == again.base_pitch and ada.speed == again.speed and ada.voice_seed == again.voice_seed, str(ada.base_pitch))
 	check("another name gives another", ada.base_pitch != bert.base_pitch and ada.voice_seed != bert.voice_seed, "%f %f" % [ada.base_pitch, bert.base_pitch])
+
+
+# Engine errors and warnings while it is added.
+class ErrorCounter extends Logger:
+	var errors: Array[String] = []
+
+	func _log_error(_function: String, _file: String, _line: int, code: String, rationale: String,
+			_editor_notify: bool, _error_type: int, _backtraces: Array[ScriptBacktrace]) -> void:
+		errors.append(rationale if rationale != "" else code)
+
+
+func check_bad_numbers() -> void:
+	var line := "ma la na wa ma la"
+	for bad: float in [NAN, INF, -INF]:
+		var character := BabbleCharacter.adult()
+		for setting: String in ["base_pitch", "pitch_variation", "speed", "brightness", "breathiness", "volume_db"]:
+			character.set(setting, bad)
+		voice.volume_db = bad
+		var audio := speak(line, character, 20.0, bad)
+		var player: Node = voice._players[voice._current]
+		AudioServer.lock()
+		voice.stop()
+		var after := PackedVector2Array()
+		for i in 100:
+			turn(after)
+		AudioServer.unlock()
+		check("%s settings give a line that ends and is then silent" % bad, finished_count == 1 and heard.size() == 6
+				and audio.size() < 3 * int(rate) and peak(audio, 0, audio.size()) > 0.01 and peak(after, 4410, after.size()) < 1.0e-4
+				and player.get_non_finite_sample_count() == 0, "%d signals, %d frames, then %f" % [heard.size(), audio.size(), peak(after, 4410, after.size())])
+	voice.volume_db = 0.0
+	voice.speed_scale = 1.0
+
+
+func check_replacing_keeps_volume() -> void:
+	var quiet := BabbleCharacter.adult()
+	quiet.volume_db = -18.0
+	var worst := 0.0
+	AudioServer.lock()
+	for turns_in: int in [8, 14, 20, 26, 32, 38]:
+		voice.stop()
+		voice.character = quiet
+		voice.say("la la la la la la la la")
+		var out := PackedVector2Array()
+		for i in turns_in:
+			turn(out)
+		var at := out.size()
+		voice.character = BabbleCharacter.adult()
+		voice.say("lo lo")
+		for i in 4:
+			turn(out)
+		worst = maxf(worst, peak(out, at, at + int(0.05 * rate)) / peak(out, 0, at))
+	voice.stop()
+	AudioServer.unlock()
+	check("a louder character does not turn up the line it replaces", worst < 1.2, "%.2f times as loud" % worst)
+
+
+# A stop restarts a player: after two, both have been restarted.
+func check_voice_after_stops() -> void:
+	voice.character = BabbleCharacter.adult()
+	AudioServer.lock()
+	var out := PackedVector2Array()
+	for i in 3:
+		voice.say("la la la la")
+		for j in 20:
+			turn(out, false)
+		voice.stop()
+		for j in 10:
+			turn(out, false)
+	voice.say("la la")
+	for i in 30:
+		turn(out)
+	voice.stop()
+	AudioServer.unlock()
+	check("the voice is still heard after several stops", peak(out, 0, out.size()) > 0.05, "peak %f" % peak(out, 0, out.size()))
+
+
+# How far the signal is from repeating every `period` frames: 0 for a steady tone.
+func unevenness(samples: PackedVector2Array, from: int, to: int, period: int) -> float:
+	var difference := 0.0
+	var energy := 0.0
+	for i in range(from, to - period):
+		difference += pow(samples[i + period].x - samples[i].x, 2.0)
+		energy += pow(samples[i].x, 2.0) + pow(samples[i + period].x, 2.0)
+	return difference / maxf(energy, 1.0e-12)
+
+
+func check_hiss_and_strength() -> void:
+	var flat := BabbleCharacter.robot()
+	flat.base_pitch = 69.0 + 12.0 * log(rate / 300.0 / 440.0) / log(2.0) # a period of 300 frames
+	flat.speed = 3.0
+	var audio := speak("sa", flat)
+	var on: int = queued[0].on
+	var hiss := unevenness(audio, on + int(0.004 * rate), on + int(0.022 * rate), 300)
+	var after := unevenness(audio, on + int(0.08 * rate), queued[0].off, 300)
+	check("s starts with a hiss", hiss > 0.2, "%.3f" % hiss)
+	check("which ends", after < 0.02, "%.3f" % after)
+	var strength := {}
+	for syllable: String in ["a", "ta", "ma"]:
+		speak(syllable, flat, 0.1)
+		strength[syllable] = queued[0].velocity
+	check("a hard onset is stronger, a soft one weaker", strength.ta > 1.08 * strength.a and strength.ma < 0.9 * strength.a, str(strength))
+
+
+# The copy of the formant table in babble_level.gd against what the filter does.
+func check_level_table() -> void:
+	var off_by := {}
+	for vowel: String in ["a", "e", "i", "o", "u"]:
+		for pitch: float in [45.0, 52.0, 57.0, 64.0]:
+			var character := BabbleCharacter.robot()
+			character.tone = BabbleCharacter.Tone.WARM
+			character.base_pitch = pitch
+			character.speed = 2.0
+			var audio := speak(vowel, character)
+			var q: Dictionary = queued[0]
+			var from: int = q.on + int(0.15 * rate) # past attack and decay
+			var energy := 0.0
+			for i in range(from, q.off):
+				energy += audio[i].x * audio[i].x
+			var measured: float = sqrt(energy / (q.off - from)) / db_to_linear(voice._players[voice._current].volume_db)
+			var expected := LevelScript.rms(440.0 * pow(2.0, (pitch - 69.0) / 12.0), q.vowel, character.tone,
+					BabbleVoice._cutoff(character), rate)
+			# 0.7 is the sustain level of the envelope.
+			off_by["%s%d" % [vowel, int(pitch)]] = linear_to_db(measured / (0.7 * q.velocity * expected))
+	var values := off_by.values()
+	values.sort()
+	check("the level estimate matches the filter for every vowel", values[-1] - values[0] < 2.0 and absf(values[10]) < 2.0,
+			"%.1f to %.1f dB, %s" % [values[0], values[-1], str(off_by)])
+
+
+# The quietest note against the average, and the peak, at the ends of the ranges.
+func check_range_ends() -> void:
+	var weakest := 0.0
+	var top := 0.0
+	for pitch: float in [0.0, 40.0, 127.0]:
+		for tone in 4:
+			for setting: Array in [[0.0, 0.0], [1.0, 0.0], [0.6, 1.0]]:
+				var character := BabbleCharacter.adult()
+				character.base_pitch = pitch
+				character.tone = tone
+				character.brightness = setting[0]
+				character.breathiness = setting[1]
+				character.volume_db = 24.0
+				voice.volume_db = 12.0
+				var audio := speak("ka ke ki ko ku! sha me mi mo mu", character, 120.0, 4.0 if setting[1] > 0.0 else 1.0)
+				var powers: Array[float] = []
+				var mean := 0.0
+				for q: Dictionary in queued.values():
+					var energy := 0.0
+					for i in range(q.on, q.off):
+						energy += audio[i].x * audio[i].x
+					powers.append(energy / (q.off - q.on))
+					mean += powers[-1] / queued.size()
+				weakest = minf(weakest, 10.0 * log(powers.min() / mean) / log(10.0))
+				top = maxf(top, peak(audio, 0, audio.size()))
+	voice.volume_db = 0.0
+	voice.speed_scale = 1.0
+	check("no syllable nearly vanishes at the ends of the ranges", weakest > -13.0, "%.1f dB below the line's average" % weakest)
+	check("and nothing goes over full scale", top <= 1.0, "%.1f dBFS" % linear_to_db(top))
+
+
+func check_melody() -> void:
+	var text := "We walk along the river and we talk about the weather, the harvest, the old mill and the road to town"
+	var scale := [0, 2, 4, 7, 9]
+	for name: String in BabbleCharacter.PRESET_NAMES:
+		var character := BabbleCharacter.preset(name)
+		speak(text, character)
+		var off_scale := []
+		var steps: Array[float] = []
+		var far := 0.0
+		for i in queued.size():
+			var above: float = queued[i].pitch - character.base_pitch
+			if not posmod(roundi(above), 12) in scale or absf(above - roundi(above)) > 0.001:
+				off_scale.append(above)
+			far = maxf(far, absf(above))
+			if i > 0:
+				steps.append(absf(queued[i].pitch - queued[i - 1].pitch))
+		var average: float = steps.reduce(func(a: float, b: float) -> float: return a + b) / steps.size()
+		check(name + " moves in small steps on the scale", off_scale.is_empty() and average <= 3.0 and steps.max() <= 7.0
+				and far <= character.pitch_variation + 1.0 and (average > 0.5 or character.pitch_variation == 0.0),
+				"step %.1f on average, %.0f at most; off the scale %s" % [average, steps.max(), str(off_scale)])
+	var critter := 440.0 * pow(2.0, (BabbleCharacter.critter().base_pitch - 69.0) / 12.0)
+	check("the critter's first formant is above its pitch for most vowels", LevelScript._FREQUENCIES.filter(
+			func(f: Vector3) -> bool: return f.x > critter).size() >= 3, "%.0f Hz" % critter)
+
+
+func check_bus_volume_and_labels() -> void:
+	AudioServer.add_bus()
+	AudioServer.set_bus_name(AudioServer.bus_count - 1, &"Talk")
+	voice.bus = &"Talk"
+	var character := BabbleCharacter.adult()
+	character.volume_db = -12.0
+	speak("ba", character)
+	var player: Node = voice._players[voice._current]
+	check("the voice plays on its bus", player.bus == &"Talk", str(player.bus))
+	check("the character's volume counts", is_equal_approx(player.volume_db, 18.0 - 12.0), "%f dB" % player.volume_db)
+	voice.bus = &"Master"
+	AudioServer.remove_bus(AudioServer.bus_count - 1)
+
+	# A voice freed before it ever entered the tree.
+	var box := RichTextLabel.new()
+	root.add_child(box)
+	var loose := BabbleVoice.new()
+	loose.say_into(box, "Hi there")
+	loose.free()
+	check("freeing a voice outside the tree shows the text", box.visible_characters == -1, str(box.visible_characters))
+
+	# What a label shows of a list is not what counting the source gives.
+	box.bbcode_enabled = true
+	var source := "a\n[ul]\nbo\n[/ul]\nca"
+	var unplaced := TextScript.parse(source, true)
+	var placed := unplaced.duplicate(true)
+	voice.say_into(box, source)
+	TextScript.place_in_label(placed, source, box.get_parsed_text())
+	var shown := func(s: Dictionary) -> int: return s.shown
+	check("say_into counts in the label's own text", voice._syllables.map(shown) == placed.map(shown) and placed.map(shown) != unplaced.map(shown),
+			"%s, the source alone gives %s" % [str(voice._syllables.map(shown)), str(unplaced.map(shown))])
+	voice.stop()
+
+	var translation := Translation.new()
+	translation.locale = TranslationServer.get_locale()
+	translation.add_message("GREET", "Good morning to you")
+	TranslationServer.add_translation(translation)
+	var plain := Label.new()
+	root.add_child(plain)
+	for control: Control in [box, plain]:
+		voice.say_into(control, "GREET")
+		check("a %s with a translation key speaks what it shows" % control.get_class(), voice._syllables.size() == 5
+				and voice._syllables[-1].shown == 19 and control.get(&"text") == "GREET", "%d syllables" % voice._syllables.size())
+		voice.stop()
+	TranslationServer.remove_translation(translation)
+	plain.free()
+	box.free()
+
+
+# Two voices and one text box: the last to speak into it has it.
+func check_shared_label() -> void:
+	var box := RichTextLabel.new()
+	root.add_child(box)
+	var other := BabbleVoice.new()
+	root.add_child(other)
+	AudioServer.lock()
+	var out := PackedVector2Array()
+	voice.character = BabbleCharacter.adult()
+	reset_records()
+	voice.say_into(box, "one two three four five six seven eight")
+	for i in 40:
+		turn(out, false)
+	var before := heard.size()
+	other.say_into(box, "nine ten eleven twelve thirteen fourteen fifteen sixteen")
+	var wrote := []
+	for i in 80:
+		turn(out, false) # only the earlier voice moves
+		if box.visible_characters != 0:
+			wrote.append(box.visible_characters)
+	check("an earlier voice speaks on but leaves the shared label alone", wrote.is_empty() and voice.is_speaking() and heard.size() > before, str(wrote))
+	voice.stop()
+	check("and its stop does not touch it", box.visible_characters == 0, str(box.visible_characters))
+	voice.say_into(box, "la")
+	other.say_into(box, "bo bo bo bo bo bo bo bo bo bo bo bo")
+	while voice.is_speaking():
+		turn(out, false)
+	check("nor does its end", box.visible_characters == 0 and other.is_speaking(), str(box.visible_characters))
+	other.stop()
+	check("the owner's stop shows the text and lets go of the label", box.visible_characters == -1 and box.get_meta_list().is_empty(),
+			"%d %s" % [box.visible_characters, str(box.get_meta_list())])
+	AudioServer.unlock()
+	other.free()
+	box.free()
 
 
 func _on_syllable(index: int, from: int, to: int) -> void:
@@ -287,7 +582,7 @@ func check_determinism_and_shapes() -> void:
 	var two := speak(text, BabbleCharacter.critter())
 	var same := first.size() == queued.size()
 	for i: int in first:
-		same = same and first[i].note == queued[i].note and first[i].on == queued[i].on and first[i].off == queued[i].off
+		same = same and first[i].pitch == queued[i].pitch and first[i].on == queued[i].on and first[i].off == queued[i].off
 	check("same character and text, same notes and frames", same and first.size() > 6, "%d notes" % first.size())
 	check("and the same length of audio", one.size() == two.size(), "%d %d" % [one.size(), two.size()])
 	var seeded := BabbleCharacter.adult()
@@ -295,7 +590,7 @@ func check_determinism_and_shapes() -> void:
 	var a := queued.duplicate(true)
 	seeded.voice_seed = 99
 	speak(text, seeded)
-	check("another seed, another melody", a[0].note != queued[0].note or a[1].note != queued[1].note or a[2].note != queued[2].note, str(queued[0].note.note))
+	check("another seed, another melody", a.values().map(func(q: Dictionary) -> float: return q.pitch) != queued.values().map(func(q: Dictionary) -> float: return q.pitch), str(queued[0].pitch))
 
 	var flat := BabbleCharacter.adult()
 	flat.pitch_variation = 0.0
@@ -303,7 +598,7 @@ func check_determinism_and_shapes() -> void:
 		speak(line, flat)
 		var out := []
 		for i in queued.size():
-			out.append(queued[i].note.note + queued[i].note.controls.pitch)
+			out.append(queued[i].pitch)
 		return out
 	var plain: Array = tail.call("ba ba ba ba")
 	var stop: Array = tail.call("ba ba ba ba.")
@@ -312,10 +607,10 @@ func check_determinism_and_shapes() -> void:
 	check("a question rises at the end", asked[3] - plain[3] >= 4.0 and asked[2] > plain[2] and asked[0] == plain[0], str(asked))
 	check("a full stop falls", stop[3] < plain[3], str(stop))
 	tail.call("ba ba ba ba")
-	plain_velocity = queued[3].note.velocity
+	plain_velocity = queued[3].velocity
 	var shout: Array = tail.call("ba ba ba ba!")
 	check("an exclamation lifts the end", shout[3] > shout[2] and shout[2] > shout[1] and shout[1] > plain[1], str(shout))
-	check("and is stronger", queued[3].note.velocity > plain_velocity * 1.2, "%f %f" % [queued[3].note.velocity, plain_velocity])
+	check("and is stronger", queued[3].velocity > plain_velocity * 1.2, "%f %f" % [queued[3].velocity, plain_velocity])
 	var two_sentences: Array = tail.call("ba ba? ba ba")
 	check("a question shapes its own sentence only", two_sentences[1] > plain[1] and two_sentences[2] == plain[2] and two_sentences[3] == plain[3], str(two_sentences))
 
@@ -347,7 +642,7 @@ func check_vowels() -> void:
 	for i in expected.size():
 		var from: int = queued[i].on + int(0.03 * rate)
 		var to: int = queued[i].off
-		var f0 := 440.0 * pow(2.0, (queued[i].note.note + queued[i].note.controls.pitch - 69.0) / 12.0)
+		var f0 := 440.0 * pow(2.0, (queued[i].pitch - 69.0) / 12.0)
 		var scores := []
 		for vowel: Array in formants:
 			var score := 0.0
@@ -566,6 +861,15 @@ func _process(delta: float) -> bool:
 			check_timing()
 			check_determinism_and_shapes()
 			check_vowels()
+			check_voice_after_stops()
+			check_bad_numbers()
+			check_replacing_keeps_volume()
+			check_hiss_and_strength()
+			check_level_table()
+			check_range_ends()
+			check_melody()
+			check_bus_volume_and_labels()
+			check_shared_label()
 			stage = 1
 		1:
 			for name: String in BabbleCharacter.PRESET_NAMES:
@@ -619,11 +923,44 @@ func _process(delta: float) -> bool:
 			wait_frames = 5
 			stage = 11
 		11:
+			var box := RichTextLabel.new()
+			root.add_child(box)
+			voice.say_into(box, "ga ga ga ga")
+			reset_records()
+			var counter := ErrorCounter.new()
+			OS.add_logger(counter)
 			root.remove_child(voice)
 			check("leaving the tree ends the line", not voice.is_speaking(), "")
+			check("and shows the label's text", box.visible_characters == -1, str(box.visible_characters))
+			box.free()
+			# Told things while outside.
+			voice.say("ba")
+			voice.say("ba")
+			voice.stop()
+			voice.say("ba")
+			voice.stop()
+			OS.remove_logger(counter)
+			check("a used voice outside the tree takes say() and stop() quietly", counter.errors.is_empty(), str(counter.errors))
 			root.add_child(voice)
+			wait_frames = 3
+			stage = 20
+		20:
+			check("a line stopped outside the tree does not finish later", finished_count == 0, str(finished_count))
+			voice.say("ga ga ga ga")
+			var home := Node.new()
+			root.add_child(home)
+			voice.reparent(home)
+			check("reparenting cuts the line, without a signal during it", not voice.is_speaking() and finished_count == 0, str(finished_count))
+			wait_frames = 3
+			stage = 21
+		21:
+			check("and finished comes after", finished_count == 1, str(finished_count))
+			var home := voice.get_parent()
 			reset_records()
-			voice.say("bo bo")
+			voice.say("ga ga ga ga")
+			voice.reparent(root)
+			home.free()
+			voice.say("bo bo") # before the old line's finished is due
 			stage = 12
 		12:
 			if voice.is_speaking():

@@ -20,15 +20,11 @@ extends RefCounted
 ## [br]
 ## [b]Sentences.[/b] "?" raises the end, "!" lifts and strengthens it, "." lets
 ## it fall.
+## [br]
+## [b]Reveal.[/b] A syllable shows with the punctuation that closes it. Combining
+## marks, joined emoji, skin tones and flags are never cut apart.
 
 enum Onset { PLAIN, SOFT, HARD, NOISY }
-
-## Vowel positions of the [FormantFilter].
-const VOWEL_A := 0.0
-const VOWEL_E := 1.0
-const VOWEL_I := 2.0
-const VOWEL_O := 3.0
-const VOWEL_U := 4.0
 
 ## Pause lengths in seconds at speed 1. Of several in a row the longest counts.
 const PAUSE_SPACE := 0.05
@@ -38,26 +34,21 @@ const PAUSE_STOP := 0.34
 const PAUSE_ELLIPSIS := 0.45
 const PAUSE_LINE := 0.5
 
-const _VOWEL_LETTERS: Array = [
-	["aàáâãāăą", VOWEL_A], ["æ", 0.5], ["eèéêëēĕėęěä", VOWEL_E],
-	["iìíîïĩīĭįıyýÿ", VOWEL_I], ["oòóôõōŏőöøœå", VOWEL_O], ["uùúûüũūŭůűų", VOWEL_U],
-]
+# The vowel letters for a, e, i, o, u, and which of those each digit sounds like.
+const _VOWEL_LETTERS: Array[String] = ["aàáâãāăą", "eèéêëēĕėęěä", "iìíîïĩīĭįıyýÿ", "oòóôõōŏőöøœå", "uùúûüũūŭůűų"]
+const _DIGIT_VOWELS: Array[int] = [3, 0, 4, 2, 3, 0, 2, 1, 1, 0]
 const _SOFT := "mnlrwyvñńňĺľłŕř"
 const _HARD := "ptkbdgcqxďđťĝğġģķ"
-const _NOISY := "sfhzjßçćĉċčśŝşšźżžĥħĵþð"
-const _DIGIT_VOWELS: Array[float] = [
-	VOWEL_O, VOWEL_A, VOWEL_U, VOWEL_I, VOWEL_O, VOWEL_A, VOWEL_I, VOWEL_E, VOWEL_E, VOWEL_A,
-]
+const _NOISY := "sfhzjßẞçćĉċčśŝşšźżžĥħĵþð"
 
 const _SPACES := " \t\u000b\u000c\u00a0\u2002\u2003\u2009\u202f\u3000"
 const _LINE_ENDS := "\n\r\u2028\u2029"
-const _COMMAS := ",;:、，；：،؛·"
-const _STOPS := ".。．۔।"
 const _QUESTIONS := "?？؟\u037e"
 const _EXCLAIMS := "!！‼"
-const _DASHES := "-–—―〜~"
-const _ELLIPSES := "…⋯"
+const _STOPS := ".。．۔।"
 const _SILENT := "'’‘ʼ\"“”„«»‹›()[]{}<>¿¡「」『』（）【】《》*_`´^|\\/"
+# Silent characters that open something: they show with what follows.
+const _OPENERS := "([{<¿¡「『（【《„‚"
 
 enum _Kind { SILENT, PAUSE, VOWEL, CONSONANT, DIGIT, SINGLE, ALPHABET }
 
@@ -65,32 +56,45 @@ enum _Kind { SILENT, PAUSE, VOWEL, CONSONANT, DIGIT, SINGLE, ALPHABET }
 const _MAX_CONSONANTS := 4
 const _MAX_VOWELS := 3
 
-const _TAGS: Array[String] = [
-	"b", "i", "u", "s", "code", "char", "p", "br", "hr", "center", "left", "right", "fill",
-	"indent", "url", "hint", "img", "font", "font_size", "opentype_features", "lang", "table",
-	"cell", "ul", "ol", "li", "lb", "rb", "color", "bgcolor", "fgcolor", "outline_size",
-	"outline_color", "dropcap", "pulse", "wave", "tornado", "shake", "fade", "rainbow",
-	"lrm", "rlm", "lre", "rle", "lro", "rlo", "pdf", "alm", "lri", "rli", "fsi", "pdi",
-	"zwj", "zwnj", "wj", "shy",
-]
+# The BBCode tags of RichTextLabel.
+static var _tags: PackedStringArray = ("b i u s code char p br hr center left right fill indent url hint img "
+		+ "font font_size opentype_features otf lang table cell ul ol li lb rb color bgcolor fgcolor outline_size "
+		+ "outline_color dropcap pulse wave tornado shake fade rainbow lrm rlm lre rle lro rlo pdf alm lri rli "
+		+ "fsi pdi zwj zwnj wj shy").split(" ")
+# The character that a tag without a closing tag shows as.
+const _SHOWN_AS := {
+	"lb": 0x5b, "rb": 0x5d, "br": 0x0a, "hr": 0x20, "zwj": 0x200d, "lrm": 0x200b, "rlm": 0x200b, "lre": 0x200b,
+	"rle": 0x200b, "lro": 0x200b, "rlo": 0x200b, "pdf": 0x200b, "alm": 0x200b, "lri": 0x200b, "rli": 0x200b,
+	"fsi": 0x200b, "pdi": 0x200b, "zwnj": 0x200b, "wj": 0x200b, "shy": 0x200b,
+}
+
+# Code point to Vector2(_Kind, value): a pause's length, a vowel's position or a
+# consonant's onset.
+static var _table: Dictionary = _build_table()
+static var _graphemes: RegEx = RegEx.create_from_string("\\X")
 
 
 ## The syllables of [param text], in order. Each is a Dictionary:
 ## [code]from[/code], [code]to[/code]: its characters in [param text] (to is one past the last).
-## [code]shown[/code]: characters a label shows up to and including it, without BBCode tags.
+## [code]shown[/code]: characters a label shows once it is heard, without BBCode tags.
 ## [code]vowel[/code]: a [FormantFilter] position, 0 to 4. [code]onset[/code]: an [enum Onset].
 ## [code]length[/code]: 1 is a normal syllable. [code]pause[/code]: seconds of silence after it.
-## [code]tone[/code]: semitones of sentence melody. [code]stress[/code]: loudness, 1 is normal.
+## [code]tone[/code]: scale steps of sentence melody. [code]stress[/code]: loudness, 1 is normal.
 static func parse(text: String, skip_bbcode: bool = false) -> Array[Dictionary]:
 	var shown := PackedInt32Array() # code of each visible character
 	var at := PackedInt32Array() # and its index in text
 	_visible(text, skip_bbcode, shown, at)
+	# Per character, where its grapheme (what a reader sees as one) ends.
+	var joined := shown.to_byte_array().get_string_from_utf32()
+	var ends := PackedInt32Array()
+	ends.resize(shown.size())
+	for grapheme in _graphemes.search_all(joined):
+		for k in range(grapheme.get_start(), grapheme.get_end()):
+			ends[k] = grapheme.get_end()
 
 	var out: Array[Dictionary] = []
 	var sentence := 0 # first syllable of the running sentence
-	var question := false
-	var exclaim := false
-	var stop := false
+	var marks := "" # punctuation since the last syllable
 	var i := 0
 	var n := shown.size()
 	while i < n:
@@ -98,51 +102,47 @@ static func parse(text: String, skip_bbcode: bool = false) -> Array[Dictionary]:
 		var kind := _kind(c)
 		if kind == _Kind.SILENT:
 			i += 1
-			continue
-		if kind == _Kind.PAUSE:
-			var ch := String.chr(c)
-			var pause := _pause(ch)
-			if ch == "." and i > 0 and i + 1 < n and _is_digit(shown[i - 1]) and _is_digit(shown[i + 1]):
+		elif kind == _Kind.PAUSE:
+			var pause := _entry(c).y
+			if c == 0x2e and i > 0 and i + 1 < n and _digit_value(shown[i - 1]) >= 0 and _digit_value(shown[i + 1]) >= 0:
 				pause = PAUSE_SPACE # a decimal point, not the end of a sentence
 			else:
-				question = question or _QUESTIONS.contains(ch)
-				exclaim = exclaim or _EXCLAIMS.contains(ch)
-				stop = stop or _STOPS.contains(ch)
+				marks += String.chr(c)
 			if not out.is_empty():
 				out[-1]["pause"] = maxf(out[-1]["pause"], pause)
 			i += 1
-			continue
-		# A sound: first close the sentence before it.
-		if question or exclaim or stop:
-			_intonate(out, sentence, question, exclaim)
-			sentence = out.size()
-			question = false
-			exclaim = false
-			stop = false
-		i = _syllable(shown, at, i, out)
-	_intonate(out, sentence, question, exclaim, stop)
+		else:
+			# A sound: first close the sentence before it.
+			if _intonate(out, sentence, marks):
+				sentence = out.size()
+			marks = ""
+			i = _syllable(shown, at, ends, i, out)
+	_intonate(out, sentence, marks)
 	return out
 
 
 # Takes one syllable from shown[i] on, appends it, and returns where the next
 # one may begin.
-static func _syllable(shown: PackedInt32Array, at: PackedInt32Array, i: int, out: Array[Dictionary]) -> int:
+static func _syllable(shown: PackedInt32Array, at: PackedInt32Array, ends: PackedInt32Array, i: int,
+		out: Array[Dictionary]) -> int:
 	var n := shown.size()
 	var first := shown[i]
 	var kind := _kind(first)
 	var end := i + 1
-	var vowel := float(first % 5)
+	var vowel: float = BabbleCharacter.VOWELS[first % 5]
 	var onset := Onset.PLAIN
 	var length := 1.0
 	match kind:
 		_Kind.DIGIT:
-			vowel = _DIGIT_VOWELS[_digit_value(first)]
+			vowel = BabbleCharacter.VOWELS[_DIGIT_VOWELS[_digit_value(first)]]
 		_Kind.SINGLE:
 			pass
 		_Kind.ALPHABET:
-			end = _skip_silent(shown, end)
-			if end < n and _kind(shown[end]) == _Kind.ALPHABET:
-				end += 1
+			var second := end
+			while second < n and _kind(shown[second]) == _Kind.SILENT:
+				second += 1
+			if second < n and _kind(shown[second]) == _Kind.ALPHABET:
+				end = second + 1
 		_:
 			var consonants := 0
 			var vowels := 0
@@ -163,7 +163,7 @@ static func _syllable(shown: PackedInt32Array, at: PackedInt32Array, i: int, out
 					if vowels == _MAX_VOWELS:
 						break
 					if vowels == 0:
-						vowel = _vowel_of(shown[j])
+						vowel = _entry(shown[j]).y
 					vowels += 1
 				else:
 					break
@@ -176,16 +176,38 @@ static func _syllable(shown: PackedInt32Array, at: PackedInt32Array, i: int, out
 					end = tail
 					length += 0.1
 			if first_consonant != 0:
-				onset = _onset_of(first_consonant)
+				onset = int(_entry(first_consonant).y) as Onset
 				if vowels == 0:
 					vowel = _hum_vowel(first_consonant)
 			if vowels > 1:
 				length += 0.2
+	end = ends[end - 1]
 	out.append({
-		"from": at[i], "to": at[end - 1] + 1, "shown": end, "vowel": vowel, "onset": onset,
-		"length": length, "pause": 0.0, "tone": 0.0, "stress": 1.0,
+		"from": at[i], "to": at[end - 1] + 1, "shown": _reveal(shown, end), "vowel": vowel,
+		"onset": onset, "length": length, "pause": 0.0, "tone": 0, "stress": 1.0,
 	})
 	return end
+
+
+# How far the text shows with a syllable that ends at i: over the punctuation that
+# closes it, also the French kind after a space.
+static func _reveal(shown: PackedInt32Array, i: int) -> int:
+	var n := shown.size()
+	var j := i
+	while j < n:
+		var kind := _kind(shown[j])
+		var ch := String.chr(shown[j])
+		var space := _SPACES.contains(ch)
+		if (kind == _Kind.PAUSE and not space and not _LINE_ENDS.contains(ch)) \
+				or (kind == _Kind.SILENT and not _OPENERS.contains(ch)):
+			j += 1
+			i = j
+		elif space and j + 1 < n and ("!?;:".contains(String.chr(shown[j + 1])) \
+				or (String.chr(shown[j + 1]) == "»" and (j + 2 == n or _kind(shown[j + 2]) == _Kind.PAUSE))):
+			j += 1
+		else:
+			break
+	return i
 
 
 # The end of the consonants from shown[i] on, if the word ends after them;
@@ -209,80 +231,74 @@ static func _closing_consonants(shown: PackedInt32Array, i: int) -> int:
 	return end
 
 
-static func _skip_silent(shown: PackedInt32Array, i: int) -> int:
-	var j := i
-	while j < shown.size() and _kind(shown[j]) == _Kind.SILENT:
-		j += 1
-	return j if j < shown.size() and _kind(shown[j]) == _Kind.ALPHABET else i
-
-
-# Shapes the end of the sentence that began at out[first].
-static func _intonate(out: Array[Dictionary], first: int, question: bool, exclaim: bool, stop: bool = true) -> void:
+# Shapes the end of the sentence that began at out[first], if the punctuation in
+# marks ends it. Returns whether it does.
+static func _intonate(out: Array[Dictionary], first: int, marks: String) -> bool:
+	var question := _has_any(marks, _QUESTIONS)
+	var exclaim := _has_any(marks, _EXCLAIMS)
+	var stop := _has_any(marks, _STOPS)
 	var last := out.size() - 1
-	if last < first:
-		return
-	if question:
-		out[last]["tone"] = 5.0
-		if last > first:
-			out[last - 1]["tone"] = 2.0
-	elif exclaim:
-		for k in mini(3, last - first + 1):
-			out[last - k]["tone"] = 4.0 - k
-	elif stop:
-		out[last]["tone"] = -2.0
-		if last > first:
-			out[last - 1]["tone"] = -1.0
-	if exclaim:
-		for k in range(first, last + 1):
-			out[k]["stress"] = 1.15
-		for k in mini(3, last - first + 1):
-			out[last - k]["stress"] = 1.3
+	if last >= first:
+		var count := mini(3, last - first + 1)
+		var tones: Array = [2, 1] if question else ([3, 2, 1] if exclaim else ([-1] if stop else []))
+		for k in mini(tones.size(), count):
+			out[last - k]["tone"] = tones[k]
+		if exclaim:
+			for k in range(first, last + 1):
+				out[k]["stress"] = 1.3 if last - k < count else 1.15
+	return question or exclaim or stop
 
 
-static func _pause(ch: String) -> float:
-	if _SPACES.contains(ch):
-		return PAUSE_SPACE
-	if _LINE_ENDS.contains(ch):
-		return PAUSE_LINE
-	if _COMMAS.contains(ch):
-		return PAUSE_COMMA
-	if _DASHES.contains(ch):
-		return PAUSE_DASH
-	if _ELLIPSES.contains(ch):
-		return PAUSE_ELLIPSIS
-	return PAUSE_STOP
+static func _has_any(text: String, characters: String) -> bool:
+	return Array(text.split("")).any(characters.contains)
+
+
+static func _build_table() -> Dictionary:
+	var table := {}
+	var add := func(chars: String, kind: _Kind, value: float) -> void:
+		for i in chars.length():
+			table[chars.unicode_at(i)] = Vector2(kind, value)
+	add.call(_SPACES, _Kind.PAUSE, PAUSE_SPACE)
+	add.call(_LINE_ENDS, _Kind.PAUSE, PAUSE_LINE)
+	add.call(",;:、，；：،؛·", _Kind.PAUSE, PAUSE_COMMA)
+	add.call(_STOPS + _QUESTIONS + _EXCLAIMS, _Kind.PAUSE, PAUSE_STOP)
+	add.call("-–—―〜~", _Kind.PAUSE, PAUSE_DASH)
+	add.call("…⋯", _Kind.PAUSE, PAUSE_ELLIPSIS)
+	add.call(_SILENT, _Kind.SILENT, 0.0)
+	add.call(_SOFT, _Kind.CONSONANT, Onset.SOFT)
+	add.call(_HARD, _Kind.CONSONANT, Onset.HARD)
+	add.call(_NOISY, _Kind.CONSONANT, Onset.NOISY)
+	# After the consonants: "y" is in both, and counts as a vowel.
+	for i in _VOWEL_LETTERS.size():
+		add.call(_VOWEL_LETTERS[i], _Kind.VOWEL, BabbleCharacter.VOWELS[i])
+	add.call("æ", _Kind.VOWEL, 0.5)
+	return table
+
+
+static func _entry(c: int) -> Vector2:
+	if not _table.has(c):
+		c = String.chr(c).to_lower().unicode_at(0)
+	return _table.get(c, Vector2(-1.0, 0.0))
 
 
 static func _kind(c: int) -> _Kind:
-	if _is_digit(c):
+	if _digit_value(c) >= 0:
 		return _Kind.DIGIT
-	var ch := String.chr(c)
-	if _SPACES.contains(ch) or _LINE_ENDS.contains(ch) or _COMMAS.contains(ch) or _STOPS.contains(ch) \
-			or _QUESTIONS.contains(ch) or _EXCLAIMS.contains(ch) or _DASHES.contains(ch) or _ELLIPSES.contains(ch):
-		return _Kind.PAUSE
+	var entry := _entry(c)
+	if entry.x >= 0.0:
+		return int(entry.x) as _Kind
 	# Control and formatting characters, combining marks, emoji modifiers.
 	if c < 32 or (c >= 0x7f and c < 0xa0) or c == 0xad or (c >= 0x300 and c <= 0x36f) \
 			or (c >= 0x591 and c <= 0x5c7) or (c >= 0x64b and c <= 0x65f) or (c >= 0x200b and c <= 0x200f) \
 			or (c >= 0x202a and c <= 0x206f) or (c >= 0x20d0 and c <= 0x20ff) or (c >= 0x3099 and c <= 0x309a) \
 			or (c >= 0xfe00 and c <= 0xfe0f) or c == 0xfeff or (c >= 0x1f3fb and c <= 0x1f3ff) \
-			or (c >= 0xe0000 and c <= 0xe01ef) or _SILENT.contains(ch):
+			or (c >= 0xe0000 and c <= 0xe01ef):
 		return _Kind.SILENT
-	var lower := ch.to_lower()
-	for entry: Array in _VOWEL_LETTERS:
-		if (entry[0] as String).contains(lower):
-			return _Kind.VOWEL
-	if (c >= 0x61 and c <= 0x7a) or (c >= 0x41 and c <= 0x5a) or _SOFT.contains(lower) \
-			or _HARD.contains(lower) or _NOISY.contains(lower) or c == 0x1e9e:
-		return _Kind.CONSONANT
 	# Letters of other alphabets: Greek to Tibetan and their neighbours, leaving
 	# out the symbol blocks. Everything else is a syllable of its own.
 	if (c >= 0x370 and c < 0x1100) or (c >= 0x1200 and c < 0x2000):
 		return _Kind.ALPHABET
 	return _Kind.SINGLE
-
-
-static func _is_digit(c: int) -> bool:
-	return _digit_value(c) >= 0
 
 
 static func _digit_value(c: int) -> int:
@@ -292,46 +308,19 @@ static func _digit_value(c: int) -> int:
 	return -1
 
 
-static func _vowel_of(c: int) -> float:
-	var lower := String.chr(c).to_lower()
-	for entry: Array in _VOWEL_LETTERS:
-		if (entry[0] as String).contains(lower):
-			return entry[1]
-	return VOWEL_E
-
-
 # A y at the start of a word before a vowel is a consonant ("you").
 static func _is_onset_y(shown: PackedInt32Array, i: int) -> bool:
-	if shown[i] != 0x79 and shown[i] != 0x59:
-		return false
-	if i > 0:
-		var before := _kind(shown[i - 1])
-		if before == _Kind.VOWEL or before == _Kind.CONSONANT:
-			return false
-	return i + 1 < shown.size() and _kind(shown[i + 1]) == _Kind.VOWEL
-
-
-static func _onset_of(c: int) -> Onset:
-	var lower := String.chr(c).to_lower()
-	if _SOFT.contains(lower):
-		return Onset.SOFT
-	if _HARD.contains(lower):
-		return Onset.HARD
-	if _NOISY.contains(lower) or c == 0x1e9e:
-		return Onset.NOISY
-	return Onset.PLAIN
+	var after_letter := i > 0 and _kind(shown[i - 1]) in [_Kind.VOWEL, _Kind.CONSONANT]
+	return (shown[i] | 0x20) == 0x79 and not after_letter and i + 1 < shown.size() and _kind(shown[i + 1]) == _Kind.VOWEL
 
 
 # The vowel of a syllable that has none.
 static func _hum_vowel(c: int) -> float:
 	var lower := String.chr(c).to_lower()
-	if "mnbpw".contains(lower):
-		return VOWEL_U
-	if "sztdjc".contains(lower):
-		return VOWEL_I
-	if "rlgkh".contains(lower):
-		return VOWEL_O
-	return VOWEL_E
+	for group: Array in [["mnbpw", 4], ["sztdjc", 2], ["rlgkh", 3]]:
+		if (group[0] as String).contains(lower):
+			return BabbleCharacter.VOWELS[group[1]]
+	return BabbleCharacter.VOWELS[1]
 
 
 ## Moves every syllable's [code]shown[/code] to where its last character is in
@@ -356,6 +345,21 @@ static func place_in_label(syllables: Array[Dictionary], text: String, parsed: S
 		s["shown"] = counts[s["shown"] - 1]
 
 
+# The "]" that closes the tag opened at text[i], or -1. As in RichTextLabel, one
+# inside a quoted value does not count.
+static func _tag_end(text: String, i: int) -> int:
+	var quote := 0
+	for j in range(i + 1, text.length()):
+		var c := text.unicode_at(j)
+		if quote != 0:
+			quote = 0 if c == quote else quote
+		elif c == 0x22 or c == 0x27:
+			quote = c
+		elif c == 0x5d:
+			return j
+	return -1
+
+
 # The characters a label shows: their codes, and where each is in text.
 static func _visible(text: String, skip_bbcode: bool, shown: PackedInt32Array, at: PackedInt32Array) -> void:
 	var n := text.length()
@@ -363,26 +367,13 @@ static func _visible(text: String, skip_bbcode: bool, shown: PackedInt32Array, a
 	while i < n:
 		var c := text.unicode_at(i)
 		if skip_bbcode and c == 0x5b: # [
-			var close := text.find("]", i + 1)
+			var close := _tag_end(text, i)
 			if close > i:
 				var tag := text.substr(i + 1, close - i - 1)
 				var closing := tag.begins_with("/")
 				var name := tag.trim_prefix("/").get_slice(" ", 0).get_slice("=", 0)
-				if name in _TAGS:
-					var put := -1
-					match name:
-						"lb":
-							put = 0x5b
-						"rb":
-							put = 0x5d
-						"br":
-							put = 0x0a
-						"hr":
-							put = 0x20
-						"char":
-							put = tag.get_slice("=", 1).hex_to_int()
-						"lrm", "rlm", "lre", "rle", "lro", "rlo", "pdf", "alm", "lri", "rli", "fsi", "pdi", "zwj", "zwnj", "wj", "shy":
-							put = 0x200b
+				if name in _tags:
+					var put: int = tag.get_slice("=", 1).hex_to_int() if name == "char" else _SHOWN_AS.get(name, -1)
 					var next := close + 1
 					if name == "img" and not closing:
 						# An image shows as one character; its path does not show.

@@ -14,20 +14,11 @@ func _ready() -> void:
 	voice = BabbleVoice.new()
 	add_child(voice)
 
+	var box := VBoxContainer.new()
 	var layer := CanvasLayer.new()
 	add_child(layer)
-	var margin := MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	for side: String in ["left", "top", "right", "bottom"]:
-		margin.add_theme_constant_override("margin_" + side, 16)
-	layer.add_child(margin)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 8)
-	margin.add_child(box)
-
-	var title := Label.new()
-	title.text = "GodotSynth babble demo"
-	box.add_child(title)
+	layer.add_child(box)
+	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 16)
 
 	line_edit = LineEdit.new()
 	line_edit.text = LINE
@@ -40,14 +31,11 @@ func _ready() -> void:
 	for preset: String in BabbleCharacter.PRESET_NAMES:
 		characters.add_item(preset)
 	row.add_child(characters)
-	var say := Button.new()
-	say.text = "Say"
-	say.pressed.connect(_say)
-	row.add_child(say)
-	var stop := Button.new()
-	stop.text = "Stop"
-	stop.pressed.connect(voice.stop)
-	row.add_child(stop)
+	for entry: Array in [["Say", _say], ["Stop", voice.stop]]:
+		var button := Button.new()
+		button.text = entry[0]
+		button.pressed.connect(entry[1])
+		row.add_child(button)
 
 	text_label = RichTextLabel.new()
 	text_label.bbcode_enabled = true

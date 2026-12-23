@@ -5,7 +5,9 @@ extends Node
 ##
 ## It does not try to be intelligible speech. Add the node and call [method say];
 ## nothing else needs setting up. [method say_into] also reveals the text in a
-## [RichTextLabel] or [Label] in step with the voice.
+## [RichTextLabel] or [Label] in step with the voice. A label belongs to the last
+## voice that called say_into() on it: an earlier one goes on speaking, but leaves
+## the label alone.
 ## [codeblock]
 ## var voice := BabbleVoice.new()
 ## voice.character = BabbleCharacter.child()
@@ -20,13 +22,20 @@ extends Node
 ## plays on two [AudioSynthPlayer] children of its own, without position.
 ## Without the native library the node warns once and stays silent: nothing is
 ## revealed step by step, and [signal finished] comes at once.
+## [br][br]
+## A voice that leaves the tree while speaking is cut off. If it is added again
+## (as by reparenting), [signal finished] comes then, so that an
+## [code]await[/code] does not hang. A voice that is freed, or stays outside the
+## tree, emits nothing.
 
 ## A syllable is being heard. [param index] counts from 0 within the line, and
 ## [param char_from] up to (not including) [param char_to] are its characters in
-## the string given to [method say]. Output latency is taken into account.
+## the string given to [method say] (for a translation key given to
+## [method say_into]: the translation). Output latency is taken into account.
 signal syllable(index: int, char_from: int, char_to: int)
-## The line has been spoken to its end. Not emitted when [method stop] or another
-## [method say] cuts it off.
+## The line has been spoken to its end, or was cut off by the voice leaving the
+## tree (see above). Not emitted when [method stop] or another [method say] cuts
+## it off.
 signal finished
 
 const TextScript = preload("res://addons/godot_synth/babble/babble_text.gd")
@@ -46,26 +55,35 @@ const MAX_SPEED := 14.0
 const FADE := 0.015
 
 const _RELEASE := 0.025
-const _NOISE_ONSET := 0.022
 # The formant filter passes only a small part of the oscillator, so the voice is
 # turned up by this much. Each note's velocity then aims it at _TARGET_RMS
 # (measured after the volume), whatever its pitch and vowel.
 const _MAKEUP_DB := 18.0
-const _TARGET_RMS := 0.165
+const _TARGET_RMS := 0.155
 const _WAVES: Array[int] = [2, 3, 1, 6] # WaveHelper.WaveType per Tone
-const _NOISE_WAVE := 7
+# How much each onset (none, soft, hard, noisy) changes the loudness.
+const _ONSET_STRENGTH: Array[float] = [1.0, 0.85, 1.12, 1.0]
+const _SCALE: Array[int] = [0, 2, 4, 7, 9] # pentatonic, in semitones
+# The pitches that can be made equally loud. A line that would leave them is
+# moved as a whole.
+const _MIN_NOTE := 30.0
+const _MAX_NOTE := 81.0
+# Label metadata: the voice that called say_into() on it last.
+const _OWNER := &"_babble_voice"
 
 ## Who is talking. [code]null[/code] is [method BabbleCharacter.adult]. A change
 ## takes effect with the next line.
 @export var character: BabbleCharacter
 ## Volume in dB, on top of the character's. A change applies at once.
-@export_range(-60.0, 12.0, 0.1, "suffix:dB") var volume_db: float = 0.0:
+@export_range(-60.0, 0.0, 0.1, "suffix:dB") var volume_db: float = 0.0:
 	set(value):
-		volume_db = value
+		volume_db = BabbleCharacter.finite(value, 0.0, -60.0, 0.0)
 		_apply_volume()
 ## Multiplies the character's speed. A change applies to the syllables not yet
 ## queued, at most [constant LOOKAHEAD] seconds later.
-@export_range(0.25, 4.0, 0.01) var speed_scale: float = 1.0
+@export_range(0.25, 4.0, 0.01) var speed_scale: float = 1.0:
+	set(value):
+		speed_scale = BabbleCharacter.finite(value, 1.0, 0.25, 4.0)
 ## The audio bus the voice plays on. A change applies with the next line.
 @export var bus: StringName = &"Master"
 ## Treat BBCode tags in the text as [RichTextLabel] does: they make no sound.
@@ -76,7 +94,8 @@ static var _warned: bool = false
 
 var _players: Array[Node] = []
 # Per player: "used" (notes queued since it was last clean), "first" (frame of
-# the earliest of them), "fade_end" (frame at which a fade-out is over, or -1).
+# the earliest of them), "fade_end" (frame at which a fade-out is over, or -1),
+# "sound" (what its configuration was built for), "volume" (its line's character).
 var _states: Array[Dictionary] = []
 var _current: int = 0
 
@@ -91,6 +110,7 @@ var _voice: BabbleCharacter # the running line's copy of the character
 var _rng := RandomNumberGenerator.new()
 var _latency: float = 0.0
 var _label: Control
+var _cut: int = -1 # _line when leaving the tree cut the line off
 
 
 ## Speaks [param text], replacing whatever was being said.
@@ -100,7 +120,8 @@ func say(text: String) -> void:
 
 
 ## Speaks [param text] and reveals it in [param label], a [RichTextLabel] or a
-## [Label], syllable by syllable. The rest shows when the line ends or stops.
+## [Label], syllable by syllable. The rest shows when the line ends or stops. If
+## [param text] is a translation key, the translation the label shows is spoken.
 func say_into(label: Control, text: String) -> void:
 	if not (label is RichTextLabel or label is Label):
 		push_warning("BabbleVoice: say_into() needs a RichTextLabel or a Label.")
@@ -110,10 +131,12 @@ func say_into(label: Control, text: String) -> void:
 	var bbcode: bool = label is RichTextLabel and (label as RichTextLabel).bbcode_enabled
 	label.set(&"text", text)
 	label.set(&"visible_characters", 0)
+	label.set_meta(_OWNER, get_instance_id())
 	_label = label
-	_start(text, bbcode)
+	var spoken := label.atr(text)
+	_start(spoken, bbcode)
 	if bbcode:
-		TextScript.place_in_label(_syllables, text, (label as RichTextLabel).get_parsed_text())
+		TextScript.place_in_label(_syllables, spoken, (label as RichTextLabel).get_parsed_text())
 	if not _speaking:
 		_release_label()
 
@@ -121,6 +144,7 @@ func say_into(label: Control, text: String) -> void:
 ## Stops talking, with a fade too short to hear as one.
 func stop() -> void:
 	_release_label()
+	_cut = -1
 	if not _speaking:
 		return
 	_end_line()
@@ -140,18 +164,59 @@ func _start(text: String, bbcode: bool) -> void:
 		_release_label()
 		finished.emit.call_deferred()
 		return
-	_voice = (character if character != null else BabbleCharacter.adult()).duplicate()
+	_voice = (character if character != null else BabbleCharacter.adult()).sanitized()
 	_syllables = TextScript.parse(text, bbcode)
 	_rng.seed = (text.hash() << 24) ^ _voice.voice_seed
-	for s: Dictionary in _syllables:
-		# Drawn now, so that the melody does not depend on frame timing.
-		s["jitter"] = _rng.randf_range(-1.0, 1.0)
+	_compose()
 	_next = 0
 	_next_frame = -1
 	_end_frame = -1
 	_speaking = true
 	_line += 1
 	_latency = AudioServer.get_output_latency()
+
+
+# Gives every syllable its pitch above the base: a walk on the scale, often the
+# same note or one step on, now and then a leap, drawn to the middle. The ends of
+# sentences hold the walk and add their own steps, and it goes on from there.
+# Drawn now, so that the melody does not depend on frame timing.
+func _compose() -> void:
+	var reach := _voice.pitch_variation + 1.0 if _voice.pitch_variation > 0.0 else 0.0
+	var low := 0
+	var high := 0
+	while -_semitones(low - 1) <= reach:
+		low -= 1
+	while _semitones(high + 1) <= reach:
+		high += 1
+	var degree := 0
+	var lowest := 0
+	var highest := 0
+	var before := 0 # the tone steps of the syllable before, and its pause
+	var pause := 0.0
+	var sung := 0 # the degree of the syllable before
+	for s: Dictionary in _syllables:
+		if before != 0 and (s["tone"] == 0 or pause >= TextScript.PAUSE_STOP):
+			degree = clampi(degree + before, low, high)
+		before = s["tone"]
+		pause = s["pause"]
+		if s["tone"] == 0:
+			var chance := _rng.randf()
+			var step := 0 if chance < 0.35 else (2 if chance > 0.9 else 1)
+			if _rng.randf() < 0.5 + float(degree) / (high - low + 1):
+				step = -step
+			if degree + step < low or degree + step > high:
+				step = -step
+			degree = clampi(degree + step, low, high)
+		# At most three scale steps from the note before, also between sentences.
+		sung = clampi(degree + s["tone"], sung - 3, sung + 3)
+		s["semitones"] = _semitones(sung)
+		lowest = mini(lowest, s["semitones"])
+		highest = maxi(highest, s["semitones"])
+	_voice.base_pitch = clampf(_voice.base_pitch, _MIN_NOTE - lowest, _MAX_NOTE - highest)
+
+
+static func _semitones(degree: int) -> int:
+	return 12 * floori(degree / 5.0) + _SCALE[posmod(degree, 5)]
 
 
 func _end_line() -> void:
@@ -167,8 +232,6 @@ func _process(_delta: float) -> void:
 			_reset_player(i)
 	if not _speaking:
 		return
-	if _players.is_empty():
-		_make_players()
 	if _next_frame < 0:
 		_prepare_player()
 	_queue_ahead()
@@ -176,14 +239,27 @@ func _process(_delta: float) -> void:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_EXIT_TREE:
-		_release_label()
-		if _speaking:
-			_end_line()
-		# The players' streams stop with the tree: restart them before using them.
-		for state: Dictionary in _states:
-			state["used"] = true
-			state["fade_end"] = -1
+	match what:
+		NOTIFICATION_ENTER_TREE:
+			if _cut == _line:
+				_finish_cut.call_deferred()
+		NOTIFICATION_EXIT_TREE:
+			_release_label()
+			if _speaking:
+				_end_line()
+				_cut = _line
+			# The players' streams stop with the tree: restart them before using them.
+			for state: Dictionary in _states:
+				state["used"] = true
+				state["fade_end"] = -1
+		NOTIFICATION_PREDELETE:
+			_release_label() # also for a voice that never entered the tree
+
+
+func _finish_cut() -> void:
+	if _cut == _line: # no other line since
+		_cut = -1
+		finished.emit()
 
 
 static func _has_library() -> bool:
@@ -195,17 +271,14 @@ static func _has_library() -> bool:
 	return false
 
 
-func _make_players() -> void:
-	for i in 2:
-		var player: Node = ClassDB.instantiate(&"AudioSynthPlayer")
-		player.set(&"polyphony", POLYPHONY)
-		add_child(player, false, Node.INTERNAL_MODE_BACK)
-		_players.append(player)
-		_states.append({"used": false, "first": 0, "fade_end": -1, "sound": []})
-
-
 # Makes the current player ready for the line that is starting.
 func _prepare_player() -> void:
+	while _players.size() < 2:
+		var added: Node = ClassDB.instantiate(&"AudioSynthPlayer")
+		added.set(&"polyphony", POLYPHONY)
+		add_child(added, false, Node.INTERNAL_MODE_BACK)
+		_players.append(added)
+		_states.append({"used": false, "first": 0, "fade_end": -1, "sound": [], "volume": 0.0})
 	if _states[_current]["used"]:
 		_reset_player(_current)
 	var player := _players[_current]
@@ -214,59 +287,51 @@ func _prepare_player() -> void:
 		player.set(&"configuration", _make_configuration(_voice))
 		_states[_current]["sound"] = sound
 	player.set(&"bus", bus)
+	_states[_current]["volume"] = _voice.volume_db
 	_apply_volume()
 
 
-func _make_configuration(voice: BabbleCharacter) -> Resource:
-	var envelope: Resource = ClassDB.instantiate(&"ADSR")
-	envelope.set(&"attack", 0.008)
-	envelope.set(&"decay", 0.06)
-	envelope.set(&"sustain_level", 0.7)
-	envelope.set(&"release", _RELEASE)
-	var amplitude := _parameter(0.0, 0.0, 1.0)
-	amplitude.set(&"source", envelope)
-	amplitude.set(&"mod_amount", 1.0)
-	amplitude.set(&"mod_type", 2) # absolute
-	var formant: Resource = ClassDB.instantiate(&"FormantFilter")
-	var lowpass: Resource = ClassDB.instantiate(&"LowPassFilter")
-	lowpass.set(&"cutoff_base_value", _cutoff(voice))
-	var chain: Resource = ClassDB.instantiate(&"EffectChain")
-	chain.call(&"add_effect", formant)
-	chain.call(&"add_effect", lowpass)
-	var config: Resource = ClassDB.instantiate(&"VASynthConfiguration")
-	config.set(&"waveform_modulation", _parameter(_waveform(voice), 0.0, 1.0))
-	config.set(&"amplitude_modulation", amplitude)
-	config.set(&"pitch_modulation", _parameter(0.0, -24.0, 24.0))
-	config.set(&"pulse_width_modulation", _parameter(0.2 if voice.tone == BabbleCharacter.Tone.NASAL else 0.5, 0.0, 1.0))
-	config.set(&"bottom_waveform", _WAVES[voice.tone])
-	config.set(&"middle_waveform", _WAVES[voice.tone])
-	config.set(&"top_waveform", _NOISE_WAVE)
-	config.set(&"effect_chain", chain)
-	return config
+static func _make_configuration(voice: BabbleCharacter) -> Resource:
+	var envelope := _new(&"ADSR", {"attack": 0.008, "decay": 0.06, "sustain_level": 0.7, "release": _RELEASE})
+	var chain := _new(&"EffectChain")
+	chain.call(&"add_effect", _new(&"FormantFilter"))
+	chain.call(&"add_effect", _new(&"LowPassFilter", {"cutoff_base_value": _cutoff(voice)}))
+	# mod_type 2 is absolute: the envelope is the amplitude.
+	var amplitude := _new(&"ModulatedParameter", {"mod_min": 0.0, "mod_max": 1.0, "source": envelope, "mod_amount": 1.0, "mod_type": 2})
+	return _new(&"VASynthConfiguration", {
+		"waveform_modulation": _parameter(_waveform(voice)), "amplitude_modulation": amplitude,
+		"pitch_modulation": _parameter(0.0, -24.0, 24.0),
+		"pulse_width_modulation": _parameter(0.2 if voice.tone == BabbleCharacter.Tone.NASAL else 0.5),
+		"bottom_waveform": _WAVES[voice.tone], "middle_waveform": _WAVES[voice.tone], "top_waveform": 7, # noise
+		"effect_chain": chain,
+	})
 
 
-static func _parameter(base: float, low: float, high: float) -> Resource:
-	var p: Resource = ClassDB.instantiate(&"ModulatedParameter")
-	p.set(&"mod_min", low)
-	p.set(&"mod_max", high)
-	p.set(&"base_value", base)
-	return p
+# A new object of a class of the native library, which may be missing.
+static func _new(type: StringName, properties: Dictionary = {}) -> Resource:
+	var resource: Resource = ClassDB.instantiate(type)
+	for property: String in properties:
+		resource.set(property, properties[property])
+	return resource
+
+
+static func _parameter(base: float, low: float = 0.0, high: float = 1.0) -> Resource:
+	return _new(&"ModulatedParameter", {"mod_min": low, "mod_max": high, "base_value": base})
 
 
 static func _cutoff(voice: BabbleCharacter) -> float:
-	return 1200.0 * pow(10.0, clampf(voice.brightness, 0.0, 1.0))
+	return 1200.0 * pow(10.0, voice.brightness)
 
 
 # Waveform position: 0.5 is the tone alone, 1 noise alone.
 static func _waveform(voice: BabbleCharacter) -> float:
-	return 0.5 + 0.3 * clampf(voice.breathiness, 0.0, 1.0)
+	return 0.5 + 0.3 * voice.breathiness
 
 
 func _apply_volume() -> void:
-	if _voice == null:
-		return
-	for player in _players:
-		player.set(&"volume_db", volume_db + _voice.volume_db + _MAKEUP_DB)
+	# A line that is fading out keeps its own character's volume.
+	for i in _players.size():
+		_players[i].set(&"volume_db", volume_db + _states[i]["volume"] + _MAKEUP_DB)
 
 
 # Queues the syllables that fall within the window.
@@ -289,47 +354,36 @@ func _queue_ahead() -> void:
 		var gap := maxf(0.18 * period, _RELEASE + 0.003)
 		var on := _next_frame
 		var off := on + roundi((period - gap) * rate)
-		if not _queue_note(player, s, on, off, rate):
-			return # no room in the event queue: the next frame tries again
+		var pitch: float = _voice.base_pitch + s["semitones"]
+		var note := clampi(roundi(pitch), 0, 127)
+		var onset: int = s["onset"]
+		var expected := LevelScript.rms(440.0 * pow(2.0, (pitch - 69.0) / 12.0), s["vowel"], _voice.tone,
+				_cutoff(_voice), rate) * (1.0 - 0.6 * _voice.breathiness)
+		var velocity := clampf(s["stress"] * _ONSET_STRENGTH[onset] * _TARGET_RMS
+				/ maxf(expected * db_to_linear(_MAKEUP_DB), 0.001), 0.02, 1.0)
+		var noisy := onset == TextScript.Onset.NOISY
+		# A control stays on its voice, so every note sends all of them.
+		var controls := {
+			"pitch": pitch - note,
+			"waveform": BabbleCharacter.HISS_WAVEFORM if noisy else _waveform(_voice),
+			"fx0.vowel_position": s["vowel"],
+		}
+		# Room for the note and for the parameter change after a noisy onset. Without
+		# it the next frame tries again.
+		if player.get_free_event_slots() < 3 + controls.size() + POLYPHONY \
+				or player.schedule_note(note, velocity, on, off, controls) == null:
+			return
+		if noisy:
+			player.schedule_parameter("waveform", _waveform(_voice), on + roundi(BabbleCharacter.HISS_SECONDS * rate))
+		s.merge({"index": _next, "on": on, "off": off, "velocity": velocity, "pitch": pitch}, true)
 		if not _states[_current]["used"]:
 			_states[_current]["used"] = true
 			_states[_current]["first"] = on
-		_queued.append({"index": _next, "on": on, "off": off, "note": s["note"], "from": s["from"],
-				"to": s["to"], "shown": s["shown"]})
+		_queued.append(s)
 		# Pauses shrink and grow with the speed, 7 syllables a second being normal.
 		_next_frame = off + roundi((gap + s["pause"] * 7.0 / pace) * rate)
 		_end_frame = off + roundi(_RELEASE * rate)
 		_next += 1
-
-
-func _queue_note(player: Node, s: Dictionary, on: int, off: int, rate: float) -> bool:
-	var pitch: float = _voice.base_pitch + s["tone"] + s["jitter"] * _voice.pitch_variation
-	var note := clampi(roundi(pitch), 0, 127)
-	var onset: int = s["onset"]
-	var strength: float = s["stress"]
-	if onset == TextScript.Onset.SOFT:
-		strength *= 0.85
-	elif onset == TextScript.Onset.HARD:
-		strength *= 1.12
-	var expected := LevelScript.rms(440.0 * pow(2.0, (pitch - 69.0) / 12.0), s["vowel"], _voice.tone,
-			_cutoff(_voice), rate) * (1.0 - 0.6 * clampf(_voice.breathiness, 0.0, 1.0))
-	var velocity := clampf(strength * _TARGET_RMS / maxf(expected * db_to_linear(_MAKEUP_DB), 0.001), 0.02, 1.0)
-	var noisy := onset == TextScript.Onset.NOISY
-	# A control stays on its voice, so every note sends all of them.
-	var controls := {
-		"pitch": pitch - note,
-		"waveform": 0.9 if noisy else _waveform(_voice),
-		"fx0.vowel_position": s["vowel"],
-	}
-	# Room for the note and for the parameter change after a noisy onset.
-	if player.get_free_event_slots() < 3 + controls.size() + POLYPHONY:
-		return false
-	if player.schedule_note(note, velocity, on, off, controls) == null:
-		return false
-	s["note"] = {"note": note, "velocity": velocity, "controls": controls}
-	if noisy:
-		player.schedule_parameter("waveform", _waveform(_voice), on + roundi(_NOISE_ONSET * rate))
-	return true
 
 
 # Emits the signals of the syllables that have reached the speakers.
@@ -341,7 +395,7 @@ func _report_heard() -> void:
 	var line := _line
 	while not _queued.is_empty() and _queued[0]["on"] <= heard:
 		var q: Dictionary = _queued.pop_front()
-		if is_instance_valid(_label):
+		if _owns_label():
 			_label.set(&"visible_characters", q["shown"])
 		syllable.emit(q["index"], q["from"], q["to"])
 		if line != _line:
@@ -356,7 +410,8 @@ func _report_heard() -> void:
 
 # Silences the current player's line and moves to the other player.
 func _retire() -> void:
-	if _players.is_empty() or not _states[_current]["used"]:
+	# Outside the tree the players cannot play: the next line restarts them.
+	if not is_inside_tree() or _players.is_empty() or not _states[_current]["used"]:
 		return
 	var player := _players[_current]
 	var rate := AudioServer.get_mix_rate()
@@ -381,7 +436,12 @@ func _reset_player(i: int) -> void:
 	_states[i]["fade_end"] = -1
 
 
+func _owns_label() -> bool:
+	return is_instance_valid(_label) and _label.get_meta(_OWNER, 0) == get_instance_id()
+
+
 func _release_label() -> void:
-	if is_instance_valid(_label):
+	if _owns_label():
 		_label.set(&"visible_characters", -1)
+		_label.remove_meta(_OWNER)
 	_label = null
