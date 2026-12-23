@@ -27,13 +27,12 @@ private:
 	SynthNoteValue phase_offset;
 	double phase;
 	SynthNoteValue pulse_width;
-	// A rate that changes keeps the wave where it is: phase_shift makes up
-	// for the difference. used_rate is negative before the first value.
+	// A rate that changes keeps the wave where it is: phase_shift, 0 to 1, makes
+	// up for the difference. used_rate is negative before the first value.
 	mutable float used_rate = -1.0f;
 	mutable double phase_shift = 0.0;
 	// Out of line: get_value() runs on every sample of a modulated effect.
 	_NO_INLINE_ void follow_rate(double p_time) const;
-	_NO_INLINE_ double shifted_phase(double p_time) const;
 
 	// The wave at p_phase, always within -1 to 1
 	float wave_value(float p_phase) const;

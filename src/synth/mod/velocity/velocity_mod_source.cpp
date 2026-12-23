@@ -59,7 +59,6 @@ float VelocityModSource::get_value(const Ref<SynthNoteContext> &context) const {
 }
 
 void VelocityModSource::reset() {
-	end_note_values();
 }
 
 void VelocityModSource::set_min_value(float p_min) {

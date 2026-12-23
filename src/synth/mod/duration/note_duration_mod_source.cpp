@@ -92,7 +92,6 @@ float NoteDurationModSource::get_value(const Ref<SynthNoteContext> &context) con
 
 void NoteDurationModSource::reset() {
 	used_max = -1.0f;
-	end_note_values();
 }
 
 void NoteDurationModSource::set_attack_time(float p_time) {

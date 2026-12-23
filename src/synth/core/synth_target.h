@@ -54,13 +54,9 @@ struct SynthTarget {
 			mark->write_shared(1.0f);
 		}
 	}
-	// A change for all voices takes over from a note's own value.
-	void drop_note() const {
-		value->end_note();
-		if (mark != nullptr) {
-			mark->end_note();
-		}
-	}
+	// A change for all voices takes over from a note's own value. The
+	// write_shared() that follows turns the mark on for every note.
+	void drop_note() const { value->end_note(); }
 };
 
 } // namespace godot

@@ -22,7 +22,6 @@ void ArticulationModSource::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "bipolar"), "set_bipolar", "get_bipolar");
 }
 void ArticulationModSource::reset() {
-	end_note_values();
 }
 
 ArticulationModSource::ArticulationModSource() {

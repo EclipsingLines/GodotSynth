@@ -29,7 +29,7 @@ public:
 	// Get the modulation value at the given context
 	virtual float get_value(const Ref<SynthNoteContext> &context) const;
 
-	// The next three are read by the engine when the source drives its amplitude,
+	// The next two are read by the engine when the source drives its amplitude,
 	// after get_value(). Audio thread.
 
 	// True when the source has nothing left to do after note-off. Only an
@@ -37,11 +37,6 @@ public:
 	virtual bool is_release_finished() const { return true; }
 	// True when an envelope has finished at zero while the note is still held.
 	virtual bool is_resting_at_zero() const { return false; }
-	// Seconds from note-on until a held note is at rest at zero; negative if never.
-	virtual float get_time_to_rest_at_zero() const { return -1.0f; }
-	// Seconds an envelope takes from note-off until its release is finished.
-	// SynthOfflineMixer asks, to see which voices only ring out.
-	virtual float get_release_time() const { return 0.0f; }
 
 	// Main thread: the field p_name, or false. get_field_names() lists them.
 	virtual bool find_field(const String &p_name, SynthSourceField &r_field) { return false; }

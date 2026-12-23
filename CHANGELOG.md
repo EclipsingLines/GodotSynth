@@ -43,7 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `schedule_parameter` and `schedule_parameter_ramp` warn about a name no voice has, instead of doing nothing silently.
 - `CueRenderer`, without a `tail_sec` of its own, renders on for as long as a cue lengthens a release or a ringing decay.
-- `LFO`: a `rate` that changes while the source runs keeps the wave where it is instead of jumping.
+- `LFO`: a `rate` that changes while the source runs keeps the wave where it is instead of jumping. So `get_value()`, called from a script after `rate` was set, goes on from the phase it had instead of giving the value of the new rate.
 - A cue with `bind x.gain <- p`, which loaded but did nothing, now changes that instrument's volume.
 - `bind` on `velocity` or `legato`, which did nothing, is refused (`E_BIND_CONTROL`).
 - A gain ramp (`schedule_gain_ramp`) that arrives late, after a long frame, still ends on its frame, over 256 frames at least, instead of taking its whole length from then on.

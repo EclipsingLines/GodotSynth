@@ -57,6 +57,10 @@ The white bar in the visualizer indicates the base value, the blue area represen
 | Keyboard tracking | `note_range`, `min_value`, `max_value` | At once |
 | Velocity, articulation | `min_value`, `max_value` | At once |
 
+`set_parameter("<param>.source.ring", seconds)` also turns ring on in the configuration's `ADSR`, which has no property for it: it does not show in the inspector, it is not saved, and a later `...source.decay` does not turn it off.
+
+One `ADSR` shared by two parameters is one resource in the configuration, but each playing voice has a copy per parameter. So `set_parameter("waveform.source.sustain", 1.0)` also changes the amplitude's sustain in the configuration, while playing voices change only the one named, and the two differ until the voices are rebuilt.
+
 An `amount` and a base value change at once. Under a sounding note a large step of the amplitude can click: use `schedule_parameter_ramp`. Without voice effects, a release longer than 5 seconds is cut at 5.
 
 **Whose value it is.** A note's control with `.amount`, `.source.<field>`, `.note` or the name `pan` lasts for that note: the next note on the voice has the shared value again, also when the voice is taken from a note that still sounds. A change for all voices (`set_parameter`, `schedule_parameter` or the start of a ramp) takes over from a note's own value. A control with a plain parameter name keeps what it always did: it stays on the voice until it is set again. None of these changes the configuration, except `set_parameter`, which keeps the value there as it does a base value (not `pan`, which the configuration has no place for).

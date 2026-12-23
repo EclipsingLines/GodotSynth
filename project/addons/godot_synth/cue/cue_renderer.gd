@@ -305,12 +305,13 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog) ->
 	}
 
 # The frame by which the notes are over whose release or ringing decay the cue has lengthened, so
-# that the default tail does not cut them. 0 when the cue sets neither.
+# that the default tail does not cut them. 0 when the cue sets neither. A release starts when the
+# note ends, or after that when a ringing attack and decay are not over yet.
 static func _envelope_end(events: Array[Dictionary], sample_rate: int) -> int:
-	# The longest release and ringing decay a bind gave each track.
+	# The longest attack, release and ringing decay a bind gave each track.
 	var bound: Dictionary = {}  # track -> {target: seconds}
 	for event: Dictionary in events:
-		if String(event["type"]) == "param" and _lengthens(String(event["name"])):
+		if String(event["type"]) == "param" and _envelope_stage(String(event["name"])) != "":
 			var of_track: Dictionary = bound.get_or_add(event["track"], {})
 			of_track[event["name"]] = maxf(float(of_track.get(event["name"], 0.0)), float(event["value"]))
 	var end := 0
@@ -319,15 +320,28 @@ static func _envelope_end(events: Array[Dictionary], sample_rate: int) -> int:
 			continue
 		var lengths: Dictionary = (bound.get(event["track"], {}) as Dictionary).duplicate()
 		lengths.merge(event["controls"], true)
+		var seconds := {"attack": 0.0, "ring": 0.0, "release": 0.0}
 		for target: String in lengths:
-			if not _lengthens(target):
-				continue
-			var from: int = event["on_frame"] if target.ends_with(".source.ring") else event["off_frame"]
-			end = maxi(end, from + ceili(float(lengths[target]) * sample_rate))
+			var stage := _envelope_stage(target)
+			if stage != "":
+				seconds[stage] = maxf(float(seconds[stage]), float(lengths[target]))
+		if seconds["ring"] == 0.0 and seconds["release"] == 0.0:
+			continue
+		var released: int = event["off_frame"]
+		if seconds["ring"] > 0.0:
+			released = maxi(released, int(event["on_frame"]) + ceili((seconds["attack"] + seconds["ring"]) * sample_rate))
+		end = maxi(end, released + ceili(seconds["release"] * sample_rate))
 	return end
 
-static func _lengthens(target: String) -> bool:
-	return target.ends_with(".source.release") or target == "release.note" or target.ends_with(".source.ring")
+# "attack", "ring" or "release" for a target that sets how long that takes, else "".
+static func _envelope_stage(target: String) -> String:
+	if target.ends_with(".source.attack"):
+		return "attack"
+	if target.ends_with(".source.ring"):
+		return "ring"
+	if target.ends_with(".source.release") or target == "release.note":
+		return "release"
+	return ""
 
 ## 16-bit stereo AudioStreamWAV from the frames: per channel clampi(roundi(v * 32767.0), -32768, 32767)
 ## (NaN gives 0), little-endian via PackedByteArray.encode_s16, mix_rate = sample_rate.

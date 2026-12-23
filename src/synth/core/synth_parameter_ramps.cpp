@@ -25,12 +25,12 @@ void SynthParameterRamps::remove(int p_index) {
 	ramps[--count].set.reset();
 }
 
-float SynthParameterRamps::value_at(const Ramp &p_ramp, int p_parameter, int64_t p_frame) {
+float SynthParameterRamps::value_at(const Ramp &p_ramp, float p_from, int64_t p_frame) {
 	const int64_t done = p_frame - p_ramp.start;
 	if (done >= p_ramp.length) {
 		return p_ramp.to;
 	}
-	const double from = p_ramp.from[p_parameter];
+	const double from = p_from;
 	const double to = p_ramp.to;
 	const double t = done > 0 ? (double)done / (double)p_ramp.length : 0.0;
 	if (p_ramp.set->geometric && from > 0.0 && to > 0.0) {
@@ -60,6 +60,7 @@ bool SynthParameterRamps::start(const std::shared_ptr<SynthParameterSet> &p_set,
 	}
 
 	float from[MAX_PARAMETERS] = {};
+	float shared_from[MAX_PARAMETERS] = {};
 	const int size = (int)p_set->parameters.size() < MAX_PARAMETERS ? (int)p_set->parameters.size() : MAX_PARAMETERS;
 	for (int i = 0; i < size; i++) {
 		const SynthTarget &parameter = p_set->parameters[i];
@@ -68,9 +69,14 @@ bool SynthParameterRamps::start(const std::shared_ptr<SynthParameterSet> &p_set,
 		}
 		from[i] = parameter.get();
 		// A running ramp is taken over where it is on this frame, not where its
-		// last block left the value. A note's own value is where that voice is.
-		if (at >= 0 && i < size_of(ramps[at]) && !(ramps[at].excluded & (1u << i)) && !parameter.value->own) {
-			from[i] = value_at(ramps[at], i, p_frame);
+		// last block left the value. A note's own value is where that voice is,
+		// until a new note there joins what the others do.
+		shared_from[i] = parameter.value->shared;
+		if (at >= 0 && i < size_of(ramps[at]) && !(ramps[at].excluded & (1u << i))) {
+			shared_from[i] = value_at(ramps[at], ramps[at].shared_from[i], p_frame);
+			if (!parameter.value->own) {
+				from[i] = value_at(ramps[at], ramps[at].from[i], p_frame);
+			}
 		}
 		parameter.drop_note();
 	}
@@ -85,6 +91,7 @@ bool SynthParameterRamps::start(const std::shared_ptr<SynthParameterSet> &p_set,
 	ramp.set = p_set;
 	for (int i = 0; i < MAX_PARAMETERS; i++) {
 		ramp.from[i] = from[i];
+		ramp.shared_from[i] = shared_from[i];
 	}
 	ramp.to = p_value;
 	ramp.start = p_frame;
@@ -138,7 +145,7 @@ SynthParameterRamps::Master SynthParameterRamps::update(int64_t p_position) {
 			if (!known || ramp.from[j] != from) {
 				known = true;
 				from = ramp.from[j];
-				value = value_at(ramp, j, frame);
+				value = value_at(ramp, from, frame);
 			}
 			parameter.write_shared(value);
 		}
@@ -165,6 +172,7 @@ void SynthParameterRamps::note_started(uint64_t p_pool, int p_voice) {
 	for (int i = 0; i < count; i++) {
 		if (ramps[i].set->pool == p_pool) {
 			ramps[i].excluded &= ~(1u << p_voice);
+			ramps[i].from[p_voice] = ramps[i].shared_from[p_voice];
 		}
 	}
 }

@@ -92,13 +92,13 @@ float ADSR::get_value(const Ref<SynthNoteContext> &context) const {
 	if (unlikely(used_sustain != sustain_level.value)) {
 		glide_sustain(abs_time);
 	}
-	last_time = abs_time;
 
 	// State machine transitions
 	switch (current_stage) {
 		case ADSR::OFF:
 			if (is_note_on) {
 				used_sustain = sustain_level.value;
+				glide_time = -1.0;
 				enter(ADSR::ATTACK, abs_time);
 			}
 			break;
@@ -225,7 +225,7 @@ void ADSR::reset() {
 	current_level = 0.0f;
 	current_stage = OFF;
 	stage_start_time = 0.0;
-	end_note_values();
+	glide_time = -1.0;
 }
 
 void ADSR::enter(Stage p_stage, double p_time) const {
@@ -241,8 +241,13 @@ void ADSR::retime(float p_duration, double p_time) const {
 }
 
 void ADSR::glide_sustain(double p_time) const {
-	const float step = (float)std::max(p_time - last_time, 0.0) / SUSTAIN_GLIDE_SECONDS;
+	// The time is kept only while gliding, so a glide starts with a step of one
+	// sample. It must move at once: a level that was changed and changed back
+	// before it had moved would leave an old time behind.
+	const double since = glide_time < 0.0 ? 1.0 / 48000.0 : std::max(p_time - glide_time, 0.0);
+	const float step = (float)since / SUSTAIN_GLIDE_SECONDS;
 	used_sustain = used_sustain < sustain_level.value ? std::min(used_sustain + step, sustain_level.value) : std::max(used_sustain - step, sustain_level.value);
+	glide_time = used_sustain == sustain_level.value ? -1.0 : p_time;
 }
 
 void ADSR::end_note_values() {

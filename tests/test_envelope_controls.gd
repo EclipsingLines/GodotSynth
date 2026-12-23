@@ -185,6 +185,14 @@ func test_no_steps() -> void:
 	check("sustain changed under the note: no step", largest_step(s) < 0.003 and near(level_at(s, frames(0.5)), LEVEL * 0.3),
 			"largest %f, level %f" % [largest_step(s), level_at(s, frames(0.5))])
 
+	var back := mixer_for(probe(envelope(0.002, 0.05, 0.5, 0.05)))
+	back.schedule_note(0, NOTE, LEVEL, 0, -1)
+	for change: Array in [[0.9, 0.2], [0.5, 0.2 + 1.0 / SR], [0.1, 0.4]]:
+		back.schedule_parameter(0, "amplitude.source.sustain", change[0], frames(change[1]))
+	s = back.render(frames(0.5))
+	check("sustain changed and back, then changed: no step", largest_step(s) < 0.003 and near(level_at(s, frames(0.45)), LEVEL * 0.1),
+			"largest %f, level %f" % [largest_step(s), level_at(s, frames(0.45))])
+
 	# An LFO as the amplitude: its speed changes, its phase does not jump.
 	var lfo := LFO.new()
 	lfo.rate = 2.0
@@ -248,6 +256,14 @@ func test_note_scope() -> void:
 		check("%s of a note: it has an effect" % name, first_difference(own, plain, 0, from) >= 0, "")
 		check("%s of a note: the next on the voice is as ever" % name, first_difference(own, plain, from) == -1,
 				"first difference at %d" % first_difference(own, plain, from))
+	# A second note shorter than its attack and decay, which "ring" would play out.
+	var short := func(first: Dictionary) -> PackedVector2Array:
+		var m := mixer_for(sound, 1)
+		m.schedule_note(0, NOTE, LEVEL, 0, frames(0.2), first)
+		m.schedule_note(0, NOTE, LEVEL, frames(0.6), frames(0.62))
+		return m.render(frames(1.0))
+	var rang := first_difference(short.call({"amplitude.source.ring": 0.3}), short.call({}), from)
+	check("ring of a note: a short next one does not ring", rang == -1, "first difference at %d" % rang)
 	var halved := two_notes(sound, {"amplitude.amount": 0.5}, {}, 1)
 	check("amount of a note", near(level_at(halved, frames(0.1)), level_at(plain, frames(0.1)) * 0.5), "%f" % level_at(halved, frames(0.1)))
 	check("amount of a note: the next is as ever", first_difference(halved, plain, from) == -1, "")
@@ -303,6 +319,97 @@ func test_note_scope() -> void:
 	check("the resource is as it was", is_equal_approx(adsr.attack, 0.01) and is_equal_approx(adsr.decay, 0.05) and is_equal_approx(adsr.sustain_level, 0.5)
 			and is_equal_approx(adsr.release, 0.1) and is_equal_approx(sound.amplitude_modulation.mod_amount, 1.0),
 			"%f %f %f %f %f" % [adsr.attack, adsr.decay, adsr.sustain_level, adsr.release, sound.amplitude_modulation.mod_amount])
+
+# --- A note's own value and a ramp for all voices --------------------------------------
+
+# One voice: a note, ramps of one name, and a later note without a control of its own.
+# `ramps` holds [value, start, length] in seconds. `ramp_first` queues them ahead of the
+# second note, which matters when both fall on one frame.
+func ramped_notes(name: String, first: Dictionary, first_off: float, ramps: Array, second: float, ramp_first := true) -> PackedVector2Array:
+	var m := mixer_for(probe(envelope(0.002, 0.05, 0.5, 0.02)), 1)
+	m.schedule_note(0, NOTE, LEVEL, 0, -1 if first_off < 0.0 else frames(first_off), first)
+	if not ramp_first:
+		m.schedule_note(0, NOTE, LEVEL, frames(second), frames(second + 0.4))
+	for r: Array in ramps:
+		m.schedule_parameter_ramp(0, name, r[0], frames(r[1]), frames(r[2]))
+	if ramp_first:
+		m.schedule_note(0, NOTE, LEVEL, frames(second), frames(second + 0.4))
+	return m.render(frames(second + 0.5))
+
+func test_ramp_after_note_value() -> void:
+	# Control, the first note's own value, the value every voice has.
+	for case: Array in [["pan", 0.0, 0.5], ["amplitude.source.sustain", 0.9, 0.5], ["amplitude.amount", 0.4, 1.0], ["pitch.note", 12.0, 0.0]]:
+		var name: String = case[0]
+		var own := {name: case[1]}
+		var all: float = case[2]
+		var other := all * 0.6
+		# Name, first note's end, ramps, start of the second note, ramp queued first.
+		for way: Array in [
+				["begins after the note has ended", 0.1, [[all, 1.0, 2.0]], 1.5, true],
+				["moves, under the sounding note", -1.0, [[other, 0.1, 1.0]], 0.5, true],
+				["takes over a ramp", -1.0, [[other, 0.1, 1.0], [all, 0.3, 1.0]], 0.5, true],
+				["begins on the frame of the next note", -1.0, [[other, 0.5, 1.0]], 0.5, true],
+				["is queued behind a note on its first frame", -1.0, [[other, 0.5, 1.0]], 0.5, false],
+				["takes over a ramp on the frame of the next note", -1.0, [[other, 0.1, 1.0], [all, 0.5, 1.0]], 0.5, false],
+				["ends on the frame of the next note", -1.0, [[other, 0.1, 0.4]], 0.5, true]]:
+			var s := ramped_notes(name, own, way[1], way[2], way[3], way[4])
+			var wanted := ramped_notes(name, {}, way[1], way[2], way[3], way[4])
+			# Past the fade of the note that was cut off, and the pan glide from its
+			# place, which takes longer to settle while a ramp moves the goal.
+			var difference := first_difference(s, wanted, frames(way[3] + 0.1), -1, 1.0e-6)
+			check("%s, a ramp %s: the next note has the shared value" % [name, way[0]], difference == -1, "first difference at %d" % difference)
+
+	# The note that sounds still glides from its own value, also under a second ramp
+	# that takes over one the note has not followed.
+	var glide := ramped_notes("amplitude.source.sustain", {"amplitude.source.sustain": 0.9}, -1.0, [[0.2, 0.3, 0.5]], 1.0)
+	check("a ramp glides from the sounding note's own value", near(level_at(glide, frames(0.31)), LEVEL * 0.886)
+			and near(level_at(glide, frames(0.55)), LEVEL * 0.55), "%f, %f" % [level_at(glide, frames(0.31)), level_at(glide, frames(0.55))])
+	var m := mixer_for(probe(envelope(0.002, 0.05, 0.5, 0.02)), 1)
+	m.schedule_parameter_ramp(0, "amplitude.source.sustain", 0.2, 0, frames(1.0))
+	m.schedule_note(0, NOTE, LEVEL, frames(0.1), -1, {"amplitude.source.sustain": 0.9})
+	m.schedule_parameter_ramp(0, "amplitude.source.sustain", 0.2, frames(0.4), frames(0.5))
+	var s := m.render(frames(0.5))
+	check("a second ramp goes on from a note's own value", near(level_at(s, frames(0.41)), LEVEL * 0.886), "%f" % level_at(s, frames(0.41)))
+
+	# A plain name stays on the voice, and the next note ramps from it.
+	m = mixer_for(probe(envelope(), 0.5, 0, 0.2), 1)
+	m.schedule_note(0, NOTE, LEVEL, 0, frames(0.1), {"amplitude": 0.4})
+	m.schedule_parameter_ramp(0, "amplitude", 0.2, frames(0.3), frames(1.0))
+	m.schedule_note(0, NOTE, LEVEL, frames(0.8), -1)
+	s = m.render(frames(1.0))
+	check("a plain name's value is where the next note ramps from", near(level_at(s, frames(0.9)), LEVEL * (0.5 + 0.4 - 0.2 * 0.6)),
+			"%f" % level_at(s, frames(0.9)))
+
+# What a change to an LFO or a note duration source leaves for the next note.
+func test_sources_under_notes() -> void:
+	var lfo := LFO.new()
+	lfo.rate = 2.0
+	var sound := probe(lfo, 0.4, 0, 0.5)
+	var render := func(change_at: float) -> PackedVector2Array:
+		var m := mixer_for(sound, 1)
+		m.schedule_note(0, NOTE, LEVEL, 0, frames(0.8))
+		m.schedule_parameter(0, "amplitude.source.rate", 7.0, frames(change_at))
+		m.schedule_note(0, NOTE, LEVEL, frames(1.0), -1)
+		return m.render(frames(1.5))
+	var difference := first_difference(render.call(0.63), render.call(0.0), frames(1.0), -1, 1.0e-6)
+	check("an LFO rate changed under a note: the next starts its wave afresh", difference == -1, "first difference at %d" % difference)
+
+	var duration := NoteDurationModSource.new()
+	duration.attack_time = 0.5
+	duration.max_time = 1.0
+	sound = probe(duration)
+	var timed := func(changes: bool) -> PackedVector2Array:
+		var m := mixer_for(sound, 1)
+		m.schedule_note(0, NOTE, LEVEL, 0, frames(0.6))
+		if changes:
+			m.schedule_parameter(0, "amplitude.source.attack_time", 0.1, frames(0.2))
+		m.schedule_note(0, NOTE, LEVEL, frames(0.8), -1)
+		return m.render(frames(1.2))
+	var changed_time: PackedVector2Array = timed.call(true)
+	var kept: PackedVector2Array = timed.call(false)
+	difference = first_difference(changed_time, kept, 0, frames(0.6))
+	check("a note duration time waits for the next note", difference == -1 and first_difference(changed_time, kept, frames(0.81)) >= 0,
+			"first difference under the note at %d" % difference)
 
 # --- Names and values ---------------------------------------------------------------
 
@@ -367,6 +474,14 @@ func test_names() -> void:
 	check("set_parameter keeps a field in the configuration", is_equal_approx(adsr.release, 0.7)
 			and is_equal_approx(keeping.amplitude_modulation.mod_amount, 0.8), "%f" % adsr.release)
 	player.free()
+	# A release shorter than the check, so that only a ringing decay is heard there.
+	var ringing := probe(envelope(0.01, 0.05, 0.0, 0.05))
+	player = AudioSynthPlayer.new()
+	player.configuration = ringing
+	player.set_parameter("amplitude.source.ring", 0.6)
+	var rung := one(ringing, {}, 0.02, 0.4)
+	check("set_parameter of ring turns it on in the configuration", level_at(rung, frames(0.3)) > LEVEL * 0.2, "%f" % level_at(rung, frames(0.3)))
+	player.free()
 
 # A resonator has no envelope: its decay and release are parameters, ".note" for one note.
 func test_resonator() -> void:
@@ -385,6 +500,12 @@ func test_resonator() -> void:
 	var difference := first_difference(short, plain, frames(1.05), -1, 1.0e-5)
 	check("resonator: the next note is as ever", difference == -1, "first difference at %d" % difference)
 	check("resonator: the resource is as it was", sound.get_parameter("decay").base_value == before, "")
+
+	# An amplitude envelope that falls silent ends the note: by the times the note has.
+	sound.amplitude_modulation = param(0.0, envelope(0.005, 0.1, 0.0, 0.05), 1.0, 2)
+	var longer: PackedVector2Array = render.call({"amplitude.source.decay": 0.8}, {})
+	check("resonator: a lengthened envelope decay is not ended early", falls_below(longer.slice(0, frames(1.0)), 0.001) > 0.4,
+			"over after %f s" % falls_below(longer.slice(0, frames(1.0)), 0.001))
 
 # --- Pan ----------------------------------------------------------------------------
 
@@ -432,13 +553,15 @@ func test_pan() -> void:
 	chain.add_effect(delay)
 	var with_master := probe(envelope())
 	with_master.master_effect_chain = chain
-	var sides := one(with_master, {"pan": 0.0}, 0.1, 0.8)
-	var right_peak := 0.0
-	var left_peak := 0.0
-	for v in sides:
-		left_peak = maxf(left_peak, absf(v.x))
-		right_peak = maxf(right_peak, absf(v.y))
-	check("a master effect keeps the place", left_peak > 0.1 and right_peak < 1.0e-6, "%f, %f" % [left_peak, right_peak])
+	for side: float in [0.0, 1.0]:
+		var sides := one(with_master, {"pan": side}, 0.1, 0.8)
+		var right_peak := 0.0
+		var left_peak := 0.0
+		for v in sides:
+			left_peak = maxf(left_peak, absf(v.x))
+			right_peak = maxf(right_peak, absf(v.y))
+		check("a master effect keeps the place, pan %s" % side, (left_peak if side == 0.0 else right_peak) > 0.1
+				and (right_peak if side == 0.0 else left_peak) < 1.0e-6, "%f, %f" % [left_peak, right_peak])
 
 # --- Catalog and cues ---------------------------------------------------------------
 
@@ -573,6 +696,13 @@ func test_cues() -> void:
 	var tail: Dictionary = RendererScript.render("tempo 120\nparam p 0..1 = 1\nstate a:\n  s(\"pad\")\nbind pad.release <- p 0.01..4\n",
 			{"duration_cycles": 1.0, "sample_rate": SR}, catalog)
 	check("a render is as long as a release that a bind lengthened", tail["ok"] and tail["frames"].size() == long["frames"].size(), "%d" % tail["frames"].size())
+	var rings: Dictionary = render.call("s(\"arp\").attack(0.5).decay(2).sustain(0.8).release(3)", {"duration_cycles": 0.5})
+	var last := 0.0
+	for v: Vector2 in rings["frames"].slice(rings["frames"].size() - 200):
+		last = maxf(last, maxf(absf(v.x), absf(v.y)))
+	# Attack and ring are over at 2.5 s, then the release; what is left is the delay's echo.
+	check("a render holds the release that follows a ringing attack and decay", rings["ok"] and rings["frames"].size() == frames(5.5) and last < 0.01,
+			"%d frames, %f at the end" % [rings["frames"].size(), last])
 	var bound := "tempo 120\nparam p 0..1 = %s\nstate a:\n  s(\"pad\")\nbind pad.attack <- p 0.005..2\n"
 	var fast: Dictionary = RendererScript.render(bound % "0", {"duration_cycles": 0.5, "sample_rate": SR}, catalog)
 	var slow: Dictionary = RendererScript.render(bound % "1", {"duration_cycles": 0.5, "sample_rate": SR}, catalog)
@@ -611,6 +741,11 @@ func live_schedule(target: Object, start: int) -> void:
 			target.schedule_note(0, NOTE, LEVEL, start + n[0], start + n[1], n[2])
 		else:
 			target.schedule_note(int(NOTE), LEVEL, start + n[0], start + n[1], n[2])
+	# A ramp after a note with a place of its own, and a note that starts under the ramp.
+	if target is SynthOfflineMixer:
+		target.schedule_parameter_ramp(0, "pan", 0.5, start + 28000, 12000)
+	else:
+		target.schedule_parameter_ramp("pan", 0.5, start + 28000, 12000)
 	for p: Array in [["amplitude.source.decay", 0.4, 6000], ["amplitude.amount", 0.7, 23000]]:
 		if target is SynthOfflineMixer:
 			target.schedule_parameter(0, p[0], p[1], start + p[2])
@@ -621,6 +756,8 @@ func _initialize() -> void:
 	test_times()
 	test_no_steps()
 	test_note_scope()
+	test_ramp_after_note_value()
+	test_sources_under_notes()
 	test_names()
 	test_resonator()
 	test_pan()

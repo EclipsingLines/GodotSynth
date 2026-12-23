@@ -14,8 +14,6 @@ class ADSR : public ModulationSource {
 public:
 	virtual bool is_release_finished() const override { return current_stage == OFF; }
 	virtual bool is_resting_at_zero() const override { return current_stage == SUSTAIN && used_sustain < NoteEnding::SILENT_AMPLITUDE; }
-	virtual float get_release_time() const override { return release.value; }
-	virtual float get_time_to_rest_at_zero() const override { return sustain_level.value < NoteEnding::SILENT_AMPLITUDE ? attack.value + decay.value : -1.0f; }
 
 	virtual bool find_field(const String &p_name, SynthSourceField &r_field) override;
 	virtual String get_field_names() const override { return "attack, decay, sustain, release, ring"; }
@@ -84,7 +82,7 @@ private:
 	mutable float release_start_level; // Stores the level at the start of release
 	mutable float stage_duration = 0.0f; // Of the running stage, as last read
 	mutable float used_sustain = 0.0f; // Follows sustain_level without a step
-	mutable double last_time = 0.0;
+	mutable double glide_time = -1.0; // Of the gliding sustain level; negative if it is not
 
 	// A time that changed under the running stage: the stage keeps the part it
 	// has covered, so the level does not jump, and goes on at the new speed.

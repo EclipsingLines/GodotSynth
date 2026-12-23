@@ -86,6 +86,7 @@ private:
 	struct Ramp {
 		std::shared_ptr<SynthParameterSet> set;
 		float from[MAX_PARAMETERS] = {};
+		float shared_from[MAX_PARAMETERS] = {}; // Where a note that starts during the ramp joins it
 		float to = 0.0f;
 		int64_t start = 0;
 		int64_t length = 0;
@@ -98,7 +99,7 @@ private:
 
 	int find(const SynthParameterSet &p_set) const;
 	void remove(int p_index);
-	static float value_at(const Ramp &p_ramp, int p_parameter, int64_t p_frame);
+	static float value_at(const Ramp &p_ramp, float p_from, int64_t p_frame);
 	static int size_of(const Ramp &p_ramp);
 	static void finish(const Ramp &p_ramp);
 };

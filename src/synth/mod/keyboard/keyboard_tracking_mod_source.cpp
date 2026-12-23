@@ -62,7 +62,6 @@ float KeyboardTrackingModSource::get_value(const Ref<SynthNoteContext> &context)
 }
 
 void KeyboardTrackingModSource::reset() {
-	end_note_values();
 }
 
 void KeyboardTrackingModSource::set_center_note(int p_note) {
