@@ -53,13 +53,27 @@ func param_ramp(track: String, name: String, value: float, frame: int, ramp_fram
 	mixer.schedule_parameter_ramp(index, name, value, maxi(origin_frame + frame, 0), ramp_frames)
 
 func gain_ramp(group: String, gain: float, frame: int, ramp_frames: int) -> void:
+	_group_ramp(group, gain, frame, ramp_frames, 0)
+
+func layer_gain_ramp(group: String, gain: float, frame: int, ramp_frames: int) -> void:
+	_group_ramp(group, gain, frame, ramp_frames, 1)
+
+func level_gain_ramp(track: String, gain: float, frame: int, ramp_frames: int) -> void:
+	if mixer == null:
+		return
+	if not track_index.has(track):
+		_warn_unknown(track)
+		return
+	mixer.schedule_gain_ramp(track_index[track], gain, maxi(origin_frame + frame, 0), ramp_frames, 2)
+
+func _group_ramp(group: String, gain: float, frame: int, ramp_frames: int, stage: int) -> void:
 	if mixer == null:
 		return
 	if not groups.has(group):
 		_warn_unknown(group)
 		return
 	for index: int in groups[group]:
-		mixer.schedule_gain_ramp(index, gain, maxi(origin_frame + frame, 0), ramp_frames)
+		mixer.schedule_gain_ramp(index, gain, maxi(origin_frame + frame, 0), ramp_frames, stage)
 
 func _warn_unknown(name: String) -> void:
 	if _warned.has(name):

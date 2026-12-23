@@ -49,7 +49,7 @@ bind pad.lpf <- danger 400..4000
 - The language is line-oriented: a statement ends at a newline. The loader appends a final newline to the file and strips `\r`.
 - A comment starts with `//` and runs to the end of the line. There are no block comments.
 - Identifiers match `[a-zA-Z_][a-zA-Z0-9_]*`. Function names are camelCase (`degradeBy`), and user names (let, state, param, stinger) match `[a-z_][a-z0-9_]*` and must not be a keyword or a library function (`E_RESERVED`).
-- Keywords are `tempo seed let param state transition stinger bind on fade fill len now beat bar bars beats`.
+- Keywords are `tempo seed let param state transition stinger bind on fade fill len now beat bar bars beats`. `layer`, `when`, `margin` and `sync` mean something only where a layer header or a transition has them, and stay free as names.
 - Numbers match `-?[0-9]+(\.[0-9]+)?`.
 - Strings are double-quoted, have no escapes and no newlines, and every string is mini-notation: a name such as `"danger"` or a scale such as `"C:minor"` is a one-atom mini sequence.
 - Whitespace between tokens is free, but newlines are only allowed inside `( ... )` and before a continuation line that starts with `.`.
@@ -62,8 +62,9 @@ bind pad.lpf <- danger 400..4000
 | `seed` | `seed 42` | Seed of every random function (default 0). At most one per file. |
 | `let` | `let name = expr` | Binds a pattern or a transform. Lets are resolved in file order, so a forward reference is an error (`E_UNKNOWN_IDENT`). |
 | `param` | `param name lo..hi = default` or `param name = default` | A numeric game param. The range defaults to `0..1`, and the default must lie inside it (`E_RANGE`). |
-| `state` | `state name:` then layer lines | Each layer line is exactly two spaces and then an expression. Blank and comment lines may sit between layers. The state plays the `stack` of its layers. A file needs at least one state (`E_NO_STATE`), and the first state declared is the initial one. |
-| `transition` | `transition from -> to [on Q] [fade F] [fill expr]` | A switch rule. `from` is a state name or `*`; the clauses are optional and in that order. |
+| `state` | `state name:` then lines and named layers | Each line is exactly two spaces and then an expression. Blank and comment lines may sit between lines. The state plays the `stack` of its lines. It may also hold named layers. A file needs at least one state (`E_NO_STATE`), and the first state declared is the initial one. |
+| `layer` | `layer name when param > number [margin M] [fade F]:` then lines | Inside a state, indented by two spaces; its lines are indented by four. Heard only while the condition holds. `<` works too. See [Layers](#layers). |
+| `transition` | `transition from -> to [on Q] [fade F] [sync] [fill expr]` | A switch rule. `from` is a state name or `*`; the clauses are optional and in that order. |
 | `stinger` | `stinger name [on Q] [len L]: expr` | A one-shot quantized pattern played for `len` cycles (default 1). |
 | `bind` | `bind inst.control <- param [lo..hi]` | Continuously maps a param onto an instrument control. The control range defaults to the catalog's range for that control. A change glides there over the scheduling window (see below). |
 
@@ -214,15 +215,56 @@ Hap values and scheduling: a note's length is its whole's duration times `legato
 
 ## 6. Runtime semantics
 
-- The global cycle is 0 at play. Entering a state at switch point `t0` restarts its patterns: layers are queried at `cycle - t0`.
+- The global cycle is 0 at play. Entering a state at switch point `t0` restarts its patterns: they are queried at `cycle - t0`. With `sync` they are not restarted, see [In phase](#in-phase-sync).
 - `set_state(b)` picks the rule `a -> b`, else `* -> b`, else the default (`on bar`, no fade, no fill).
 - The switch point is the next quant boundary at or after the end of the already scheduled window, so events already handed to the audio thread are never rewritten. A new request before the pending switch is applied replaces it (last request wins).
 - Crossfade (`fade F` cycles): the old state keeps playing its own timeline, its group gain follows `cos(x*pi/2)` and the new state's `sin(x*pi/2)` for x in 0..1 over F cycles (approximated with 16 linear gain ramps), then the old state stops. `fade 0` is a hard cut, and notes already started still release normally.
+- Reversal: a state that is switched back to while it is still fading goes on from the gain it has, along the same equal-power curve, over the whole `fade` of the new rule. With `fade 0` it gets to full over 256 frames. A state that is left while still fading in goes down from where it got to.
 - Fill: plays its first `max(1, F)` cycles from the switch point, layered on the new state.
 - Stingers: `stinger(name)` plays at the next Q boundary for `len` cycles, layered. Retriggering restarts it, and a stinger does not change the state.
 - Params: `set_param` clamps into the param's range, `game("name")` reads the value current at query time, and an unknown param name is a validator error.
 - Binds: the bound value is `lerp(lo, hi, (v - pmin) / (pmax - pmin))`, applied once per scheduler window (only when it changed) to every player of that instrument. A pattern that sets a control also bound on that instrument is `E_BIND_CONFLICT`.
-- Players are created per (group, instrument) at load, where the group is a state name, `transitions` or `stingers`.
+- `bind inst.gain` is a gain on the players of the instrument, after their effects, so it also changes notes that are already sounding. It multiplies with the crossfade and layer gains and does not touch `play_quantized` sounds; the range is `0..1` unless written (values are limited to 0..4). `velocity` and `legato` are fixed when a note starts and cannot be bound (`E_BIND_CONTROL`): write `.velocity(game("p"))` on the pattern.
+- Players are created per (group, instrument) at load, where the group is a state name, a named layer of a state, `transitions` or `stingers`.
+
+### In phase (`sync`)
+
+```cue
+transition explore -> combat on bar fade 1 sync
+```
+
+Without `sync` the new state starts over at the switch. With it, the new state **counts from where the replaced state did**: it enters where it would be had it been playing along, so the groove goes on.
+
+- The count of a state starts at cue start for the first state, and at the switch point for a state entered without `sync`. A state entered with `sync` takes over the count of the one it replaces. So after `explore -> combat sync -> explore sync` all three count from the start, and after a switch without `sync` the next synced ones count from that switch.
+- States of different length: each pattern repeats in its own period from that count. A 3-bar phrase entered 4 bars into the count starts at its second bar.
+- Re-entry: the count is that of the state being left, not the one the state had on its last visit.
+- Tempo changes move nothing, as the count is in cycles.
+- A note that began before the switch point is not started late: a pad written `slow(2)` that is entered half way is heard from its next onset. A named layer does not have this gap, as it plays all along.
+- Fills and stingers are not affected: they start at their own beginning.
+
+### Layers
+
+```cue
+param danger 0..1 = 0
+
+state explore:
+  n("<0 2 4>").scale("D3:minor").s("pad")
+  layer drums when danger > 0.5 fade 2:
+    s("kick*4")
+    s("~ snare ~ snare").gain(0.8)
+```
+
+A layer plays all the time its state plays, in phase with it, at gain 0 while off. Turning it on or off changes only its gain, so nothing restarts and a note that is already sounding comes in with the rest.
+
+- **Condition.** `param > N` turns the layer on when the value is above `N`; it goes off when the value is back at `N - margin` or below. `param < N` mirrors this: on below `N`, off at `N + margin` or above. A value trembling around `N` therefore turns it on once.
+- **Margin.** Without `margin` it is a twentieth of the param's range, but no more than the range has behind the threshold, so `danger > 0` on a `0..1` param goes off again at 0. `margin 0` is allowed.
+- **Fade.** `fade F` is the time in cycles from silent to full, a straight line in amplitude. Turned around half way, it goes back from where it is, taking the time it took to get there. The time is counted in cycles, so a tempo change moves nothing. Without `fade`, or with `fade 0`, the change takes 256 frames, so it does not click.
+- **When a change happens.** At the next scheduler window after `set_param`, not on a beat or bar line. Several changes within one window count as the last one.
+- **Before play.** A param set before `play()` (or before the first window) decides how the layers start: on at full or silent, without a fade.
+- **State switches.** A layer's condition follows its param at all times, so within the margin it is on or off by the param's history since `play()`, also in a state that is entered later. A state that enters takes its layers as the param stands; its crossfade is their fade in. While a state fades out, its layers still follow the param at their own fade: a state that is switched back to before the fade-out ends has them where that got them, and after it ends they are as the param stands, without a fade of their own. (Notes that still ring from a state left without a fade follow such a change over 256 frames.) A state's crossfade and a layer's fade multiply.
+- **Layers are per state.** `drums` in two states are two layers, each with its own players, and each may have its own condition. Two layers that use one instrument have a player each.
+- **Cost.** While a layer is silent, instruments of the catalog role `drums` are not played at all: their hits are over before the layer could be heard. A long one-shot with that role, a cymbal that rings for seconds say, is missing its tail when the layer fades in: give it another role in your catalog. Every other instrument plays as if it were heard, at gain 0, so that a sustained note is there when the layer fades in, and costs as much. All layers count towards the limits.
+- **What the game is told.** `note_played` and `get_upcoming_notes()` leave out the notes of a layer that is off, markers too, as the player does not hear them. A layer that is fading out is still reported until the fade ends.
 
 A bound control takes its first value at once. After that a change of its param glides to the new value over the window being scheduled (a frame or so in a game, 1/32 cycle in `cue_render`), so sweeping a param makes no stepping noise. The new value is reached at the end of that window. A custom `CueSink` receives glides as `param_ramp()`, which calls `param()` unless it is overridden.
 
@@ -248,10 +290,13 @@ Every diagnostic is `{code, message, line, col, severity}` with 1-based line and
 | `E_RANGE` | A param default, tempo or range is out of bounds. |
 | `E_NO_STATE` | The file declares no state. |
 | `E_BIND_CONFLICT` | A bind targets a control that a pattern also sets on the same instrument. |
+| `E_BIND_CONTROL` | A bind targets `velocity` or `legato`, which are fixed when a note starts. |
 | `E_MINI` | A mini-notation semantic error such as Euclidean `n = 0`. A mini syntax error is `E_SYNTAX` at the string's column plus the offset inside it. |
-| `E_LIMIT_SOURCE` `E_LIMIT_DEPTH` `E_LIMIT_REPEAT` `E_LIMIT_NUMBER` `E_LIMIT_DENSITY` `E_LIMIT_COMPLEXITY` `E_LIMIT_RESOLUTION` `E_LIMIT_PLAYERS` `E_LIMIT_TEMPO` | The cue is past a safety limit (section 10). |
+| `E_LIMIT_SOURCE` `E_LIMIT_DEPTH` `E_LIMIT_REPEAT` `E_LIMIT_NUMBER` `E_LIMIT_DENSITY` `E_LIMIT_COMPLEXITY` `E_LIMIT_RESOLUTION` `E_LIMIT_PLAYERS` `E_LIMIT_TEMPO` `E_LIMIT_LAYERS` | The cue is past a safety limit (section 10). |
 | `W_N_WITHOUT_SCALE` | `n()` is used without `scale()`. |
 | `W_UNUSED_LET` | A let is never used. |
+| `W_LAYER_NEVER` | A layer's condition cannot hold within its param's range. |
+| `W_LAYER_STAYS` | A layer's written margin reaches past the range, so once on it never goes off. |
 | `W_CATALOG` | Given when a cue is loaded or rendered, not by `cue_check`: a control of an instrument it plays has a `target` the sound does not have, or a catalog of your own given as `CuePlayer.catalog` or `--catalog` has an unknown key or control name. |
 
 `tools/cue_check.gd` prints one JSON line per file, and `tools/cue_render.gd` renders a cue plus a scenario to WAV.
@@ -376,13 +421,14 @@ A game may load any text as a cue, so `CuePlayer.load_source()` rejects a cue th
 | Total depth: chain links, calls, brackets and the lets they go through | 128 | `E_LIMIT_DEPTH` |
 | A repeat count or speed-up: `fast ply segment iter run euclid every`, `* ! @ (k,n)`, and the size of an `early late off` shift | 1024 | `E_LIMIT_REPEAT` |
 | Any number | 1000000000 | `E_LIMIT_NUMBER` |
-| Events in one cycle of a state (all layers), a stinger or a fill | 512 | `E_LIMIT_DENSITY` |
+| Events in one cycle of a state (all lines, those of its layers too), a stinger or a fill | 512 | `E_LIMIT_DENSITY` |
+| Named layers in one state | 16 | `E_LIMIT_LAYERS` |
 | Work to query one cycle of a state, a stinger or a fill (below) | 8000 | `E_LIMIT_COMPLEXITY` |
 | Work per second of the same | 15000 | `E_LIMIT_COMPLEXITY` |
 | Pattern objects the file builds | 20000 | `E_LIMIT_COMPLEXITY` |
 | Parts a cycle is cut into by constant steps and factors | 32000000 | `E_LIMIT_RESOLUTION` |
 | The same when a signal or `game()` value is also used as a time factor | 1024 | `E_LIMIT_RESOLUTION` |
-| Players: instruments per state, summed over the states, the transitions and the stingers | 128 | `E_LIMIT_PLAYERS` |
+| Players: instruments per state and per named layer, summed over the states, the layers, the transitions and the stingers | 128 | `E_LIMIT_PLAYERS` |
 | Tempo | 1000 bpm, 64 beats per bar | `E_LIMIT_TEMPO` |
 
 The figures are estimated from the source, not measured. The estimate of pieces (below) is meant as an upper bound, which the tests and the fuzzer check against real queries. The work figures are calibrated on measurements and are not a proof: the tests and the fuzzer count the steps real queries take and fail when they are far above the estimate. A cue can be rejected although it would in fact run. The first limit found is reported, and for a state, stinger or fill the message names the heaviest layer, its line and the figure.

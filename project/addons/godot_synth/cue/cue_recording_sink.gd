@@ -4,6 +4,9 @@ extends CueSink
 ## note:      {type: "note", track, note, velocity, on_frame, off_frame, controls}
 ## param:     {type: "param", track, name, value, frame}, plus ramp_frames for a glide
 ## gain_ramp: {type: "gain_ramp", group, gain, frame, ramp_frames}
+## layer_gain_ramp: the same, for a layer's group
+## level_gain_ramp: {type: "level_gain_ramp", track, gain, frame, ramp_frames}
+## muted_note: as note, for a note of a layer that is off
 var events: Array[Dictionary] = []
 
 func clear() -> void:
@@ -48,3 +51,14 @@ func gain_ramp(group: String, gain: float, frame: int, ramp_frames: int) -> void
 		"frame": frame,
 		"ramp_frames": ramp_frames,
 	})
+
+func layer_gain_ramp(group: String, gain: float, frame: int, ramp_frames: int) -> void:
+	gain_ramp(group, gain, frame, ramp_frames)
+	events.back()["type"] = "layer_gain_ramp"
+
+func level_gain_ramp(track: String, gain: float, frame: int, ramp_frames: int) -> void:
+	events.append({"type": "level_gain_ramp", "track": track, "gain": gain, "frame": frame, "ramp_frames": ramp_frames})
+
+func muted_note(track: String, note_number: float, velocity: float, on_frame: int, off_frame: int, controls: Dictionary) -> void:
+	note(track, note_number, velocity, on_frame, off_frame, controls)
+	events.back()["type"] = "muted_note"

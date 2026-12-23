@@ -90,6 +90,9 @@ class _Parser:
 	func _parse_statement() -> Variant:
 		var keyword := _match_word(["tempo", "seed", "let", "param", "transition", "stinger", "bind", "state"])
 		if keyword == "":
+			# A layer header at column 0: the likeliest way to get here with these letters.
+			if not error.is_empty() and text.substr(pos, 6) == "layer ":
+				error["message"] += ": a layer belongs inside a state, indented by two spaces"
 			return null
 		var keyword_pos := pos - keyword.length()
 		_sp1()
@@ -232,15 +235,18 @@ class _Parser:
 		var quant_node: Variant = null
 		var fade: Variant = null
 		var fill: Variant = null
-		if _try_clause("on", ["fade", "fill"]):
+		if _try_clause("on", ["fade", "sync", "fill"]):
 			quant_node = _parse_quant()
 			if quant_node == null:
 				return null
-		if _try_clause("fade", ["fill"]):
+		if _try_clause("fade", ["sync", "fill"]):
 			var fade_number := _number(true)
 			if not error.is_empty():
 				return null
 			fade = fade_number["value"]
+		var sync := _try_flag("sync")
+		if not error.is_empty():
+			return null
 		if _try_clause("fill"):
 			fill = parse_expr()
 			if fill == null:
@@ -255,6 +261,7 @@ class _Parser:
 			"to_col": _col_at(to_pos),
 			"quant": quant_node,
 			"fade": fade,
+			"sync": sync,
 			"fill": fill,
 		})
 
@@ -354,49 +361,172 @@ class _Parser:
 		_end_of_line()
 		if not error.is_empty():
 			return null
+		# "layers" are the state's own lines, "blocks" its named layers.
 		var layers: Array = []
-		# The first layer must follow the header directly.
-		_expect("  ")
-		if not error.is_empty():
+		var blocks: Array = []
+		# The first line or layer must follow the header directly.
+		if _at_block(pos):
+			var first_block: Variant = _parse_block()
+			if first_block == null:
+				return null
+			blocks.append(first_block)
+		elif not _parse_state_line("  ", layers):
 			return null
-		var first: Variant = parse_expr()
-		if first == null:
-			return null
-		_end_of_line()
-		if not error.is_empty():
-			return null
-		layers.append(first)
 		while pos < text.length():
-			var line_pos := pos
-			var i := pos
-			while i < text.length() and (text.unicode_at(i) == 32 or text.unicode_at(i) == 9):
-				i += 1
-			if i < text.length() and text.unicode_at(i) == 10:
-				pos = i + 1
+			if _skip_blank_line():
 				continue
-			if i + 1 < text.length() and text.unicode_at(i) == 47 and text.unicode_at(i + 1) == 47:
-				while i < text.length() and text.unicode_at(i) != 10:
-					i += 1
-				pos = i + 1
-				continue
-			if text.substr(line_pos, 2) == "  " \
-					and line_pos + 2 < text.length() and _can_start_expr(text.unicode_at(line_pos + 2)):
-				_expect("  ")
-				if not error.is_empty():
+			if _at_block(pos):
+				var block: Variant = _parse_block()
+				if block == null:
 					return null
-				var layer: Variant = parse_expr()
-				if layer == null:
+				blocks.append(block)
+			elif _at_line("  "):
+				if not _parse_state_line("  ", layers):
 					return null
-				_end_of_line()
-				if not error.is_empty():
-					return null
-				layers.append(layer)
-				continue
-			break
+			else:
+				break
 		return _make_node("state", keyword_pos, {
 			"name": name,
 			"name_col": _col_at(name_pos),
 			"layers": layers,
+			"blocks": blocks,
+		})
+
+	# Passes over an empty line or a comment line inside a state.
+	func _skip_blank_line() -> bool:
+		var i := pos
+		while i < text.length() and (text.unicode_at(i) == 32 or text.unicode_at(i) == 9):
+			i += 1
+		if i < text.length() and text.unicode_at(i) == 10:
+			pos = i + 1
+			return true
+		if i + 1 < text.length() and text.unicode_at(i) == 47 and text.unicode_at(i + 1) == 47:
+			while i < text.length() and text.unicode_at(i) != 10:
+				i += 1
+			pos = i + 1
+			return true
+		return false
+
+	# Whether the line at `pos` is `indent` and then an expression.
+	func _at_line(indent: String) -> bool:
+		var at := pos + indent.length()
+		return text.substr(pos, indent.length()) == indent \
+				and at < text.length() and _can_start_expr(text.unicode_at(at))
+
+	# "  layer NAME": before layers existed this was a syntax error, so a let
+	# named "layer" still plays as a line.
+	func _at_block(line_pos: int) -> bool:
+		if text.substr(line_pos, 7) != "  layer":
+			return false
+		var i := line_pos + 7
+		while i < text.length() and (text.unicode_at(i) == 32 or text.unicode_at(i) == 9):
+			i += 1
+		return i > line_pos + 7 and i < text.length() and _is_ident_start(text[i])
+
+	func _parse_state_line(indent: String, out: Array) -> bool:
+		_expect(indent)
+		if not error.is_empty():
+			return false
+		var line: Variant = parse_expr()
+		if line == null:
+			return false
+		_end_of_line()
+		if not error.is_empty():
+			return false
+		out.append(line)
+		return true
+
+	# layer NAME when PARAM >|< NUMBER [margin N] [fade N]:
+	# and its lines, indented by four spaces.
+	func _parse_block() -> Variant:
+		pos += 2
+		var keyword_pos := pos
+		pos += 5 # layer
+		_sp1()
+		var name_pos := pos
+		var name := _ident()
+		if not error.is_empty():
+			return null
+		_sp1()
+		if not error.is_empty():
+			return null
+		_expect("when")
+		if not error.is_empty():
+			return null
+		_sp1()
+		if not error.is_empty():
+			return null
+		var param_pos := pos
+		var param := _ident()
+		if not error.is_empty():
+			return null
+		_sp()
+		var op := _peek()
+		if op != ">" and op != "<":
+			_fail(pos, "expected '>' or '<'")
+			return null
+		pos += 1
+		var equals := _peek() == "="
+		_sp()
+		var threshold := _number(true)
+		if not error.is_empty():
+			if equals:
+				error["message"] += ": a layer compares with > or <, not with >= or <="
+			return null
+		var margin: Variant = null
+		var fade: Variant = null
+		var margin_col := 0
+		var fade_col := 0
+		if _try_clause("margin", ["fade"]):
+			margin_col = _col_at(pos)
+			var margin_number := _number(true)
+			if not error.is_empty():
+				return null
+			margin = margin_number["value"]
+		if _try_clause("fade"):
+			fade_col = _col_at(pos)
+			var fade_number := _number(true)
+			if not error.is_empty():
+				return null
+			fade = fade_number["value"]
+		_sp()
+		var rest := text.substr(pos, 6)
+		_expect(":")
+		if not error.is_empty():
+			if rest == "margin":
+				error["message"] += ": margin comes before fade"
+			elif rest.begins_with("and ") or rest.begins_with("or ") or rest.begins_with("&&") or rest.begins_with("||"):
+				error["message"] += ": a layer has one condition, param > number or param < number"
+			return null
+		_end_of_line()
+		if not error.is_empty():
+			return null
+		var lines: Array = []
+		# The first line must follow the header directly.
+		if not _parse_state_line("    ", lines):
+			if error["message"] == "expected '    '":
+				error["message"] += ": a layer's lines are indented by four spaces"
+			return null
+		while pos < text.length():
+			if _skip_blank_line():
+				continue
+			if not _at_line("    "):
+				break
+			if not _parse_state_line("    ", lines):
+				return null
+		return _make_node("block", keyword_pos, {
+			"name": name,
+			"name_col": _col_at(name_pos),
+			"param": param,
+			"param_col": _col_at(param_pos),
+			"above": op == ">",
+			"threshold": threshold["value"],
+			"threshold_col": _col_at(threshold["start"]),
+			"margin": margin,
+			"margin_col": margin_col,
+			"fade": fade,
+			"fade_col": fade_col,
+			"lines": lines,
 		})
 
 	func _parse_quant() -> Variant:
@@ -694,6 +824,23 @@ class _Parser:
 		if best > 0:
 			_fail(pos + best, "unexpected input")
 			return false
+		pos = save
+		return false
+
+	## An optional word with no value after it.
+	func _try_flag(keyword: String) -> bool:
+		var save := pos
+		if _sp() <= 0:
+			pos = save
+			return false
+		var matched := 0
+		while matched < keyword.length() and _peek(matched) == keyword[matched]:
+			matched += 1
+		if matched == keyword.length():
+			pos += matched
+			return true
+		if matched > 0:
+			_fail(pos + matched, "unexpected input")
 		pos = save
 		return false
 

@@ -2,7 +2,7 @@
 tempo 100
 seed 5
 param danger 0..1 = 0
-param depth = 0.5
+param depth = 1
 
 let pulse = n("0 3 0 5").scale("A2:minor").s("bass")
 
