@@ -135,6 +135,14 @@ MultiTapDelay::~MultiTapDelay() {
 }
 
 void MultiTapDelay::update_taps(float base_delay, float spread, int num_taps, float decay) {
+	// Called on every sample: the taps are only rebuilt (a pow() each) when one
+	// of the four values they are made from changes.
+	if (num_taps == static_cast<int>(taps.size()) && base_delay == taps_base_delay && spread == taps_spread && decay == taps_decay) {
+		return;
+	}
+	taps_base_delay = base_delay;
+	taps_spread = spread;
+	taps_decay = decay;
 	taps.clear();
 
 	for (int i = 0; i < num_taps; i++) {
