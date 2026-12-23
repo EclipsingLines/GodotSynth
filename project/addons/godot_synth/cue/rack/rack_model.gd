@@ -87,8 +87,9 @@ func save() -> String:
 		return "%s: %s" % [path, problem if not problem.is_empty() else "no catalog"]
 	if FileAccess.file_exists(path) and FileAccess.get_file_as_string(path) != _disk_text:
 		check_disk()
-		if conflict:
-			return path + " was changed outside: reload it, or keep your edits, first"
+	# Also without a new change: edits restored from a session before wait for the same answer.
+	if conflict:
+		return path + " was changed outside: reload it, or keep your edits, first"
 	var out := text()
 	var error := _write_file(path, out)
 	if error.is_empty():
@@ -97,6 +98,15 @@ func save() -> String:
 		_merge = ""
 		conflict = false
 	return error
+
+
+## Whether the file is not what was last read or written.
+func changed_outside() -> bool:
+	if path.is_empty():
+		return false
+	if not FileAccess.file_exists(path):
+		return problem != "the file does not exist"
+	return FileAccess.get_file_as_string(path) != _disk_text
 
 
 ## Looks for a change made by someone else. Without unsaved edits the file is read again.
@@ -244,6 +254,11 @@ func set_control(name: String, control: String, spec: Dictionary) -> void:
 	var controls: Dictionary = target["controls"] if target.get("controls") is Dictionary else {}
 	var old: Dictionary = controls[control] if controls.get(control) is Dictionary else {}
 	var merged := old.duplicate(true)
+	# An out_lo or out_hi that was left out follows lo or hi: pin it before they move.
+	for pair: Array in [["lo", "out_lo"], ["hi", "out_hi"]]:
+		if spec.has(pair[0]) and old.has(pair[0]) and not old.has(pair[1]) and not spec.has(pair[1]) \
+				and old[pair[0]] != spec[pair[0]]:
+			merged[pair[1]] = old[pair[0]]
 	for key: String in spec:
 		var value: Variant = _tidy(spec[key])
 		if old.has(key) and typeof(old[key]) == TYPE_FLOAT and value is int:

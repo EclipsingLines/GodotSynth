@@ -148,8 +148,11 @@ static func default_control(control: String, target: Dictionary) -> Dictionary:
 	var spec := {"target": target["target"], "lo": _round(low), "hi": _round(high), "curve": "linear",
 			"out_lo": _round(low), "out_hi": _round(high)}
 	if control == "detune" and target["key"] == "pitch":
-		# Cents in the cue, semitones in the sound.
-		spec.merge({"lo": -100, "hi": 100, "out_lo": -1, "out_hi": 1}, true)
+		# Cents in the cue, semitones in the sound. A control sets the pitch, so the range lies
+		# around the patch's own: detune(0) leaves it as it is.
+		var parameter: ModulatedParameter = target.get("parameter")
+		var own: float = parameter.base_value if parameter != null else 0.0
+		spec.merge({"lo": -100, "hi": 100, "out_lo": _round(own - 1.0), "out_hi": _round(own + 1.0)}, true)
 	return spec
 
 

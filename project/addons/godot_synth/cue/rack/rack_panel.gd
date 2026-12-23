@@ -6,6 +6,7 @@ extends VBoxContainer
 
 const ModelScript = preload("rack_model.gd")
 const Sound = preload("rack_sound.gd")
+const JsonScript = preload("rack_json.gd")
 const CurveScript = preload("rack_curve.gd")
 const Audition = preload("res://addons/godot_synth/audition/audition_player.gd")
 
@@ -129,7 +130,8 @@ func _init(p_scale: float = 1.0) -> void:
 	_phrase.timeout.connect(_phrase_next)
 	add_child(_phrase)
 
-	var builtin: Variant = JSON.parse_string(FileAccess.get_file_as_string(CueCatalog.DEFAULT_PATH))
+	# Read so that a copy to the project has integers where the built-in catalog has them.
+	var builtin: Variant = JsonScript.new().parse(FileAccess.get_file_as_string(CueCatalog.DEFAULT_PATH))
 	if builtin is Dictionary:
 		_builtin = builtin.get("instruments", {})
 
@@ -191,6 +193,10 @@ func load_project() -> void:
 
 ## Looks for changes made outside the panel.
 func check_disk() -> void:
+	# What is being typed is an edit too: taken over first, so that reading the file again
+	# cannot drop it.
+	if model.changed_outside():
+		flush()
 	var result := model.check_disk()
 	if result == "reloaded":
 		_status = "Read again: %s was changed outside." % model.path
@@ -323,7 +329,7 @@ func add_sound(resource_path: String) -> String:
 		return ""
 	var entry := {"config": stored, "role": "", "tags": [], "description": "", "polyphony": 4,
 			"default_note": 60, "trim_db": 0, "controls": Sound.suggest(cfg)}
-	return _added(model.add(ModelScript.shown_path(stored).get_file().get_basename().to_snake_case(), entry))
+	return _added(model.add(_new_name(ModelScript.shown_path(stored).get_file().get_basename().to_snake_case()), entry))
 
 
 func add_preset(preset_class: String) -> String:
@@ -331,15 +337,25 @@ func add_preset(preset_class: String) -> String:
 	if cfg == null:
 		return ""
 	var wanted := preset_class.trim_suffix("Preset").trim_suffix("Synth").to_snake_case()
-	# A built-in instrument's name would replace it: that is what "Copy to project" is for.
-	if _builtin.has(wanted):
-		wanted = "my_" + wanted
-	return _added(model.add(wanted, {"preset": preset_class, "polyphony": 4, "default_note": 60,
+	return _added(model.add(_new_name(wanted), {"preset": preset_class, "polyphony": 4, "default_note": 60,
 			"controls": Sound.suggest(cfg)}))
 
 
 func add_silent() -> String:
-	return _added(model.add("marker", {"silent": true}))
+	return _added(model.add(_new_name("marker"), {"silent": true}))
+
+
+# A free name for something new. A built-in instrument's name would replace it in every cue:
+# only "Copy to project" and a rename do that.
+func _new_name(wanted: String) -> String:
+	var free := model.unique_name(wanted)
+	return model.unique_name("my_" + free) if _builtin.has(free) else free
+
+
+# What to say when an instrument takes a built-in one's name.
+func _replaces(instrument: String) -> String:
+	return " It replaces the built-in %s: existing cues that play %s now play this sound." % [instrument, instrument] \
+			if _builtin.has(instrument) else ""
 
 
 ## Makes the project's own version of a built-in instrument. With the same name it replaces the
@@ -349,7 +365,10 @@ func copy_builtin(builtin: String, as_name: String) -> String:
 		_status = "'%s' is taken or cannot be written in a cue." % as_name
 		_update_bar()
 		return ""
-	return _added(model.add(as_name, _builtin[builtin]))
+	var added := _added(model.add(as_name, _builtin[builtin]))
+	_status += _replaces(added)
+	_update_bar()
+	return added
 
 
 func duplicate_selected() -> String:
@@ -623,17 +642,17 @@ func _build_entry() -> void:
 	if entry.get("silent", false) == true:
 		return
 
-	_spin("polyphony", "Voices", float(entry.get("polyphony", 4)), 1, 32, 1,
+	_spin("polyphony", "Voices", _number(entry.get("polyphony"), 4), 1, 32, 1,
 			func(value: float) -> void: _set_field(instrument, "polyphony", int(value)))
 	var note_name := Label.new()
-	var note := _spin("default_note", "Default note", float(entry.get("default_note", 60)), 0, 127, 1,
+	var note := _spin("default_note", "Default note", _number(entry.get("default_note"), 60), 0, 127, 1,
 			func(value: float) -> void:
 				note_name.text = _note_name(int(value))
 				_set_field(instrument, "default_note", int(value)))
 	note_name.text = _note_name(int(note.value))
 	note.get_parent().add_child(note_name)
 	fields["note_name"] = note_name
-	var trim := _spin("trim_db", "Trim dB", float(entry.get("trim_db", 0.0)), -CueCatalog.MAX_TRIM_DB, 0.0, 0.1,
+	var trim := _spin("trim_db", "Trim dB", _number(entry.get("trim_db"), 0.0), -CueCatalog.MAX_TRIM_DB, 0.0, 0.1,
 			func(value: float) -> void: _set_field(instrument, "trim_db", snappedf(value, 0.1)))
 	var mode := OptionButton.new()
 	for text: String in ["Auto", "Held note", "Hit"]:
@@ -651,7 +670,8 @@ func _build_entry() -> void:
 
 func _build_controls(instrument: String, entry: Dictionary) -> void:
 	_heading("Controls a cue can move")
-	var cfg := _sound_of(entry)
+	# A sound of its own: the sliders move the one that plays.
+	var cfg := Sound.configuration(entry)
 	_targets = Sound.targets(cfg) if cfg != null else []
 	var controls: Dictionary = entry["controls"] if entry.get("controls") is Dictionary else {}
 	for control: String in controls:
@@ -676,6 +696,7 @@ func _build_controls(instrument: String, entry: Dictionary) -> void:
 
 func _build_control(instrument: String, control: String, spec: Dictionary) -> void:
 	var box := PanelContainer.new()
+	box.set_drag_forwarding(Callable(), _can_drop, _drop)
 	details.add_child(box)
 	var column := VBoxContainer.new()
 	box.add_child(column)
@@ -717,7 +738,7 @@ func _build_control(instrument: String, control: String, spec: Dictionary) -> vo
 		label.text = part[1]
 		numbers.add_child(label)
 		var which: String = part[0]
-		var spin := _new_spin(float(spec.get(which, spec.get(part[2], 0.0))), -100000.0, 100000.0, 0.001,
+		var spin := _new_spin(_number(spec.get(which, spec.get(part[2])), 0.0), -100000.0, 100000.0, 0.001,
 				func(value: float) -> void:
 					model.set_control(instrument, control, {which: value})
 					_changed(false)
@@ -847,7 +868,7 @@ func rename_selected(to: String) -> bool:
 		return false
 	selected = to
 	var using := Sound.cue_files_using(from)
-	_status = "Renamed %s to %s." % [from, to]
+	_status = "Renamed %s to %s." % [from, to] + _replaces(to)
 	if not using.is_empty():
 		_status += (" These cues name %s, which is the built-in instrument again now:\n%s" if _builtin.has(from)
 				else " These cues still name %s and must be changed by hand:\n%s") % [from, "\n".join(using)]
@@ -873,7 +894,7 @@ func add_control(control: String) -> void:
 		while model.entry(selected).get("controls", {}).has(control):
 			control = "own%d" % number
 			number += 1
-	var usual: Dictionary = Sound.suggest(_sound)
+	var usual: Dictionary = Sound.suggest(Sound.configuration(model.entry(selected)))
 	var spec: Dictionary = usual.get(control, {})
 	if spec.is_empty():
 		var wanted: String = {"lpf": "cutoff", "hpf": "cutoff", "lpq": "resonance", "detune": "pitch"}.get(control, control)
@@ -899,7 +920,7 @@ func choose_target(control: String, target: String) -> void:
 
 func suggest_controls() -> void:
 	var controls: Variant = model.entry(selected).get("controls", {})
-	var usual := Sound.suggest(_sound)
+	var usual := Sound.suggest(Sound.configuration(model.entry(selected)))
 	var added := 0
 	for control: String in usual:
 		if not (controls is Dictionary and controls.has(control)):
@@ -915,7 +936,7 @@ func measure_selected() -> Dictionary:
 	if mode == null:
 		return {}
 	var entry := model.entry(selected)
-	var result := Sound.measure(Sound.configuration(entry), int(entry.get("default_note", 60)),
+	var result := Sound.measure(Sound.configuration(entry), int(_number(entry.get("default_note"), 60)),
 			MEASURE_MODES[mode.selected])
 	var label: Label = fields["measured"]
 	label.visible = true
@@ -957,7 +978,7 @@ func play_note(semitones: int = 0) -> bool:
 	if cfg == null:
 		return false
 	_audition.activate(cfg)
-	var note := clampi(int(entry.get("default_note", 60)) + semitones, 0, 127)
+	var note := clampi(int(_number(entry.get("default_note"), 60)) + semitones, 0, 127)
 	_audition.play_once(note, 0.8)
 	return true
 
@@ -1004,6 +1025,10 @@ func get_audition() -> Audition:
 
 
 # ---- small widgets ----
+
+# A value of a hand-written file, which may hold anything.
+static func _number(value: Variant, otherwise: float) -> float:
+	return float(value) if value is float or value is int else otherwise
 
 static func _note_name(midi: int) -> String:
 	return "%s%d" % [["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][midi % 12], midi / 12 - 1]
@@ -1087,6 +1112,8 @@ func _new_spin(value: float, low: float, high: float, step: float, commit: Calla
 	spin.step = step
 	spin.value = value
 	spin.select_all_on_focus = true
+	# Wide enough for "20000.0".
+	spin.get_line_edit().add_theme_constant_override("minimum_character_width", 5)
 	spin.value_changed.connect(func(new_value: float) -> void:
 			if not _building:
 				commit.call(new_value))

@@ -156,6 +156,8 @@ func _object(depth: int) -> Dictionary:
 		_at += 1
 		_skip_space()
 		out[key] = _value(depth + 1, key)
+		if not error.is_empty():
+			break
 		_skip_space()
 		if _at < _text.length() and _text[_at] == ",":
 			_at += 1
@@ -173,6 +175,8 @@ func _array(depth: int) -> Array:
 			_at += 1
 			break
 		out.append(_value(depth + 1))
+		if not error.is_empty():
+			break
 		_skip_space()
 		if _at < _text.length() and _text[_at] == ",":
 			_at += 1

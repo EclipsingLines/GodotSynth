@@ -100,6 +100,7 @@ func _initialize() -> void:
 	var uid := save_patch(cfg, PATCH)
 	save_patch(ResonatorSynthConfiguration.new(), RESONATOR)
 	test_targets()
+	test_detune()
 	test_measure()
 	test_cue_files()
 	if made_default:
@@ -146,7 +147,7 @@ func test_edits() -> void:
 	model.set_control("zed", "lpf", {"out_lo": 20, "curve": "linear"})
 	check("an implied out value or curve is not added", not model.is_dirty(), model.text())
 	model.set_control("zed", "lpf", {"lo": 30})
-	check("an edited control stays on its line", changed_lines(HAND_TEXT, model.text()) == PackedStringArray(["\"lpf\": {\"target\": \"fx0.cutoff\", \"lo\": 30, \"hi\": 2e4},"]), str(changed_lines(HAND_TEXT, model.text())))
+	check("an edited control stays on its line", changed_lines(HAND_TEXT, model.text()) == PackedStringArray(["\"lpf\": {\"target\": \"fx0.cutoff\", \"lo\": 30, \"hi\": 2e4, \"out_lo\": 20},"]), str(changed_lines(HAND_TEXT, model.text())))
 	model.undo()
 	check("rename keeps the order and the entry's text", model.rename("zed", "low") and model.names() == PackedStringArray(["low", "abe"])
 			and changed_lines(HAND_TEXT, model.text()) == PackedStringArray(["\"low\": {"]), str(changed_lines(HAND_TEXT, model.text())))
@@ -183,6 +184,16 @@ func test_broken_and_outside() -> void:
 	check("changed outside with edits: save refuses", model.save() != "" and model.conflict and read(HAND) == HAND_TEXT)
 	model.keep_mine()
 	check("keep mine: save writes the edits", model.save() == "" and "bass\"" in read(HAND) and model.check_disk() == "same")
+	model.set_field("zed", "role", "lead")
+	var kept := model.pending()
+	write(HAND, HAND_TEXT.replace("\"polyphony\": 2", "\"polyphony\": 9"))
+	var later := Model.new()
+	later.open(HAND)
+	check("pending edits of a file that changed since are a conflict", later.restore_pending(kept) and later.conflict
+			and later.save() != "" and "\"polyphony\": 9" in read(HAND), read(HAND))
+	model.open(HAND)
+	model.set_field("zed", "role", "bass")
+	model.save()
 	var stored := model.pending()
 	check("nothing pending after a save", stored.is_empty())
 	model.set_field("zed", "role", "pad")
@@ -228,6 +239,32 @@ func test_targets() -> void:
 	check("a dead control is reported", "no parameter 'fx9.cutoff'" in "\n".join(Sound.problems("x", {"config": PATCH,
 			"controls": {"lpf": {"target": "fx9.cutoff", "lo": 20, "hi": 200}}})))
 
+# The power of one frequency in the first half second.
+func power(frames: PackedVector2Array, hz: float) -> float:
+	var c := 2.0 * cos(TAU * hz / RATE)
+	var s1 := 0.0
+	var s2 := 0.0
+	for i in mini(RATE / 2, frames.size()):
+		var s0 := frames[i].x + c * s1 - s2
+		s2 = s1
+		s1 = s0
+	return s1 * s1 + s2 * s2 - c * s1 * s2
+
+# A patch tuned an octave down: the suggested detune must leave it there.
+func test_detune() -> void:
+	var cfg := VASynthConfiguration.new()
+	cfg.set_preset(PadSynthPreset.new())
+	cfg.effect_chain = EffectChain.new()
+	cfg.get_parameter("pitch").base_value = -12.0
+	var spec: Dictionary = Sound.suggest(cfg).get("detune", {})
+	var catalog := Sound.catalog_of("x", {"preset": "PadSynthPreset", "controls": {"detune": spec}})
+	check("detune lies a semitone around the patch's pitch", spec.get("out_lo") == -13 and spec.get("out_hi") == -11, str(spec))
+	cfg.get_parameter("pitch").base_value = catalog.map_control_value("x", "detune", 0.0)
+	var frames := SynthOfflineRenderer.render_note_stereo(cfg, 60, 1.0, 1.0)
+	var low := power(frames, 130.813)
+	var high := power(frames, 261.626)
+	check("detune(0) sounds at the patch's pitch", low > high * 4.0, "130.8 Hz %f, 261.6 Hz %f" % [low, high])
+
 func test_measure() -> void:
 	for preset: String in ["PadSynthPreset", "KickDrumPreset"]:
 		var entry := {"preset": preset}
@@ -269,6 +306,59 @@ func commit(panel: Panel_, key: String, text: String) -> void:
 	var edit: LineEdit = panel.fields[key]
 	edit.text = text
 	edit.text_submitted.emit(text)
+
+# Types into a field of the form without pressing Enter.
+func type_in(panel: Panel_, key: String, text: String) -> void:
+	var edit: LineEdit = panel.fields[key]
+	edit.grab_focus()
+	edit.text = text
+
+func test_typing(panel: Panel_) -> void:
+	panel.select("choir")
+	type_in(panel, "description", "typed, not entered")
+	check("save takes what is typed", panel.save() == "" and "typed, not entered" in read(Model.DEFAULT_PROJECT_PATH), panel.message.text)
+
+	# The sound that plays has the trim of the form.
+	panel.model.set_field("choir", "trim_db", 0.0)
+	panel.play_note()
+	var headroom := panel.get_audition().get_configuration().headroom_db
+	panel.model.set_field("choir", "trim_db", -6.0)
+	panel.play_note()
+	check("a trim of -6 dB plays 6 dB quieter", is_equal_approx(panel.get_audition().get_configuration().headroom_db, headroom + 6.0),
+			"%f after %f" % [panel.get_audition().get_configuration().headroom_db, headroom])
+	panel.stop()
+	panel.save()
+
+	# A hand-written control without out_lo and out_hi.
+	panel.model.remove_control("choir", "lpf")
+	panel.model.set_control("choir", "lpf", {"target": "fx0.cutoff", "lo": 20, "hi": 20000})
+	panel.refresh()
+	(panel.fields["control/lpf/lo"] as SpinBox).value = 200
+	(panel.fields["control/lpf/hi"] as SpinBox).value = 2000
+	var catalog := Sound.catalog_of("choir", panel.model.entry("choir"))
+	var shown := Vector2((panel.fields["control/lpf/out_lo"] as SpinBox).value, (panel.fields["control/lpf/out_hi"] as SpinBox).value)
+	var real := Vector2(catalog.map_control_value("choir", "lpf", 200.0), catalog.map_control_value("choir", "lpf", 2000.0))
+	check("editing lo and hi leaves the output range, and the form shows it", shown == Vector2(20, 20000) and real == shown, "%s shown, %s real" % [shown, real])
+	panel.save()
+
+	# The file changes while something is typed.
+	type_in(panel, "description", "typed during a change")
+	write(Model.DEFAULT_PROJECT_PATH, read(Model.DEFAULT_PROJECT_PATH).replace("\"polyphony\": 6", "\"polyphony\": 7"))
+	panel.check_disk()
+	check("typed text survives an outside change", panel.model.conflict and panel.model.entry("choir").get("description") == "typed during a change"
+			and panel.reload_button.visible, str(panel.model.entry("choir").get("description")))
+	panel.reload()
+
+	# Values no number field can hold do not break the form.
+	write(Model.DEFAULT_PROJECT_PATH, "{\"version\": 1, \"instruments\": {\"odd\": {\"preset\": \"BassPreset\", \"trim_db\": null, \"default_note\": [1], \"controls\": {\"lpf\": {\"target\": \"fx0.cutoff\", \"lo\": null, \"hi\": 5}}}}}")
+	panel.check_disk()
+	panel.select("odd")
+	check("a form for odd values is whole", panel.fields.has("control/lpf/out_hi") and panel.fields.has("play"), str(panel.fields.keys()))
+	write(HAND, "{\"version\": 1, \"instruments\": {\"a\": {\"silent\": true, \"silent\": true}}}")
+	var model := Model.new()
+	model.open(HAND)
+	check("a key that is there twice is named", "'silent' is there twice" in model.problem, model.problem)
+	await process_frame
 
 func test_panel(uid: String) -> void:
 	ProjectSettings.set_setting(CatalogScript.PROJECT_SETTING, "")
@@ -349,6 +439,15 @@ func test_panel(uid: String) -> void:
 
 	var builtin := panel.copy_builtin("bass", "bass")
 	check("copy a built-in under its own name", builtin == "bass" and panel.model.entry("bass")["preset"] == "BassPreset", builtin)
+	check("and says that cues play it now", "existing cues" in panel.message.text, panel.message.text)
+	check("the copy has integers", typeof(panel.model.entry("bass")["polyphony"]) == TYPE_INT)
+	panel.remove_selected()
+	ResourceSaver.save(load(PATCH).duplicate(), DIR + "/bass.tres")
+	check("a patch named like a built-in gets a name of its own", panel.add_sound(DIR + "/bass.tres") == "my_bass", panel.selected)
+	check("renaming onto a built-in says that cues play it", panel.rename_selected("kick") and "existing cues" in panel.message.text, panel.message.text)
+	await process_frame
+	panel.remove_selected()
+	panel.copy_builtin("bass", "bass")
 	panel.search.text = "wide"
 	panel.search.text_changed.emit("wide")
 	check("search", panel.list.item_count == 2 and panel.list.get_item_text(1) == "choir", str(panel.list.item_count))
@@ -356,12 +455,13 @@ func test_panel(uid: String) -> void:
 	panel.select("lead", true)
 	check("built-ins are read-only", not panel.fields.has("name") and panel.fields.has("copy") and panel.play_note())
 	panel.stop()
-	check("silent marker", panel.add_silent() == "marker" and not panel.fields.has("play"))
+	check("a silent marker does not replace the built-in one", panel.add_silent() == "my_marker" and not panel.fields.has("play"))
 	check("preset", panel.add_preset("UIHoverPreset") == "ui_hover")
 	panel.remove_selected()
 	check("remove", not panel.model.has("ui_hover"))
 	check("drag and drop is accepted", panel._can_drop(Vector2.ZERO, {"type": "files", "files": [PATCH]})
 			and not panel._can_drop(Vector2.ZERO, {"type": "files", "files": ["res://a.png"]}))
+	await test_typing(panel)
 	panel.visible = false
 	check("hidden: nothing runs every frame", not panel.get_audition().is_processing())
 	panel.shutdown()
