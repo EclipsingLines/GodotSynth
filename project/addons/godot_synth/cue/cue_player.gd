@@ -173,6 +173,7 @@ func load_source(source: String) -> Array[Dictionary]:
 			var p := AudioSynthPlayer.new()
 			var cfg := catalog.create_configuration(inst)
 			if cfg == null:
+				p.free()
 				var cfg_diag: Dictionary = {"code": "E_CATALOG", "message": "cannot create configuration for '" + inst + "': " + catalog.last_error, "line": 0, "col": 0, "severity": "error"}
 				_unload()
 				diagnostics = [cfg_diag]

@@ -13,6 +13,8 @@ var cue_export
 var audition
 var audition_inspector
 var cue_editor
+var cue_audition_player
+var missing_library_dock: EditorDock
 
 
 func _enter_tree() -> void:
@@ -20,6 +22,7 @@ func _enter_tree() -> void:
 	# the native library is loaded. Check before loading any of them.
 	if not ClassDB.class_exists("AudioSynthPlayer"):
 		_report_missing_library()
+		_add_missing_library_dock()
 		return
 
 	# Create the inspector plugins
@@ -43,7 +46,11 @@ func _enter_tree() -> void:
 	add_export_plugin(cue_export)
 	
 	# The bottom dock that edits .cue files
-	cue_editor = load("res://addons/godot_synth/cue/editor/cue_editor_dock.gd").new(cue_check)
+	# It plays for the dock, and is the plugin's own child: never part of a scene, and moving
+	# the dock does not take it out of the tree.
+	cue_audition_player = load("res://addons/godot_synth/cue/editor/cue_audition_player.gd").new()
+	add_child(cue_audition_player)
+	cue_editor = load("res://addons/godot_synth/cue/editor/cue_editor_dock.gd").new(cue_check, cue_audition_player)
 	add_dock(cue_editor)
 	cue_editor.connect_editor()
 	
@@ -52,6 +59,7 @@ func _enter_tree() -> void:
 	# An edit to a cue that is not loaded raises only this one
 	fs.sources_changed.connect(_on_sources_changed)
 	fs.resources_reload.connect(_on_resources_reload)
+	resource_saved.connect(_on_resource_saved)
 	# Another project catalog changes what a cue may name
 	ProjectSettings.settings_changed.connect(_check_cues)
 	if not fs.is_scanning():
@@ -67,6 +75,8 @@ func _exit_tree() -> void:
 		fs.sources_changed.disconnect(_on_sources_changed)
 	if fs.resources_reload.is_connected(_on_resources_reload):
 		fs.resources_reload.disconnect(_on_resources_reload)
+	if resource_saved.is_connected(_on_resource_saved):
+		resource_saved.disconnect(_on_resource_saved)
 	if ProjectSettings.settings_changed.is_connected(_check_cues):
 		ProjectSettings.settings_changed.disconnect(_check_cues)
 	if cue_editor != null:
@@ -74,6 +84,14 @@ func _exit_tree() -> void:
 		remove_dock(cue_editor)
 		cue_editor.queue_free()
 		cue_editor = null
+	if cue_audition_player != null:
+		cue_audition_player.stop()
+		cue_audition_player.queue_free()
+		cue_audition_player = null
+	if missing_library_dock != null:
+		remove_dock(missing_library_dock)
+		missing_library_dock.queue_free()
+		missing_library_dock = null
 	if cue_export != null:
 		remove_export_plugin(cue_export)
 		cue_export = null
@@ -92,6 +110,13 @@ func _exit_tree() -> void:
 	if missing_library_dialog != null:
 		missing_library_dialog.queue_free()
 		missing_library_dialog = null
+
+
+# Called before the project or a scene is run: the game brings its own music.
+func _build() -> bool:
+	if cue_audition_player != null:
+		cue_audition_player.stop()
+	return true
 
 
 # The cue editor's part of the plugin. cue_editor is null without the library.
@@ -144,6 +169,25 @@ func _report_missing_library() -> void:
 	EditorInterface.get_base_control().add_child(missing_library_dialog)
 	# Deferred so the editor window is ready to position the dialog.
 	missing_library_dialog.popup_centered.call_deferred()
+
+
+# The Cue dock cannot work without the library; it says so where it would be.
+func _add_missing_library_dock() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	missing_library_dock = EditorDock.new()
+	missing_library_dock.title = "Cue"
+	missing_library_dock.layout_key = "GodotSynthCue"
+	missing_library_dock.default_slot = EditorDock.DOCK_SLOT_BOTTOM
+	missing_library_dock.available_layouts = EditorDock.DOCK_LAYOUT_ALL
+	var message: Label = Label.new()
+	message.text = "The Godot Synth native library is not loaded, so cues cannot be edited or played here."
+	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	message.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	message.custom_minimum_size = Vector2(200.0, 80.0)
+	missing_library_dock.add_child(message)
+	add_dock(missing_library_dock)
 
 
 func _make_link(text: String, url: String) -> LinkButton:
@@ -203,6 +247,12 @@ func _on_sources_changed(_exist: bool) -> void:
 	_check_cues()
 
 
+# A saved patch may be one the playing cue uses.
+func _on_resource_saved(_resource: Resource) -> void:
+	if cue_editor != null:
+		cue_editor.audition.check_instruments.call_deferred()
+
+
 func _on_resources_reload(paths: PackedStringArray) -> void:
 	if cue_check != null:
 		cue_check.check_reloaded(paths)
@@ -213,3 +263,4 @@ func _check_cues() -> void:
 		cue_check.check_project(EditorInterface.get_resource_filesystem())
 	if cue_editor != null:
 		cue_editor.panel.refresh_catalog()
+		cue_editor.audition.check_instruments()

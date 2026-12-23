@@ -10,6 +10,10 @@ extends VBoxContainer
 
 ## The panel wrote this file (saved or created it).
 signal file_saved(path: String)
+## A tab was closed, or the panel is shutting down (sent for every tab).
+signal entry_closed(entry: Entry)
+## The tabs or what they show may have changed.
+signal refreshed
 
 const CodeEditorScript = preload("res://addons/godot_synth/cue/editor/cue_code_editor.gd")
 const EditorCheckScript = preload("res://addons/godot_synth/cue/cue_editor_check.gd")
@@ -50,6 +54,7 @@ var file_dialog: FileDialog
 
 var _bar_buttons: Dictionary = {}
 var _stack: VBoxContainer
+var _split: SplitContainer
 var _placeholder: Label
 var _save_button: Button
 var _find_button: Button
@@ -110,9 +115,16 @@ func _ready() -> void:
 
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_RESIZED:
+		_fit_split()
 	if what == NOTIFICATION_APPLICATION_FOCUS_IN \
 			or (what == NOTIFICATION_VISIBILITY_CHANGED and is_visible_in_tree()):
 		check_disk()
+
+
+func _fit_split() -> void:
+	if _split != null and size.x > 0.0:
+		_split.vertical = size.x < 640.0 * get_theme_default_base_scale()
 
 
 func current_entry() -> Entry:
@@ -340,6 +352,23 @@ func request_close(index: int) -> void:
 		close_dialog.popup_centered()
 
 
+## Puts a control beside the text: right of it in a wide panel, below it in a narrow one.
+func set_side(side: Control) -> void:
+	_split = SplitContainer.new()
+	_split.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var at := _stack.get_index()
+	remove_child(_stack)
+	add_child(_split)
+	move_child(_split, at)
+	_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_stack.size_flags_stretch_ratio = 2.0
+	side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	side.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_split.add_child(_stack)
+	_split.add_child(side)
+	_fit_split()
+
+
 ## Closes a tab and drops whatever was not saved.
 func close(entry: Entry) -> void:
 	var index := entries.find(entry)
@@ -356,6 +385,7 @@ func close(entry: Entry) -> void:
 	if current != entry and current != null:
 		tabs.current_tab = entries.find(current)
 	tabs.set_block_signals(false)
+	entry_closed.emit(entry)
 	_refresh()
 
 
@@ -369,6 +399,7 @@ func shutdown() -> void:
 			if kept != "":
 				_settle_drafts(entry, text, kept)
 		entry.editor.shutdown()
+		entry_closed.emit(entry)
 
 
 ## Colours, icons and font for the editors: {colors, error_icon, warning_icon,
@@ -595,6 +626,7 @@ func _refresh() -> void:
 		if _offers.size() > 1:
 			_recovery_label.text += "  (1 of %d)" % _offers.size()
 		_recovery_label.tooltip_text = _recovery_label.text
+	refreshed.emit()
 
 
 func _style_editor(editor: CodeEditorScript) -> void:
