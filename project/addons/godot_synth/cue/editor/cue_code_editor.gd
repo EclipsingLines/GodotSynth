@@ -1,7 +1,8 @@
 @tool
 extends VBoxContainer
-## A text editor for one cue: CodeEdit with cue highlighting, comment toggling,
-## find, and the diagnostics of CueChecker while typing. It does not use
+## A text editor for one cue: cue_code_edit.gd (highlighting, completion, help
+## on hover, underlined errors) with comment toggling, find, and the diagnostics
+## of CueChecker while typing. It does not use
 ## EditorInterface, so the tests can run it headless. Colours and icons come from
 ## the panel's style.
 ##
@@ -19,12 +20,13 @@ signal save_requested
 const HighlighterScript = preload("res://addons/godot_synth/cue/editor/cue_highlighter.gd")
 const RunnerScript = preload("res://addons/godot_synth/cue/editor/cue_check_runner.gd")
 const CatalogScript = preload("res://addons/godot_synth/cue/cue_catalog.gd")
+const CodeEditScript = preload("res://addons/godot_synth/cue/editor/cue_code_edit.gd")
 
 ## Seconds without typing before the text is checked.
 const CHECK_DELAY: float = 0.3
 const MARK_GUTTER: int = 0
 
-var code: CodeEdit
+var code: CodeEditScript
 var messages: ItemList
 var status: Label
 var find_bar: HBoxContainer
@@ -52,10 +54,9 @@ func _init() -> void:
 	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_child(split)
 
-	code = CodeEdit.new()
+	code = CodeEditScript.new(catalog)
 	code.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	code.size_flags_stretch_ratio = 4.0
-	code.custom_minimum_size.y = 60.0
 	code.syntax_highlighter = _highlighter
 	code.gutters_draw_line_numbers = true
 	code.highlight_current_line = true
@@ -104,6 +105,9 @@ func _ready() -> void:
 
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_THEME_CHANGED:
+		# Room for a line and a row of the completion list at any editor scale.
+		code.custom_minimum_size.y = 60.0 * get_theme_default_base_scale()
 	if what == NOTIFICATION_THEME_CHANGED and is_node_ready() and not _custom_colors:
 		_use_default_colors()
 	elif what == NOTIFICATION_EXIT_TREE:
@@ -123,6 +127,7 @@ func reload_catalog() -> void:
 	var catalog := CatalogScript.load_project()
 	_runner.set_catalog(catalog.validator_catalog())
 	_highlighter.set_instruments(catalog.instrument_names())
+	code.set_catalog(catalog)
 	_checked = false
 	check_now()
 
@@ -130,6 +135,7 @@ func reload_catalog() -> void:
 ## Loads a text as the unmodified one, with an empty undo history.
 func set_text(text: String) -> void:
 	code.text = text
+	code.dismiss_list()
 	code.clear_undo_history()
 	_baseline = code.text
 	_update_modified()
@@ -149,6 +155,7 @@ func replace_text(text: String) -> void:
 	var scroll := code.scroll_vertical
 	var editable := code.editable
 	code.editable = true
+	code.dismiss_list()
 	code.remove_secondary_carets()
 	code.begin_complex_operation()
 	code.select_all()
@@ -203,6 +210,7 @@ func shutdown() -> void:
 ## Puts the caret at a 1-based line and column.
 func goto(line: int, column: int) -> void:
 	var at := clampi(line - 1, 0, code.get_line_count() - 1)
+	code.dismiss_list()
 	code.remove_secondary_carets()
 	code.deselect()
 	code.set_caret_line(at)
@@ -230,6 +238,7 @@ func toggle_comments() -> void:
 		var at := text.length() - text.lstrip(" \t").length()
 		indent = mini(indent, at)
 		all_commented = all_commented and text.substr(at, 2) == "//"
+	code.dismiss_list()
 	code.begin_complex_operation()
 	for line: int in lines:
 		var text := code.get_line(line)
@@ -357,6 +366,7 @@ func _show_diagnostics() -> void:
 		status.text = "No problems"
 	else:
 		status.text = "%d error%s, %d warning%s" % [errors, "" if errors == 1 else "s", warnings, "" if warnings == 1 else "s"]
+	code.underlines.set_diagnostics(diagnostics)
 
 
 func _on_message_selected(index: int) -> void:
@@ -368,7 +378,7 @@ func _on_code_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
 	if key == null or not key.pressed:
 		return
-	if key.keycode == KEY_ESCAPE and find_bar.visible:
+	if key.keycode == KEY_ESCAPE and find_bar.visible and not code.is_completing():
 		close_find()
 	elif not key.is_command_or_control_pressed() or key.alt_pressed or key.shift_pressed:
 		return

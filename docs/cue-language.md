@@ -67,6 +67,30 @@ bind pad.lpf <- danger 400..4000
 | `stinger` | `stinger name [on Q] [len L]: expr` | A one-shot quantized pattern played for `len` cycles (default 1). |
 | `bind` | `bind inst.control <- param [lo..hi]` | Continuously maps a param onto an instrument control. The control range defaults to the catalog's range for that control. A change glides there over the scheduling window (see below). |
 
+Every keyword, with the form it is written in:
+
+<!-- BEGIN GENERATED: keywords -->
+| Keyword | Form | What it does |
+|---|---|---|
+| `tempo` | `tempo bpm [beats/unit]` | Beats per minute and meter. One cycle is one bar. |
+| `seed` | `seed number` | Seed of every random function. |
+| `let` | `let name = expr` | Names a pattern or a transform, to use further down. |
+| `param` | `param name [lo..hi] = default` | A number the game can set. The range is 0..1 when left out. |
+| `state` | `state name:` | A state of the music. Its layers follow, each indented two spaces. |
+| `transition` | `transition from -> to [on quant] [fade cycles] [fill expr]` | How to switch between states. from may be * for any state. |
+| `stinger` | `stinger name [on quant] [len cycles]: expr` | A short phrase the game can play over the music. |
+| `bind` | `bind instrument.control <- param [lo..hi]` | Makes a param move an instrument's control. |
+| `on` | `on quant` | When a transition or stinger happens: now, beat, bar, N beats or N bars. |
+| `fade` | `fade cycles` | Crossfades a transition over this many cycles. |
+| `fill` | `fill expr` | A pattern played along with the switch. |
+| `len` | `len cycles` | How long a stinger plays (default 1). |
+| `now` | `on now` | Right away. |
+| `beat` | `on beat` | At the next beat. |
+| `bar` | `on bar` | At the next bar line. |
+| `bars` | `on N bars` | At the next bar whose number is a multiple of N. |
+| `beats` | `on N beats` | At the next beat that is a multiple of N. |
+<!-- END GENERATED: keywords -->
+
 Quantization `Q` is one of: `now` (the next scheduler window edge), `beat` (the next multiple of 1 / beats-per-bar cycle), `bar` (the next whole cycle), `N bars` (the next global cycle that is a multiple of N, counted from cue start), or `N beats`. Transitions default to `on bar` and stingers to `on beat`.
 
 ## 4. Mini-notation
@@ -111,66 +135,66 @@ A constructor called free returns a pattern (`s("kick")`, `stack(a, b)`). A meth
 Patterned arguments: every numeric argument of a method accepts a number, a mini string (`fast("<1 2>")`) or a pattern or signal (`gain(sine.range(0.3, 1))`, `gain(game("danger"))`). Time-shaping functions (`fast slow early late ply segment iter euclid`) use innerJoin; controls use appLeft (structure from the receiver, the argument sampled at each hap's whole begin).
 
 <!-- BEGIN GENERATED: functions -->
-| Name | Kind | Signature |
-|---|---|---|
-| `add` | method | `add(numeric)` |
-| `almostAlways` | method | `almostAlways(transform)` |
-| `almostNever` | method | `almostNever(transform)` |
-| `attack` | method | `attack(numeric)` |
-| `cat` | constructor | `cat(pattern...)` |
-| `decay` | method | `decay(numeric)` |
-| `degrade` | method | `degrade()` |
-| `degradeBy` | method | `degradeBy(numeric)` |
-| `detune` | method | `detune(numeric)` |
-| `early` | method | `early(numeric)` |
-| `euclid` | method | `euclid(numeric, numeric)` |
-| `euclidRot` | method | `euclidRot(numeric, numeric, numeric)` |
-| `every` | method | `every(numeric, transform)` |
-| `fast` | method | `fast(numeric)` |
-| `gain` | method | `gain(numeric)` |
-| `game` | constructor | `game(string)` |
-| `hpf` | method | `hpf(numeric)` |
-| `irand` | signal | `irand(numeric)` |
-| `iter` | method | `iter(numeric)` |
-| `late` | method | `late(numeric)` |
-| `legato` | method | `legato(numeric)` |
-| `lpf` | method | `lpf(numeric)` |
-| `lpq` | method | `lpq(numeric)` |
-| `mask` | method | `mask(numeric)` |
-| `n` | constructor, method | `n(numeric)` |
-| `note` | constructor, method | `note(numeric)` |
-| `off` | method | `off(numeric, transform)` |
-| `often` | method | `often(transform)` |
-| `palindrome` | method | `palindrome()` |
-| `pan` | method | `pan(numeric)` |
-| `perlin` | signal | `perlin` |
-| `ply` | method | `ply(numeric)` |
-| `rand` | signal | `rand` |
-| `range` | method | `range(numeric, numeric)` |
-| `rarely` | method | `rarely(transform)` |
-| `release` | method | `release(numeric)` |
-| `rev` | method | `rev()` |
-| `run` | constructor | `run(numeric)` |
-| `s` | constructor, method | `s(string)` |
-| `saw` | signal | `saw` |
-| `scale` | method | `scale(string)` |
-| `segment` | method | `segment(numeric)` |
-| `seq` | constructor | `seq(pattern...)` |
-| `silence` | constructor | `silence` |
-| `sine` | signal | `sine` |
-| `slow` | method | `slow(numeric)` |
-| `someCycles` | method | `someCycles(transform)` |
-| `someCyclesBy` | method | `someCyclesBy(numeric, transform)` |
-| `sometimes` | method | `sometimes(transform)` |
-| `sometimesBy` | method | `sometimesBy(numeric, transform)` |
-| `square` | signal | `square` |
-| `stack` | constructor | `stack(pattern...)` |
-| `struct` | method | `struct(numeric)` |
-| `superimpose` | method | `superimpose(transform)` |
-| `sustain` | method | `sustain(numeric)` |
-| `transpose` | method | `transpose(numeric)` |
-| `tri` | signal | `tri` |
-| `velocity` | method | `velocity(numeric)` |
+| Name | Kind | Signature | What it does |
+|---|---|---|---|
+| `add` | method | `add(numeric)` | Adds to the numbers: scale degrees before scale(), semitones after it. |
+| `almostAlways` | method | `almostAlways(transform)` | Applies the transform to about 90 % of the events. |
+| `almostNever` | method | `almostNever(transform)` | Applies the transform to about 10 % of the events. |
+| `attack` | method | `attack(numeric)` | Envelope attack. No built-in instrument has it: "choir" stands for one of your catalog that does. |
+| `cat` | constructor | `cat(pattern...)` | Plays one pattern per cycle, in turn. |
+| `decay` | method | `decay(numeric)` | Envelope decay. No built-in instrument has it: "choir" stands for one of your catalog that does. |
+| `degrade` | method | `degrade()` | Drops about half the events, seeded. |
+| `degradeBy` | method | `degradeBy(numeric)` | Drops events with this probability, seeded. |
+| `detune` | method | `detune(numeric)` | Pitch offset in cents, on instruments that have it. |
+| `early` | method | `early(numeric)` | Shifts the pattern earlier, in cycles. |
+| `euclid` | method | `euclid(numeric, numeric)` | Spreads the hits evenly over the steps. |
+| `euclidRot` | method | `euclidRot(numeric, numeric, numeric)` | euclid(), rotated left by some steps. |
+| `every` | method | `every(numeric, transform)` | Applies the transform in one cycle out of this many, starting with the first. |
+| `fast` | method | `fast(numeric)` | Speeds the pattern up by the factor. |
+| `gain` | method | `gain(numeric)` | Loudness: multiplies the velocity. |
+| `game` | constructor | `game(string)` | The current value of a game param. |
+| `hpf` | method | `hpf(numeric)` | High-pass filter cutoff, on instruments that have it. |
+| `irand` | signal | `irand(numeric)` | A seeded random whole number below the count. |
+| `iter` | method | `iter(numeric)` | Starts one step later each cycle, over this many steps. |
+| `late` | method | `late(numeric)` | Shifts the pattern later, in cycles. |
+| `legato` | method | `legato(numeric)` | Note length, as a part of the event's time (default 1). |
+| `lpf` | method | `lpf(numeric)` | Low-pass filter cutoff, on instruments that have it. |
+| `lpq` | method | `lpq(numeric)` | Low-pass filter resonance, on instruments that have it. |
+| `mask` | method | `mask(numeric)` | Silences the pattern where the mask is 0. |
+| `n` | constructor, method | `n(numeric)` | Numbers: scale degrees with scale(), else semitones from C4. |
+| `note` | constructor, method | `note(numeric)` | Notes by name or MIDI number. |
+| `off` | method | `off(numeric, transform)` | Layers a transformed copy, shifted late, over the pattern. |
+| `often` | method | `often(transform)` | Applies the transform to about 75 % of the events. |
+| `palindrome` | method | `palindrome()` | Plays forwards and backwards in turn. |
+| `pan` | method | `pan(numeric)` | Stereo position. No built-in instrument has it: "choir" stands for one of your catalog that does. |
+| `perlin` | signal | `perlin` | Smooth seeded noise from 0 to 1. |
+| `ply` | method | `ply(numeric)` | Repeats every event inside its own time. |
+| `rand` | signal | `rand` | A seeded random value from 0 to 1. |
+| `range` | method | `range(numeric, numeric)` | Maps a 0..1 signal onto the range from low to high. |
+| `rarely` | method | `rarely(transform)` | Applies the transform to about 25 % of the events. |
+| `release` | method | `release(numeric)` | Envelope release. No built-in instrument has it: "choir" stands for one of your catalog that does. |
+| `rev` | method | `rev()` | Plays each cycle backwards. |
+| `run` | constructor | `run(numeric)` | The numbers 0 to the count minus one, in one cycle. |
+| `s` | constructor, method | `s(string)` | Plays instruments of the catalog by name. |
+| `saw` | signal | `saw` | A rising ramp from 0 to 1, once per cycle. |
+| `scale` | method | `scale(string)` | Reads the numbers as degrees of a root:mode scale. |
+| `segment` | method | `segment(numeric)` | Samples the pattern this many times per cycle. |
+| `seq` | constructor | `seq(pattern...)` | Squeezes the patterns into one cycle, one after another. |
+| `silence` | constructor | `silence` | A pattern with no events. |
+| `sine` | signal | `sine` | A sine wave from 0 to 1, one period per cycle. |
+| `slow` | method | `slow(numeric)` | Slows the pattern down by the factor. |
+| `someCycles` | method | `someCycles(transform)` | Applies the transform in about half the cycles. |
+| `someCyclesBy` | method | `someCyclesBy(numeric, transform)` | Applies the transform in a cycle with this probability. |
+| `sometimes` | method | `sometimes(transform)` | Applies the transform to about half the events. |
+| `sometimesBy` | method | `sometimesBy(numeric, transform)` | Applies the transform to events with this probability. |
+| `square` | signal | `square` | 0 for half a cycle, then 1. |
+| `stack` | constructor | `stack(pattern...)` | Plays the patterns at the same time. |
+| `struct` | method | `struct(numeric)` | Takes the rhythm from another pattern: its events that are not 0. |
+| `superimpose` | method | `superimpose(transform)` | Layers a transformed copy over the pattern. |
+| `sustain` | method | `sustain(numeric)` | Envelope sustain level. No built-in instrument has it: "choir" stands for one of your catalog that does. |
+| `transpose` | method | `transpose(numeric)` | Moves the notes by semitones. |
+| `tri` | signal | `tri` | A triangle wave from 0 to 1, one period per cycle. |
+| `velocity` | method | `velocity(numeric)` | How hard the notes are played, 0 to 1 (default 0.8). |
 <!-- END GENERATED: functions -->
 
 What the groups do:

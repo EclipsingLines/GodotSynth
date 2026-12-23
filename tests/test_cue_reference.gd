@@ -45,7 +45,7 @@ func _initialize() -> void:
 	# 2. functions_block()
 	var fb: String = ReferenceScript.functions_block()
 	var rows := fb.split("\n")
-	check("functions table header", rows[0] == "| Name | Kind | Signature |" and rows[1] == "|---|---|---|", rows[0])
+	check("functions table header", rows[0] == "| Name | Kind | Signature | What it does |" and rows[1] == "|---|---|---|---|", rows[0])
 	check("one row per function", rows.size() == CueLib.FUNCTIONS.size() + 2, "%d rows" % rows.size())
 	var names: Array = []
 	for i in range(2, rows.size()):
@@ -57,8 +57,18 @@ func _initialize() -> void:
 	for k in CueLib.FUNCTIONS.keys():
 		all_present = all_present and names.has(k)
 	check("every function is listed", all_present)
-	check("s is constructor and method", fb.contains("| `s` | constructor, method | `s(string)` |"), fb)
+	check("s is constructor and method", fb.contains("| `s` | constructor, method | `s(string)` | Plays"), fb)
 	check("no trailing newline", not fb.ends_with("\n"))
+
+	var keyword_names: Array = ReferenceScript.KEYWORDS.keys()
+	var validator_names: Array = CueValidator._Run.KEYWORDS.duplicate()
+	keyword_names.sort()
+	validator_names.sort()
+	check("the keyword table has the validator's keywords", keyword_names == validator_names, str(keyword_names))
+	var described := true
+	for name: String in CueLib.FUNCTIONS:
+		described = described and fb.contains("| " + CueLib.FUNCTIONS[name]["help"] + " |")
+	check("every function's description is in the table", described)
 
 	# 3. instruments_block()
 	var ib: String = ReferenceScript.instruments_block(catalog)
@@ -74,11 +84,13 @@ func _initialize() -> void:
 	var B2: String = ReferenceScript.INSTRUMENTS_BEGIN
 	var E2: String = ReferenceScript.INSTRUMENTS_END
 	var doc := "intro\n%s\nOLD\n%s\nmiddle\n%s\nOLD2\n%s\noutro\n" % [B1, E1, B2, E2]
+	var keywords_doc := "%s\nOLD0\n%s\n" % [ReferenceScript.KEYWORDS_BEGIN, ReferenceScript.KEYWORDS_END]
 	var rb: Dictionary = ReferenceScript.replace_block(doc, B1, E1, "BODY")
 	check("replace_block ok and keeps outside text", rb.ok and rb.text == "intro\n%s\nBODY\n%s\nmiddle\n%s\nOLD2\n%s\noutro\n" % [B1, E1, B2, E2], str(rb))
-	var rg: Dictionary = ReferenceScript.regenerate(doc, catalog)
+	check("a page without the keyword markers is an error", not ReferenceScript.regenerate(doc, catalog).ok)
+	var rg: Dictionary = ReferenceScript.regenerate(keywords_doc + doc, catalog)
 	check("regenerate ok", rg.ok, str(rg))
-	check("regenerate fills both blocks", rg.text.contains(fb) and rg.text.contains(ib) and not rg.text.contains("OLD"))
+	check("regenerate fills the blocks", rg.text.contains(ReferenceScript.keywords_block()) and rg.text.contains(fb) and rg.text.contains(ib) and not rg.text.contains("OLD"))
 	var rg2: Dictionary = ReferenceScript.regenerate(rg.text, catalog)
 	check("regenerate is idempotent", rg2.ok and rg2.text == rg.text)
 	check("missing marker is an error", not ReferenceScript.replace_block("no markers here", B1, E1, "x").ok and not ReferenceScript.replace_block(B1 + "\nonly begin\n", B1, E1, "x").ok)
