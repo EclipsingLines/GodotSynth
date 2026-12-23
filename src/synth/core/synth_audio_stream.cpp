@@ -1,4 +1,5 @@
 #include "synth_audio_stream.h"
+#include "synth_speaker.h"
 #include "synth_voice.h"
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -28,10 +29,22 @@ float SynthAudioStream::get_mix_rate() const {
 }
 
 Ref<AudioStreamPlayback> SynthAudioStream::_instantiate_playback() const {
-	Ref<SynthAudioStreamPlayback> playback;
-	playback.instantiate();
-	playback->set_sample_rate(mix_rate);
-	return playback;
+	Ref<SynthAudioStreamPlayback> playback = reuse;
+	if (playback.is_null()) {
+		playback.instantiate();
+		playback->set_sample_rate(mix_rate);
+		if (drive) {
+			playback->set_host_state(true, 1.0f);
+		}
+	}
+	if (!drive && reuse.is_null()) {
+		return playback;
+	}
+	Ref<SynthDriverPlayback> driver;
+	driver.instantiate();
+	driver->source = playback;
+	driver->number = playback->next_driver();
+	return driver;
 }
 
 String SynthAudioStream::_get_stream_name() const {

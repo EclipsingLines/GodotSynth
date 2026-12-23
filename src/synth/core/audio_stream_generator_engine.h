@@ -19,6 +19,8 @@ protected:
 	float sample_rate = 44100.0f;
 	Dictionary parameters;
 	Ref<EffectChain> effect_chain;
+	// Semitones added to every note's pitch: the player's rate scale. Audio thread.
+	float pitch_offset = 0.0f;
 	// The engine's parameters, kept flat so note_start() can walk them without
 	// allocating. Every set_parameter() override refreshes it.
 	std::vector<Ref<ModulatedParameter>> note_start_params;
@@ -63,6 +65,9 @@ public:
 
 	void set_reset_phase_on_note(bool p_enabled) { reset_phase_on_note = p_enabled; }
 	bool get_reset_phase_on_note() const { return reset_phase_on_note; }
+
+	// Audio thread: see pitch_offset. Envelopes, LFOs and effects keep their timing.
+	void set_pitch_offset(float p_semitones) { pitch_offset = p_semitones; }
 
 	void set_sample_rate(float p_sample_rate);
 	float get_sample_rate() const;

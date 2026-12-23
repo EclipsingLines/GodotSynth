@@ -48,6 +48,8 @@ navbar_list:
     url: /modulation
   - title: Effects
     url: /effects
+  - title: Positional Audio
+    url: /positional-audio
   - title: GitHub
     url: https://github.com/EclipsingLines/GodotSynth
 

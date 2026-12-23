@@ -206,6 +206,9 @@ PackedFloat32Array ChordOscillatorEngine::process_block(int buffer_size, const R
 
 	// Calculate base frequency for the current note
 	float base_frequency = get_frequency_for_note(context->get_note());
+	if (pitch_offset != 0.0f) {
+		base_frequency *= std::pow(2.0f, pitch_offset / 12.0f);
+	}
 
 	// Apply pitch modulation if available
 	if (parameters.has(ChordSynthConfiguration::PARAM_PITCH)) {

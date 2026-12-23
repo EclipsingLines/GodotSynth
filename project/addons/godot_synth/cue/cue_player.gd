@@ -173,6 +173,7 @@ var _run: int = 0                        # changes with every play() and stop()
 var _upcoming_void: bool = false
 var _told_by_stop: bool = false          # upcoming_notes_changed went out since the last _process()
 var _clock_player: AudioSynthPlayer      # only for a cue with no sounding instrument
+var _emitters: Dictionary = {}           # instrument -> the node it is heard from
 
 ## Loads the .cue file at [param path] and creates its players. Returns the diagnostics; the cue is loaded if none of them has severity "error". A cue already loaded is unloaded first.
 func load_cue(path: String) -> Array[Dictionary]:
@@ -251,6 +252,7 @@ func load_source(source: String) -> Array[Dictionary]:
 			p.name = "%s_%s" % [g, inst]
 			add_child(p)
 			players[g + "/" + inst] = p
+			_apply_emitter(inst, p)
 			_sink.register_player(g, inst, p)
 	var played := PackedStringArray()
 	for group: Variant in scan:
@@ -283,6 +285,49 @@ func load_source(source: String) -> Array[Dictionary]:
 func _ensure_catalog() -> void:
 	if catalog == null:
 		catalog = CueCatalog.load_project()
+
+## Lets the catalog instrument [param instrument] be heard from [param emitter], an
+## [AudioStreamPlayer2D] or [AudioStreamPlayer3D] somewhere in the world: a radio that plays the
+## bass, say. It stays in time with the rest of the cue, and can be set before or while the music
+## plays. null puts the instrument back with the others.
+##
+## It holds for the instrument in every group, for its [method play_quantized] notes and for cues
+## loaded later, until set again. The emitter's own settings apply to it: bus, volume, distance,
+## Doppler and process mode, with [member volume_db] on top and [member bus] left out. If the emitter
+## is freed the instrument is silent. See [member AudioSynthPlayer.host_path]. Returns false for
+## another kind of node or an instrument the catalog does not have.
+func set_track_emitter(instrument: String, emitter: Node) -> bool:
+	if emitter != null and not (emitter is AudioStreamPlayer2D or emitter is AudioStreamPlayer3D):
+		push_warning("CuePlayer: an emitter is an AudioStreamPlayer2D or AudioStreamPlayer3D, got " + emitter.get_class())
+		return false
+	_ensure_catalog()
+	if not catalog.has_instrument(instrument):
+		push_warning("CuePlayer: unknown instrument '%s'" % instrument)
+		return false
+	if emitter == null:
+		_emitters.erase(instrument)
+	else:
+		_emitters[instrument] = emitter
+	for track: String in players:
+		if track.get_slice("/", 1) == instrument and is_instance_valid(players[track]):
+			_apply_emitter(instrument, players[track])
+	_one_shots.drop_freed()
+	if _one_shots.players.has(instrument):
+		_apply_emitter(instrument, _one_shots.players[instrument])
+	return true
+
+## The node the instrument is heard from, or null.
+func get_track_emitter(instrument: String) -> Node:
+	var emitter: Variant = _emitters.get(instrument)
+	return emitter as Node if is_instance_valid(emitter) else null
+
+func _apply_emitter(instrument: String, player: AudioSynthPlayer) -> void:
+	if not _emitters.has(instrument):
+		player.set_host(null)
+	elif is_instance_valid(_emitters[instrument]):
+		player.set_host(_emitters[instrument])
+	else:
+		player.host_path = ^"FreedEmitter"   # names nothing: the instrument stays silent
 
 # Other code can free a player, for example by clearing the node's children.
 func _live(of: Array) -> Array:
@@ -794,6 +839,7 @@ func _one_shot_player(instrument: String) -> AudioSynthPlayer:
 	var known := _one_shots.players.has(instrument) and _one_shots.catalog == catalog
 	var player := _one_shots.ensure_player(self, catalog, instrument)
 	if player != null and not known:
+		_apply_emitter(instrument, player)
 		_apply_one_shot_mix()
 		if not can_process():
 			player.stream_paused = true

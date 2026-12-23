@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthSpeakerStream" inherits="AudioStream" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Internal: the stream a player's host plays.
+	</brief_description>
+	<description>
+		Made by [AudioSynthPlayer] for the node at [member AudioSynthPlayer.host_path]. Not for use from scripts.
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

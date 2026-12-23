@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Positional sound: `AudioSynthPlayer.host_path` (or `set_host()`) plays the synth through an `AudioStreamPlayer2D` or `AudioStreamPlayer3D`, with notes, scheduling and the frame clock unchanged. The host's `pitch_scale` and Doppler change the pitch of the voices; the host gets a mono mix. See [Positional Audio](docs/positional-audio.md) (`tests/test_positional.gd`).
+- `CuePlayer.set_track_emitter(instrument, node)` lets one instrument of a cue be heard from a 2D or 3D player, in time with the rest.
+- A demo, `positional/positional_demo.tscn`.
 - `schedule_parameter_ramp(name, value, frame, ramp_frames)` on `AudioSynthPlayer` and `SynthOfflineMixer`: a sample-timed glide without stepping noise. A straight line, or equal ratios for a `cutoff`. A player runs 64 ramps at once; `get_ramp_overflow_count()` counts the ones that had to jump.
 - Master chain effects can be changed while they play, as `master.fx<i>.<param>` in `set_parameter`, `schedule_parameter`, `schedule_parameter_ramp`, `has_parameter`, note controls and cue catalog targets.
 - The music's time as a game can use it, on `CuePlayer`: the signals `beat`, `bar` and `note_played`, emitted when the thing is heard; `get_heard_cycle()`, `get_beat_phase()`, `get_bar_phase()` and `get_time_to_next()`; `judge()` for how early or late a press was, with `input_offset_ms` for the delay of the input; `get_upcoming_notes()` with the signal `upcoming_notes_changed`, for showing notes before they sound; and `calibration_offset_ms` (`tests/test_music_clock.gd`, `tests/test_music_clock_drivers.gd`). The clock stays even on drivers whose block is not the mixer's, and follows a change of the output latency.
@@ -29,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `pitch_scale` on `AudioSynthPlayer` (including a `CuePlayer`'s players) now changes the pitch of the voices; before, it was ignored.
 - A control bound to a param in a cue glides over the scheduling window instead of stepping, live and offline. The first value is still set at once.
 - A scheduled parameter change takes one place in a player's event queue instead of one per voice.
 - `CuePlayer.state_changed` is emitted when the switch is heard (the audio clock corrected by the output latency) instead of when it is mixed, together with the `bar` and `beat` of that moment. After `stop()` a switch that was not yet heard is not reported.

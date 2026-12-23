@@ -6,6 +6,7 @@
 #include "output_stage_report.h"
 #include "synth_audio_stream_playback.h"
 #include "synth_configuration.h"
+#include "synth_speaker.h"
 #include "synth_voice.h"
 #include <godot_cpp/classes/audio_server.hpp>
 #include <godot_cpp/classes/engine.hpp>
@@ -58,6 +59,8 @@ void AudioSynthPlayer::_bind_methods() {
 	BIND_ENUM_CONSTANT(STEAL_DROP_NEW);
 
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "configuration", PROPERTY_HINT_RESOURCE_TYPE, "SynthConfiguration"), "set_configuration", "get_configuration");
+
+	_bind_host_methods();
 }
 
 AudioSynthPlayer::AudioSynthPlayer() :
@@ -92,6 +95,8 @@ void AudioSynthPlayer::_ready() {
 
 	// Initialize the voice pool
 	initialize_voice_pool();
+
+	update_host();
 }
 
 void AudioSynthPlayer::_process(double delta) {
@@ -118,6 +123,11 @@ void AudioSynthPlayer::_process(double delta) {
 	if ((!playback.is_valid() || playback->is_abandoned()) && is_playing()) {
 		acquire_playback();
 	}
+
+	// Without a host there is nothing to keep up: the setters have seen to it.
+	if (has_host_setting()) {
+		update_host();
+	}
 }
 
 void AudioSynthPlayer::release_playback() {
@@ -138,11 +148,13 @@ void AudioSynthPlayer::release_playback() {
 void AudioSynthPlayer::acquire_playback() {
 	Ref<AudioStreamPlayback> stream_playback = get_stream_playback();
 	if (stream_playback.is_valid()) {
-		playback = Ref<SynthAudioStreamPlayback>(Object::cast_to<SynthAudioStreamPlayback>(stream_playback.ptr()));
+		SynthDriverPlayback *driver = Object::cast_to<SynthDriverPlayback>(stream_playback.ptr());
+		playback = driver != nullptr ? driver->source : Ref<SynthAudioStreamPlayback>(Object::cast_to<SynthAudioStreamPlayback>(stream_playback.ptr()));
 		if (playback.is_valid()) {
 			// A new playback starts without a master chain or output settings.
 			sync_master_chain();
 			sync_output_stage();
+			sync_host();
 		}
 	}
 }
