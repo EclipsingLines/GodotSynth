@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `BabbleVoice` and `BabbleCharacter`: characters that babble their dialogue, one short voiced sound per syllable, with the text revealed in step in a `RichTextLabel` or `Label`. Five ready characters, voices derived from a name, and a demo scene.
 - Cue catalog entries can name a saved patch (`config`: a saved `VASynthConfiguration` or `ResonatorSynthConfiguration`) instead of a built-in `preset`.
 - Project setting `godot_synth/cue/project_catalog`: your own catalog, merged over the default one. Exports with selected scenes or resources include it and its patches.
 - `detune` control (cents) on the `arp`, `bass`, `lead` and `pad` instruments.
