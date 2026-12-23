@@ -44,6 +44,10 @@ public:
 	// Audio thread: the last note's own field values end.
 	virtual void end_note_values() {}
 
+	// Audio thread: true, with the value in r_value, for a source that holds its
+	// value while a sound rings on (a macro). Tail lengths are measured with it.
+	virtual bool get_held_value(float &r_value) const { return false; }
+
 	// Reset the modulation source state
 	virtual void reset();
 

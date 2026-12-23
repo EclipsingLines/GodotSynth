@@ -1,6 +1,7 @@
 #pragma once
 #include "synth_audio_stream.h"
 #include "synth_audio_stream_playback.h" // Add this include
+#include "synth_macros.h"
 #include "synth_note_context.h"
 #include "synth_target.h"
 #include "synth_voice_pool.h"
@@ -34,6 +35,12 @@ private:
 	// The last value written to the `bus` property. get_bus() reads "Master" while the bus
 	// does not exist, so this is the only trace of a bus that is set before it is added.
 	StringName requested_bus;
+
+	// The macro values: one block for the player's life, so that a value stays
+	// across playbacks and configurations.
+	std::shared_ptr<SynthMacroBlock> macro_block = std::make_shared<SynthMacroBlock>();
+	// The slot of a macro the configuration has, or -1 after a warning.
+	int find_macro(const String &p_name, const char *p_what);
 
 	// Voice pool management. The audio thread picks the voice of each note.
 	int polyphony = 8; // Default polyphony
@@ -88,7 +95,8 @@ private:
 	void abandon_replaced();
 
 	// Helper methods for voice pool
-	void initialize_voice_pool();
+	// p_read_macros: sources may have been added since the configuration was assigned.
+	void initialize_voice_pool(bool p_read_macros = true);
 	// The pool with voices that can play, built if need be; false without an engine.
 	bool ensure_voice_pool();
 	bool ensure_playback();
@@ -206,6 +214,19 @@ public:
 	void stop_all_notes();
 
 	void set_parameter(const String &p_name, float p_value);
+
+	// Macros (see SynthMacro). set_macro() may be called every frame: it queues
+	// no event, and the last value before a mix wins. Values are clamped to 0..1.
+	// False for a name the configuration does not have; the value is remembered
+	// for a configuration that has it.
+	bool set_macro(const String &p_name, float p_value);
+	// The value the macro is on its way to; 0 for a name never seen.
+	float get_macro(const String &p_name) const;
+	bool has_macro(const String &p_name) const;
+	PackedStringArray get_macro_names() const;
+	// The same change from p_frame on, as an event: for a change on the beat, and
+	// for a result an offline render can repeat.
+	bool schedule_macro(const String &p_name, float p_value, int64_t p_frame);
 };
 
 } // namespace godot

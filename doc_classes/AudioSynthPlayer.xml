@@ -45,6 +45,19 @@
 				Number of events that were applied after their frame, or refused because too many were waiting (a refused note counts all of its events). Starts at 0 with each new stream playback.
 			</description>
 		</method>
+		<method name="get_macro" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="name" type="String" />
+			<description>
+				The value the macro [param name] is on its way to, set by the game or by a schedule that has been reached; 0 for a name the player has never seen.
+			</description>
+		</method>
+		<method name="get_macro_names" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				The macros of the [member configuration]: the declared ones in order, then those only its sources use.
+			</description>
+		</method>
 		<method name="get_mixed_frames" qualifiers="const">
 			<return type="int" />
 			<description>
@@ -67,6 +80,13 @@
 			<return type="int" />
 			<description>
 				Number of notes that were cut off, or with [constant STEAL_DROP_NEW] not played, because every voice was busy. A note is counted on the frame the new note starts. Taking a voice that only rings out its effects cuts no note off and is not counted. Starts at 0 with each new stream playback.
+			</description>
+		</method>
+		<method name="has_macro" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="name" type="String" />
+			<description>
+				True if the [member configuration] declares the macro [param name] or one of its [SynthMacroModSource]s uses it.
 			</description>
 		</method>
 		<method name="has_parameter" qualifiers="const">
@@ -114,6 +134,15 @@
 				Queues a ramp of one of the player's output gains from its current value to [param gain] (clamped to 0..4), over [param ramp_frames] frames starting at frame [param frame]. 0 ramp frames is an immediate step. The gains are applied after the master effect chain, and each starts at 1. There are 3 of them, numbered by [param stage]: they multiply, and a new ramp replaces only the running ramp of its own stage. A ramp that arrives late still ends on [code]frame + ramp_frames[/code], but takes 256 frames at least (less only if it was asked to be shorter). [CuePlayer] uses 0 for state crossfades, 1 for layers and 2 for bound gains.
 			</description>
 		</method>
+		<method name="schedule_macro">
+			<return type="bool" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="value" type="float" />
+			<param index="2" name="frame" type="int" />
+			<description>
+				Like [method set_macro], from frame [param frame] of the audio clock on (see [method get_mixed_frames]), for a change on the beat or a result an offline render can repeat. It takes one event. Of a scheduled and an immediate change the one applied last wins: an immediate one is applied at the start of the next mixed block and leaves later scheduled ones waiting. Returns [code]false[/code] if it was not queued. The same as [code]schedule_parameter("macro.&lt;name&gt;", value, frame)[/code]; [method schedule_parameter_ramp] with that name glides over [code]ramp_frames[/code], or the smoothing time if that is longer. Such a ramp runs also while nothing sounds, and a late one still ends on [code]frame + ramp_frames[/code], taking the smoothing time at least.
+			</description>
+		</method>
 		<method name="schedule_note">
 			<return type="SynthNoteContext" />
 			<param index="0" name="note" type="int" />
@@ -151,6 +180,14 @@
 			<param index="0" name="host" type="Node" />
 			<description>
 				Like [member host_path], with the node itself: it stays the host when either node is moved in the tree, and can be set before they are in it. It is not saved with a scene, and clears [member host_path]. null clears the host.
+			</description>
+		</method>
+		<method name="set_macro">
+			<return type="bool" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="value" type="float" />
+			<description>
+				Sets the macro [param name] (see [SynthMacro]) to [param value], clamped to 0..1. Meant to be called as often as the game likes, also every frame: it queues no event, and the last value before a mix wins. Sounding notes and master effects glide to it over the macro's [member SynthMacro.smoothing_ms]; if nothing is sounding, the next note starts at it. Works before the player is in the tree and while it is stopped or paused. The value stays across [method restart_stream] and a change of [member configuration] (by name). Returns [code]false[/code] for NaN, inf, and a name the configuration does not have (warned about once; the value is remembered for a configuration that has it).
 			</description>
 		</method>
 		<method name="set_parameter">

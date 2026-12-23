@@ -123,6 +123,17 @@ A ramp is a straight line, except that a parameter called `cutoff` moves in equa
 
 These calls also take `fx<i>.<param>` names, which address parameter `<param>` of effect `<i>` (0-based, in chain order) in each voice's effect chain: `synth.schedule_parameter("fx0.cutoff", 800.0, frame)` moves the first effect's filter cutoff, and `{"fx0.cutoff": 800.0}` does the same for one note's controls. `master.fx<i>.<param>` addresses effect `<i>` of the master chain the same way, for example `master.fx0.mix`; in `controls` it sets the master chain, which all notes share, on the note's frame. `AudioSynthPlayer.has_parameter(name)` reports whether a name resolves. Names also reach inside a parameter's modulation, such as `amplitude.source.release` or `fx0.cutoff.source.rate`, and `pan` places a voice: see [Changing a Modulation While It Plays](docs/modulation.md#changing-a-modulation-while-it-plays).
 
+### Macros
+
+One game value can move many settings of a sound at once: filter, drive, reverb, for sounding notes and master effects. A parameter follows a macro through a `SynthMacroModSource`, and the game calls `set_macro`, every frame if it likes. The change glides, so it makes no steps.
+
+```gdscript
+synth.set_macro("danger", 0.7)
+synth.schedule_macro("danger", 1.0, synth.get_mixed_frames() + 22050) # At a frame of the audio clock.
+```
+
+`get_macro(name)`, `has_macro(name)` and `get_macro_names()` read them, and `macro.<name>` works wherever a parameter name does. [Macros](https://eclipsinglines.github.io/GodotSynth/modulation.html#macros) has a whole example.
+
 A note gets its voice on the frame it starts, not when you schedule it: a free voice, else one that is only ringing out its effects, else a released note (the quietest first), else the oldest held one. `steal_policy` changes the last two steps (`STEAL_OLDEST`, or `STEAL_DROP_NEW` to drop the new note instead), and `get_stolen_note_count()` counts the notes that lost. A stolen note fades out over 3 ms (the resonator engine lets its last sample die away) while the new one starts on time. A control with a plain parameter name is written to the voice's engine, so it stays on that voice for later notes until it is overwritten: send it with every note that needs it. Controls that reach inside a modulation, and `pan`, last for their note only.
 
 `restart_stream()` stops and restarts the player and re-acquires its new playback. Call it for several players inside one `AudioServer.lock()`/`AudioServer.unlock()` pair so their clocks start together:
@@ -196,6 +207,9 @@ Uses the midi note for modulation, useful for filters and other effects.
 #### Note duration
 
 Uses the total duration of the note for modulation.
+
+#### Macro
+`SynthMacroModSource` follows a value the game sets by name (see [Macros](#macros)).
 
 ## Effects
 

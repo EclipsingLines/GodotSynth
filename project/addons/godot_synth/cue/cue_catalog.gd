@@ -153,12 +153,12 @@ static func from_dict(d: Dictionary) -> CueCatalog:
 				if control in BASE_CONTROLS:
 					cat.warnings.append("%s.%s: every instrument has '%s' itself, a catalog cannot map it" % [name, control, control])
 					continue
-				# Kept: a bind can still name it.
-				if not control in CueLib.CONTROL_METHODS:
-					cat.warnings.append("%s.%s: the language has no '%s' control, so no pattern can set it" % [name, control, control])
 				var normalised: Dictionary = cat._normalise_control(name, control, control_dict[control])
 				if not normalised.is_empty():
 					controls[control] = normalised
+				# Kept: a bind can still name it. For a macro that is what it is for.
+				if not control in CueLib.CONTROL_METHODS and not String(normalised.get("target", "")).begins_with("macro."):
+					cat.warnings.append("%s.%s: the language has no '%s' control, so no pattern can set it" % [name, control, control])
 
 		var raw_trim: Variant = entry.get("trim_db", 0.0)
 		var trim := 0.0

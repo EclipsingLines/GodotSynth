@@ -4,6 +4,7 @@
 #include "output_stage.h"
 #include <godot_cpp/classes/audio_server.hpp>
 #include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/variant/callable_method_pointer.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
 namespace godot {
@@ -27,6 +28,10 @@ void SynthConfiguration::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_master_effect_chain", "chain"), &SynthConfiguration::set_master_effect_chain);
 	ClassDB::bind_method(D_METHOD("get_master_effect_chain"), &SynthConfiguration::get_master_effect_chain);
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "master_effect_chain", PROPERTY_HINT_RESOURCE_TYPE, "EffectChain"), "set_master_effect_chain", "get_master_effect_chain");
+
+	ClassDB::bind_method(D_METHOD("set_macros", "macros"), &SynthConfiguration::set_macros);
+	ClassDB::bind_method(D_METHOD("get_macros"), &SynthConfiguration::get_macros);
+	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "macros", PROPERTY_HINT_TYPE_STRING, String::num(Variant::OBJECT) + "/" + String::num(PROPERTY_HINT_RESOURCE_TYPE) + ":SynthMacro"), "set_macros", "get_macros");
 
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "output_bus", PROPERTY_HINT_ENUM, ""), "set_output_bus", "get_output_bus");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "mod_update_rate", PROPERTY_HINT_ENUM, "1:1,2:2,4:4,8:8,16:16"), "set_mod_update_rate", "get_mod_update_rate");
@@ -89,6 +94,24 @@ void SynthConfiguration::set_master_effect_chain(const Ref<EffectChain> &p_chain
 
 Ref<EffectChain> SynthConfiguration::get_master_effect_chain() const {
 	return master_effect_chain;
+}
+
+void SynthConfiguration::set_macros(const TypedArray<SynthMacro> &p_macros) {
+	const Callable on_changed = callable_mp(this, &SynthConfiguration::on_macro_changed);
+	for (int i = 0; i < macros.size(); i++) {
+		const Ref<SynthMacro> macro = macros[i];
+		if (macro.is_valid() && macro->is_connected("changed", on_changed)) {
+			macro->disconnect("changed", on_changed);
+		}
+	}
+	macros = p_macros;
+	for (int i = 0; i < macros.size(); i++) {
+		const Ref<SynthMacro> macro = macros[i];
+		if (macro.is_valid() && !macro->is_connected("changed", on_changed)) {
+			macro->connect("changed", on_changed);
+		}
+	}
+	emit_changed();
 }
 
 void SynthConfiguration::set_output_bus(const String &p_bus) {

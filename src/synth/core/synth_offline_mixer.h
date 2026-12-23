@@ -33,6 +33,7 @@ private:
 		Ref<SynthAudioStreamPlayback> playback;
 		Ref<SynthVoicePool> pool;
 		std::vector<SynthNoteEvent> queue; // events not yet handed to the playback
+		std::shared_ptr<SynthMacroBlock> macros;
 		size_t queue_head = 0; // queue[0..queue_head) were already pushed
 	};
 
@@ -41,6 +42,8 @@ private:
 	int64_t next_voice_id = 1;
 	std::vector<Track> tracks;
 
+	// The slot of a macro the track's configuration has, or -1 with a warning.
+	static int find_macro(const Track &p_track, const String &p_name);
 	void push_due_events(Track &r_track, int64_t p_until_frame);
 	// Queues one SET_PARAMETER or RAMP_PARAMETER; false for bad arguments.
 	bool queue_parameter(int p_type, int p_track, const String &p_name, float p_value, int64_t p_frame, int64_t p_ramp_frames);
@@ -54,6 +57,8 @@ public:
 	bool schedule_note(int p_track, float p_note, float p_velocity, int64_t p_on_frame, int64_t p_off_frame, const Dictionary &p_controls = Dictionary());
 	bool schedule_parameter(int p_track, const String &p_name, float p_value, int64_t p_frame);
 	bool schedule_parameter_ramp(int p_track, const String &p_name, float p_value, int64_t p_frame, int64_t p_ramp_frames);
+	// As AudioSynthPlayer::schedule_macro.
+	bool schedule_macro(int p_track, const String &p_name, float p_value, int64_t p_frame);
 	bool schedule_gain_ramp(int p_track, float p_gain, int64_t p_frame, int p_ramp_frames, int p_stage = 0);
 	PackedVector2Array render(int p_frames);
 	int64_t get_mixed_frames() const;
