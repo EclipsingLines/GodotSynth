@@ -197,8 +197,8 @@ class _Run:
 					bound[String(node.get("name", ""))] = _reach(node.get("expr"), bound)
 				"state":
 					roots = (node.get("layers", []) as Array).duplicate()
-					for block: Dictionary in node.get("blocks", []):
-						roots.append_array(block.get("lines", []))
+					for part: Dictionary in node.get("blocks", []) + node.get("sections", []):
+						roots.append_array(part.get("lines", []))
 				"stinger":
 					roots = [node.get("expr")]
 				"transition":
