@@ -38,8 +38,8 @@ state combat:
 transition explore -> tense on bar fade 1 sync fill s("hat*16").gain(0.4)
 // into the fight without a fade: the intro is the transition
 transition * -> combat on bar
-// out of it after the outro, without waiting for a 4-bar line
-transition combat -> explore on beat fade 1
+// out of it on the next bar line, so that the ending is a whole bar of the music
+transition combat -> explore on bar fade 1
 transition * -> explore on 4 bars fade 2
 
 stinger found on beat: n("0 4 7 12").scale("D4:major").s("lead").fast(4)

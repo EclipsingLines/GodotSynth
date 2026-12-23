@@ -23,6 +23,11 @@ var catalog: CueCatalog
 var sink: CueSink
 var cycle_to_frame: Callable
 
+## How close to a beat a position of a cue with sections is taken to be on it, in cycles. Far above
+## the rounding of a position after days of play, far below a frame.
+const ON_BEAT := 1.0e-9
+
+var _sectioned: bool = false           # the cue has intros or outros
 var _pairs: Dictionary                 # {group: PackedStringArray} from CueScan; used by binds
 var _stinger_src: Dictionary = {}      # name -> id of the last instance
 var _bind_last: Dictionary = {}        # "<inst>.<control>" -> last emitted mapped value
@@ -55,6 +60,7 @@ func _init(p_compiled: Dictionary, p_catalog: CueCatalog, p_sink: CueSink, p_cyc
 	cycle_to_frame = p_cycle_to_frame
 	_pairs = p_pairs
 	beats_per_bar = maxi(1, int(compiled["tempo"]["beats"]))
+	_sectioned = not (compiled.get("sections", {}) as Dictionary).is_empty()
 	_make_scheduler()
 
 ## Resets all runtime state and starts `initial` (empty or unknown: the first state) at cycle 0.
@@ -114,7 +120,7 @@ func set_state(name: String) -> bool:
 			_record({"type": "request", "cycle": _scheduled_to, "from": _current, "to": name, "cancelled": true})
 		return true
 	var rule := _find_rule(_current, name)
-	var t_sw: float = _pending["t_sw"] if _outro else CueScheduler.next_boundary(_scheduled_to, rule["quant"], beats_per_bar)
+	var t_sw: float = _pending["t_sw"] if _outro else _on_beat(CueScheduler.next_boundary(_scheduled_to, rule["quant"], beats_per_bar))
 	_pending = {"to": name, "t_sw": t_sw, "rule": rule}
 	_record({
 		"type": "request",
@@ -160,6 +166,8 @@ func get_scheduled_to() -> float:
 	return _scheduled_to
 
 func process_window(from_c: float, to_c: float) -> void:
+	from_c = _on_beat(from_c)
+	to_c = _on_beat(to_c)
 	if to_c <= from_c:
 		return
 	var live: Array[Dictionary] = []
@@ -208,13 +216,13 @@ func stinger(name: String) -> bool:
 		push_warning("CueConductor: unknown stinger '%s'" % name)
 		return false
 	var st: Dictionary = compiled["stingers"][name]
-	var t0 := CueScheduler.next_boundary(_scheduled_to, st["quant"], beats_per_bar)
+	var t0 := _on_beat(CueScheduler.next_boundary(_scheduled_to, st["quant"], beats_per_bar))
 	var id := _new_id("stinger", name)
 	if _stinger_src.has(name):
 		var prev: Dictionary = scheduler.get_source(_stinger_src[name])
 		if not prev.is_empty() and float(prev["end"]) > t0:
 			scheduler.set_source_end(_stinger_src[name], t0)
-	scheduler.add_source(id, "stingers", st["pattern"], t0, t0, t0 + float(st["len"]))
+	scheduler.add_source(id, "stingers", st["pattern"], t0, t0, _on_beat(t0 + float(st["len"])))
 	_stinger_src[name] = id
 	_record({"type": "stinger", "cycle": t0, "name": name, "requested": _scheduled_to})
 	return true
@@ -248,6 +256,17 @@ func _make_scheduler() -> void:
 	for name: String in params:
 		defaults[name] = float(params[name]["default"])
 	scheduler.controls = {"params": defaults, "read": {}}
+	scheduler.skip_empty_spans = _sectioned
+
+# A position worked out in one way can differ in the last bit from the same one worked out another
+# way: in 3/4, 2/3 + 1 is not 5/3. A cue with sections takes every position that lies on a beat as
+# the same number, window edges too, so that they compare as equal. A cue without sections is left
+# as it is, and its events with it.
+func _on_beat(c: float) -> float:
+	if not _sectioned:
+		return c
+	var beat := roundf(c * beats_per_bar) / beats_per_bar
+	return beat if absf(c - beat) < ON_BEAT else c
 
 func _new_id(prefix: String, name: String) -> String:
 	var id := "%s:%s:%d" % [prefix, name, _counter]
@@ -293,10 +312,11 @@ func _start_outro() -> void:
 		_live.append({"id": id, "state": _current})
 	var bars := int(outro["bars"])
 	_current_srcs = PackedStringArray([_new_id("outro", _current)])
-	scheduler.add_source(_current_srcs[0], _current, outro["pattern"], t, t, t + bars)
+	var end := _on_beat(t + bars)
+	scheduler.add_source(_current_srcs[0], _current, outro["pattern"], t, t, end)
 	_outro = true
 	_outro_from = t
-	_pending["t_sw"] = t + bars
+	_pending["t_sw"] = end
 	_record_section(t, "outro")
 
 func _layers_of(state: String) -> Array:
@@ -313,7 +333,7 @@ func _add_state(state: String, at: float, sync: bool, origin: float = 0.0) -> vo
 	_current_srcs = PackedStringArray()
 	var start := at
 	if _body_due:
-		start = at + int(intro["bars"])
+		start = _on_beat(at + int(intro["bars"]))
 		_origin = start
 		_intro_from = at
 		_current_srcs.append(_new_id("intro", state))
@@ -341,7 +361,9 @@ func _update_layers(from_c: float, to_c: float) -> void:
 	# Where the pending switch is, past the outro that is still to begin.
 	var entry := INF
 	if not _pending.is_empty():
-		entry = float(_pending["t_sw"]) + (0 if _outro else _outro_bars())
+		entry = float(_pending["t_sw"])
+		if not _outro:
+			entry = _on_beat(entry + _outro_bars())
 	for state: String in all:
 		# For a state that enters in this window, what counts is how things are at the switch.
 		var entering: bool = entry < to_c and _pending["to"] == state
@@ -375,14 +397,18 @@ func _update_layers(from_c: float, to_c: float) -> void:
 			var env: Dictionary = _layer_env[group]
 			if on == was and not (entering and (env["to"] != (1.0 if on else 0.0) or float(env["end"]) > look)):
 				continue
-			# Where the state's own gain is 0, or nothing of it has played yet, a step cannot be
-			# heard, and a first hit on the switch keeps its attack. Where notes of the last visit
-			# may still ring (it was left without a fade), it is a short ramp.
-			if not _envelopes.has(state) or _state_gain(state, look) <= 1.0e-6:
-				_set_layer(layer, look)
-			else:
-				_fade_layer(layer, from_c, 0.0)
+			_settle_layer(layer, state, look, from_c)
 	_layers_started = true
+
+# The layer of a state that enters at `at` where its param stands, without a fade of its own. Where
+# the state's gain is 0, or nothing of it has played yet, a step cannot be heard, and a first hit on
+# the switch keeps its attack. Where notes of the last visit may still ring (it was left without a
+# fade), it is a short ramp from `ramp_from`.
+func _settle_layer(layer: Dictionary, state: String, at: float, ramp_from: float) -> void:
+	if not _envelopes.has(state) or _state_gain(state, at) <= 1.0e-6:
+		_set_layer(layer, at)
+	else:
+		_fade_layer(layer, ramp_from, 0.0)
 
 # Whether the state's patterns are still playing at `at`.
 func _is_heard(state: String, at: float) -> bool:
@@ -488,6 +514,12 @@ func _apply_switch() -> void:
 		_crossfade(old, to, t, fade, to_sounding)
 	_current = to
 	_add_state(to, t, sync, count)
+	# Layers begin with the lines as their params stand, so no fade of the last visit runs on into
+	# them: not one through an intro, nor, without one, in a state that is entered anew.
+	if _body_due or to == old:
+		for layer: Dictionary in _layers_of(to):
+			if float(_layer_env[layer["group"]]["end"]) > _origin:
+				_settle_layer(layer, to, t, t)
 	if rule["fill"] != null:
 		scheduler.add_source(_new_id("fill", to), "transitions", rule["fill"], t, t, t + maxf(1.0, fade))
 	_record({"type": "switch", "cycle": t, "from": old, "to": to, "fade": fade, "fill": rule["fill"] != null, "sync": sync})

@@ -201,7 +201,9 @@ func _statement_numbers(item: Dictionary) -> void:
 	if item.get("quant") != null:
 		values.append(float(item["quant"]["count"]))
 	for section: Dictionary in item.get("sections", []):
-		values.append(float(section["bars"]))
+		if absf(float(section["bars"])) > CueValidator.MAX_NUMBER:
+			_at = section   # the line of its header, not the state's
+			values.append(float(section["bars"]))
 	for block: Dictionary in item.get("blocks", []):
 		for key: String in ["threshold", "margin", "fade"]:
 			if block.get(key) != null:

@@ -24,7 +24,7 @@ A state contains lines of exactly two spaces and then an expression, all playing
 | `param` | `param name lo..hi = default` or `param name = default` | A numeric game parameter. The range defaults to `0..1`, and the default must be inside the range. |
 | `state` | `state name:` then lines | A named section. Each line is exactly two spaces and an expression. The state plays the stack of its lines. |
 | `layer` | `layer name when param > number [margin M] [fade F]:` then lines | Inside a state, after two spaces; the lines of the layer start with four spaces. Heard only while the condition holds. `<` works too. |
-| `transition` | `transition from -> to [on Q] [fade F] [sync] [fill expr]` | A switch rule. `from` is a state name or `*`. The optional clauses appear in the order `on`, `fade`, `sync`, `fill`. With `sync` the new state enters in phase instead of starting over. |
+| `transition` | `transition from -> to [on Q] [fade F] [sync] [skip outro] [fill expr]` | A switch rule. `from` is a state name or `*`. The optional clauses appear in the order `on`, `fade`, `sync`, `skip outro`, `fill`. With `sync` the new state enters in phase instead of starting over. |
 | `stinger` | `stinger name [on Q] [len L]: expr` | A one-shot pattern played for `L` cycles (default 1). |
 | `bind` | `bind inst.control <- param [lo..hi]` | Maps a game param continuously onto an instrument control. The range defaults to the catalog range. |
 

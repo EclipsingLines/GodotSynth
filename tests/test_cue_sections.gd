@@ -70,6 +70,9 @@ func _initialize() -> void:
 	test_rules_between_states()
 	test_layers()
 	test_long_windows()
+	test_odd_meters()
+	test_layer_fades_end_before_the_body()
+	test_leaving_an_intro_late()
 	test_sound()
 	test_render_and_report()
 	root.add_child.call_deferred(Editor.new(self))
@@ -182,6 +185,8 @@ func test_errors() -> void:
 		[head + "  intro 1:\n" + other, ["E_SYNTAX 4"], "at least one line"],
 		[head + "  intro 1:\n  s(\"hat\")\n", ["E_SYNTAX 4"], "at least one line"],
 		[head + "  intro 1:\n", ["E_SYNTAX 4"], "at least one line"],
+		[head + "  intro 1:\n    // c\n    s(\"hat\")\n", ["E_SYNTAX 4"], "a comment goes above the header"],
+		[head + "  outro 1:\n  // c\n    s(\"hat\")\n", ["E_SYNTAX 4"], "a comment goes above the header"],
 		["intro 1:\n  s(\"hat\")\n" + head, ["E_SYNTAX 1"], "belongs inside a state"],
 		[head + "  outro 1:\n    s(\"hat\")\n", ["W_OUTRO_NEVER 3"], "no other state"],
 		[head + "  outro 1:\n    s(\"hat\")\n" + other + "transition * -> b skip outro\n", ["W_OUTRO_NEVER 3"], "skips it"],
@@ -203,6 +208,8 @@ func test_errors() -> void:
 			grammar.append(source.c_escape())
 	check("every mistake is named with its line", wrong.is_empty(), "\n".join(wrong))
 	check("the grammar draws the line where the parser does", grammar.is_empty(), "\n".join(grammar))
+	var endless := head + "  intro 1000000000000:\n    s(\"hat\")\n"
+	check("a length past the limit is named with the line of its section", codes(endless) == ["E_LIMIT_NUMBER 3"], str(codes(endless)))
 	var long := "state a:\n  s(\"pad\")\n  intro 1:\n    s(\"hat!2000\")\n"
 	check("a section is held to the limits", codes(long) == ["E_LIMIT_REPEAT 4"], str(codes(long)))
 	var dense := "state a:\n  s(\"pad\")\n  outro 1:\n    s(\"hat*600\")\n" + other
@@ -482,6 +489,307 @@ func test_long_windows() -> void:
 	check("a restart during an outro starts clean", c.get_state() == "calm" and c.get_section() == "body" and c.get_pending_state() == ""
 			and log_of(c, "switch").is_empty(), "%s %s" % [c.get_state(), c.get_section()])
 
+# --- positions on a boundary -----------------------------------------------------------------
+
+# A position worked out in one way can differ in the last bit from the same one worked out another
+# way (in 3/4, 2/3 + 1 is not 5/3): never in 4/4. Every part here has one note on each beat, so
+# that notes fall on the boundaries.
+const METERS := [3, 6, 7]
+# A bar some hours in. A bar added to a position is rounded anew where the sum passes a power of
+# two, here 8192.
+const LATE := 8191
+
+func odd(beats: int, intro: int = 1, rule: String = "on beat") -> String:
+	return """tempo 240 %d/4
+param p 0..1 = 1
+state calm:
+  note("45*%d").s("bass")
+state fight:
+  intro %d:
+    note("60*%d").s("lead")
+  note("61*%d").s("lead")
+  layer l when p > 0.5 margin 0:
+    note("62*%d").s("lead")
+  outro 1:
+    note("63*%d").s("lead")
+state rest:
+  s("~")
+transition calm -> fight %s
+transition fight -> calm %s
+stinger hit on 2 beats len 1: note("99*%d").s("lead")
+""" % [beats, beats, intro, beats, beats, beats, beats, rule, rule, beats]
+
+# "frame type track note" of every note, in order of time.
+func notes_of(sink: SinkScript) -> Array:
+	var out: Array = sink.events.filter(func(e: Dictionary) -> bool: return e["type"] in ["note", "muted_note"]).map(
+			func(e: Dictionary) -> String: return "%09d %s %s %d" % [e["on_frame"], e["type"], e["track"], int(e["note"])])
+	out.sort()
+	return out
+
+func doubled(sink: SinkScript) -> Array:
+	var notes := notes_of(sink)
+	var out: Array = []
+	for i: int in range(1, notes.size()):
+		if notes[i] == notes[i - 1]:
+			out.append(notes[i])
+	return out
+
+# A conductor in "calm" at bar `from_bar`: hours of play go by in a silent state, at little cost.
+func in_calm(source: String, from_bar: int) -> Array:
+	var made := make(source, "rest" if from_bar > 0 else "calm")
+	var c: ConductorScript = made[0]
+	if from_bar > 0:
+		while c.get_scheduled_to() < from_bar - 0.5:
+			c.process_window(c.get_scheduled_to(), minf(from_bar - 0.5, c.get_scheduled_to() + 100.0))
+		c.set_state("calm")
+		c.process_window(c.get_scheduled_to(), from_bar)
+	return made
+
+# Enters "fight" on a beat and asks to leave in the last beat of its intro. What is wrong then, or "".
+func leave_at_intro_end(beats: int, intro: int, beat: int, from_bar: int = 0) -> String:
+	var made := in_calm(odd(beats, intro), from_bar)
+	var c: ConductorScript = made[0]
+	var entry := float(from_bar * beats + beat) / beats
+	run(c, maxf(from_bar, entry - 0.5 / beats))
+	c.set_state("fight")
+	run(c, entry + intro - 0.5 / beats)
+	c.set_state("calm")
+	run(c, entry + intro + 2.5)
+	var parts_said: Array = said(c).map(func(s: Array) -> String: return s[0] + " " + s[1])
+	var body: Array = notes_of(made[1]).filter(func(n: String) -> bool: return n.ends_with(" 61") or n.ends_with(" 62"))
+	if parts_said.has("fight body") or not body.is_empty() or not doubled(made[1]).is_empty():
+		return "%d/4 intro %d, entered on beat %d from bar %d: %s, body %s, twice %s" % [beats, intro, beat, from_bar, parts_said, body.slice(0, 2), doubled(made[1]).slice(0, 2)]
+	return ""
+
+func switch_waits(beats: int, steps: int) -> Array:
+	var rule := "on beat" if steps == 1 else "on %d beats" % steps
+	var out: Array = []
+	for index: int in range(1, 6 * beats + 1):
+		for nudge: float in [0.0, 2.3e-16]:
+			var made := make(odd(beats, 1, rule))
+			var c: ConductorScript = made[0]
+			var at := index * steps       # in beats
+			run(c, (at - 0.5) / beats)
+			c.set_state("fight")
+			var edge := float(at) / beats
+			c.process_window(c.get_scheduled_to(), edge * (1.0 + nudge))
+			if c.get_state() != "calm" or c.get_pending_cycle() != edge:
+				out.append("switch on beat %d: %s, at %s" % [at, c.get_state(), String.num(c.get_pending_cycle(), 15)])
+				continue
+			# The intro is a bar; leaving in the body, the outro ends a bar after its own boundary.
+			var leave := (floori((at + beats + 1) / float(steps)) + 1) * steps
+			run(c, (leave - 0.5) / beats)
+			c.set_state("calm")
+			edge = float(leave + beats) / beats
+			c.process_window(c.get_scheduled_to(), edge * (1.0 + nudge))
+			if c.get_section() != "outro" or c.get_pending_cycle() != edge:
+				out.append("outro from beat %d: %s %s, ends %s" % [leave, c.get_state(), c.get_section(), String.num(c.get_pending_cycle(), 15)])
+	return out
+
+# Requests in the middle of beats, so that runs with other windows make them at the same places.
+# `edges` are the beats that end a window besides; `nudge` moves each of those by that part of itself.
+func played(source: String, beats: int, nudge: float, from_bar: int) -> Array:
+	var made := in_calm(source, from_bar)
+	var c: ConductorScript = made[0]
+	var asked := {1: "fight", 2: "hit", 4 * beats + 1: "calm", 9 * beats + 1: "fight", 10 * beats + 1: "hit", 12 * beats + 2: "calm", 13 * beats + 1: "fight"}
+	var done := float(from_bar)
+	for half: int in range(1, 2 * 16 * beats + 1):
+		var to := float(from_bar * beats * 2 + half) / (2 * beats)
+		if half % 2 == 0:
+			to *= 1.0 + nudge
+		c.process_window(done, to)
+		done = to
+		@warning_ignore("integer_division")
+		var what: String = asked.get(half / 2, "") if half % 2 == 1 else ""
+		if what == "hit":
+			c.stinger("hit")
+		elif what != "":
+			c.set_state(what)
+	return [notes_of(made[1]), said(c).map(func(s: Array) -> String: return "%s %s %.6f" % s), doubled(made[1])]
+
+func test_odd_meters() -> void:
+	for beats: int in METERS:
+		var wrong: Array[String] = []
+		for intro: int in [1, 2]:
+			for beat: int in range(1, 8 * beats + 1):
+				var failure := leave_at_intro_end(beats, intro, beat)
+				if failure != "":
+					wrong.append(failure)
+		check("%d/4: left at the end of its intro, a state has no body" % beats, wrong.is_empty(), "%d: %s" % [wrong.size(), "\n".join(wrong.slice(0, 3))])
+		wrong = []
+		for beat: int in range(1, 3 * beats + 1):
+			var failure := leave_at_intro_end(beats, 1, beat, LATE)
+			if failure != "":
+				wrong.append(failure)
+		check("%d/4: the same after hours of play" % beats, wrong.is_empty(), "%d: %s" % [wrong.size(), "\n".join(wrong.slice(0, 3))])
+		# A window that ends where the switch or the outro's end is does not hold it: until the next
+		# one, a request can still change where the music goes.
+		for steps: int in [1, 2, 3]:
+			var early := switch_waits(beats, steps)
+			check("%d/4 on %d beats: the switch and the outro's end wait for their boundary" % [beats, steps], early.is_empty(),
+					"%d: %s" % [early.size(), "\n".join(early.slice(0, 3))])
+		# Windows that end on a beat, and a hair to either side of it: the switch, the end of the
+		# outro, the intro's end, a layer's first note and a stinger all fall on such edges.
+		for rule: String in ["on beat", "on 2 beats", "on bar"]:
+			var source := odd(beats, 1, rule)
+			for from_bar: int in [0, LATE]:
+				var exact := played(source, beats, 0.0, from_bar)
+				var differ: Array[String] = []
+				for nudge: float in [2.3e-16, -2.3e-16]:
+					var other := played(source, beats, nudge, from_bar)
+					for i: int in 3:
+						if other[i] != exact[i]:
+							differ.append("nudged %s, %d against %d: only there %s, only exact %s" % [String.num_scientific(nudge), other[i].size(), exact[i].size(),
+									other[i].filter(func(x: String) -> bool: return not x in exact[i]).slice(0, 3),
+									exact[i].filter(func(x: String) -> bool: return not x in other[i]).slice(0, 3)])
+				check("%d/4 %s from bar %d: a window that ends on a boundary changes nothing" % [beats, rule, from_bar],
+						differ.is_empty() and exact[2].is_empty() and exact[1].size() > 6, "%s %s" % ["\n".join(differ.slice(0, 3)), exact[2].slice(0, 3)])
+		# "on now" from a place between beats: the intro's end is between beats too.
+		var made := make(odd(beats, 1, "on now"))
+		var c: ConductorScript = made[0]
+		run(c, 0.1)
+		c.set_state("fight")
+		var body := c.get_scheduled_to() + 1.0
+		var past := body * (1.0 + 2.3e-16)
+		c.process_window(c.get_scheduled_to(), past)
+		c.process_window(past, 2.0)
+		check("%d/4 on now: a window edge a hair past the intro's end plays no note twice" % beats, past > body and doubled(made[1]).is_empty(),
+				str(doubled(made[1])))
+		# The render's sections.
+		var song := odd(beats)
+		var bad: Array = []
+		for beat: int in range(1, 4 * beats + 1):
+			var entry := float(beat) / beats
+			var out: Dictionary = RendererScript.render(song, {"duration_cycles": entry + 3.0, "sample_rate": 8000, "tail_sec": 0.0,
+					"events": [{"at": entry - 0.5 / beats, "set_state": "fight"}, {"at": entry + 1.0 - 0.5 / beats, "set_state": "calm"}]}, catalog)
+			var names: Array = out["sections"].map(func(x: Dictionary) -> String: return x["state"] + " " + x["part"])
+			if names != ["calm body", "fight intro", "fight outro", "calm body"] or out["sections"].any(func(x: Dictionary) -> bool: return x["end_frame"] <= x["start_frame"]):
+				bad.append("beat %d: %s" % [beat, names])
+		check("%d/4: the render has no part of no length" % beats, bad.is_empty(), str(bad.slice(0, 3)))
+
+# --- a layer's fade and the body ---------------------------------------------------------------
+
+# `steps` are [cycle, state name or new value of p]. At `body`, where the last entry's lines
+# begin, the layer has to be at `wanted` and stay there.
+func layer_at_body(what: String, source: String, steps: Array, body: float, wanted: float) -> void:
+	var made := make(source)
+	var c: ConductorScript = made[0]
+	var sink: SinkScript = made[1]
+	for step: Array in steps:
+		run(c, step[0])
+		if step[1] is String:
+			c.set_state(step[1])
+		else:
+			c.set_param("p", step[1])
+	run(c, body + 2.0)
+	var from := c2f(body)
+	var ramps: Array = sink.of_type("layer_gain_ramp").filter(func(e: Dictionary) -> bool: return e["group"] == "fight#l")
+	var before: Array = ramps.filter(func(e: Dictionary) -> bool: return e["frame"] < from + 256)
+	var after: Array = ramps.filter(func(e: Dictionary) -> bool: return e["frame"] >= from + 256)
+	var body_notes: Array = sink.events.filter(func(e: Dictionary) -> bool:
+		return e["type"] in ["note", "muted_note"] and e["track"] == "fight#l/lead" and e["on_frame"] >= from)
+	check(what, c.get_state() == "fight" and not before.is_empty() and before.back()["gain"] == wanted
+			and before.back()["frame"] + before.back()["ramp_frames"] <= from + 256
+			and after.all(func(e: Dictionary) -> bool: return e["gain"] == wanted) and body_notes.size() >= 4
+			and body_notes.all(func(e: Dictionary) -> bool: return (e["type"] == "note") == (wanted == 1.0)),
+			"%s %s %s %s" % [c.get_state(), before.slice(-2), after.slice(0, 2), body_notes.slice(0, 2)])
+
+const FADES := """tempo 240
+param p 0..1 = 1
+state calm:
+  note("45*4").s("bass")
+state fight:
+  intro 1:
+    note("60*4").s("lead")
+  note("61*4").s("lead")
+  layer l when p > 0.5 margin 0 fade 4:
+    note("62*4").s("lead")
+  outro 1:
+    note("63*4").s("lead")
+transition calm -> fight on bar
+transition fight -> calm on bar
+"""
+
+func test_layer_fades_end_before_the_body() -> void:
+	var bare := FADES.replace("  intro 1:\n    note(\"60*4\").s(\"lead\")\n", "")
+	# Back during the outro: entered anew at bar 5. The fade that began in the outro does not go on.
+	for wanted: float in [0.0, 1.0]:
+		var start := 1.0 - wanted
+		var steps := [[0.0, start], [0.125, "fight"], [3.5, "calm"], [4.0, wanted], [4.5, "fight"]]
+		layer_at_body("a fade from the outro ends with the intro of a state entered anew (%d)" % wanted, FADES, steps, 6.0, wanted)
+		steps = [[0.0, start], [0.125, "fight"], [1.5, "calm"], [2.0, wanted], [2.5, "fight"]]
+		layer_at_body("and at once in one without an intro (%d)" % wanted, bare, steps, 3.0, wanted)
+		# Left without its outro, fading, and asked back before the fade is over.
+		var turned := FADES.replace("fight -> calm on bar", "fight -> calm on bar fade 4 skip outro")
+		steps = [[0.0, start], [0.125, "fight"], [2.5, wanted], [2.75, "calm"], [3.5, "fight"]]
+		layer_at_body("a crossfade turned around: the layer's fade ends in the intro (%d)" % wanted, turned, steps, 5.0, wanted)
+	# A stall holds the whole intro and the start of the body.
+	var made := make(FADES.replace("= 1", "= 0"))
+	var c: ConductorScript = made[0]
+	c.set_state("fight")
+	run(c, 2.5)
+	c.set_state("calm")
+	run(c, 3.5)
+	c.set_param("p", 1.0)
+	c.set_state("fight")
+	c.process_window(c.get_scheduled_to(), 8.0)
+	var notes: Array = made[1].of_type("muted_note").filter(func(e: Dictionary) -> bool: return e["track"] == "fight#l/lead" and e["on_frame"] >= 5000)
+	var last: Dictionary = made[1].of_type("layer_gain_ramp").filter(func(e: Dictionary) -> bool: return e["group"] == "fight#l").back()
+	check("the same in one long window", notes.is_empty() and last["gain"] == 1.0 and last["frame"] + last["ramp_frames"] <= 5000, "%s %s" % [notes.slice(0, 2), last])
+	# The layer of a state to come is left to its own fade until the window of the entry, which is
+	# where the outro ends, not where it begins.
+	var waiting := """tempo 240
+param p 0..1 = 1
+state b:
+  note("50*4").s("bass")
+  layer l when p > 0.5 margin 0 fade 8:
+    note("52*4").s("lead")
+state a:
+  note("40*4").s("bass")
+  outro 2:
+    note("43*4").s("bass")
+"""
+	made = make(waiting)
+	c = made[0]
+	run(c, 0.5)
+	c.set_param("p", 0.0)
+	c.set_state("a")
+	run(c, 1.5)
+	c.set_state("b")
+	run(c, 3.5)
+	var ramp: Dictionary = made[1].of_type("layer_gain_ramp").filter(func(e: Dictionary) -> bool: return e["group"] == "b#l").back()
+	check("a layer waiting for an outro to end goes on fading", ramp["frame"] >= 3400 and ramp["gain"] > 0.5, str(ramp))
+
+# Two things that only show where a state is left during its intro.
+func test_leaving_an_intro_late() -> void:
+	var source := """tempo 240
+state fight:
+  intro 1:
+    note("60*4").s("lead")
+  note("61*4").s("lead")
+  outro 2:
+    note("63*4").s("lead")
+state next:
+  note("<51 53 54>*4").s("bass")
+transition fight -> next on beat sync
+"""
+	# The outro runs past where the body would have begun: the count is still the intro's start.
+	var made := make(source)
+	var c: ConductorScript = made[0]
+	run(c, 0.5)
+	c.set_state("next")
+	run(c, 3.0)
+	var at_entry: Array = made[1].of_type("note").filter(func(e: Dictionary) -> bool: return e["on_frame"] == 2500)
+	check("synced after an outro longer than the rest of the intro", at_entry.size() == 1 and at_entry[0]["note"] == 53.0, str(at_entry))
+	# An outro that starts later does not draw out an intro that is over, also in one long window.
+	made = make(source.replace("on beat sync", "on 4 bars"))
+	c = made[0]
+	run(c, 0.25)
+	c.set_state("next")
+	c.process_window(c.get_scheduled_to(), 7.0)
+	var intro: Array = parts(made[1]).filter(func(x: Array) -> bool: return x[0] == 60)
+	check("an intro that is over stays over", intro == [[60, 0.0, 0.75]], str(parts(made[1])))
+
 # --- sound, render, report ------------------------------------------------------------------
 
 const SONG := """tempo 240
@@ -523,14 +831,6 @@ func test_render_and_report() -> void:
 	var plain: Dictionary = RendererScript.render("state a:\n  s(\"hat\")\n", {"duration_cycles": 1.0, "sample_rate": SR}, catalog)
 	check("a cue without sections has them as before", plain["sections"].size() == 1 and not plain["sections"][0].has("part")
 			and plain["log"].is_empty(), str(plain["sections"]) + str(plain["log"]))
-	# The same events whatever the windows: the offline render against larger ones.
-	var made := make(SONG.replace("s(\"~\")\n  outro", "s(\"hat*4\")\n  outro"))
-	made[0].set_state("b")
-	run(made[0], 4.0, 1.0 / 32.0)
-	var other := make(SONG.replace("s(\"~\")\n  outro", "s(\"hat*4\")\n  outro"))
-	other[0].set_state("b")
-	run(other[0], 4.0, 0.3)
-	check("notes do not depend on the windows", made[1].of_type("note") == other[1].of_type("note"), "")
 
 # --- the editor, then CuePlayer on a clock in hand (both need the tree) ---------------------
 
@@ -543,6 +843,7 @@ class Editor extends Node:
 	func _ready() -> void:
 		test.check_editor(self)
 		test.check_player(self)
+		test.check_player_in_odd_meters(self)
 		test.finish()
 
 func check_editor(at: Node) -> void:
@@ -653,3 +954,39 @@ func check_player(at: Node) -> void:
 			and got.filter(func(g: Array) -> bool: return g[0] != "bar").size() == 1, str(got))
 	cp.stop()
 	cp.free()
+
+# The signals and get_upcoming_notes() where an intro is left at its end.
+func check_player_in_odd_meters(at: Node) -> void:
+	for beats: int in [3, 7]:
+		var wrong: Array[String] = []
+		for beat: int in range(1, 4 * beats + 1):
+			var cp := PlayerScript.new()
+			at.add_child(cp)
+			cp.set_process(false)
+			assert(cp.load_source(odd(beats)).is_empty())
+			cp.transport.frame_source = func() -> int: return clock
+			cp._music.mix_times_source = func() -> Vector2: return Vector2.ZERO
+			cp._music.ticks_source = func() -> int: return 1_000_000 + roundi(clock * 1000000.0 / cp.transport.sample_rate)
+			var got: Array = []
+			cp.section_changed.connect(func(state: String, section: String) -> void: got.append(state + " " + section))
+			clock = 0
+			cp.play()
+			cp._music.latency_sec = 0.0
+			var run_to := func(cycle: float) -> void:
+				var target: int = cp.transport.cycle_to_absolute_frame(cycle)
+				while clock < target:
+					clock = mini(target, clock + 512)
+					cp._process(0.0)
+			var entry := float(beat) / beats
+			run_to.call(maxf(0.0, entry - 0.7 / beats))
+			cp.set_state("fight")
+			run_to.call(entry + 1.0 - 0.7 / beats)
+			cp.set_state("calm")
+			var preview: Dictionary = cp.get_upcoming_notes("lead", 4.0)
+			var late: Array = preview["notes"].filter(func(n: Dictionary) -> bool: return n["cycle"] > preview["until_cycle"] - 1.0e-6 or n["note"] != 60)
+			run_to.call(entry + 2.5)
+			if got != ["calm body", "fight intro", "fight outro", "calm body"] or not late.is_empty() or preview["until_cycle"] != (beat + beats) / float(beats):
+				wrong.append("beat %d: %s, ahead to %s with %s" % [beat, got, preview["until_cycle"], late.slice(0, 2)])
+			cp.stop()
+			cp.free()
+		check("%d/4: the game hears of no body, and no note ahead is past the boundary" % beats, wrong.is_empty(), "%d: %s" % [wrong.size(), "\n".join(wrong.slice(0, 3))])

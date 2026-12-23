@@ -14,6 +14,10 @@ var on_window: Callable = Callable()
 ## the cycle is muted: its entry says "muted", and it goes to [method CueSink.muted_note], or
 ## nowhere if its instrument has the role "drums".
 var audible_until: Dictionary = {}
+## Leaves out a source whose part of a window is so short that both ends are the same position to the
+## pattern: a query of one instant gives the note on it, which the next window gives again. Set for
+## cues with intros or outros.
+var skip_empty_spans: bool = false
 
 var _sources: Array[Dictionary] = []
 var _warned: Dictionary = {}
@@ -75,7 +79,11 @@ func collect(from_c: float, to_c: float) -> Array[Dictionary]:
 		if e <= b:
 			continue
 		var pattern: CuePattern = src["pattern"]
-		var haps := pattern.onsets_in(CueFrac.from_float(b - float(src["t0"])), CueFrac.from_float(e - float(src["t0"])), controls)
+		var begin := CueFrac.from_float(b - float(src["t0"]))
+		var stop := CueFrac.from_float(e - float(src["t0"]))
+		if skip_empty_spans and not begin.lt(stop):
+			continue
+		var haps := pattern.onsets_in(begin, stop, controls)
 		var until: float = audible_until.get(src["group"], INF)
 		for hi in haps.size():
 			var hap: CueHap = haps[hi]

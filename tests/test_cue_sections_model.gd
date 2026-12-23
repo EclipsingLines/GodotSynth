@@ -2,7 +2,8 @@ extends SceneTree
 # Intros and outros against a model of the documented rules, over random requests, params,
 # stingers, window lengths, tempo changes and stalls (fixed seeds). The model knows nothing of
 # the conductor: after every window it must have the same notes on the same frames, the same
-# state, pending state and section, and the same log of switches and sections.
+# state, pending state and section, and the same log of switches and sections. The runs are in
+# meters of 3 to 7 beats, many of them with windows that end on a beat.
 # Run: bash tests/verify.sh --no-build tests/test_cue_sections_model.gd
 
 const ParserScript = preload("res://addons/godot_synth/cue/cue_parser.gd")
@@ -17,7 +18,7 @@ const SEEDS := 40
 const TICKS := 400
 
 # Every part has one note on each quarter of a bar, its number telling which part it is.
-const CUE := """tempo 240
+const CUE := """tempo 240 %d/4
 param p 0..1 = 0
 state a:
   intro 2:
@@ -40,10 +41,10 @@ state c:
 state d:
   note("70*4").s("bass")
 transition a -> b on bar
-transition b -> a on beat
+transition b -> a on 3 beats
 transition a -> c on now fade 1
 transition c -> a on 2 bars sync
-transition c -> b on beat fade 2 fill note("90*4").s("lead")
+transition c -> b on 2 beats fade 2 fill note("90*4").s("lead")
 transition b -> b on bar fill note("91*4").s("lead")
 transition * -> d on beat skip outro
 transition d -> a on now
@@ -59,8 +60,8 @@ const STATES := {
 }
 # "from>to": [quant, fade, fill note, sync, skip outro]
 const RULES := {
-	"a>b": ["bar", 0, 0, false, false], "b>a": ["beat", 0, 0, false, false], "a>c": ["now", 1, 0, false, false],
-	"c>a": ["2 bars", 0, 0, true, false], "c>b": ["beat", 2, 90, false, false], "b>b": ["bar", 0, 91, false, false],
+	"a>b": ["bar", 0, 0, false, false], "b>a": ["3 beats", 0, 0, false, false], "a>c": ["now", 1, 0, false, false],
+	"c>a": ["2 bars", 0, 0, true, false], "c>b": ["2 beats", 2, 90, false, false], "b>b": ["bar", 0, 91, false, false],
 	"*>d": ["beat", 0, 0, false, true], "d>a": ["now", 0, 0, false, false],
 }
 
@@ -81,6 +82,11 @@ class Model:
 	var log: Array = []
 	var stinger: Dictionary = {}
 	var seen := {}                 # what the runs went through, for the coverage check
+	var beats := 4
+
+	# A position that lies on a beat, whichever way it was worked out.
+	func on_beat(c: float) -> float:
+		return roundf(c * beats) / beats if absf(c * beats - roundf(c * beats)) < 1.0e-6 else c
 
 	func start() -> void:
 		_enter("a", 0.0, false, 0.0)
@@ -95,8 +101,8 @@ class Model:
 		return RULES.get("*>" + to, ["bar", 0, 0, false, false])
 
 	func boundary(quant: String) -> float:
-		var steps := {"beat": 4.0, "bar": 1.0, "2 bars": 0.5}
-		return done if quant == "now" else ceilf(done * steps[quant] - 1.0e-9) / steps[quant]
+		var steps := {"beat": float(beats), "2 beats": beats / 2.0, "3 beats": beats / 3.0, "bar": 1.0, "2 bars": 0.5}
+		return done if quant == "now" else on_beat(ceilf(done * steps[quant] - 1.0e-9) / steps[quant])
 
 	func request(to: String) -> void:
 		if outro_at >= 0.0:
@@ -113,7 +119,7 @@ class Model:
 		pending = {"to": to, "at": boundary(rule(state, to)[0])}
 
 	func hit() -> void:
-		var at := ceilf(done * 4.0 - 1.0e-9) / 4.0
+		var at := on_beat(ceilf(done * beats - 1.0e-9) / beats)
 		if not stinger.is_empty() and stinger["end"] > at:
 			stinger["end"] = at
 		stinger = {"group": "stingers", "note": 99, "origin": at, "start": at, "end": at + 1.0}
@@ -131,7 +137,7 @@ class Model:
 		body_at = at
 		section = "body"
 		if info[0] > 0 and not sync:
-			body = at + info[0]
+			body = on_beat(at + info[0])
 			body_at = body
 			section = "intro"
 			_source(to, info[2], at, at, body, to)
@@ -147,7 +153,7 @@ class Model:
 			return INF
 		if outro_at >= 0.0 or rule(state, pending["to"])[4]:
 			return pending["at"]
-		return pending["at"] + STATES[state][1]
+		return on_beat(pending["at"] + STATES[state][1])
 
 	func _body_reached(to_c: float) -> void:
 		if section == "intro" and outro_at < 0.0 and body_at < to_c \
@@ -156,7 +162,8 @@ class Model:
 			log.append(["section", state, "body", body_at])
 
 	# The notes of one window as [cycle, type, track, note].
-	func window(to_c: float) -> Array:
+	func window(end: float) -> Array:
+		var to_c := on_beat(end)
 		var was := on
 		on = p > 0.5
 		# As the layers have done since before intros: in a window long enough to hold the end of an
@@ -175,7 +182,7 @@ class Model:
 			if t < body_at:
 				count("left during the intro")
 			count("outro")
-			pending["at"] = t + STATES[state][1]
+			pending["at"] = on_beat(t + STATES[state][1])
 			_source(state, STATES[state][5], t, t, pending["at"], state)
 			section = "outro"
 			log.append(["section", state, "outro", t])
@@ -255,6 +262,7 @@ func run_seed(seed_value: int, compiled: Dictionary, scan: Dictionary, seen: Dic
 	conductor.log_limit = 0
 	conductor.start()
 	var model := Model.new()
+	model.beats = compiled["tempo"]["beats"]
 	model.start()
 	var done := 0.0
 	var failure := ""
@@ -277,7 +285,8 @@ func run_seed(seed_value: int, compiled: Dictionary, scan: Dictionary, seen: Dic
 			transport._scheduled_to = done   # the windows here are not from poll_window()
 			transport.set_cps([0.5, 1.0, 1.7, 3.0][rng.randi() % 4])
 			model.count("tempo change")
-		var length: float = [1.0 / 64.0, 1.0 / 16.0, 0.25, 0.3125][rng.randi() % 4]
+		# Lengths of whole beats, added up, end a window on a beat or a hair to the side of it.
+		var length: float = [1.0 / 64.0, 1.0 / 16.0, 0.25, 0.3125, 1.0 / model.beats, 1.0 / model.beats, 2.0 / model.beats][rng.randi() % 7]
 		if rng.randf() < 0.03:
 			length = 2.0 + float(rng.randi() % 400) / 64.0
 			model.count("stall")
@@ -317,7 +326,8 @@ func run_seed(seed_value: int, compiled: Dictionary, scan: Dictionary, seen: Dic
 			var i := 0
 			while i < mini(said.size(), model.log.size()) and said[i] == model.log[i]:
 				i += 1
-			failure = "the log differs at entry %d: %s, the model has %s" % [i, said.slice(i, i + 3), model.log.slice(i, i + 3)]
+			failure = "the log differs at entry %d: %s, the model has %s (by %s cycles)" % [i, said.slice(i, i + 3), model.log.slice(i, i + 3),
+					[0, 1, 2].map(func(k: int) -> String: return String.num_scientific(float(said[i + k].back()) - float(model.log[i + k].back())) if i + k < mini(said.size(), model.log.size()) else "-")]
 	for what: String in model.seen:
 		seen[what] = seen.get(what, 0) + model.seen[what]
 	transport.free()
@@ -325,15 +335,15 @@ func run_seed(seed_value: int, compiled: Dictionary, scan: Dictionary, seen: Dic
 
 func _initialize() -> void:
 	catalog = CatalogScript.load_default()
-	var parsed: Dictionary = ParserScript.parse(CUE)
-	var compiled: Dictionary = LibScript.compile(parsed["ast"], 0)
-	var scan: Dictionary = ScanScript.instruments(parsed["ast"])
 	var seen := {}
 	var bad: Array[String] = []
 	for seed_value: int in SEEDS:
-		var failure := run_seed(seed_value, compiled, scan, seen)
+		var beats := 3 + seed_value % 5
+		var parsed: Dictionary = ParserScript.parse(CUE % beats)
+		var compiled: Dictionary = LibScript.compile(parsed["ast"], 0)
+		var failure := run_seed(seed_value, compiled, ScanScript.instruments(parsed["ast"]), seen)
 		if failure != "":
-			bad.append("seed %d, %s" % [seed_value, failure])
+			bad.append("seed %d, %d/4, %s" % [seed_value, beats, failure])
 		if bad.size() >= 3:
 			break
 	check("conductor and model agree over %d random runs" % SEEDS, bad.is_empty(), "\n".join(bad))

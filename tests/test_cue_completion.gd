@@ -466,7 +466,7 @@ func test_help() -> void:
 	for word: String in CueValidator._Run.KEYWORDS:
 		var text: String = keyword_text[word]
 		var help := help_at(text, " " + word if text.find(" " + word) >= 0 else word, 1 if text.find(" " + word) >= 0 else 0)
-		if not help.begins_with(ReferenceScript.KEYWORDS[word]["form"]) or not help.contains("Example: "):
+		if not help.begins_with(CompletionScript.wrap_text(ReferenceScript.KEYWORDS[word]["form"])) or not help.contains("Example: "):
 			missing.append(word)
 		# The examples must be real cue text. Lets are read in order, so those come first.
 		var example: String = ReferenceScript.KEYWORDS[word]["example"]

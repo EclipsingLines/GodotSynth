@@ -153,7 +153,9 @@ transition fight -> explore on beat fade 1
 
 - `set_state("fight")` waits for the next beat, plays the one-bar fill, then the fight loops.
 - `set_state("explore")` waits for the next beat, plays the one-bar ending, then brings the pad back over a bar.
-- The ending costs its length: here the pad returns up to a beat and a bar (2.5 s) after the request. A transition with `skip outro` leaves at once, for a death screen or a menu.
+- The ending costs its length: here the pad returns up to a beat and a bar (2.5 s) after the request. A transition with `skip outro` leaves at once, for a death screen or a menu. It does not cut an ending that has already started: that one is finished first.
+- `on beat` answers quickly, but the next state may then start in the middle of a bar of the cue, and a later `on bar` switch cuts it in the middle of one of its own bars. Where that sounds wrong, leave on the bar.
+- A condition that flickers, an enemy at the edge of its range say, gets a fill and an ending each time round. Debounce it in the game: call `set_state` once it has held for a moment.
 - An ending that has started is finished. If the enemy comes back during it, call `set_state("fight")` as usual: the fight is entered again, fill and all, right after the ending.
 
 While the ending plays, `get_state()` is still `"fight"` and `get_pending_state()` says what follows, so compare with both if you only want to ask once (asking again is harmless). `get_section()` gives `"intro"`, `"body"` or `"outro"`, and `section_changed` fires when each is heard:

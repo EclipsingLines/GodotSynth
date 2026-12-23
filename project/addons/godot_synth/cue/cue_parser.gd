@@ -72,7 +72,7 @@ class _Parser:
 					pos += 1
 					continue
 				_fail(pos, "unexpected indentation")
-				var header := _nested_header(pos - (pos - _line_starts[_line_col(pos).x - 1]))
+				var header := _nested_header(_line_starts[_line_col(pos).x - 1])
 				if header != "":
 					error["message"] += ": %s starts a line of a state, indented by two spaces" % _a(header)
 				return null
@@ -512,6 +512,12 @@ class _Parser:
 			return null
 		var lines: Array = []
 		# The first line must follow the header directly.
+		var first := pos
+		while first < text.length() and (text.unicode_at(first) == 32 or text.unicode_at(first) == 9):
+			first += 1
+		if text.substr(first, 2) == "//":
+			_fail(first, "%s needs its first line directly under its header: a comment goes above the header or after that line" % _a(kind))
+			return null
 		if not _parse_state_line("    ", lines):
 			if error["message"] == "expected '    '":
 				error["message"] += ": %s needs at least one line, indented by four spaces" % _a(kind)
