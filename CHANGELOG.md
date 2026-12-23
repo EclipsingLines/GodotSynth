@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- A faster sound engine with the same output, sample for sample. On x86_64 Linux, 32 plain virtual analog voices take about 40 % of the time they took before, voices with a filter or an effect often about a third to a half (`tools/bench.sh`).
+- A faster sound engine with the same output, sample for sample. On x86_64 Linux, plain virtual analog voices take about half the time they took before, and voices with a filter about a third (`tools/bench.sh`).
 - `CuePlayer.state_changed` is emitted when the switch is heard (the audio clock corrected by the output latency) instead of when it is mixed, together with the `bar` and `beat` of that moment. After `stop()` a switch that was not yet heard is not reported.
 - `E_UNKNOWN_CONTROL` now says which controls the instrument has.
 - A catalog reports instrument names a cue cannot write, and leaves those entries out.
