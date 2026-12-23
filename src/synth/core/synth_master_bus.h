@@ -47,6 +47,10 @@ public:
 
 	bool has_chain() const;
 
+	// Audio thread: parameters of the chain were changed. The tail may now be
+	// longer, and it is never made shorter.
+	void parameters_moved(float p_sample_rate);
+
 	// True while the chain still has a tail to play after the voices stopped.
 	bool is_ringing() const;
 

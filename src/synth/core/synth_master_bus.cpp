@@ -42,6 +42,19 @@ void SynthMasterBus::swap_chain(Ref<EffectChain> &p_chain, float p_tail_seconds,
 	tail_frames_left = 0;
 }
 
+void SynthMasterBus::parameters_moved(float p_sample_rate) {
+	if (chain.is_null()) {
+		return;
+	}
+	const int64_t frames = (int64_t)(MAX(0.0f, chain->get_tail_length()) * p_sample_rate);
+	if (frames > tail_frames) {
+		if (tail_frames_left > 0) {
+			tail_frames_left += frames - tail_frames;
+		}
+		tail_frames = frames;
+	}
+}
+
 bool SynthMasterBus::has_chain() const {
 	return chain.is_valid();
 }

@@ -96,6 +96,10 @@ public:
 	// For per-voice chains; the master chain has no note starts.
 	void note_start();
 
+	// The copy that processes the right channel of effect p_index (an index into
+	// get_effects() of a chain without empty entries), or null.
+	Ref<SynthAudioEffect> get_right_copy(int p_index) const;
+
 	// Main thread: gets the chain ready for process_stereo() (creates the
 	// right-channel copies, which allocates). Call after set_sample_rate().
 	void prepare_stereo();

@@ -32,7 +32,9 @@ void AudioSynthPlayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_free_event_slots"), &AudioSynthPlayer::get_free_event_slots);
 	ClassDB::bind_method(D_METHOD("schedule_note", "note", "velocity", "on_frame", "off_frame", "controls"), &AudioSynthPlayer::schedule_note, DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("schedule_parameter", "name", "value", "frame"), &AudioSynthPlayer::schedule_parameter);
+	ClassDB::bind_method(D_METHOD("schedule_parameter_ramp", "name", "value", "frame", "ramp_frames"), &AudioSynthPlayer::schedule_parameter_ramp);
 	ClassDB::bind_method(D_METHOD("schedule_gain_ramp", "gain", "frame", "ramp_frames"), &AudioSynthPlayer::schedule_gain_ramp);
+	ClassDB::bind_method(D_METHOD("get_ramp_overflow_count"), &AudioSynthPlayer::get_ramp_overflow_count);
 	ClassDB::bind_method(D_METHOD("has_parameter", "name"), &AudioSynthPlayer::has_parameter);
 	ClassDB::bind_method(D_METHOD("restart_stream"), &AudioSynthPlayer::restart_stream);
 	ClassDB::bind_method(D_METHOD("play_note_on_context", "context", "note", "velocity"), &AudioSynthPlayer::play_note_on_context);
@@ -373,6 +375,10 @@ bool AudioSynthPlayer::is_master_chain_bypassed() const {
 	return playback.is_valid() && playback->is_master_chain_bypassed();
 }
 
+int64_t AudioSynthPlayer::get_ramp_overflow_count() const {
+	return playback.is_valid() ? playback->get_ramp_overflow_count() : 0;
+}
+
 int AudioSynthPlayer::get_free_event_slots() const {
 	return playback.is_valid() ? playback->get_free_event_slots() : SynthAudioStreamPlayback::EVENT_QUEUE_SIZE - SynthAudioStreamPlayback::RELEASE_RESERVE;
 }
@@ -415,6 +421,14 @@ Ref<SynthNoteContext> AudioSynthPlayer::schedule_note(int p_note, float p_veloci
 		return nullptr;
 	}
 
+	// Before the producer lock is taken: resolving a master parameter takes it.
+	std::vector<std::shared_ptr<SynthParameterSet>> master_targets;
+	for (const std::pair<String, float> &control : controls) {
+		String effect_name;
+		const bool master = AudioStreamGeneratorEngine::parse_master_name(control.first, effect_name);
+		master_targets.push_back(master ? playback->master_parameter_set(effect_name) : nullptr);
+	}
+
 	// The whole note or nothing: a note whose note-off did not fit would never end.
 	const int needed = (p_off_frame >= 0 ? 3 : 2) + (int)controls.size();
 	std::unique_lock<std::mutex> lock = playback->lock_producers();
@@ -436,7 +450,18 @@ Ref<SynthNoteContext> AudioSynthPlayer::schedule_note(int p_note, float p_veloci
 	events.push_back(event);
 
 	// Per-note controls go to the parameters of the voice that gets the note, on the note-on frame.
-	for (const std::pair<String, float> &control : controls) {
+	// A "master." control is not a voice's: it sets the master chain on the note's frame.
+	for (size_t i = 0; i < controls.size(); i++) {
+		const std::pair<String, float> &control = controls[i];
+		if (master_targets[i]) {
+			SynthNoteEvent master_event;
+			master_event.type = SynthNoteEvent::SET_PARAMETER;
+			master_event.targets = master_targets[i];
+			master_event.value = control.second;
+			master_event.frame = p_on_frame;
+			events.push_back(master_event);
+			continue;
+		}
 		const int slot = voice_pool->resolve_control(control.first);
 		if (slot < 0) {
 			UtilityFunctions::push_warning("AudioSynthPlayer: unknown control '" + control.first + "'");
@@ -472,7 +497,15 @@ Ref<SynthNoteContext> AudioSynthPlayer::schedule_note(int p_note, float p_veloci
 	return context;
 }
 
-void AudioSynthPlayer::schedule_parameter(const String &p_name, float p_value, int64_t p_frame) {
+std::shared_ptr<SynthParameterSet> AudioSynthPlayer::resolve_targets(const String &p_name) {
+	String effect_name;
+	if (AudioStreamGeneratorEngine::parse_master_name(p_name, effect_name)) {
+		return playback.is_valid() ? playback->master_parameter_set(effect_name) : nullptr;
+	}
+	return voice_pool.is_valid() ? voice_pool->parameter_set(p_name) : nullptr;
+}
+
+void AudioSynthPlayer::queue_parameter(int p_type, const String &p_name, float p_value, int64_t p_frame, int p_ramp_frames, const char *p_what) {
 	if (OutputStage::reject_non_finite(p_value, p_name)) {
 		return;
 	}
@@ -484,27 +517,27 @@ void AudioSynthPlayer::schedule_parameter(const String &p_name, float p_value, i
 	// Engines in the pool own duplicates of the parameter. The audio thread may
 	// be reading them, so the change is queued at p_frame; the configuration's
 	// base value is left alone (unlike set_parameter()).
-	std::vector<SynthNoteEvent> events;
-	for (int i = 0; voice_pool.is_valid() && i < voice_pool->get_voice_count(); i++) {
-		const Ref<SynthVoice> &voice = voice_pool->get_voice(i);
-		if (!voice->get_engine().is_valid()) {
-			continue;
-		}
-		Ref<ModulatedParameter> engine_param = voice->get_engine()->resolve_parameter(p_name);
-		if (!engine_param.is_valid()) {
-			continue;
-		}
-		SynthNoteEvent event;
-		event.type = SynthNoteEvent::SET_PARAMETER;
-		event.parameter = engine_param;
-		event.pool = voice_pool;
-		event.value = p_value;
-		event.frame = p_frame;
-		events.push_back(event);
+	SynthNoteEvent event;
+	event.type = (SynthNoteEvent::Type)p_type;
+	event.targets = resolve_targets(p_name);
+	if (!event.targets) {
+		return;
 	}
-	if (!events.empty() && !playback->push_events(events.data(), (int)events.size())) {
-		UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, schedule_parameter dropped.");
+	event.value = p_value;
+	event.frame = p_frame;
+	event.ramp_frames = MAX(0, p_ramp_frames);
+	if (!playback->push_event(event)) {
+		UtilityFunctions::push_warning(String("AudioSynthPlayer: note event queue is full, ") + p_what + " dropped.");
 	}
+}
+
+void AudioSynthPlayer::schedule_parameter(const String &p_name, float p_value, int64_t p_frame) {
+	queue_parameter(SynthNoteEvent::SET_PARAMETER, p_name, p_value, p_frame, 0, "schedule_parameter");
+}
+
+void AudioSynthPlayer::schedule_parameter_ramp(const String &p_name, float p_value, int64_t p_frame, int p_ramp_frames) {
+	ERR_FAIL_COND_MSG(p_frame < 0, "AudioSynthPlayer: frame must be >= 0.");
+	queue_parameter(SynthNoteEvent::RAMP_PARAMETER, p_name, p_value, p_frame, p_ramp_frames, "schedule_parameter_ramp");
 }
 
 void AudioSynthPlayer::schedule_gain_ramp(float p_gain, int64_t p_frame, int p_ramp_frames) {
@@ -521,9 +554,36 @@ void AudioSynthPlayer::schedule_gain_ramp(float p_gain, int64_t p_frame, int p_r
 	}
 }
 
+Ref<ModulatedParameter> AudioSynthPlayer::resolve_master_parameter(const String &p_effect_name) const {
+	const Ref<EffectChain> chain = configuration.is_valid() ? configuration->get_master_effect_chain() : Ref<EffectChain>();
+	int index = 0;
+	String param_name;
+	if (chain.is_null() || !AudioStreamGeneratorEngine::parse_effect_name(p_effect_name, index, param_name)) {
+		return Ref<ModulatedParameter>();
+	}
+	// Numbered as in the copy that plays, which leaves empty entries out.
+	const TypedArray<SynthAudioEffect> effects = chain->get_effects();
+	for (int i = 0; i < effects.size(); i++) {
+		const Ref<SynthAudioEffect> effect = effects[i];
+		if (effect.is_valid() && index-- == 0) {
+			return effect->get_parameter(param_name);
+		}
+	}
+	return Ref<ModulatedParameter>();
+}
+
 bool AudioSynthPlayer::has_parameter(const String &p_name) const {
 	if (configuration.is_null()) {
 		return false;
+	}
+
+	String effect_name;
+	if (AudioStreamGeneratorEngine::parse_master_name(p_name, effect_name)) {
+		if (playback.is_valid() && !playback->is_abandoned()) {
+			return playback->master_parameter_set(effect_name) != nullptr;
+		}
+		// No chain is playing yet: ask the configuration's.
+		return resolve_master_parameter(effect_name).is_valid();
 	}
 
 	// A pooled voice engine is what schedule_note and schedule_parameter resolve
@@ -602,9 +662,15 @@ void AudioSynthPlayer::set_parameter(const String &p_name, float p_value) {
 	}
 
 	// The configuration's copy is what engines created from now on start from.
-	Ref<ModulatedParameter> param = configuration->get_parameter(p_name);
-	if (!param.is_valid()) {
-		param = AudioStreamGeneratorEngine::resolve_effect_parameter(configuration->get_effect_chain(), p_name);
+	String effect_name;
+	Ref<ModulatedParameter> param;
+	if (AudioStreamGeneratorEngine::parse_master_name(p_name, effect_name)) {
+		param = resolve_master_parameter(effect_name);
+	} else {
+		param = configuration->get_parameter(p_name);
+		if (!param.is_valid()) {
+			param = AudioStreamGeneratorEngine::resolve_effect_parameter(configuration->get_effect_chain(), p_name);
+		}
 	}
 	if (param.is_valid()) {
 		param->set_base_value(p_value);
@@ -612,30 +678,33 @@ void AudioSynthPlayer::set_parameter(const String &p_name, float p_value) {
 
 	// Engines already in the pool own duplicates of the parameter. The audio
 	// thread may be reading them, so the change is queued and applied there.
-	for (int i = 0; voice_pool.is_valid() && i < voice_pool->get_voice_count(); i++) {
-		const Ref<SynthVoice> &voice = voice_pool->get_voice(i);
-		if (!voice->get_engine().is_valid()) {
-			continue;
+	const std::shared_ptr<SynthParameterSet> targets = resolve_targets(p_name);
+	if (!targets) {
+		return;
+	}
+	if (!playback.is_valid() || !is_playing()) {
+		// Nothing is mixing (and a stopped playback is replaced on the next
+		// play(), losing its queue), so set it directly. A ramp that waits
+		// for a paused stream to go on would undo that.
+		AudioServer *server = AudioServer::get_singleton();
+		server->lock();
+		if (playback.is_valid()) {
+			playback->cancel_ramp(*targets);
 		}
-		Ref<ModulatedParameter> engine_param = voice->get_engine()->resolve_parameter(p_name);
-		if (!engine_param.is_valid()) {
-			continue;
+		for (const Ref<ModulatedParameter> &target : targets->parameters) {
+			if (target.is_valid()) {
+				target->set_base_value(p_value);
+			}
 		}
-		if (!playback.is_valid() || !is_playing()) {
-			// Nothing is mixing (and a stopped playback is replaced on the next
-			// play(), losing its queue), so set it directly.
-			engine_param->set_base_value(p_value);
-			continue;
-		}
-		SynthNoteEvent event;
-		event.type = SynthNoteEvent::SET_PARAMETER;
-		event.parameter = engine_param;
-		event.pool = voice_pool;
-		event.value = p_value;
-		if (!playback->push_event(event)) {
-			UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, set_parameter dropped.");
-			return;
-		}
+		server->unlock();
+		return;
+	}
+	SynthNoteEvent event;
+	event.type = SynthNoteEvent::SET_PARAMETER;
+	event.targets = targets;
+	event.value = p_value;
+	if (!playback->push_event(event)) {
+		UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, set_parameter dropped.");
 	}
 }
 

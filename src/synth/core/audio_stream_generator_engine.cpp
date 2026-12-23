@@ -199,6 +199,14 @@ bool AudioStreamGeneratorEngine::parse_effect_name(const String &p_name, int &r_
 	return true;
 }
 
+bool AudioStreamGeneratorEngine::parse_master_name(const String &p_name, String &r_effect_name) {
+	if (!p_name.begins_with("master.")) {
+		return false;
+	}
+	r_effect_name = p_name.substr(7);
+	return true;
+}
+
 Ref<AudioStreamGeneratorEngine> AudioStreamGeneratorEngine::duplicate() const {
 	// Base implementation - to be overridden by derived classes
 	return nullptr;

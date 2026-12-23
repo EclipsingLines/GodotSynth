@@ -65,6 +65,13 @@ private:
 	void acquire_playback();
 	// Builds the context for a note. Needs a playback.
 	Ref<SynthNoteContext> prepare_note();
+	// The parameters a name stands for: of the pooled voices, or for "master.fx<i>.<param>"
+	// of the playback's master chain. Null for an unknown name.
+	std::shared_ptr<SynthParameterSet> resolve_targets(const String &p_name);
+	// The configuration's own parameter for "fx<i>.<param>" of its master chain.
+	Ref<ModulatedParameter> resolve_master_parameter(const String &p_effect_name) const;
+	// Queues one SET_PARAMETER or RAMP_PARAMETER for p_name; does nothing for an unknown name.
+	void queue_parameter(int p_type, const String &p_name, float p_value, int64_t p_frame, int p_ramp_frames, const char *p_what);
 	bool queue_context_event(const Ref<SynthNoteContext> &p_context, int p_type, float p_note, float p_velocity);
 
 protected:
@@ -109,8 +116,10 @@ public:
 	// True while the current playback leaves the master effect chain out because
 	// it ran away (see SynthMasterBus); the voices play dry meanwhile.
 	bool is_master_chain_bypassed() const;
+	// Ramps of the current playback that found the ramp table full and jumped to their target.
+	int64_t get_ramp_overflow_count() const;
 	// Events that can be queued now. A note takes 2 (3 with an off_frame) plus one per control,
-	// schedule_parameter() one per voice at most, a gain ramp one.
+	// a parameter change or a ramp one, a gain ramp one.
 	int get_free_event_slots() const;
 	// Queues a note: START_NOTE at p_on_frame, one SET_NOTE_PARAMETER at p_on_frame per entry of
 	// p_controls, NOTE_ON at p_on_frame, and NOTE_OFF at p_off_frame when p_off_frame >= 0.
@@ -119,15 +128,20 @@ public:
 	// The voice is chosen on the audio thread at p_on_frame. A per-note control stays on that
 	// voice for later notes until it is overwritten: send a control with every note.
 	Ref<SynthNoteContext> schedule_note(int p_note, float p_velocity, int64_t p_on_frame, int64_t p_off_frame, const Dictionary &p_controls = Dictionary());
-	// Queues a SET_PARAMETER at p_frame for the parameter p_name on every pooled voice engine.
+	// Queues a SET_PARAMETER at p_frame for the parameter p_name on every pooled voice engine,
+	// or for "master.fx<i>.<param>" on the master chain.
 	// Unlike set_parameter() it does not change the configuration's base value.
 	void schedule_parameter(const String &p_name, float p_value, int64_t p_frame);
+	// Like schedule_parameter(), but the value moves to p_value over p_ramp_frames frames from
+	// p_frame on, starting from what it is there (see SynthParameterRamps). 0 frames is a step.
+	void schedule_parameter_ramp(const String &p_name, float p_value, int64_t p_frame, int p_ramp_frames);
 	// Queues a gain ramp on this player's playback: the player's output gain goes linearly from its
 	// current value to p_gain over p_ramp_frames frames starting at p_frame (a mixed_frames value,
 	// as for schedule_note). p_ramp_frames = 0 is a step. p_gain is clamped to [0, 4]. Initial gain 1.
 	// restart_stream() makes a new playback, so the gain is back to 1.0 afterwards.
 	void schedule_gain_ramp(float p_gain, int64_t p_frame, int p_ramp_frames);
-	// True if p_name resolves to a parameter: an engine parameter ("pitch", ...) or "fx<i>.<param>".
+	// True if p_name resolves to a parameter: an engine parameter ("pitch", ...), "fx<i>.<param>"
+	// or "master.fx<i>.<param>".
 	// Uses a pooled voice engine when one exists, otherwise a temporary engine built from the
 	// configuration (main thread, no side effects). False with no configuration.
 	bool has_parameter(const String &p_name) const;

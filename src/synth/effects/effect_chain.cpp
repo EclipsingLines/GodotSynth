@@ -203,6 +203,10 @@ void EffectChain::prepare_stereo() {
 	}
 }
 
+Ref<SynthAudioEffect> EffectChain::get_right_copy(int p_index) const {
+	return p_index >= 0 && p_index < (int)right_copies.size() ? right_copies[p_index] : Ref<SynthAudioEffect>();
+}
+
 void EffectChain::process_stereo(float &left, float &right, const Ref<SynthNoteContext> &context) {
 	if (effect_ptrs.empty()) {
 		return;

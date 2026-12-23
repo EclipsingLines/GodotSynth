@@ -42,6 +42,8 @@ private:
 	std::vector<Track> tracks;
 
 	void push_due_events(Track &r_track, int64_t p_until_frame);
+	// Queues one SET_PARAMETER or RAMP_PARAMETER; false for bad arguments.
+	bool queue_parameter(int p_type, int p_track, const String &p_name, float p_value, int64_t p_frame, int p_ramp_frames);
 
 protected:
 	static void _bind_methods();
@@ -51,12 +53,14 @@ public:
 	int add_track(const Ref<SynthConfiguration> &p_config, int p_polyphony = 16, int p_steal_policy = SynthVoicePool::STEAL_QUIETEST);
 	bool schedule_note(int p_track, float p_note, float p_velocity, int64_t p_on_frame, int64_t p_off_frame, const Dictionary &p_controls = Dictionary());
 	bool schedule_parameter(int p_track, const String &p_name, float p_value, int64_t p_frame);
+	bool schedule_parameter_ramp(int p_track, const String &p_name, float p_value, int64_t p_frame, int p_ramp_frames);
 	bool schedule_gain_ramp(int p_track, float p_gain, int64_t p_frame, int p_ramp_frames);
 	PackedVector2Array render(int p_frames);
 	int64_t get_mixed_frames() const;
 	int get_track_count() const;
 	int64_t get_late_event_count() const; // sum over the tracks' playbacks
 	int64_t get_stolen_note_count() const; // sum over the tracks
+	int64_t get_ramp_overflow_count() const; // sum over the tracks
 	int64_t get_clipped_sample_count() const; // per track, before the tracks are summed
 	// A bad voice sample counts once, a bad master sample once per channel
 	// (see AudioSynthPlayer).
