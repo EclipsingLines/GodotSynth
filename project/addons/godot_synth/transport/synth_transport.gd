@@ -128,13 +128,12 @@ func start() -> void:
 	if frame_source.is_null():
 		sample_rate = roundi(AudioServer.get_mix_rate())
 	reset_tempo(get_cps())
+	_drop_freed_players()
 	if players.is_empty():
 		origin_frame = _now_frame() + roundi(start_delay_sec * float(sample_rate))
 	else:
 		AudioServer.lock()
-		for p in players:
-			p.restart_stream()
-		origin_frame = _now_frame() + roundi(start_delay_sec * float(sample_rate))   # read while locked
+		_restart_locked()
 		AudioServer.unlock()
 	_drift_warned = false
 	_drift_timer = 0.0
@@ -144,11 +143,37 @@ func start() -> void:
 ## Stops every player under [method AudioServer.lock] and stops handing out windows.
 func stop() -> void:
 	running = false
+	_drop_freed_players()
 	if not players.is_empty():
 		AudioServer.lock()
-		for p in players:
-			p.stop()
+		_stop_locked()
 		AudioServer.unlock()
+
+## True while at least one of [member players] exists.
+func has_players() -> bool:
+	_drop_freed_players()
+	return not players.is_empty()
+
+# The locked parts are functions of their own: a script error ends only the function it is in,
+# so the unlock after the call is always reached.
+func _restart_locked() -> void:
+	for p in players:
+		p.restart_stream()
+	origin_frame = _now_frame() + roundi(start_delay_sec * float(sample_rate))   # read while locked
+
+func _stop_locked() -> void:
+	for p in players:
+		p.stop()
+
+func _read_clocks_locked(into: Array[int]) -> void:
+	for p in players:
+		into.append(p.get_mixed_frames())
+
+# Other code can free a player, for example by clearing its parent's children.
+func _drop_freed_players() -> void:
+	for i in range(players.size() - 1, -1, -1):
+		if not is_instance_valid(players[i]):
+			players.remove_at(i)
 
 ## Cycle at the audio clock, clamped to 0.0; 0.0 while stopped.
 func get_current_cycle() -> float:
@@ -158,12 +183,12 @@ func get_current_cycle() -> float:
 
 ## True if all players report the same mixed_frames; warns once if not. Reads under AudioServer.lock().
 func check_drift() -> bool:
+	_drop_freed_players()
 	if players.size() < 2:
 		return true
 	var counts: Array[int] = []
 	AudioServer.lock()
-	for p in players:
-		counts.append(p.get_mixed_frames())
+	_read_clocks_locked(counts)
 	AudioServer.unlock()
 	return check_drift_values(counts)
 
@@ -187,6 +212,8 @@ func _process(delta: float) -> void:
 func _now_frame() -> int:
 	if frame_source.is_valid():
 		return int(frame_source.call())
+	if not players.is_empty() and not is_instance_valid(players[0]):
+		_drop_freed_players()
 	if players.is_empty():
 		return 0
 	return players[0].get_mixed_frames()
