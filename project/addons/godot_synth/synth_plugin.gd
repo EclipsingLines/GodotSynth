@@ -38,7 +38,7 @@ func _enter_tree() -> void:
 	
 	_add_audition()
 	
-	sfx_inspector = load("res://addons/godot_synth/sfx/sfx_recipe_inspector.gd").new()
+	sfx_inspector = load("res://addons/godot_synth/sfx/synth_sfx_recipe_inspector.gd").new()
 	add_inspector_plugin(sfx_inspector)
 	
 	load("res://addons/godot_synth/cue/cue_catalog.gd").register_project_setting()

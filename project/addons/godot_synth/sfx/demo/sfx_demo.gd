@@ -4,12 +4,12 @@ extends Control
 ## Click a recipe to play it (click again: it is never quite the same). The
 ## generator makes a new recipe of a category from a seed, "Mutate" makes a
 ## neighbour of the last one, and "Save" writes it to user:// as a .tres that
-## [SfxPlayer] and the inspector can use.
+## [SynthSfxPlayer] and the inspector can use.
 
 const _SHORTCUTS := "1234567890"
 
-var player: SfxPlayer
-var generated: SfxRecipe
+var player: SynthSfxPlayer
+var generated: SynthSfxRecipe
 var saved_path: String = ""
 
 var _category: OptionButton
@@ -20,7 +20,7 @@ var _mutations: int = 0
 
 
 func _ready() -> void:
-	player = SfxPlayer.new()
+	player = SynthSfxPlayer.new()
 	add_child(player)
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -35,8 +35,8 @@ func _ready() -> void:
 	var grid := GridContainer.new()
 	grid.columns = 4
 	page.add_child(grid)
-	for i in SfxPlayer.BUILTIN.size():
-		var name := SfxPlayer.BUILTIN[i]
+	for i in SynthSfxPlayer.BUILTIN.size():
+		var name := SynthSfxPlayer.BUILTIN[i]
 		var button := _button(name.capitalize(), _play.bind(name))
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		grid.add_child(button)
@@ -59,7 +59,7 @@ func _ready() -> void:
 	row = HBoxContainer.new()
 	page.add_child(row)
 	_category = OptionButton.new()
-	for category: String in SfxGenerator.get_categories():
+	for category: String in SynthSfxGenerator.get_categories():
 		_category.add_item(category)
 	row.add_child(_category)
 	_seed = SpinBox.new()
@@ -84,8 +84,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if key == null or not key.pressed or key.echo:
 		return
 	var index := _SHORTCUTS.find(char(key.unicode)) if key.unicode > 0 else -1
-	if index >= 0 and index < SfxPlayer.BUILTIN.size():
-		_play(SfxPlayer.BUILTIN[index])
+	if index >= 0 and index < SynthSfxPlayer.BUILTIN.size():
+		_play(SynthSfxPlayer.BUILTIN[index])
 
 
 func _heading(text: String) -> Label:
@@ -115,7 +115,7 @@ func _play(name: String) -> void:
 
 
 func _generate() -> void:
-	_use(SfxGenerator.make(_category.get_item_text(_category.selected), int(_seed.value)))
+	_use(SynthSfxGenerator.make(_category.get_item_text(_category.selected), int(_seed.value)))
 	_mutations = 0
 
 
@@ -129,10 +129,10 @@ func _mutate() -> void:
 		_generate()
 		return
 	_mutations += 1
-	_use(SfxGenerator.mutate(generated, 0.3, int(_seed.value) * 1000 + _mutations))
+	_use(SynthSfxGenerator.mutate(generated, 0.3, int(_seed.value) * 1000 + _mutations))
 
 
-func _use(recipe: SfxRecipe) -> void:
+func _use(recipe: SynthSfxRecipe) -> void:
 	generated = recipe
 	saved_path = ""
 	# Only the newest generated sound needs players.

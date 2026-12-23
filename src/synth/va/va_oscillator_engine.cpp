@@ -38,10 +38,7 @@ VAOscillatorEngine::VAOscillatorEngine() :
 		cached_morph_position(0.5f),
 		cached_amplitude(0.0f),
 		cached_pulse_width(0.5f),
-		cached_output_gain(1.0f),
-		use_cached_values(false),
 		mod_update_rate(8) {
-	sample_rate_inv = 1.0f / sample_rate;
 	reset_phases();
 }
 
@@ -93,11 +90,6 @@ void VAOscillatorEngine::advance_phases(float phase_increment) {
 float VAOscillatorEngine::get_wave_sample(WaveHelper::WaveType type, float pulse_width) const {
 	// Band-limited (PolyBLEP) on the waveforms with hard steps.
 	switch (type) {
-		case WaveHelper::NOISE:
-			if (noise_state != 0) {
-				return next_seeded_noise();
-			}
-			return WaveHelper::get_wave_sample_bl(phase, type, pulse_width, phase_dt);
 		case WaveHelper::SUB_SQUARE:
 			return WaveHelper::get_wave_sample_bl(sub_phase, WaveHelper::SUB_SQUARE, pulse_width, phase_dt * 0.5f);
 		case WaveHelper::SUPER_SAW:
@@ -130,6 +122,22 @@ float VAOscillatorEngine::get_morphed_sample(float morph_position, float pulse_w
 		float top_sample = get_blend_sample(top_waveform, pulse_width, t != 0.0f);
 		return middle_sample * (1.0f - t) + top_sample * t;
 	}
+}
+
+float VAOscillatorEngine::get_seeded_sample(float morph_position, float pulse_width) const {
+	// The same blend, with the noise from this voice's generator. A copy, so that
+	// the three functions above stay as notes without a seed need them: a test
+	// for the seed in them measured slower.
+	const bool lower = morph_position <= 0.5f;
+	const float t = lower ? morph_position * 2.0f : (morph_position - 0.5f) * 2.0f;
+	const WaveHelper::WaveType types[3] = { bottom_waveform, middle_waveform, top_waveform };
+	const bool heard[3] = { lower && t != 1.0f, lower ? t != 0.0f : t != 1.0f, !lower && t != 0.0f };
+	float samples[3];
+	for (int i = 0; i < 3; i++) {
+		samples[i] = types[i] == WaveHelper::NOISE ? next_seeded_noise() : get_blend_sample(types[i], pulse_width, heard[i]);
+	}
+	const int from = lower ? 0 : 1;
+	return samples[from] * (1.0f - t) + samples[from + 1] * t;
 }
 
 void VAOscillatorEngine::set_parameter(const String &name, const Ref<ModulatedParameter> &param) {
@@ -185,25 +193,23 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 	}
 
 	// The sample rate can change after construction (set_sample_rate).
-	sample_rate_inv = 1.0f / sample_rate;
+	const float sample_rate_inv = 1.0f / sample_rate;
 
-	// Note plus pitch modulation, in semitones relative to A4 (MIDI 69).
-	float semitones = ctx->get_note() - 69.0f;
-	if (param_pitch) {
-		semitones += param_pitch->get_value(context);
-	}
-	float frequency = use_fast_pitch
-			? 440.0f * PitchHelper::fast_pitch_extended(semitones)
-			: 440.0f * std::pow(2.0f, semitones / 12.0f);
-
-	float phase_increment = frequency * sample_rate_inv;
+	// A seeded note has to be the same wherever its blocks begin, and a block
+	// also ends at any event of another voice. So its modulated pitch is not
+	// read once per block, but with the other parameters in the loop below,
+	// which also makes a fast sweep smooth.
+	const bool follow_pitch = noise_state != 0 && param_pitch && param_pitch->get_mod_source_ptr();
+	float phase_increment = follow_pitch ? phase_dt : pitch_increment(context, use_fast_pitch);
 	// A NaN or infinite pitch would stay in the phase accumulators for good, so
-	// the phases hold still and the whole block is reported as bad (see below).
-	const bool bad_pitch = OutputStage::is_non_finite(phase_increment);
+	// the phases hold still and everything it covers is reported as bad (see below).
+	bool bad_pitch = OutputStage::is_non_finite(phase_increment);
 	if (bad_pitch) {
 		phase_increment = 0.0f;
 	}
-	phase_dt = phase_increment;
+	if (!follow_pitch) {
+		phase_dt = phase_increment;
+	}
 
 	// Calculate time increment per sample
 	double time_increment = 1.0 * sample_rate_inv;
@@ -224,6 +230,10 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 		mod_bases[k] = bases[k];
 	}
 
+	// One test in the loop for what a plain note never does: a bad pitch, or the
+	// noise of a seed. A test of its own for the seed measured slower.
+	const bool seeded = noise_state != 0;
+	bool unusual = bad_pitch || seeded;
 	EffectChain *chain = effect_chain.is_valid() ? effect_chain.ptr() : nullptr;
 	// Velocity 0 and negative notes are silent; the note still runs and ends.
 	const float velocity = ctx->get_note() >= 0.0f && ctx->get_velocity() > 0.0f ? ctx->get_velocity() : 0.0f;
@@ -247,6 +257,12 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 			if (param_pulse_width) {
 				cached_pulse_width = param_pulse_width->get_value(context);
 			}
+			if (follow_pitch) {
+				phase_dt = pitch_increment(context, use_fast_pitch);
+				bad_pitch = OutputStage::is_non_finite(phase_dt);
+				phase_increment = bad_pitch ? 0.0f : phase_dt;
+				unusual = bad_pitch || seeded;
+			}
 			ending.judge(ctx, param_amplitude, param_amplitude ? cached_amplitude : 0.0f, sample_rate);
 		}
 		mod_counter = mod_counter + 1 < mod_update_rate ? mod_counter + 1 : 0;
@@ -265,15 +281,20 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 		// -1 that the output check cannot see. Write NaN instead, so the voice
 		// guard silences and counts it like any other bad sample. The effect
 		// chain is not fed.
-		if (bad_pitch || OutputStage::is_non_finite(cached_pulse_width)) {
-			last_gain = 0.0f;
-			out[i] = std::numeric_limits<float>::quiet_NaN();
-			advance_phases(phase_increment);
-			current_time += time_increment;
-			continue;
+		float sample;
+		if (unlikely(unusual || OutputStage::is_non_finite(cached_pulse_width))) {
+			if (bad_pitch || OutputStage::is_non_finite(cached_pulse_width)) {
+				last_gain = 0.0f;
+				out[i] = std::numeric_limits<float>::quiet_NaN();
+				advance_phases(phase_increment);
+				current_time += time_increment;
+				continue;
+			}
+			sample = get_seeded_sample(cached_morph_position, cached_pulse_width);
+		} else {
+			sample = get_morphed_sample(cached_morph_position, cached_pulse_width);
 		}
 
-		float sample = get_morphed_sample(cached_morph_position, cached_pulse_width);
 		// Apply amplitude (including ADSR envelope)
 		last_gain = cached_amplitude * velocity * gain;
 		// Multiplied in this order: the rounding of the sound stays what it was.
@@ -290,6 +311,18 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 	}
 	// The next block starts one sample on, not on this block's last sample.
 	ctx->set_absolute_time(current_time);
+}
+
+float VAOscillatorEngine::pitch_increment(const Ref<SynthNoteContext> &context, bool use_fast_pitch) const {
+	// Note plus pitch modulation, in semitones relative to A4 (MIDI 69).
+	float semitones = context->get_note() - 69.0f;
+	if (param_pitch) {
+		semitones += param_pitch->get_value(context);
+	}
+	const float frequency = use_fast_pitch
+			? 440.0f * PitchHelper::fast_pitch_extended(semitones)
+			: 440.0f * std::pow(2.0f, semitones / 12.0f);
+	return frequency * (1.0f / sample_rate);
 }
 
 void VAOscillatorEngine::restart_note() {
@@ -340,8 +373,10 @@ void VAOscillatorEngine::fade_out_note() {
 	const int length = CLAMP((int)(STEAL_FADE_SECONDS * sample_rate), 1, (int)STEAL_FADE_CAPACITY);
 	for (int i = 0; i < length; i++) {
 		const float weight = 0.5f + 0.5f * std::cos((float)Math::PI * (float)i / (float)length);
-		steal_fade[(fade_start + i) % STEAL_FADE_CAPACITY] += get_morphed_sample(cached_morph_position, cached_pulse_width) * last_gain * weight;
-		advance_phases(phase_dt);
+		const float sample = noise_state == 0 ? get_morphed_sample(cached_morph_position, cached_pulse_width)
+											  : get_seeded_sample(cached_morph_position, cached_pulse_width);
+		steal_fade[(fade_start + i) % STEAL_FADE_CAPACITY] += sample * last_gain * weight;
+		advance_phases(OutputStage::is_non_finite(phase_dt) ? 0.0f : phase_dt);
 	}
 	fade_frames = MAX(fade_frames, length);
 	last_gain = 0.0f;

@@ -1,7 +1,7 @@
-[gd_resource type="Resource" script_class="SfxRecipe" format=3]
+[gd_resource type="Resource" script_class="SynthSfxRecipe" format=3]
 
-[ext_resource type="Script" path="res://addons/godot_synth/sfx/sfx_recipe.gd" id="1_d11cm"]
-[ext_resource type="Script" path="res://addons/godot_synth/sfx/sfx_variation.gd" id="2_cv7n6"]
+[ext_resource type="Script" path="res://addons/godot_synth/sfx/synth_sfx_recipe.gd" id="1_d11cm"]
+[ext_resource type="Script" path="res://addons/godot_synth/sfx/synth_sfx_variation.gd" id="2_cv7n6"]
 
 [sub_resource type="ADSR" id="ADSR_2lf8v"]
 attack = 0.002

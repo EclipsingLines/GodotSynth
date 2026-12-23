@@ -5,10 +5,10 @@ title: Sound Effects
 
 # Sound Effects
 
-`SfxPlayer` plays a coin, a footstep or a laser from one line, and no two shots sound quite the same.
+`SynthSfxPlayer` plays a coin, a footstep or a laser from one line, and no two shots sound quite the same.
 
 ```gdscript
-var sfx := SfxPlayer.new()
+var sfx := SynthSfxPlayer.new()
 
 func _ready() -> void:
     add_child(sfx)
@@ -32,11 +32,31 @@ sfx.play("laser", {"seed": seed_used})                # and hear exactly it agai
 
 `variation` goes from 0 (every shot alike) to 1 (as much as the recipe allows). The node has the same setting for all shots, and `volume_db` and `bus` for everything it plays.
 
-The same seed and options give the same samples, noise included, for recipes built on `VASynthConfiguration`. Other configurations repeat too, as long as they have no voice effects and no random modulation source. A `master_effect_chain` is shared by all shots and keeps what it heard, so put effects in the voice `effect_chain`.
+The same seed and options give the same samples, whatever else is sounding, noise oscillators included, for recipes built on `VASynthConfiguration`. Other configurations repeat too, as long as they have no voice effects. A random modulation source, an `LFO` with the noise wave, never repeats, on the virtual analog engine either; the inspector warns about it. A `master_effect_chain` is shared by all shots and keeps what it heard, so put effects in the voice `effect_chain`.
+
+## How loud
+
+The ready-made and generated sounds are all about equally loud. That a footstep should be quieter than an explosion is a decision of your game, and there are three places to make it:
+
+- in the recipe: `volume_db` of a duplicate of it (a layer has its own, so lower both),
+- on the shot: `sfx.play("footstep_wood", {"volume_db": -12.0})`,
+- on the node or the bus: the node's `volume_db` and `bus`, for everything that plays there.
+
+Many shots at once add up and can pass full scale: four loud ones in one frame already can. Give the node a bus of its own and put an `AudioEffectHardLimiter` on it (see [A limiter for the sum of your players](effects.html#a-limiter-for-the-sum-of-your-players)).
+
+## Pausing
+
+`SynthSfxPlayer` follows its `process_mode` like other nodes. In a paused tree a node with the default mode plays nothing: `play()` returns -1 and no shot is kept for later. Shots that are sounding when the pause begins stop where they are and go on when it ends; call `stop_all()` before pausing if they should not. **Menu sounds need a player with `process_mode` set to `PROCESS_MODE_ALWAYS`**:
+
+```gdscript
+var menu_sfx := SynthSfxPlayer.new()
+menu_sfx.process_mode = Node.PROCESS_MODE_ALWAYS
+add_child(menu_sfx)
+```
 
 ## Your own recipes
 
-A `SfxRecipe` is a resource you edit in the inspector. Duplicate a ready-made one, or make a new one:
+A `SynthSfxRecipe` is a resource you edit in the inspector. Duplicate a ready-made one, or make a new one:
 
 | Setting | Meaning |
 |---|---|
@@ -54,18 +74,22 @@ Use your recipes by putting them in the node's `recipes` dictionary, or pass the
 
 ## Many shots at once
 
-- At most `max_shots` of a recipe sound in one `SfxPlayer`. One more releases the **oldest**: it is the furthest into its decay, and the newest is what the player just did.
+- At most `max_shots` of a recipe sound in one `SynthSfxPlayer`. One more releases the **oldest**: it is the furthest into its decay, and the newest is what the player just did.
 - A shot that has not started yet cannot give way: in a burst within one mix block, the first `max_shots` are heard.
 - A shot within `min_interval` seconds of the last one of the same recipe is left out, so ten coins in one frame are one coin.
 - `play()` returns the seed of the shot, or -1 when nothing was played.
 
-Players and voices are made when the node enters the scene (for `recipes` and the ready-made ones), so a first shot costs what any other does. A recipe passed as a resource is prepared at its first shot; call `prepare(recipe)` earlier to avoid that, and again after editing its configuration. Of recipes that are not listed by name, such as generated ones, the 16 last played stay ready. Set `use_builtin_recipes` to false if you only use your own.
+## How many players
+
+One `SynthSfxPlayer` is enough for a game, for example as an autoload. A second one is useful for a different bus or process mode, such as the menu. Do not give every enemy its own: each node has its own voices and its own shot limits.
+
+The players and voices of the recipes in the node's `recipes` are made when it enters the scene. A ready-made recipe, or one passed to `play()` as a resource, is prepared at its first shot, which takes a few milliseconds once. If that matters, call `prepare(sfx.get_recipe("explosion"))` while the game loads, or set `prepare_builtins_on_ready` to make all ready-made ones at the start: about 150 voices, so only on the one node that needs them. Call `prepare()` again after editing a configuration; another configuration or a raised `max_shots` is noticed by itself. Of recipes that are not listed by name, such as generated ones, the 16 last played stay ready. Set `use_builtin_recipes` to false if you only use your own.
 
 ## Generator
 
 ```gdscript
-var laser := SfxGenerator.make("laser", 1234)        # the same seed, the same sound
-var cousin := SfxGenerator.mutate(laser, 0.3, 1)     # a neighbour of it
+var laser := SynthSfxGenerator.make("laser", 1234)        # the same seed, the same sound
+var cousin := SynthSfxGenerator.mutate(laser, 0.3, 1)     # a neighbour of it
 sfx.play(cousin)
 ResourceSaver.save(cousin, "res://sounds/my_laser.tres")
 ```

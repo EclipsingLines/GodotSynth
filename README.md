@@ -47,7 +47,7 @@ On Linux, MIDI needs an ALSA sound device (`/dev/snd`).
 - **Polyphonic Playback**: Support for multiple simultaneous voices
 - **Preset System**: Create and save your own sound presets
 - **Babbling Characters**: `BabbleVoice` gives dialogue cheerful gibberish, one sound per syllable, while the text appears. See [Babbling Characters](docs/babble-voices.md)
-- **Sound Effects**: `SfxPlayer` plays coins, footsteps, lasers and more from one line, never quite the same twice, from recipes you can edit, generate or bake. See [Sound Effects](docs/sound-effects.md)
+- **Sound Effects**: `SynthSfxPlayer` plays coins, footsteps, lasers and more from one line, never quite the same twice, from recipes you can edit, generate or bake. See [Sound Effects](docs/sound-effects.md)
 
 ## Adaptive Music
 

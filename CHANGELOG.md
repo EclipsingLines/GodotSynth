@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Sound effects from recipes: `SfxPlayer.play("coin")` plays one of 13 ready-made sounds, a little different every time, with a seed to hear a shot again, limits on simultaneous shots, and your own `SfxRecipe` resources with variations and an optional second layer. `SfxGenerator.make()` and `mutate()` make new ones, `SfxRecipe.bake()` renders one to an `AudioStreamWAV`, and there is a demo scene (`tests/test_sfx.gd`).
+- Sound effects from recipes: `SynthSfxPlayer.play("coin")` plays one of 13 ready-made sounds, a little different every time, with a seed to hear a shot again, limits on simultaneous shots, and your own `SynthSfxRecipe` resources with variations and an optional second layer. `SynthSfxGenerator.make()` and `mutate()` make new ones, `SynthSfxRecipe.bake()` renders one to an `AudioStreamWAV`, and there is a demo scene (`tests/test_sfx.gd`).
 - A `seed` control on `VASynthConfiguration` voices: a note sent with a seed of 1 or more repeats sample for sample, noise included. Without one, nothing changes.
 - Code completion in the **Cue** dock, as you type and on Ctrl+Space: statements, functions, methods, instruments (project catalog and saved patches included), scales, notes, the states and params of the file and an instrument's controls, with a hint of the arguments inside a call (`tests/test_cue_completion.gd`, `tests/test_cue_typing.gd`)
 - Help on hover in the **Cue** dock, with signatures and examples, and wavy underlines under the words that errors and warnings are about

@@ -1,15 +1,20 @@
 @tool
 extends EditorInspectorPlugin
-## On top of an SfxRecipe in the inspector: what is wrong with it, and a button
+## On top of an SynthSfxRecipe in the inspector: what is wrong with it, and a button
 ## that plays one shot.
 
 
 func _can_handle(object: Object) -> bool:
-	return object is SfxRecipe
+	return object is SynthSfxRecipe
 
 
 func _parse_begin(object: Object) -> void:
-	var recipe := object as SfxRecipe
+	add_custom_control(make_strip(object as SynthSfxRecipe))
+
+
+## The warning and the button for one recipe. A function of its own, so that it
+## can be tried outside the editor.
+static func make_strip(recipe: SynthSfxRecipe) -> VBoxContainer:
 	var box := VBoxContainer.new()
 	var warning := Label.new()
 	warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -26,7 +31,12 @@ func _parse_begin(object: Object) -> void:
 		if player.stream != null:
 			player.play())
 	show_problems.call()
+	# Also after an edit or an undo, for as long as this strip is shown.
+	recipe.changed.connect(show_problems)
+	box.tree_exiting.connect(func() -> void:
+		if recipe.changed.is_connected(show_problems):
+			recipe.changed.disconnect(show_problems))
 	box.add_child(warning)
 	box.add_child(button)
 	box.add_child(player)
-	add_custom_control(box)
+	return box

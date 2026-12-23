@@ -28,12 +28,6 @@ private:
 	ModulatedParameter *param_amplitude = nullptr;
 	ModulatedParameter *param_pitch = nullptr;
 	ModulatedParameter *param_pulse_width = nullptr;
-	ModulatedParameter *param_seed = nullptr;
-
-	// State of this voice's own noise generator, for a note with a "seed": the
-	// same seed then gives the same noise. 0 means no seed, so the shared
-	// generator of WaveHelper is used.
-	mutable uint32_t noise_state = 0;
 
 	// Audio thread, on a note's first block, after its controls are set.
 	void apply_seed();
@@ -48,8 +42,11 @@ private:
 	float mod_bases[4] = {};
 
 	void restart_note();
+	// Phase increment of the note's pitch at its current time.
+	_NO_INLINE_ float pitch_increment(const Ref<SynthNoteContext> &context, bool use_fast_pitch) const;
 
-	// Phase increment of the current block, for PolyBLEP.
+	// Phase increment of the current block, for PolyBLEP. A seeded note with a
+	// modulated pitch keeps it from block to block, not finite if that is bad.
 	float phase_dt = 0.0f;
 
 	// The fade of a note this engine was taken from: its oscillator, rendered
@@ -76,11 +73,14 @@ private:
 	float cached_morph_position;
 	float cached_amplitude;
 	float cached_pulse_width;
-	float cached_output_gain;
-	bool use_cached_values;
-
-	float sample_rate_inv;
+	// The members of a seed take no more room than unused ones left: a larger
+	// engine measured slower.
+	// State of this voice's own noise generator, for a note with a "seed": the
+	// same seed then gives the same noise. 0 means no seed, so the shared
+	// generator of WaveHelper is used.
+	mutable uint32_t noise_state = 0;
 	int mod_update_rate;
+	ModulatedParameter *param_seed = nullptr;
 
 protected:
 	static void _bind_methods();
@@ -97,6 +97,9 @@ protected:
 
 	// Helper method to get a sample from the morphed waveform
 	float get_morphed_sample(float morph_position, float pulse_width) const;
+
+	// The same with this voice's own noise, for a note with a seed.
+	float get_seeded_sample(float morph_position, float pulse_width) const;
 
 	// Advance all phase accumulators by one sample.
 	void advance_phases(float phase_increment);

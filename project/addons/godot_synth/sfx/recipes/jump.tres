@@ -1,7 +1,7 @@
-[gd_resource type="Resource" script_class="SfxRecipe" format=3]
+[gd_resource type="Resource" script_class="SynthSfxRecipe" format=3]
 
-[ext_resource type="Script" path="res://addons/godot_synth/sfx/sfx_recipe.gd" id="1_xq8as"]
-[ext_resource type="Script" path="res://addons/godot_synth/sfx/sfx_variation.gd" id="2_erhy3"]
+[ext_resource type="Script" path="res://addons/godot_synth/sfx/synth_sfx_recipe.gd" id="1_xq8as"]
+[ext_resource type="Script" path="res://addons/godot_synth/sfx/synth_sfx_variation.gd" id="2_erhy3"]
 
 [sub_resource type="ADSR" id="ADSR_xsw0n"]
 attack = 0.005
@@ -33,8 +33,27 @@ resonance_base_value = 0.1
 resonance_parameter = SubResource("ModulatedParameter_02k7n")
 gain_parameter = SubResource("ModulatedParameter_ic6js")
 
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_hpc1"]
+base_value = 50.0
+mod_min = 20.0
+mod_max = 20000.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_hpg1"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_hpr1"]
+base_value = 0.1
+
+[sub_resource type="HighPassFilter" id="HighPassFilter_dc1"]
+cutoff_base_value = 50.0
+cutoff_parameter = SubResource("ModulatedParameter_hpc1")
+resonance_base_value = 0.1
+resonance_parameter = SubResource("ModulatedParameter_hpr1")
+gain_parameter = SubResource("ModulatedParameter_hpg1")
+
 [sub_resource type="EffectChain" id="EffectChain_fikjq"]
-effects = Array[SynthAudioEffect]([SubResource("LowPassFilter_f44ht")])
+effects = Array[SynthAudioEffect]([SubResource("LowPassFilter_f44ht"), SubResource("HighPassFilter_dc1")])
 
 [sub_resource type="ModulatedParameter" id="ModulatedParameter_pb1l1"]
 

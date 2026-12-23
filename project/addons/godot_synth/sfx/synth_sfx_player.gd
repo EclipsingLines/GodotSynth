@@ -1,15 +1,19 @@
 @icon("res://addons/godot_synth/icons/synth_player.svg")
-class_name SfxPlayer
+class_name SynthSfxPlayer
 extends Node
-## Plays sound effects from [SfxRecipe]s, a little different every time.
+## Plays sound effects from [SynthSfxRecipe]s, a little different every time.
 ##
 ## [codeblock]
-## $SfxPlayer.play("coin")
+## $SynthSfxPlayer.play("coin")
 ## [/codeblock]
 ## A name is looked up in [member recipes], then among the ready-made ones (see
-## [method get_builtin_names]). The players and voices are made when the node
-## enters the scene, so that a shot costs next to nothing. The sounds have no
-## position.
+## [method get_builtin_names]). The players and voices of [member recipes] are
+## made when the node enters the scene, those of a ready-made recipe at its first
+## shot (see [member prepare_builtins_on_ready]). One node is enough for a game.
+## The sounds have no position.
+## [br][br]
+## While the tree is paused a node with the default process mode plays nothing:
+## give one for menu sounds [constant Node.PROCESS_MODE_ALWAYS].
 
 ## The ready-made recipes, saved in [code]sfx/recipes/[/code]. Duplicate one to
 ## change it.
@@ -23,9 +27,13 @@ const _DIR := "res://addons/godot_synth/sfx/recipes/"
 const Output = preload("res://addons/godot_synth/sfx/sfx_output.gd")
 
 ## Your own recipes by name. A name here wins over a ready-made one.
-@export var recipes: Dictionary[String, SfxRecipe] = {}
+@export var recipes: Dictionary[String, SynthSfxRecipe] = {}
 ## Also offer the ready-made recipes by name.
 @export var use_builtin_recipes: bool = true
+## Make the players of all ready-made recipes when the node enters the scene,
+## instead of each at its first shot. That costs memory and start-up time, for
+## every node, and saves a few milliseconds once per recipe.
+@export var prepare_builtins_on_ready: bool = false
 ## How much shots differ, when [method play] does not say: 0 not at all, 1 as the
 ## recipe allows.
 @export_range(0.0, 1.0, 0.01) var variation: float = 1.0
@@ -40,9 +48,10 @@ const Output = preload("res://addons/godot_synth/sfx/sfx_output.gd")
 		bus = value
 		_apply_output()
 
-# Recipe instance id -> {recipe, outputs, shots: Array of contexts arrays, last: seconds}.
+# Recipe instance id -> {recipe, outputs, engines and configurations (one per part
+# that has one), polyphony, shots: Array of contexts arrays, last: seconds}.
 var _banks: Dictionary = {}
-var _builtin: Dictionary = {} # name -> SfxRecipe
+var _builtin: Dictionary = {} # name -> SynthSfxRecipe
 var _rng := RandomNumberGenerator.new()
 var _last_seed: int = -1
 var _dropped: int = 0
@@ -60,7 +69,7 @@ func _ready() -> void:
 	for name: String in recipes:
 		if recipes[name] != null:
 			prepare(recipes[name])
-	if use_builtin_recipes:
+	if use_builtin_recipes and prepare_builtins_on_ready:
 		for name: String in BUILTIN:
 			if not recipes.has(name):
 				prepare(get_recipe(name))
@@ -72,7 +81,7 @@ static func get_builtin_names() -> PackedStringArray:
 
 
 ## The recipe [method play] would use for [param name], or [code]null[/code].
-func get_recipe(name: String) -> SfxRecipe:
+func get_recipe(name: String) -> SynthSfxRecipe:
 	if recipes.has(name):
 		return recipes[name]
 	if not use_builtin_recipes or name not in BUILTIN:
@@ -86,23 +95,25 @@ func get_recipe(name: String) -> SfxRecipe:
 ## shot. Of recipes that are neither in [member recipes] nor ready-made, such as
 ## generated ones, only the [constant MAX_UNLISTED] last played are kept ready.
 ## Call it again after editing a configuration that the recipe already had:
-## the voices keep a copy. Another configuration or layer is noticed by itself.
-func prepare(recipe: SfxRecipe) -> void:
+## the voices keep a copy. Another configuration or layer, or a raised
+## [member SynthSfxRecipe.max_shots], is noticed by itself.
+func prepare(recipe: SynthSfxRecipe) -> void:
 	if recipe == null:
 		return
 	_forget(recipe.get_instance_id())
 	for problem: String in recipe.get_problems():
-		push_warning("SfxPlayer: %s: %s" % [_name_of(recipe), problem])
+		push_warning("SynthSfxPlayer: %s: %s" % [_name_of(recipe), problem])
 	var outputs: Array[Output] = []
-	var configurations: Array = []
-	for part: SfxRecipe in recipe.parts():
-		if part.configuration == null:
-			continue
-		configurations.append(part.configuration)
-		# Twice the shots: a released one still sounds while its successor starts.
-		outputs.append(Output.new(self, part.configuration, clampi(recipe.max_shots * 2 + 2, 4, 32)))
+	var configurations := _configurations_of(recipe)
+	# For roll() to read the parameters from, so that a shot builds no engine.
+	var engines: Array = []
+	var polyphony := _polyphony_of(recipe)
+	for configuration: SynthConfiguration in configurations:
+		engines.append(configuration.create_engine())
+		outputs.append(Output.new(self, configuration, polyphony))
 		outputs.back().set_output(bus, volume_db)
-	_banks[recipe.get_instance_id()] = {"recipe": recipe, "outputs": outputs, "configurations": configurations, "shots": [], "last": -INF, "used": Time.get_ticks_usec() / 1.0e6}
+	_banks[recipe.get_instance_id()] = {"recipe": recipe, "outputs": outputs, "engines": engines, "configurations": configurations,
+			"polyphony": polyphony, "shots": [], "last": -INF, "used": Time.get_ticks_usec() / 1.0e6}
 	_trim(recipe)
 
 
@@ -114,20 +125,27 @@ func prepare(recipe: SfxRecipe) -> void:
 ## one, every shot takes a new seed.
 ## [br][br]
 ## Returns the seed of the shot, or -1 if nothing was played: an unknown name, a
-## node outside the tree, a shot within [member SfxRecipe.min_interval] of the
-## last one, one more than [member SfxRecipe.max_shots] before the first of them
+## node outside the tree or one that cannot process (a paused tree), a shot within [member SynthSfxRecipe.min_interval] of the
+## last one, one more than [member SynthSfxRecipe.max_shots] before the first of them
 ## has started, or one that no longer fits the mixer's queue.
 func play(recipe_or_name: Variant, options: Dictionary = {}) -> int:
 	var recipe := _resolve(recipe_or_name)
 	if recipe == null:
 		return -1
 	if not is_inside_tree():
-		push_warning("SfxPlayer: play() needs the node to be in the scene tree.")
+		push_warning("SynthSfxPlayer: play() needs the node to be in the scene tree.")
 		return -1
-	var chosen := SfxRecipe.read_options(options)
-	if not _banks.has(recipe.get_instance_id()):
+	# A paused player would keep the shot, and all of them would sound at once
+	# when the tree goes on.
+	if not can_process():
+		return -1
+	var chosen := SynthSfxRecipe.read_options(options)
+	var id := recipe.get_instance_id()
+	# Made at the first shot, and again for another configuration or layer since,
+	# or for more shots at once than there are voices for.
+	if not _banks.has(id) or _banks[id].configurations != _configurations_of(recipe) or _banks[id].polyphony < _polyphony_of(recipe):
 		prepare(recipe)
-	var bank: Dictionary = _banks[recipe.get_instance_id()]
+	var bank: Dictionary = _banks[id]
 	var time := Time.get_ticks_usec() / 1.0e6
 	if time - bank.last < recipe.min_interval:
 		return -1
@@ -137,13 +155,8 @@ func play(recipe_or_name: Variant, options: Dictionary = {}) -> int:
 		if shot_seed == _last_seed:
 			shot_seed ^= 1
 		_last_seed = shot_seed
-	var shot := recipe.roll(shot_seed, chosen.get("variation", variation), chosen.get("pitch", 0.0), chosen.get("volume_db", 0.0))
+	var shot := recipe.roll(shot_seed, chosen.get("variation", variation), chosen.get("pitch", 0.0), chosen.get("volume_db", 0.0), bank.engines)
 	var outputs: Array = bank.outputs
-	if shot.map(func(part: Dictionary) -> Variant: return part.configuration) != bank.configurations:
-		# Another configuration or layer since the players were made.
-		prepare(recipe)
-		bank = _banks[recipe.get_instance_id()]
-		outputs = bank.outputs
 	if shot.is_empty():
 		return -1
 	# The mixer's queue has a fixed size: what does not fit is left out quietly.
@@ -190,8 +203,22 @@ func _unlisted() -> Array:
 	return _banks.keys().filter(func(id: int) -> bool: return _banks[id].recipe not in kept)
 
 
+# The configuration of each part that has one, in the order roll() gives them.
+static func _configurations_of(recipe: SynthSfxRecipe) -> Array:
+	var out: Array = []
+	for part: SynthSfxRecipe in recipe.parts():
+		if part.configuration != null:
+			out.append(part.configuration)
+	return out
+
+
+# Twice the shots: a released one still sounds while its successor starts.
+static func _polyphony_of(recipe: SynthSfxRecipe) -> int:
+	return clampi(recipe.max_shots * 2 + 2, 4, 32)
+
+
 # A game may play a new recipe every time: the longest unused make room.
-func _trim(newest: SfxRecipe) -> void:
+func _trim(newest: SynthSfxRecipe) -> void:
 	var others := _unlisted()
 	others.erase(newest.get_instance_id())
 	if newest in recipes.values() or newest in _builtin.values() or others.size() < MAX_UNLISTED:
@@ -224,18 +251,20 @@ func get_dropped_shot_count() -> int:
 	return _dropped
 
 
-func _resolve(recipe_or_name: Variant) -> SfxRecipe:
-	if recipe_or_name is SfxRecipe:
+func _resolve(recipe_or_name: Variant) -> SynthSfxRecipe:
+	if recipe_or_name is SynthSfxRecipe:
 		return recipe_or_name
 	if recipe_or_name is String or recipe_or_name is StringName:
 		var found := get_recipe(String(recipe_or_name))
-		if found == null:
+		if found == null and recipes.has(String(recipe_or_name)):
+			push_warning("SynthSfxPlayer: '%s' in recipes is empty, so nothing is played." % recipe_or_name)
+		elif found == null:
 			var names: Array = recipes.keys()
 			if use_builtin_recipes:
-				names.append_array(BUILTIN)
-			push_warning("SfxPlayer: there is no recipe '%s'. Recipes: %s." % [recipe_or_name, ", ".join(names)])
+				names.append_array(BUILTIN.filter(func(name: String) -> bool: return not recipes.has(name)))
+			push_warning("SynthSfxPlayer: there is no recipe '%s'. Recipes: %s." % [recipe_or_name, ", ".join(names)])
 		return found
-	push_warning("SfxPlayer: play() takes a recipe or its name, not %s." % type_string(typeof(recipe_or_name)))
+	push_warning("SynthSfxPlayer: play() takes a recipe or its name, not %s." % type_string(typeof(recipe_or_name)))
 	return null
 
 
@@ -285,7 +314,7 @@ func _apply_output() -> void:
 			output.set_output(bus, volume_db)
 
 
-func _name_of(recipe: SfxRecipe) -> String:
+func _name_of(recipe: SynthSfxRecipe) -> String:
 	for name: String in recipes:
 		if recipes[name] == recipe:
 			return name

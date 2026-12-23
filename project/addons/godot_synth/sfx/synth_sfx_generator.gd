@@ -1,12 +1,12 @@
 @tool
-class_name SfxGenerator
+class_name SynthSfxGenerator
 extends RefCounted
 ## Makes random sound effect recipes by category, and variants of a recipe.
 ##
 ## [codeblock]
-## var laser := SfxGenerator.make("laser", 1234)
-## $SfxPlayer.play(laser)
-## var cousin := SfxGenerator.mutate(laser, 0.3, 1)
+## var laser := SynthSfxGenerator.make("laser", 1234)
+## $SynthSfxPlayer.play(laser)
+## var cousin := SynthSfxGenerator.mutate(laser, 0.3, 1)
 ## [/codeblock]
 ## The same category and seed give the same recipe. Each result is rendered to set
 ## its level and to check it, so that none is silent, clipping or endless; that
@@ -42,9 +42,9 @@ static func get_categories() -> PackedStringArray:
 
 ## A random recipe of [param category] (see [method get_categories]), or
 ## [code]null[/code] with a warning for another word.
-static func make(category: String, recipe_seed: int) -> SfxRecipe:
+static func make(category: String, recipe_seed: int) -> SynthSfxRecipe:
 	if category not in CATEGORIES:
-		push_warning("SfxGenerator: there is no category '%s'. Categories: %s." % [category, ", ".join(CATEGORIES)])
+		push_warning("SynthSfxGenerator: there is no category '%s'. Categories: %s." % [category, ", ".join(CATEGORIES)])
 		return null
 	var rng := RandomNumberGenerator.new()
 	for attempt in _ATTEMPTS:
@@ -54,39 +54,41 @@ static func make(category: String, recipe_seed: int) -> SfxRecipe:
 		if _level(recipe):
 			recipe.resource_name = "%s %d" % [category, recipe_seed]
 			return recipe
-	push_warning("SfxGenerator: no usable '%s' from seed %d; this is the ready-made one." % [category, recipe_seed])
+	push_warning("SynthSfxGenerator: no usable '%s' from seed %d; this is the ready-made one." % [category, recipe_seed])
 	var ready: String = {"footstep": "footstep_stone", "blip": "menu_move"}.get(category, category)
-	return (load("res://addons/godot_synth/sfx/recipes/%s.tres" % ready) as SfxRecipe).duplicate(true)
+	return (load("res://addons/godot_synth/sfx/recipes/%s.tres" % ready) as SynthSfxRecipe).duplicate(true)
 
 
 ## A neighbour of [param recipe]: its note, length, envelope, pitch movement and
 ## filters moved by up to [param amount] (0..1). The recipe given is not changed.
 ## If no usable neighbour is found, the result is a plain copy.
-static func mutate(recipe: SfxRecipe, amount: float, recipe_seed: int) -> SfxRecipe:
+static func mutate(recipe: SynthSfxRecipe, amount: float, recipe_seed: int) -> SynthSfxRecipe:
 	if recipe == null:
-		push_warning("SfxGenerator: mutate() needs a recipe.")
+		push_warning("SynthSfxGenerator: mutate() needs a recipe.")
 		return null
 	var by := clampf(amount, 0.0, 1.0) if is_finite(amount) else 0.0
+	if by == 0.0:
+		return copy(recipe) # Levelling it again would be a change.
 	var rng := RandomNumberGenerator.new()
 	for attempt in _ATTEMPTS:
 		rng.seed = hash([recipe_seed, attempt])
 		var out := copy(recipe)
-		for part: SfxRecipe in out.parts():
+		for part: SynthSfxRecipe in out.parts():
 			_mutate_part(part, by, rng)
 		if _level(out) and is_usable(out):
 			return out
-	push_warning("SfxGenerator: no usable variant at seed %d; this is a copy." % recipe_seed)
+	push_warning("SynthSfxGenerator: no usable variant at seed %d; this is a copy." % recipe_seed)
 	return copy(recipe)
 
 
 ## Whether a recipe's plain shot is neither silent, clipping nor endless.
-static func is_usable(recipe: SfxRecipe) -> bool:
+static func is_usable(recipe: SynthSfxRecipe) -> bool:
 	var levels := _measure(recipe)
 	return not levels.is_empty() and levels.peak >= MIN_PEAK_DB and levels.peak <= MAX_PEAK_DB + 0.1
 
 
 # {peak, loudest 50 ms} of the plain shot in dB, or {} if it cannot be used at all.
-static func _measure(recipe: SfxRecipe) -> Dictionary:
+static func _measure(recipe: SynthSfxRecipe) -> Dictionary:
 	var frames := recipe.render(1, {"variation": 0.0}, _CHECK_RATE)
 	if frames.is_empty() or frames.size() > MAX_SOUND_SECONDS * _CHECK_RATE:
 		return {}
@@ -107,13 +109,13 @@ static func _measure(recipe: SfxRecipe) -> Dictionary:
 
 # Turns all parts up or down together, so that a set of generated sounds is even.
 # True if the peak this gives, taking the level to act linearly, is in range.
-static func _level(recipe: SfxRecipe) -> bool:
+static func _level(recipe: SynthSfxRecipe) -> bool:
 	var levels := _measure(recipe)
 	if levels.is_empty() or levels.peak < -60.0:
 		return false
 	var gain := minf(TARGET_LEVEL_DB - levels.level, MAX_PEAK_DB - levels.peak)
 	var exact := true
-	for part: SfxRecipe in recipe.parts():
+	for part: SynthSfxRecipe in recipe.parts():
 		var wanted := snappedf(part.volume_db + gain, 0.1)
 		part.volume_db = clampf(wanted, -60.0, 0.0)
 		exact = exact and part.volume_db == wanted
@@ -124,7 +126,7 @@ static func _level(recipe: SfxRecipe) -> bool:
 
 
 ## A copy of a recipe that shares nothing with it.
-static func copy(recipe: SfxRecipe) -> SfxRecipe:
+static func copy(recipe: SynthSfxRecipe) -> SynthSfxRecipe:
 	var out := _copy_part(recipe)
 	if recipe.layer != null and recipe.layer != recipe:
 		# One level only: a layer's own layer is ignored anyway.
@@ -132,16 +134,16 @@ static func copy(recipe: SfxRecipe) -> SfxRecipe:
 	return out
 
 
-static func _copy_part(recipe: SfxRecipe) -> SfxRecipe:
-	var out := SfxRecipe.new()
+static func _copy_part(recipe: SynthSfxRecipe) -> SynthSfxRecipe:
+	var out := SynthSfxRecipe.new()
 	for property: String in ["note", "length", "volume_db", "delay", "max_shots", "min_interval"]:
 		out.set(property, recipe.get(property))
 	if recipe.configuration != null:
 		out.configuration = _copy_configuration(recipe.configuration)
-	var variations: Array[SfxVariation] = []
-	for v: SfxVariation in recipe.variations:
+	var variations: Array[SynthSfxVariation] = []
+	for v: SynthSfxVariation in recipe.variations:
 		if v != null:
-			variations.append(SfxVariation.make(v.parameter, v.low, v.high, v.spread))
+			variations.append(SynthSfxVariation.make(v.parameter, v.low, v.high, v.spread))
 	out.variations = variations
 	return out
 
@@ -167,10 +169,10 @@ static func _copy_configuration(source: SynthConfiguration) -> SynthConfiguratio
 	return out
 
 
-static func _mutate_part(part: SfxRecipe, by: float, rng: RandomNumberGenerator) -> void:
+static func _mutate_part(part: SynthSfxRecipe, by: float, rng: RandomNumberGenerator) -> void:
 	# An octave-wide step would leave the family, so up to 5 semitones.
 	part.note = snappedf(clampf(part.note + rng.randf_range(-5.0, 5.0) * by, 0.0, 127.0), 0.01)
-	part.length = snappedf(clampf(part.length * _ratio(rng, 0.7 * by), 0.01, SfxRecipe.MAX_LENGTH), 0.001)
+	part.length = snappedf(clampf(part.length * _ratio(rng, 0.7 * by), 0.01, SynthSfxRecipe.MAX_LENGTH), 0.001)
 	var configuration := part.configuration
 	if configuration == null:
 		return
@@ -285,27 +287,27 @@ static func _filter(type: String, cutoff: float, resonance: float = 0.1, sweep: 
 
 
 static func _recipe(configuration: SynthConfiguration, note: float, length: float, volume_db: float,
-		variations: Array = [], delay: float = 0.0) -> SfxRecipe:
-	var out := SfxRecipe.new()
+		variations: Array = [], delay: float = 0.0) -> SynthSfxRecipe:
+	var out := SynthSfxRecipe.new()
 	out.configuration = configuration
 	# Rounded, so that a saved recipe loads with the very same numbers.
 	out.note = snappedf(note, 0.01)
 	out.length = snappedf(length, 0.001)
 	out.volume_db = snappedf(volume_db, 0.1)
 	out.delay = snappedf(delay, 0.001)
-	var typed: Array[SfxVariation] = []
+	var typed: Array[SynthSfxVariation] = []
 	for v: Array in variations:
-		typed.append(SfxVariation.make(v[0], v[1], v[2], SfxVariation.Spread.MIDDLE))
+		typed.append(SynthSfxVariation.make(v[0], v[1], v[2], SynthSfxVariation.Spread.MIDDLE))
 	out.variations = typed
 	return out
 
 
 # --- Categories --------------------------------------------------------------
 
-static func _random(category: String, rng: RandomNumberGenerator) -> SfxRecipe:
+static func _random(category: String, rng: RandomNumberGenerator) -> SynthSfxRecipe:
 	var r := rng.randf_range
 	var vary := [["pitch", -0.7, 0.7], ["volume_db", -1.5, 1.0]]
-	var out: SfxRecipe
+	var out: SynthSfxRecipe
 	match category:
 		"coin":
 			var step: float = [3, 4, 5, 7, 12][rng.randi() % 5]

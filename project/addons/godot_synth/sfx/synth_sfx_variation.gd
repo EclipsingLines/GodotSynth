@@ -1,7 +1,7 @@
 @tool
-class_name SfxVariation
+class_name SynthSfxVariation
 extends Resource
-## How one setting of an [SfxRecipe] differs from shot to shot.
+## How one setting of an [SynthSfxRecipe] differs from shot to shot.
 ##
 ## [member parameter] is one of:
 ## [br]- [code]pitch[/code]: semitones.
@@ -13,7 +13,7 @@ extends Resource
 ## [br][br]
 ## Each shot draws a value from [member low] to [member high] and adds it to what
 ## the recipe and its configuration are set to, so 0 is the sound as designed.
-## The [code]variation[/code] amount of [method SfxPlayer.play] scales it.
+## The [code]variation[/code] amount of [method SynthSfxPlayer.play] scales it.
 
 ## How the drawn values are spread over the range.
 enum Spread {
@@ -32,8 +32,8 @@ enum Spread {
 
 
 ## A variation in one line of code.
-static func make(name: String, from: float, to: float, distribution: Spread = Spread.EVEN) -> SfxVariation:
-	var out := SfxVariation.new()
+static func make(name: String, from: float, to: float, distribution: Spread = Spread.EVEN) -> SynthSfxVariation:
+	var out := SynthSfxVariation.new()
 	out.parameter = name
 	out.low = from
 	out.high = to

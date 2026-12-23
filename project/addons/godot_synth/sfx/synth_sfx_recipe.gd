@@ -1,12 +1,13 @@
 @tool
-class_name SfxRecipe
+class_name SynthSfxRecipe
 extends Resource
 ## A sound effect as a recipe: a synth sound, a note, and how each shot differs.
 ##
-## Play it with [method SfxPlayer.play], or render it with [method bake]. Every
+## Play it with [method SynthSfxPlayer.play], or render it with [method bake]. Every
 ## shot has a seed, and the same recipe, seed and options give the same samples.
-## That holds for a [VASynthConfiguration] (noise included), and for other
-## configurations that have no voice effects and no random modulation source.
+## That holds for a [VASynthConfiguration] (noise oscillators included), and for
+## other configurations that have no voice effects. A random modulation source,
+## an [LFO] with the noise wave, never repeats on any configuration.
 ## A [code]master_effect_chain[/code] is shared by all shots and keeps what it
 ## heard, so put a recipe's effects in the voice [code]effect_chain[/code].
 
@@ -51,19 +52,19 @@ const _FADE_SECONDS := 0.004
 		delay = value
 		emit_changed()
 ## What differs from shot to shot.
-@export var variations: Array[SfxVariation] = []:
+@export var variations: Array[SynthSfxVariation] = []:
 	set(value):
 		variations = value
 		emit_changed()
 ## A second sound played with this one, such as a click on top of a body. It has
 ## no layer of its own.
-@export var layer: SfxRecipe:
+@export var layer: SynthSfxRecipe:
 	set(value):
 		layer = value
 		emit_changed()
 
 @export_group("Player limits")
-## Most shots of this recipe that sound at once in one [SfxPlayer]. One more
+## Most shots of this recipe that sound at once in one [SynthSfxPlayer]. One more
 ## releases the oldest, which is the furthest into its decay.
 @export_range(1, 12) var max_shots: int = 4
 ## A shot sooner than this after the last one of the same recipe is not played,
@@ -72,8 +73,8 @@ const _FADE_SECONDS := 0.004
 
 
 ## The recipe and its layer, if it has one.
-func parts() -> Array[SfxRecipe]:
-	var out: Array[SfxRecipe] = [self]
+func parts() -> Array[SynthSfxRecipe]:
+	var out: Array[SynthSfxRecipe] = [self]
 	if layer != null and layer != self:
 		out.append(layer)
 	return out
@@ -93,7 +94,9 @@ func get_problems() -> PackedStringArray:
 			out.append(who + "No configuration, so it is silent.")
 			continue
 		var engine: Object = part.configuration.create_engine()
-		for variation: SfxVariation in part.variations:
+		if _has_random_source(engine):
+			out.append(who + "An LFO with the noise wave never repeats, so the same seed does not give the same sound.")
+		for variation: SynthSfxVariation in part.variations:
 			if variation == null:
 				continue
 			if variation.parameter in OWN_PARAMETERS:
@@ -114,7 +117,9 @@ func get_problems() -> PackedStringArray:
 ## [code]delay[/code] and [code]controls[/code] as
 ## [method AudioSynthPlayer.schedule_note] takes them. [param amount] (0..1)
 ## scales the variations; [param pitch] is in semitones and [param gain_db] in dB.
-func roll(shot_seed: int, amount: float = 1.0, pitch: float = 0.0, gain_db: float = 0.0) -> Array[Dictionary]:
+## [param engines], if given, holds an engine of each part that has a
+## configuration, in order: they are only read, and save building them again.
+func roll(shot_seed: int, amount: float = 1.0, pitch: float = 0.0, gain_db: float = 0.0, engines: Array = []) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	var scale := clampf(amount, 0.0, 1.0) if is_finite(amount) else 1.0
 	var list := parts()
@@ -126,12 +131,12 @@ func roll(shot_seed: int, amount: float = 1.0, pitch: float = 0.0, gain_db: floa
 		rng.seed = hash([shot_seed, i])
 		# Every name gets a value on every shot: a control stays on its voice.
 		var offsets: Dictionary = {}
-		for variation: SfxVariation in part.variations:
+		for variation: SynthSfxVariation in part.variations:
 			if variation != null:
 				offsets[variation.parameter] = offsets.get(variation.parameter, 0.0) + variation.draw(rng) * scale
 		var noise_seed := rng.randi_range(1, 16777214) if scale > 0.0 else i + 1
 
-		var engine: Object = part.configuration.create_engine()
+		var engine: Object = engines[out.size()] if out.size() < engines.size() else part.configuration.create_engine()
 		var controls: Dictionary = {}
 		var total := _finite(part.note) + _finite(pitch) + float(offsets.get("pitch", 0.0))
 		var whole := clampi(roundi(total), 0, 127)
@@ -160,7 +165,7 @@ func roll(shot_seed: int, amount: float = 1.0, pitch: float = 0.0, gain_db: floa
 
 ## Renders a shot to stereo samples (x left, y right), through the same path as
 ## live playback, trimmed where it has died away. Empty if there is nothing to
-## play. [param options] are those of [method SfxPlayer.play].
+## play. [param options] are those of [method SynthSfxPlayer.play].
 func render(shot_seed: int = 0, options: Dictionary = {}, sample_rate: int = DEFAULT_RATE) -> PackedVector2Array:
 	var chosen := read_options(options)
 	var shot := roll(shot_seed, chosen.get("variation", 1.0), chosen.get("pitch", 0.0), chosen.get("volume_db", 0.0))
@@ -229,7 +234,7 @@ func bake(shot_seed: int = 0, stereo: bool = false, options: Dictionary = {}, sa
 	return wav
 
 
-## The usable entries of [param options], as [method SfxPlayer.play] takes them.
+## The usable entries of [param options], as [method SynthSfxPlayer.play] takes them.
 ## Warns about the others and leaves them out.
 static func read_options(options: Dictionary) -> Dictionary:
 	var out: Dictionary = {}
@@ -244,6 +249,24 @@ static func read_options(options: Dictionary) -> Dictionary:
 			# A seed is never negative: -1 means that nothing was played.
 			out[name] = int(value) & 0x7fffffff if name == "seed" else float(value)
 	return out
+
+
+# Whether a modulation source of the engine or its effects draws from rand().
+static func _has_random_source(engine: Object) -> bool:
+	if engine == null:
+		return false
+	var holders: Array = [engine]
+	var chain: EffectChain = engine.effect_chain
+	if chain != null:
+		holders.append_array(chain.get_effects())
+	for holder: Object in holders:
+		if holder == null or not holder.has_method("get_parameters"):
+			continue
+		for parameter: Variant in holder.get_parameters().values():
+			# 7 is WaveHelper's noise wave, which scripts cannot name.
+			if parameter is ModulatedParameter and parameter.source is LFO and parameter.source.wave_type == 7:
+				return true
+	return false
 
 
 static func _finite(value: float) -> float:

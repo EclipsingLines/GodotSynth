@@ -1,5 +1,5 @@
 extends RefCounted
-## The one place where [SfxPlayer] touches audio players: one per part of a
+## The one place where [SynthSfxPlayer] touches audio players: one per part of a
 ## recipe. To give sounds a position in 2D or 3D, change what this class makes.
 
 var _player: AudioSynthPlayer
