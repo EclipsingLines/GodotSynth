@@ -45,6 +45,13 @@ public:
 	// Audio thread: the voice was reset without being mixed out, so the next
 	// note has nothing to fade from. For engines that remember their output.
 	virtual void forget_output() {}
+	// Audio thread: the voice is about to be taken from a note that still
+	// sounds. The engine must let that sound die away over a few milliseconds,
+	// mixed into what it plays next, without a step. Comes before note_start().
+	// Must not allocate.
+	virtual void fade_out_note() {}
+	// Audio thread: true while such a fade has samples left to play.
+	virtual bool is_fading() const { return false; }
 	// Audio thread: EffectChain::take_levels() of the voice's chain.
 	EffectChain::Levels take_effect_levels();
 

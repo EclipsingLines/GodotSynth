@@ -18,6 +18,7 @@
 #include "core/synth_offline_mixer.h"
 #include "core/synth_offline_renderer.h"
 #include "core/synth_voice.h"
+#include "core/synth_voice_pool.h"
 #include "core/wave_helper_cache.h"
 
 // Include modulation sources
@@ -100,6 +101,7 @@ void register_core_classes() {
 	GDREGISTER_CLASS(EffectChain);
 	GDREGISTER_ABSTRACT_CLASS(AudioStreamGeneratorEngine);
 	GDREGISTER_CLASS(SynthVoice);
+	GDREGISTER_INTERNAL_CLASS(SynthVoicePool);
 	GDREGISTER_CLASS(SynthOfflineRenderer);
 	GDREGISTER_CLASS(SynthOfflineMixer);
 	GDREGISTER_ABSTRACT_CLASS(ConfigurationPrototype);

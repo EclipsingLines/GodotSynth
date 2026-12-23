@@ -6,13 +6,15 @@
 #include "synth_master_bus.h"
 #include "synth_note_context.h"
 #include "synth_voice.h"
+#include "synth_voice_pool.h"
+#include <atomic>
 #include <godot_cpp/classes/audio_stream_generator.hpp>
 #include <godot_cpp/classes/audio_stream_playback.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
 #include <godot_cpp/variant/typed_array.hpp>
-#include <atomic>
 #include <mutex>
+#include <vector>
 
 namespace godot {
 
@@ -34,6 +36,8 @@ class SynthConfiguration;
 struct SynthNoteEvent {
 	enum Type {
 		START_VOICE, ///< Attach `context` to `voice` and add the voice to the mix.
+		START_NOTE, ///< Choose a voice of `pool` and attach `context` to it, or drop the note.
+		SET_NOTE_PARAMETER, ///< Set control `slot` of the voice of `pool` that plays `context` to `value`.
 		NOTE_ON, ///< Call context->note_on(note, velocity).
 		NOTE_OFF, ///< Call context->note_off(context->get_absolute_time()).
 		RELEASE_ALL, ///< Call note_off on the context of every voice in the mix.
@@ -47,6 +51,9 @@ struct SynthNoteEvent {
 	Ref<SynthVoice> voice;
 	Ref<SynthNoteContext> context;
 	Ref<ModulatedParameter> parameter;
+	// Also on a SET_PARAMETER for a parameter of one of its voices, so that the
+	// voices outlive the event.
+	Ref<SynthVoicePool> pool;
 	// SET_MASTER_CHAIN: the new chain going in. The audio thread leaves the
 	// previous chain in this slot, so it's released by the next push into the
 	// slot (on a producer thread), not on the audio thread.
@@ -54,7 +61,10 @@ struct SynthNoteEvent {
 	float note = 0.0f;
 	float velocity = 0.0f;
 	float value = 0.0f;
-	int32_t ramp_frames = 0;
+	union {
+		int32_t ramp_frames = 0; // GAIN_RAMP
+		int32_t slot; // SET_NOTE_PARAMETER
+	};
 };
 
 class SynthAudioStreamPlayback : public AudioStreamPlayback {
@@ -74,7 +84,7 @@ private:
 	Ref<AudioStreamGenerator> generator;
 
 	// Voices currently being mixed. Owned by the audio thread only: the main
-	// thread never touches this list, it pushes START_VOICE events instead.
+	// thread never touches this list, it pushes START_NOTE or START_VOICE events instead.
 	// Kept in start order (index 0 is the oldest), fixed size, no allocation.
 	Ref<SynthVoice> active_voices[MAX_ACTIVE_VOICES];
 	int active_voice_count = 0;
@@ -86,6 +96,21 @@ private:
 	std::atomic<uint32_t> event_write_index{ 0 };
 	std::atomic<uint32_t> event_read_index{ 0 };
 	std::mutex producer_mutex;
+
+	// A reference to everything the queued events point at, so that the audio
+	// thread never lets go of the last one and nothing is freed there. Guarded by
+	// producer_mutex; emptied of what only they still hold (collect_locked()).
+	// `serial` marks what is in these lists already (see kept_by).
+	const uint64_t serial;
+	std::vector<Ref<SynthNoteContext>> kept_contexts;
+	std::vector<Ref<SynthVoice>> kept_voices; // Those of START_VOICE events
+	std::vector<Ref<SynthVoicePool>> kept_pools;
+	size_t collect_at = 64;
+	// Notes cut off or not played because every voice was busy.
+	std::atomic<int64_t> stolen_notes{ 0 };
+
+	void keep_locked(const SynthNoteEvent &p_event);
+	void collect_locked();
 
 	// Events whose frame is still ahead, sorted by frame ascending, stable for equal frames.
 	// Audio thread only. Fixed size: nothing allocates.
@@ -139,6 +164,7 @@ private:
 	// Audio thread helpers
 	void process_events(int64_t p_block_start);
 	void apply_event(SynthNoteEvent &p_event);
+	void start_note(const SynthNoteEvent &p_event);
 	void apply_pending_until(int64_t p_frame);
 	static void clear_event(SynthNoteEvent &p_event);
 	void start_voice(const Ref<SynthVoice> &p_voice, const Ref<SynthNoteContext> &p_context);
@@ -171,6 +197,8 @@ public:
 	double get_current_time() const;
 	int64_t get_mixed_frames() const;
 	int64_t get_late_event_count() const;
+	// Notes cut off, or with STEAL_DROP_NEW not played, because every voice was busy.
+	int64_t get_stolen_note_count() const;
 	int get_pending_event_count() const;
 	int64_t get_clipped_sample_count() const;
 	// A bad voice sample counts once, a bad master sample once per channel
@@ -192,6 +220,9 @@ public:
 	// Mixes p_frames on the calling thread. Only for a playback that is NOT registered with
 	// the AudioServer (one made with SynthAudioStreamPlayback.new()): it calls _mix directly.
 	PackedVector2Array render_offline(int p_frames);
+	// Only for a playback the AudioServer does not mix: takes the queued events in,
+	// as the next mix would, to make room in the queue.
+	void take_queued_events() { process_events(mixed_frames.load(std::memory_order_relaxed)); }
 	// Test/offline helper: builds a voice and context from p_config (see Context), queues
 	// START_VOICE then NOTE_ON (frame -1) and returns the context, or null on failure.
 	Ref<SynthNoteContext> queue_note(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity);
@@ -226,6 +257,9 @@ public:
 	std::unique_lock<std::mutex> lock_producers();
 	void push_events_locked(const SynthNoteEvent *p_events, int p_count);
 	void count_refused(int p_count);
+
+	// Main thread: lets go of what the audio thread is done with.
+	void collect();
 
 	// Voice management (main thread side, queued)
 	bool add_voice(const Ref<SynthVoice> &p_voice, const Ref<SynthNoteContext> &p_context, int64_t p_frame = -1);

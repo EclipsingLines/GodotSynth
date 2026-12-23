@@ -1,0 +1,100 @@
+#include "synth_voice_pool.h"
+#include "audio_stream_generator_engine.h"
+
+namespace godot {
+
+int SynthVoicePool::resolve_control(const String &p_name) {
+	for (int i = 0; i < control_count; i++) {
+		if (control_names[i] == p_name) {
+			return i;
+		}
+	}
+	if (control_count >= MAX_CONTROLS || voices.empty()) {
+		return -1;
+	}
+
+	std::vector<Ref<ModulatedParameter>> parameters;
+	bool found = false;
+	for (const Ref<SynthVoice> &voice : voices) {
+		Ref<ModulatedParameter> parameter;
+		if (voice->get_engine().is_valid()) {
+			parameter = voice->get_engine()->resolve_parameter(p_name);
+		}
+		found = found || parameter.is_valid();
+		parameters.push_back(parameter);
+	}
+	if (!found) {
+		return -1;
+	}
+	control_names[control_count] = p_name;
+	controls[control_count] = std::move(parameters);
+	return control_count++;
+}
+
+ModulatedParameter *SynthVoicePool::get_note_parameter(int p_slot, const SynthNoteContext *p_context) const {
+	if (p_slot < 0 || p_slot >= MAX_CONTROLS || p_context == nullptr) {
+		return nullptr;
+	}
+	for (size_t i = 0; i < voices.size(); i++) {
+		if (voices[i]->plays(p_context) && i < controls[p_slot].size()) {
+			return controls[p_slot][i].ptr();
+		}
+	}
+	return nullptr;
+}
+
+const Ref<SynthVoice> *SynthVoicePool::choose(bool &r_stolen) {
+	r_stolen = false;
+	const int count = (int)voices.size();
+
+	// A free voice. Going round keeps a voice out of use for as long as possible.
+	for (int n = 0; n < count; n++) {
+		const int i = (next_voice + n) % count;
+		if (!voices[i]->is_active()) {
+			next_voice = (i + 1) % count;
+			voices[i]->set_order(++started);
+			return &voices[i];
+		}
+	}
+
+	// A voice that only rings out its effects loses no note: the new note plays
+	// into the same effects, so the echoes stay.
+	int ringing = -1;
+	int released = -1;
+	int held = -1;
+	int oldest = -1;
+	for (int i = 0; i < count; i++) {
+		const SynthVoice *voice = voices[i].ptr();
+		const int32_t rung = voice->get_rung_frames();
+		if (rung >= 0) {
+			if (ringing < 0 || rung > voices[ringing]->get_rung_frames() || (rung == voices[ringing]->get_rung_frames() && voice->get_order() < voices[ringing]->get_order())) {
+				ringing = i;
+			}
+			continue;
+		}
+		if (oldest < 0 || voice->get_order() < voices[oldest]->get_order()) {
+			oldest = i;
+		}
+		if (voice->is_released()) {
+			if (released < 0 || voice->get_level() < voices[released]->get_level() || (voice->get_level() == voices[released]->get_level() && voice->get_order() < voices[released]->get_order())) {
+				released = i;
+			}
+		} else if (held < 0 || voice->get_order() < voices[held]->get_order()) {
+			held = i;
+		}
+	}
+
+	int chosen = ringing;
+	if (chosen < 0) {
+		const int current = policy.load(std::memory_order_relaxed);
+		if (current == STEAL_DROP_NEW || count == 0) {
+			return nullptr;
+		}
+		chosen = current == STEAL_OLDEST ? oldest : (released >= 0 ? released : held);
+		r_stolen = true;
+	}
+	voices[chosen]->set_order(++started);
+	return &voices[chosen];
+}
+
+} // namespace godot

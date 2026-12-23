@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthVoicePool" inherits="RefCounted" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Internal: the voices of one [AudioSynthPlayer] or offline track, and the choice of one for a note.
+	</brief_description>
+	<description>
+		Internal: not usable from scripts. See [AudioSynthPlayer] for the rules a voice is chosen by.
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

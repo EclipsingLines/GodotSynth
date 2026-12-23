@@ -54,7 +54,16 @@ A voice with effects then stays in the mix until their output has been silent (b
 
 Stopping an `AudioSynthPlayer`'s stream (`stop()`) drops the notes it holds, scheduled ones included: their contexts read as finished, and the next playback has every voice.
 
-When every voice is busy, a new note first takes one that only rings out its effects (the one that has done so longest; its echoes go on), and only then one that is still sounding, the one taken longest ago in a player.
+## Voices and Polyphony
+
+A note gets its voice on the frame it starts, however far ahead it was scheduled, and `AudioSynthPlayer` and `SynthOfflineMixer` choose alike:
+
+1. a free voice, taking them in turn;
+2. else one that only rings out its effects, the one that has done so longest (its echoes go on);
+3. else a released note, the quietest first, by what its voice has been putting out;
+4. else the held note that started longest ago.
+
+`steal_policy` set to `STEAL_OLDEST` replaces steps 3 and 4 with the oldest note, held or not; `STEAL_DROP_NEW` drops the new note instead. `get_stolen_note_count()` counts the notes cut off or dropped. A stolen note reads as finished at once. Its sound fades out over 3 ms under the start of the new note (a resonator voice lets its last sample die away), so there is no click; the voice's effects and their tails are kept. A voice with a runaway or broken effect is reset without a fade.
 
 ### Engines
 
