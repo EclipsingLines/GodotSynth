@@ -246,6 +246,23 @@ Small collection of predefined set of parameters, can be used directly or as a s
 - Sound effects: `WindPreset`, `FootstepPreset`, `WaterDropPreset`, `LaserBeamPreset`, `ExplosionPreset`, `GunShotPreset`
 - Music: `BassPreset`, `LeadSynthPreset`, `PadSynthPreset`, `KickDrumPreset`, `SnareDrumPreset`, `HiHatPreset`, `ArpeggiatorPreset`
 
+Each is also a file in `addons/godot_synth/presets/`, at a common level, with a waveform thumbnail. Drag one onto the **Configuration** slot of an `AudioSynthPlayer`, or load it:
+
+```gdscript
+extends Node
+
+func _ready() -> void:
+    var synth := AudioSynthPlayer.new()
+    synth.configuration = load("res://addons/godot_synth/presets/synth/bass.tres")
+    add_child(synth)
+    var note := synth.get_context()
+    note.note_on(36, 0.8)
+    await get_tree().create_timer(0.5).timeout
+    note.note_off(note.get_absolute_time())
+```
+
+Duplicate a file before you change it. [Preset Files](docs/presets.md) lists the sounds and says how to contribute one.
+
 All of them take their pitch from the note you play; many sound effects sit some octaves above or below it. A resource saved with a preset keeps the values it was saved with, so assign the preset again to pick up changes.
 
 The preset levels are set for one note at a time. Several notes at once add up and can reach the clip stage: turn the configuration down with `headroom_db`, or set `soft_clip` (see [the output stage](docs/effects.md#output-stage)).

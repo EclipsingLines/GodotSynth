@@ -1,0 +1,79 @@
+---
+layout: custom_default
+title: Preset Files
+---
+
+# Preset Files
+
+The built-in sounds are resources in `addons/godot_synth/presets/`. Drag one from the FileSystem dock onto the **Configuration** slot of an `AudioSynthPlayer`, or load it in code:
+
+```gdscript
+extends Node
+
+func _ready() -> void:
+    var synth := AudioSynthPlayer.new()
+    synth.configuration = load("res://addons/godot_synth/presets/synth/bass.tres")
+    add_child(synth)
+    var note := synth.get_context()
+    note.note_on(36, 0.8)
+    await get_tree().create_timer(0.5).timeout
+    note.note_off(note.get_absolute_time())
+```
+
+Select a file to hear it: the inspector's play strip starts at the note the sound is made for. The thumbnail of every saved sound, yours too, is the waveform of one note (without the master effect chain). Sounds with noise differ a little from one thumbnail to the next.
+
+## Make your own copy
+
+A file is shared by everything that uses it. Change a preset in the inspector and save, or just save the scene, and the file inside `addons/` changes: every player that uses it sounds different, and updating the addon overwrites your work. So copy it first:
+
+- in the FileSystem dock, right-click the file, choose **Duplicate**, save the copy outside `addons/` and use that; or
+- on a player that already has the preset, open the menu of the **Configuration** slot, choose **Make Unique (Recursive)**, then **Save As**. Plain *Make Unique* is not enough: the envelopes and effects would still be the preset's.
+
+In code, `load(path).duplicate(true)` gives a copy to change while the game runs.
+
+## The sounds
+
+All of them follow the note you play. The note below is the one each file is levelled and drawn at.
+
+| File | Note | Sound |
+|---|---|---|
+| `ui/ui_accept` | 60 | Bright chirp that rises an octave |
+| `ui/ui_confirm` | 60 | Two steps upwards |
+| `ui/ui_decline` | 60 | Dark tone that falls an octave |
+| `ui/ui_error` | 60 | Harsh two-pitch buzz |
+| `ui/ui_hover` | 60 | Very short soft tick |
+| `ui/ui_notification` | 60 | Two-pitch chime |
+| `sfx/explosion` | 60 | Noise blast with a low body and a long tail |
+| `sfx/footstep` | 60 | Short noisy step with a low thud |
+| `sfx/gun_shot` | 60 | Sharp noise crack |
+| `sfx/laser_beam` | 60 | Falling zap |
+| `sfx/water_drop` | 60 | Upward blip with an echo |
+| `sfx/wind` | 60 | Slow gusting noise, held |
+| `drums/kick_drum` | 36 | Low punch with a fast pitch drop |
+| `drums/snare_drum` | 48 | Noise and square snare |
+| `drums/hi_hat` | 84 | Closed hi-hat |
+| `synth/bass` | 36 | Warm low bass with light overdrive |
+| `synth/lead_synth` | 72 | Bright lead with vibrato and delay |
+| `synth/pad_synth` | 60 | Slow soft pad |
+| `synth/arpeggiator` | 72 | Plucky voice with delay |
+| `struck/nylon_string` | 52 | Plucked nylon string |
+| `struck/harp` | 60 | Harp string |
+| `struck/marimba` | 60 | Marimba bar |
+| `struck/bell` | 72 | Long ringing bell |
+| `struck/glass` | 72 | Struck glass |
+
+Each is the same sound as the class of its name (`synth/bass` is `BassPreset`), turned down with `headroom_db` to a common level: held sounds (`pad`, `bass`, `lead`, `wind`) to -19 LUFS, all others to a peak of -10 dBFS. `ui_error`, `laser_beam` and `wind` are a little below that already and are left as they are. The classes are not turned down, so `preset = BassPreset.new()` is louder than the file. How loud a sound is in your game is up to you.
+
+A project that exports all resources includes these files (about 70 KB). One that exports only selected scenes or resources includes the ones you refer to; add any that you load by a path built in code to the include filter.
+
+## Contribute a sound
+
+A new sound needs no C++.
+
+1. Make a `VASynthConfiguration` or `ResonatorSynthConfiguration` in the inspector and shape it.
+2. In the inspector, **Add Metadata**: `synth_note` (int, the note it sounds best at) and `synth_tags` (PackedStringArray; include `sustained` if it is meant to be held).
+3. Save it from the editor as `addons/godot_synth/presets/<ui|sfx|drums|synth|struck>/<name>.tres`. Keep everything inside the file: no references to other files.
+4. Run `bash tests/verify.sh --no-build tests/test_preset_files.gd` (it needs a built library). If the level is off, it prints the `headroom_db` to set.
+5. Open a pull request with the file and a line in the table above.
+
+The files of the classes are written by `tools/write_preset_files.sh`. Run it after changing a preset class.

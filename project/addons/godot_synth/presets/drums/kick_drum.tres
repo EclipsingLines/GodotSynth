@@ -1,0 +1,98 @@
+[gd_resource type="VASynthConfiguration" format=3 uid="uid://ovm4dm1rd0up"]
+
+[sub_resource type="ADSR" id="ADSR_esp13"]
+attack = 0.001
+sustain_level = 0.0
+release = 0.1
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_4kme4"]
+mod_amount = 1.0
+source = SubResource("ADSR_esp13")
+mod_type = 2
+
+[sub_resource type="NoteDurationModSource" id="NoteDurationModSource_dyihn"]
+attack_time = 0.001
+max_time = 0.1
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_daise"]
+base_value = 500.0
+mod_amount = -400.0
+mod_min = 20.0
+mod_max = 20000.0
+source = SubResource("NoteDurationModSource_dyihn")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_rkhwb"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_k1mcs"]
+base_value = 0.1
+
+[sub_resource type="LowPassFilter" id="LowPassFilter_q6f4l"]
+cutoff_base_value = 500.0
+cutoff_parameter = SubResource("ModulatedParameter_daise")
+resonance_base_value = 0.1
+resonance_parameter = SubResource("ModulatedParameter_k1mcs")
+gain_parameter = SubResource("ModulatedParameter_rkhwb")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_7la1d"]
+base_value = 0.3
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_iitwf"]
+base_value = 0.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_ioghd"]
+base_value = 1.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_31xs1"]
+base_value = 0.7
+mod_max = 1.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_abda2"]
+base_value = 0.5
+
+[sub_resource type="ClipDistortion" id="ClipDistortion_dqc2h"]
+drive = 0.3
+drive_parameter = SubResource("ModulatedParameter_7la1d")
+mix_parameter = SubResource("ModulatedParameter_ioghd")
+output_gain_parameter = SubResource("ModulatedParameter_31xs1")
+threshold_parameter = SubResource("ModulatedParameter_abda2")
+hardness_parameter = SubResource("ModulatedParameter_iitwf")
+
+[sub_resource type="EffectChain" id="EffectChain_dykfp"]
+effects = Array[SynthAudioEffect]([SubResource("LowPassFilter_q6f4l"), SubResource("ClipDistortion_dqc2h")])
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_8beo3"]
+base_value = 0.1
+
+[sub_resource type="NoteDurationModSource" id="NoteDurationModSource_lr8hr"]
+attack_time = 0.001
+max_time = 0.15
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_6gboq"]
+mod_amount = -24.0
+mod_min = -24.0
+mod_max = 24.0
+source = SubResource("NoteDurationModSource_lr8hr")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_d1yqy"]
+base_value = 0.5
+
+[resource]
+middle_waveform = 1
+waveform = 0.1
+waveform_modulation = SubResource("ModulatedParameter_8beo3")
+amplitude_modulation = SubResource("ModulatedParameter_4kme4")
+pitch_modulation = SubResource("ModulatedParameter_6gboq")
+pulse_width_modulation = SubResource("ModulatedParameter_d1yqy")
+effect_chain = SubResource("EffectChain_dykfp")
+reset_phase_on_note = true
+headroom_db = 5.4
+parameters = {
+"amplitude": SubResource("ModulatedParameter_4kme4"),
+"pitch": SubResource("ModulatedParameter_6gboq"),
+"pulse_width": SubResource("ModulatedParameter_d1yqy"),
+"waveform": SubResource("ModulatedParameter_8beo3")
+}
+metadata/synth_note = 36
+metadata/synth_tags = PackedStringArray("drums", "kick", "low")

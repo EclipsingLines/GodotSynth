@@ -1,0 +1,77 @@
+[gd_resource type="VASynthConfiguration" format=3 uid="uid://blpb8lajl3ilr"]
+
+[sub_resource type="ADSR" id="ADSR_4lay1"]
+attack = 0.01
+sustain_level = 0.0
+release = 0.25
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_1xuah"]
+mod_amount = 1.0
+source = SubResource("ADSR_4lay1")
+mod_type = 2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_2s7xt"]
+base_value = 0.7
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_hbgev"]
+base_value = 0.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_0eliu"]
+base_value = 1.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_1biph"]
+base_value = 0.27
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_etfa8"]
+base_value = 0.3
+
+[sub_resource type="ClipDistortion" id="ClipDistortion_gjbxo"]
+drive = 0.7
+drive_parameter = SubResource("ModulatedParameter_2s7xt")
+mix_parameter = SubResource("ModulatedParameter_0eliu")
+output_gain = 0.27
+output_gain_parameter = SubResource("ModulatedParameter_1biph")
+threshold = 0.3
+threshold_parameter = SubResource("ModulatedParameter_etfa8")
+hardness_parameter = SubResource("ModulatedParameter_hbgev")
+
+[sub_resource type="EffectChain" id="EffectChain_qt6cx"]
+effects = Array[SynthAudioEffect]([SubResource("ClipDistortion_gjbxo")])
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_8q8g4"]
+base_value = 0.85
+
+[sub_resource type="NoteDurationModSource" id="NoteDurationModSource_j3q6v"]
+attack_time = 0.2
+max_time = 0.2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_e51rg"]
+base_value = 5.0
+mod_amount = -6.0
+mod_min = -24.0
+mod_max = 24.0
+source = SubResource("NoteDurationModSource_j3q6v")
+mod_type = 3
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_jng3j"]
+base_value = 0.5
+
+[resource]
+bottom_waveform = 1
+middle_waveform = 7
+top_waveform = 6
+waveform = 0.85
+waveform_modulation = SubResource("ModulatedParameter_8q8g4")
+amplitude_modulation = SubResource("ModulatedParameter_1xuah")
+pitch = 5.0
+pitch_modulation = SubResource("ModulatedParameter_e51rg")
+pulse_width_modulation = SubResource("ModulatedParameter_jng3j")
+effect_chain = SubResource("EffectChain_qt6cx")
+parameters = {
+"amplitude": SubResource("ModulatedParameter_1xuah"),
+"pitch": SubResource("ModulatedParameter_e51rg"),
+"pulse_width": SubResource("ModulatedParameter_jng3j"),
+"waveform": SubResource("ModulatedParameter_8q8g4")
+}
+metadata/synth_note = 60
+metadata/synth_tags = PackedStringArray("ui", "error")

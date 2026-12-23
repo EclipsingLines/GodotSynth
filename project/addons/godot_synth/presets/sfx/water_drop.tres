@@ -1,0 +1,80 @@
+[gd_resource type="VASynthConfiguration" format=3 uid="uid://voprhbopdpa1"]
+
+[sub_resource type="ADSR" id="ADSR_1rng6"]
+attack = 0.001
+decay = 0.2
+sustain_level = 0.0
+release = 0.1
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_nlxg7"]
+mod_amount = 0.6
+mod_max = 0.8
+source = SubResource("ADSR_1rng6")
+mod_type = 2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_14vr6"]
+base_value = 0.7
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_g438n"]
+base_value = 0.6
+mod_max = 0.9
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_82jam"]
+base_value = 0.3
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_xsy7s"]
+base_value = 0.02
+mod_max = 0.1
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_1l1fc"]
+base_value = 0.4
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_egg42"]
+base_value = 0.7
+
+[sub_resource type="Reverb" id="Reverb_2khux"]
+room_size_parameter = SubResource("ModulatedParameter_1l1fc")
+damping_parameter = SubResource("ModulatedParameter_14vr6")
+width_parameter = SubResource("ModulatedParameter_egg42")
+mix_parameter = SubResource("ModulatedParameter_82jam")
+pre_delay_parameter = SubResource("ModulatedParameter_xsy7s")
+diffusion_parameter = SubResource("ModulatedParameter_g438n")
+
+[sub_resource type="EffectChain" id="EffectChain_y2gqy"]
+effects = Array[SynthAudioEffect]([SubResource("Reverb_2khux")])
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_y14ag"]
+
+[sub_resource type="NoteDurationModSource" id="NoteDurationModSource_tdqu2"]
+attack_time = 0.08
+max_time = 0.08
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_7h6m5"]
+base_value = 12.0
+mod_amount = 12.0
+mod_min = -48.0
+mod_max = 48.0
+source = SubResource("NoteDurationModSource_tdqu2")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_jptkw"]
+base_value = 0.5
+
+[resource]
+middle_waveform = 0
+top_waveform = 0
+waveform = 0.0
+waveform_modulation = SubResource("ModulatedParameter_y14ag")
+amplitude_modulation = SubResource("ModulatedParameter_nlxg7")
+pitch = 12.0
+pitch_modulation = SubResource("ModulatedParameter_7h6m5")
+pulse_width_modulation = SubResource("ModulatedParameter_jptkw")
+effect_chain = SubResource("EffectChain_y2gqy")
+headroom_db = 2.5
+parameters = {
+"amplitude": SubResource("ModulatedParameter_nlxg7"),
+"pitch": SubResource("ModulatedParameter_7h6m5"),
+"pulse_width": SubResource("ModulatedParameter_jptkw"),
+"waveform": SubResource("ModulatedParameter_y14ag")
+}
+metadata/synth_note = 60
+metadata/synth_tags = PackedStringArray("sfx", "water", "short")

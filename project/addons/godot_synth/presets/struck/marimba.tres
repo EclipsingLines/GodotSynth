@@ -1,0 +1,75 @@
+[gd_resource type="ResonatorSynthConfiguration" format=3 uid="uid://3mdgftsr00go"]
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_dto5l"]
+base_value = 1.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_wpbyj"]
+base_value = 0.45
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_pt8vb"]
+base_value = 0.15
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_hqy57"]
+base_value = 1.4
+mod_min = 0.01
+mod_max = 30.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_2o1iq"]
+mod_max = 5.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_3qxbg"]
+base_value = 0.1
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_2i1n5"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_k2x8p"]
+base_value = 0.25
+mod_min = 0.005
+mod_max = 2.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_x070v"]
+base_value = 0.2
+mod_max = 0.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_18vil"]
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_c1n50"]
+base_value = 0.55
+
+[resource]
+mode = 1
+decay = 1.4
+damping = 0.15
+release = 0.25
+brightness = 0.45
+noise = 0.1
+strike_position = 0.55
+pitch_modulation = SubResource("ModulatedParameter_2i1n5")
+amplitude_modulation = SubResource("ModulatedParameter_dto5l")
+decay_modulation = SubResource("ModulatedParameter_hqy57")
+damping_modulation = SubResource("ModulatedParameter_pt8vb")
+release_modulation = SubResource("ModulatedParameter_k2x8p")
+brightness_modulation = SubResource("ModulatedParameter_wpbyj")
+noise_modulation = SubResource("ModulatedParameter_3qxbg")
+pick_position_modulation = SubResource("ModulatedParameter_x070v")
+stiffness_modulation = SubResource("ModulatedParameter_18vil")
+material_modulation = SubResource("ModulatedParameter_2o1iq")
+strike_position_modulation = SubResource("ModulatedParameter_c1n50")
+headroom_db = 6.1
+parameters = {
+"amplitude": SubResource("ModulatedParameter_dto5l"),
+"brightness": SubResource("ModulatedParameter_wpbyj"),
+"damping": SubResource("ModulatedParameter_pt8vb"),
+"decay": SubResource("ModulatedParameter_hqy57"),
+"material": SubResource("ModulatedParameter_2o1iq"),
+"noise": SubResource("ModulatedParameter_3qxbg"),
+"pick_position": SubResource("ModulatedParameter_x070v"),
+"pitch": SubResource("ModulatedParameter_2i1n5"),
+"release": SubResource("ModulatedParameter_k2x8p"),
+"stiffness": SubResource("ModulatedParameter_18vil"),
+"strike_position": SubResource("ModulatedParameter_c1n50")
+}
+metadata/synth_note = 60
+metadata/synth_tags = PackedStringArray("struck", "marimba", "mallet")

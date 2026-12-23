@@ -15,6 +15,7 @@ var audition_inspector
 var cue_editor
 var cue_audition_player
 var missing_library_dock: EditorDock
+var sound_thumbnails: EditorResourcePreviewGenerator
 
 
 func _enter_tree() -> void:
@@ -34,6 +35,10 @@ func _enter_tree() -> void:
 	add_inspector_plugin(modulated_parameter_inspector)
 	add_inspector_plugin(lfo_inspector)
 	add_inspector_plugin(adsr_inspector)
+	
+	# Waveform thumbnails for saved sounds
+	sound_thumbnails = load("res://addons/godot_synth/thumbnails/sound_thumbnail_generator.gd").new()
+	EditorInterface.get_resource_previewer().add_preview_generator(sound_thumbnails)
 	
 	_add_audition()
 	
@@ -95,6 +100,10 @@ func _exit_tree() -> void:
 	if cue_export != null:
 		remove_export_plugin(cue_export)
 		cue_export = null
+	if sound_thumbnails != null:
+		EditorInterface.get_resource_previewer().remove_preview_generator(sound_thumbnails)
+		sound_thumbnails = null
+
 	cue_check = null
 
 	_remove_audition()

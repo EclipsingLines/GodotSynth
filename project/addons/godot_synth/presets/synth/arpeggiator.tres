@@ -1,0 +1,93 @@
+[gd_resource type="VASynthConfiguration" format=3 uid="uid://b3b1ug48oduiv"]
+
+[sub_resource type="ADSR" id="ADSR_r3pkh"]
+attack = 0.01
+decay = 0.1
+sustain_level = 0.0
+release = 0.1
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_nly50"]
+mod_amount = 1.0
+mod_max = 0.9
+source = SubResource("ADSR_r3pkh")
+mod_type = 2
+
+[sub_resource type="ADSR" id="ADSR_bu2i8"]
+attack = 0.01
+decay = 0.2
+sustain_level = 0.0
+release = 0.1
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_at7wa"]
+base_value = 1000.0
+mod_amount = 1000.0
+mod_min = 20.0
+mod_max = 20000.0
+source = SubResource("ADSR_bu2i8")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_1syoj"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_so77f"]
+base_value = 0.6
+
+[sub_resource type="BandPassFilter" id="BandPassFilter_r7x28"]
+cutoff_parameter = SubResource("ModulatedParameter_at7wa")
+resonance_base_value = 0.6
+resonance_parameter = SubResource("ModulatedParameter_so77f")
+gain_parameter = SubResource("ModulatedParameter_1syoj")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_whpgx"]
+base_value = 0.7
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_w7336"]
+base_value = 0.25
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_mjq1q"]
+base_value = 0.6
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_qmiqt"]
+base_value = 0.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_saf1m"]
+base_value = 0.5
+
+[sub_resource type="PingPongDelay" id="PingPongDelay_i8b8y"]
+delay_time_parameter = SubResource("ModulatedParameter_w7336")
+feedback_parameter = SubResource("ModulatedParameter_mjq1q")
+mix_parameter = SubResource("ModulatedParameter_qmiqt")
+cross_feedback_parameter = SubResource("ModulatedParameter_whpgx")
+offset_parameter = SubResource("ModulatedParameter_saf1m")
+
+[sub_resource type="EffectChain" id="EffectChain_q6hic"]
+effects = Array[SynthAudioEffect]([SubResource("BandPassFilter_r7x28"), SubResource("PingPongDelay_i8b8y")])
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_gwkc5"]
+base_value = 0.3
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_vkkih"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_f4517"]
+base_value = 0.5
+
+[resource]
+bottom_waveform = 6
+top_waveform = 0
+waveform = 0.3
+waveform_modulation = SubResource("ModulatedParameter_gwkc5")
+amplitude_modulation = SubResource("ModulatedParameter_nly50")
+pitch_modulation = SubResource("ModulatedParameter_vkkih")
+pulse_width_modulation = SubResource("ModulatedParameter_f4517")
+effect_chain = SubResource("EffectChain_q6hic")
+headroom_db = 2.0
+parameters = {
+"amplitude": SubResource("ModulatedParameter_nly50"),
+"pitch": SubResource("ModulatedParameter_vkkih"),
+"pulse_width": SubResource("ModulatedParameter_f4517"),
+"waveform": SubResource("ModulatedParameter_gwkc5")
+}
+metadata/synth_note = 72
+metadata/synth_tags = PackedStringArray("synth", "arp", "plucky")
