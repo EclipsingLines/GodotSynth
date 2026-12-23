@@ -151,6 +151,15 @@ void SynthAudioStreamPlayback::set_macro_block(const std::shared_ptr<SynthMacroB
 	macros.store(p_block.get(), std::memory_order_release);
 }
 
+// Glides are dated on this playback's clock, so they end here. The voices and the
+// master chain go on reading the values that the next playback advances.
+void SynthAudioStreamPlayback::release_macros() {
+	if (macros.load(std::memory_order_relaxed) != nullptr) {
+		macro_owner->finish_all();
+		macros.store(nullptr, std::memory_order_release);
+	}
+}
+
 // Main thread. Builds the same voice/context pair SynthOfflineRenderer does, but
 // feeds it through the event queue so _mix itself plays it.
 Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity) {
@@ -516,12 +525,7 @@ void SynthAudioStreamPlayback::abandon() {
 	outstanding_events.store(0, std::memory_order_release);
 	// Changes under way arrive: the voices and their values are used again.
 	parameter_ramps.finish_all();
-	// The player's next playback advances the macros. The master chain that rings
-	// on here goes on reading them.
-	if (macros.load(std::memory_order_relaxed) != nullptr) {
-		macro_owner->finish_all();
-	}
-	macros.store(nullptr, std::memory_order_release);
+	release_macros();
 
 	while (active_voice_count > 0) {
 		const Ref<SynthNoteContext> context = active_voices[active_voice_count - 1]->get_current_context();
