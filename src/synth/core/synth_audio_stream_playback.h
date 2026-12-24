@@ -184,6 +184,7 @@ private:
 	std::atomic<SynthMacroBlock *> macros{ nullptr };
 	// Audio thread, with macros: the frame after the last sample a voice put out.
 	int64_t sounded_until = 0;
+	std::atomic<int64_t> next_voice_id{ 1 }; // For queue_note() and queue_note_at()
 
 	// The level for the game to read, of the output; and the level of the voice
 	// mix for SynthLevelModSource. Set as the macro block is.

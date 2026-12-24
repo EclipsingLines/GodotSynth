@@ -521,6 +521,7 @@ class _Run:
 			count += 1
 			if count == MAX_RULES + 1:
 				_err("E_LIMIT_RULES", "a cue has at most %d rules" % MAX_RULES, line, _node_col(rule))
+				return   # comparing every pair of a long list is the work the limit is there to stop
 			var from := String(rule["from"])
 			var to := String(rule["to"])
 			var sound := true

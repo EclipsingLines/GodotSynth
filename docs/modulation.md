@@ -17,6 +17,7 @@ The Godot Synth Engine features a powerful modulation system that allows you to 
 
 - **Velocity Tracking**: Modulate parameters based on note velocity (hardcoded to amplitude)
 - **Keyboard Tracking**: Modulate parameters based on note position
+- **Curve, Steps and Random**: a drawn envelope, a step sequence and random values (see [below](#drawn-envelopes-step-sequences-and-random-values))
 - **Note Duration**: Modulate parameters based on how long a note has been playing
 - **Level**: the loudness of the synth's own sound (see [Following the level](#following-the-level))
 - **Macro**: a value the game sets by name, shared by all notes and the master effects (see [Macros](#macros))
@@ -58,6 +59,9 @@ The white bar in the visualizer indicates the base value, the blue area represen
 | Note duration | `attack_time`, `max_time` (seconds), `min_value`, `max_value` | The times at the next note, the values at once. Not the times on the master chain, which starts no notes. |
 | Keyboard tracking | `note_range`, `min_value`, `max_value` | At once |
 | Velocity, articulation | `min_value`, `max_value` | At once |
+| Curve | `duration` (seconds) | At once. The curve keeps its place and runs on at the new speed. |
+| Steps | `rate` (steps per second), `glide` (0 to 1) | At once. A new rate keeps the sequence where it is. |
+| Random | `rate` (values per second), `min_value`, `max_value` | At once. A new rate keeps its place. Rate 0 holds the value it is at. |
 
 `set_parameter("<param>.source.ring", seconds)` also turns ring on in the configuration's `ADSR`, which has no property for it: it does not show in the inspector, it is not saved, and a later `...source.decay` does not turn it off.
 
@@ -192,6 +196,93 @@ In the inspector the same is: add a `SynthMacro` to the configuration's `macros`
 - **Some settings are read only when a note starts** (such as the resonator's pick position); a macro on one of them is heard from the next note.
 - A source added to a sound reaches a player when the configuration is assigned to it again.
 
+## Drawn Envelopes, Step Sequences and Random Values
+
+| Source | What it gives | Settings |
+|---|---|---|
+| `SynthCurveModSource` | A `Curve` you draw, played once or in a loop: a "wub", a double hit, a filter that opens in steps | `curve`, `duration` (seconds for the curve's whole x domain), `loop` |
+| `SynthStepModSource` | Up to 32 values, one after the other: gated pads, arpeggios on the pitch, power-ups | `steps`, `rate` (steps per second), `glide`, `loop` (on by default) |
+| `SynthRandomModSource` | A random value per note, or several per second | `rate` (0: one per note), `smooth`, `min_value`, `max_value`, `seed` |
+
+All three follow the note's own time, so every note starts them again. A source on the master effect chain follows the stream's time: a loop works there, a single pass is over after the first seconds. The value is multiplied by the parameter's `mod_amount` like any other.
+
+**Curve.** The values are the curve's own, also when its x domain or value range is not 0 to 1. After one pass without `loop` the last value stays. Without a curve the source is a line falling from 1 to 0, so a new one is heard. An edit of the curve is heard by the notes that are playing. The curve is read as 1024 straight pieces, so a jump in it takes a 1024th of `duration`.
+
+**Steps.** Without `loop` the last step stays. `glide` is the share at the end of each step that slides to the next value, so the new value is reached on time: 0 jumps, 1 slides all the way. A jump in a volume or a cutoff clicks as much as a square LFO does; a `glide` of 0.05 to 0.2 softens it. A new source has the steps `[1, 0]`. An empty list gives 0, and more than 32 steps are cut with a warning. The pitch of a note without a `seed` control is read once per audio block, so a step on the pitch starts with the next block (up to 11.6 ms late with 512 frames at 44.1 kHz).
+
+**Random.** `smooth` draws a soft line through the values instead of holding each one; without it, a jump on a volume clicks. The values come from `seed`, the note and the number of the value, not from a random generator:
+
+- `seed` 0: each note of a player differs from the one before. The same series comes again after a restart, and on another player with the same sound: that is what lets a render (`SynthOfflineMixer`, `SynthOfflineRenderer`) play exactly what the game plays. For different series, give each player its own sound with another `seed` (the next point), or send a `seed` control with the notes (virtual analog). A note sent with a `seed` control repeats by that seed; the resonator takes none.
+- `seed` 1 or more: every note has the same values, on every player. Two sources with the same seed and rate move together.
+
+On a mono voice a new note with a new attack has its own values; a legato note that takes over keeps those of the sounding note, so the sound does not jump.
+
+Two sources with `seed` 0 on one note also move together. Give one of them a seed to part them. This source is the repeatable replacement for an LFO with the noise wave.
+
+**After note-off** a curve or a sequence on the amplitude parameter runs on if its own last value is 0 (without `loop`). This looks at the source, not at the resulting volume, so `invert_mod` or a base value do not change the rule: a drum-like hit is played to its end, however short the key press. One that loops or ends above 0 is faded out over 8 ms, and so is a random value. A held note whose one-pass curve or sequence has ended at silence is over, like an ADSR at sustain 0. The 5 second limit below applies. This is the virtual analog engine. The resonator shapes its level with these sources, but ends its notes by its own rules (only an `ADSR` there changes them).
+
+This script uses all three. Put it on a `Node` in an empty scene and run it:
+
+```gdscript
+extends Node
+
+var player := AudioSynthPlayer.new()
+var wait := 0.0
+
+func _ready() -> void:
+	var sound := VASynthConfiguration.new()
+	sound.bottom_waveform = 3 # Saw
+	sound.middle_waveform = 3
+	sound.top_waveform = 3
+
+	# A double hit, drawn: it ends at 0, so every note plays it to the end.
+	var curve := Curve.new()
+	for point: Vector2 in [Vector2(0, 0), Vector2(0.02, 1), Vector2(0.3, 0.1), Vector2(0.4, 0.8), Vector2(1, 0)]:
+		curve.add_point(point, 0, 0, Curve.TANGENT_LINEAR, Curve.TANGENT_LINEAR)
+	var hit := SynthCurveModSource.new()
+	hit.curve = curve
+	hit.duration = 0.9
+	sound.amplitude_modulation = follow(hit, 0.0, 0.5)
+
+	# An arpeggio in semitones.
+	var arpeggio := SynthStepModSource.new()
+	arpeggio.steps = PackedFloat32Array([0, 4, 7, 12])
+	arpeggio.rate = 12.0
+	sound.pitch_modulation = follow(arpeggio, 0.0, 1.0)
+
+	# A filter that opens a different amount on every note.
+	var chance := SynthRandomModSource.new()
+	chance.min_value = 0.2
+	chance.max_value = 1.0
+	var filter := LowPassFilter.new()
+	filter.cutoff_parameter.base_value = 300.0
+	filter.cutoff_parameter.mod_amount = 4000.0
+	filter.cutoff_parameter.source = chance
+	var effects := EffectChain.new()
+	effects.add_effect(filter)
+	sound.effect_chain = effects
+
+	player.configuration = sound
+	add_child(player)
+
+func follow(source: ModulationSource, base: float, amount: float) -> ModulatedParameter:
+	var parameter := ModulatedParameter.new()
+	parameter.mod_min = -48.0
+	parameter.mod_max = 48.0
+	parameter.base_value = base
+	parameter.mod_amount = amount
+	parameter.source = source
+	return parameter
+
+func _process(delta: float) -> void:
+	wait -= delta
+	if wait <= 0.0:
+		wait = 1.0
+		var note := player.get_context()
+		player.play_note_on_context(note, 45, 0.8)
+		note.note_off_deferred()
+```
+
 ## Note Starts
 
 Every note starts its envelopes from the attack stage, including a note that takes over a voice still playing or releasing another one. LFOs and note duration modulation follow the note's own time, so they also begin again with each note. Effect buffers are not cleared, so delay tails keep ringing.
@@ -203,7 +294,7 @@ Calling `note_on` again on a context that is already playing retriggers that not
 The engine decides this from the amplitude it really plays. Envelopes on any other parameter (pitch, filter cutoff, waveform, pulse width) shape the sound but never end a note.
 
 - **After note-off, with an ADSR on the amplitude:** the note ends when the release is over.
-- **After note-off, when the amplitude does not fall silent by itself** (no modulation source, an LFO or another source without a release, or an envelope that comes to rest above silence because of a base value): the note is faded out over 8 ms, for an envelope after its release.
+- **After note-off, when the amplitude does not fall silent by itself** (no modulation source, an LFO or another source without a release, a drawn curve or steps that do not end at 0, or an envelope that comes to rest above silence because of a base value): the note is faded out over 8 ms, for an envelope after its release.
 - **Held at sustain 0:** once attack and decay are over and the amplitude is silent, the note ends and its voice is free. A note with velocity 0 ends at once. A later `note_off()` does nothing, and `note_on()` on the same context does not bring the voice back: take a new context. The end counts as a note-off for the voice's effects too: envelopes on their parameters enter their release, so a feedback envelope that was sustaining falls, and the echoes die sooner than they would under a held key. A note whose amplitude is silent for another reason (a slow attack, a tremolo passing through zero, a base value that a script or cue turned down) is not ended.
 - **A release still running after 5 seconds** is faded out over 8 ms just before the 5 second mark when the voice has no effects. With effects the release plays on past that mark, but counts as ring-out from there on, so the limit for effects below applies: a release that is still audible 10 seconds (plus twice the chain's tail length) after note-off is faded out.
 
