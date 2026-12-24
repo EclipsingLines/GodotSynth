@@ -278,9 +278,9 @@ func load_source(source: String) -> Array[Dictionary]:
 ## The new cue starts on exactly that frame, from its beginning.
 ##
 ## [param options] may hold any of:
-## [br]- "at": where, counted in the running cue: "bar" (default), "beat", "N bars" (the next bar
-## line whose number is a multiple of N) or "now" (as soon as can still be scheduled). Where that
-## point has already been scheduled, the one after it.
+## [br]- "at": where, counted in the running cue: "bar" (default), "beat", "N bars" or "N beats"
+## (the next bar line or beat whose number is a multiple of N) or "now" (as soon as can still be
+## scheduled). Where that point has already been scheduled, the one after it.
 ## [br]- "fade": bars of the running cue, 0 by default, at most 64. At 0 the old cue gets no note
 ## from the boundary on, and the notes still held there are released and ring out. Above 0 it
 ## plays on and fades out while the new one fades in, at equal power.
@@ -294,10 +294,12 @@ func load_source(source: String) -> Array[Dictionary]:
 ## Until [signal cue_changed], everything else ([method set_state], [method get_state],
 ## [method play_quantized] and so on) is about the running cue.
 ##
-## Another change_cue() replaces one that waits. Shortly before the boundary of a cut, and from
-## when the new cue has started to be mixed, the waiting change cannot be withdrawn: it then
-## happens, and the new request is counted from that cue and follows it. An older cue that is
-## still fading out finishes its fade; above three old cues, the quietest ends with a short ramp.
+## Another change_cue() replaces one that waits, and its boundary is found anew: call it once, not
+## on every frame, or the change may never come ([method get_pending_cue] says what waits). Shortly
+## before the boundary of a cut, and from when the new cue has started to be mixed, the waiting
+## change cannot be withdrawn: it then happens, and the new request is counted from that cue and
+## follows it. An older cue that is still fading out finishes its fade; above three old cues, the
+## quietest ends with a short ramp.
 ##
 ## After a change [member conductor], [member transport] and [member players] are other objects.
 ## The players are made during the call, which for a large cue takes some milliseconds.
@@ -340,7 +342,7 @@ func _read_change_options(options: Dictionary) -> Dictionary:
 					if not parser.error.is_empty() or parser.pos != String(value).length():
 						quant = null
 				if quant == null or int(quant["count"]) < 1 or int(quant["count"]) > _MAX_CHANGE_BARS:
-					return {"error": "\"at\" is \"now\", \"beat\", \"bar\" or \"N bars\", not %s" % var_to_str(value)}
+					return {"error": "\"at\" is \"now\", \"beat\", \"bar\", \"N bars\" or \"N beats\", not %s" % var_to_str(value)}
 				out["quant"] = quant
 			"fade":
 				if not (value is float or value is int) or not (float(value) >= 0.0 and float(value) <= _MAX_CHANGE_BARS):
@@ -662,6 +664,11 @@ func _build(source: String) -> CueDeck:
 	return deck
 
 func _install(deck: CueDeck) -> void:
+	# A load refills the dictionaries `players` and `pairs` gave before it: a game may keep them.
+	_deck.players.merge(deck.players)
+	deck.players = _deck.players
+	_deck.pairs.merge(deck.pairs)
+	deck.pairs = _deck.pairs
 	_deck = deck
 	_loaded = true
 	notify_property_list_changed()
@@ -1626,7 +1633,12 @@ func _unload(keep: CueDeck = null) -> void:
 			child.queue_free()
 		elif not child.is_queued_for_deletion():
 			child.free()
-	_deck = CueDeck.new()
+	var empty := CueDeck.new()
+	empty.players = _deck.players
+	empty.players.clear()
+	empty.pairs = _deck.pairs
+	empty.pairs.clear()
+	_deck = empty
 	_loaded = false
 	_playing = false
 	_state_preset = ""

@@ -58,6 +58,7 @@ var _die_frame: int = -1
 var _quiet_from: int = -1
 var _ramps: Array[Dictionary] = [] # fade ramps not yet sent: {frame, length, gain}
 var _sent_frame: int = -1          # the start of the last fade ramp sent
+var _sent_starts: Array[int] = []  # and of every one sent
 var _fade_in_from: int = 0
 var _fade_in_length: int = 0
 var _fade_from: int = -1           # where this deck's fade out begins
@@ -89,6 +90,7 @@ func rewind() -> void:
 	_quiet_from = -1
 	_ramps.clear()
 	_sent_frame = -1
+	_sent_starts.clear()
 	_fade_from = -1
 	_fade_end = -1
 	_fade_in_length = 0
@@ -193,7 +195,9 @@ func fade_out(from: int, length: int) -> void:
 	_fade_from = from
 	_fade_end = from + length
 	_fade_gain = gain
+	var curve_at := _ramps.size()
 	_curve(from, length, gain, 0.0, false)
+	_overrule_sent(from, _ramps.slice(curve_at))
 
 ## Takes back a fade_out() or a cut whose release has not been sent: the deck plays on.
 func stay() -> void:
@@ -241,6 +245,22 @@ func _gain_at(frame: int) -> float:
 		return 1.0
 	return sin(clampf(float(frame - _fade_in_from) / float(_fade_in_length), 0.0, 1.0) * PI / 2.0)
 
+# The players may have ramps of a fade in already that begin inside the fade out (sent up to the
+# horizon before the boundary was final). They cannot be taken back: a frame after each begins, the
+# gain goes on along `curve`.
+func _overrule_sent(from: int, curve: Array[Dictionary]) -> void:
+	for start: int in _sent_starts:
+		if start < from:
+			continue
+		var ramp := {"frame": start + 1, "length": 0, "gain": 0.0}
+		for part: Dictionary in curve:
+			var end := int(part["frame"]) + int(part["length"])
+			if int(part["frame"]) <= start + 1 and start + 1 < end:
+				ramp = {"frame": start + 1, "length": end - start - 1, "gain": part["gain"]}
+		_ramps.append(ramp)
+	# In order again: _send_ramps() stops at the first one past the horizon.
+	_ramps.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["frame"]) < int(b["frame"]))
+
 func _cut_ramps(from: int) -> void:
 	_ramps = _ramps.filter(func(r: Dictionary) -> bool: return int(r["frame"]) < from)
 
@@ -267,6 +287,7 @@ func _send_ramps(at_least_sec: float) -> void:
 			if is_instance_valid(players[track]):
 				sink.fade_ramp(players[track], ramp["gain"], maxi(0, ramp["frame"]), ramp["length"], _stage(track))
 		_sent_frame = maxi(_sent_frame, int(ramp["frame"]))
+		_sent_starts.append(int(ramp["frame"]))
 
 ## Whether kill() has been called.
 func is_ending() -> bool:

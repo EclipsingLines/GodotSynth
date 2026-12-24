@@ -3,6 +3,8 @@ extends SceneTree
 # options, replacing and stopping, signals, one-shots, and what comes out of the bus.
 # Nearly everything runs on a clock the test moves (SynthTransport.frame_source) with _process()
 # called by hand; the last part runs on the real clock of the Dummy driver and captures the output.
+# The players are mixed in real time all along: where a check depends on what they have mixed, it
+# waits for that and does not count on how long the test has taken.
 # Run: bash tests/verify.sh --no-build tests/test_cue_change.gd
 
 const PlayerScript = preload("res://addons/godot_synth/cue/cue_player.gd")
@@ -72,10 +74,14 @@ func _run() -> void:
 	test_replace()
 	test_change_during_fade()
 	test_withdrawal()
+	test_fade_out_in_fade_in()
 	test_reach()
+	test_heard_clock()
+	test_large_build()
+	await test_tails()
 	await test_interruptions()
 	test_signals()
-	test_one_shots()
+	await test_one_shots()
 	test_other_cues()
 	await test_pause()
 	await test_late_count()
@@ -121,6 +127,20 @@ func run_to(cp: CuePlayer, frame: int) -> void:
 		clock = mini(frame, clock + 1024)
 		cp._process(0.0)
 
+# Gives the waiting cue a clock that is `by` frames off the running one's, as real players have.
+func shift_clock(cp: CuePlayer, by: int) -> void:
+	cp._next.transport.frame_source = func() -> int: return clock + by
+	cp._measure_next_locked()
+
+# Waits for `done` to say yes; false after `seconds`.
+func wait_for(done: Callable, seconds: float = 10.0) -> bool:
+	var deadline := Time.get_ticks_msec() + roundi(seconds * 1000.0)
+	while not done.call():
+		if Time.get_ticks_msec() > deadline:
+			return false
+		await process_frame
+	return true
+
 # The clock frame of cycle c of the running cue.
 func at(cp: CuePlayer, c: float) -> int:
 	return cp.transport.cycle_to_absolute_frame(c)
@@ -156,6 +176,7 @@ func test_frames() -> void:
 		["cut 3/4 to 4/4", waltz, A, {}, 1.0],
 		["on the beat of a 3/4", waltz, A, {"at": "beat"}, 2.0 / 3.0],
 		["on a 2 bar line", A, B, {"at": "2 bars"}, 2.0],
+		["on a multiple of 3 beats", A, B, {"at": "3 beats"}, 0.75],
 		["fade of half a bar on the beat", A, B, {"at": "beat", "fade": 0.5}, 0.5],
 	]
 	for case: Array in cases:
@@ -302,8 +323,16 @@ func test_not_playing() -> void:
 	drop(cp)
 	cp = PlayerScript.new()
 	root.add_child(cp)
+	var players := cp.players
+	var pairs := cp.pairs
 	cp.change_source(A)
 	check("nothing loaded: it loads", cp.is_loaded() and not cp.is_playing())
+	cp.load_source(B)
+	var refilled := is_same(cp.players, players) and is_same(cp.pairs, pairs) and players.has("calm/snare") \
+			and not players.has("one/kick") and pairs.has("calm")
+	cp.change_source(A) # not playing: a load too
+	check("a load refills the players and pairs it had", refilled and is_same(cp.players, players) and is_same(cp.pairs, pairs)
+			and players.has("one/kick") and not players.has("calm/snare"), str(players.keys()))
 	drop(cp)
 
 func test_replace() -> void:
@@ -454,7 +483,9 @@ func test_withdrawal() -> void:
 		run_to(cp, at(cp, 1.0) + 100)
 		check("released (%s): then only the later one waits, counted in the new cue" % at_what, order == ["tempo 150 3/4"]
 				and cp.get_pending_cue().source == third and cp._next_at == (4.0 if at_what == "4 bars" else 1.0), "%s %f" % [order, cp._next_at])
-		run_to(cp, clock + 8 * RATE)
+		# Past the longest an old cue is waited for: its players are really mixed, and how loud they
+		# still are depends on the time the test has taken.
+		run_to(cp, clock + roundi((8.0 + CueDeck.TAIL_SEC) * RATE))
 		check("released (%s): it ends up playing" % at_what, order == ["tempo 150 3/4", "tempo 200"] and cp.get_state() == "end"
 				and cp.get_pending_cue() == null and is_equal_approx(cp.get_param("heat"), 0.65) and nodes(cp) == cp.players.size() + 1,
 				"%s %s %d" % [order, cp.get_state(), nodes(cp)])
@@ -470,6 +501,142 @@ func test_withdrawal() -> void:
 	cp2.stop()
 	check("released: stop() drops the request that follows too", cp2._after == null and cp2.get_pending_cue() == null and nodes(cp2) == cp2.players.size() + 1, str(nodes(cp2)))
 	drop(cp2)
+
+# The gain at `frame` of one stage of a player that was given `ramps` [gain, at, length, ...]:
+# each one goes in a straight line from the gain there is at its start.
+func gain_at(ramps: Array, frame: int) -> float:
+	var from := 1.0
+	var to := 1.0
+	var start := 0
+	var length := 0
+	for ramp: Array in ramps:
+		if int(ramp[1]) > frame:
+			break
+		from = to if int(ramp[1]) >= start + length else lerpf(from, to, float(int(ramp[1]) - start) / float(length))
+		to = ramp[0]
+		start = ramp[1]
+		length = ramp[2]
+	return to if frame >= start + length else lerpf(from, to, float(frame - start) / float(length))
+
+# A long frame while a cue fades in: ramps of the fade in are with the players already when the
+# boundary of the next change becomes final, and begin inside its fade out.
+func test_fade_out_in_fade_in() -> void:
+	var cp := make(A)
+	cp.play()
+	cp._process(0.0)
+	run_to(cp, at(cp, 0.3))
+	cp.change_source(B, {"fade": 2})
+	var spy := spy_on(cp._next)
+	run_to(cp, at(cp, 1.0) + 100)
+	run_to(cp, at(cp, 0.25))
+	# On the bar, so that the two fades' points do not fall together.
+	cp.change_source(A, {"fade": 1})
+	var from := at(cp, cp._next_at)
+	var length := at(cp, cp._next_at + 1.0) - from
+	clock = from - 200
+	cp._process(0.0)
+	run_to(cp, from + length)
+	var ramps: Array = spy.fades.filter(func(f: Array) -> bool: return f[4].name.begins_with("calm_snare"))
+	var order := range(ramps.size())
+	order.sort_custom(func(a: int, b: int) -> bool: return ramps[a][1] < ramps[b][1] or (ramps[a][1] == ramps[b][1] and a < b))
+	var sorted := order.map(func(i: int) -> Array: return ramps[i])
+	var start := gain_at(sorted, from)
+	check("fade out in a fade in: ramps of the fade in were sent past its start",
+			sorted.any(func(r: Array) -> bool: return r[1] > from and r[0] > start + 0.05), "%f at %d" % [start, from])
+	var rise := 0.0
+	var lowest := start
+	var gain := start
+	for frame in range(from, from + length + 1000, 64):
+		gain = gain_at(sorted, frame)
+		rise = maxf(rise, gain - lowest)
+		lowest = minf(lowest, gain)
+	check("fade out in a fade in: the gain only falls, to silence", rise < 0.001 and gain == 0.0, "rose by %f, ends at %f" % [rise, gain])
+	drop(cp)
+
+# A note on a player that sounds until it is released.
+func hold(player: AudioSynthPlayer) -> SynthNoteContext:
+	var note := player.get_context()
+	player.play_note_on_context(note, 48.0, 1.0)
+	return note
+
+# An old cue stays for as long as it is heard, and goes when it has been quiet.
+func test_tails() -> void:
+	var cp := make(A)
+	cp.play()
+	cp._process(0.0)
+	run_to(cp, at(cp, 0.3))
+	cp.change_source(B)
+	run_to(cp, at(cp, 1.0) + 2000)
+	var old: CueDeck = cp._old[0]
+	check("tails: the old cue's players are metered", old.all_players().all(func(p: AudioSynthPlayer) -> bool: return p.meter_enabled))
+	# A note of its own that rings for as long as the test says, after the release at the boundary.
+	var pad: AudioSynthPlayer = old.players["one/pad"]
+	var released := await wait_for(func() -> bool: return pad.get_mixed_frames() > old.end_frame + 1024)
+	var note := hold(pad)
+	var sounds := await wait_for(func() -> bool: return pad.get_level() > 0.01)
+	run_to(cp, old.end_frame + 6 * RATE)
+	check("tails: a cue that still sounds is kept", released and sounds and cp._old.has(old) and not old.is_ending(),
+			"%s %s %f" % [released, sounds, pad.get_level()])
+	pad.play_note_off_context(note)
+	var quiet := await wait_for(func() -> bool: return old.all_players().all(
+			func(p: AudioSynthPlayer) -> bool: return p.get_level() <= 0.0005))
+	run_to(cp, clock + 3 * RATE)
+	check("tails: and goes once it is quiet", quiet and not cp._old.has(old), "%s, %d old" % [quiet, cp._old.size()])
+	drop(cp)
+
+	# get_level() hears a cue that fades: only the old one has a pad.
+	cp = half_way(true)
+	cp.meter_enabled = true
+	pad = cp._old[0].players["one/pad"]
+	hold(pad)
+	sounds = await wait_for(func() -> bool: return pad.get_level() > 0.01)
+	check("get_level() includes a fading cue", sounds and cp.get_level("pad") > 0.005 and cp.get_level() > 0.005,
+			"%f %f %f" % [pad.get_level(), cp.get_level("pad"), cp.get_level()])
+	drop(cp)
+
+# 42 players.
+func large_cue() -> String:
+	var out := "tempo 240\n"
+	for i in 6:
+		out += "state s%d:\n  s(\"kick\")\n  s(\"snare\")\n  s(\"hat\")\n  s(\"arp\")\n  s(\"bass\")\n  s(\"pad\")\n  s(\"lead\")\n" % i
+	return out
+
+# The running cue must not lose notes while a large one is built: here each new node takes a tenth
+# of a second, less than the lookahead, and all of them far more.
+func test_large_build() -> void:
+	var cp := make("tempo 240\nstate a:\n  s(\"hat*16\")\n")
+	cp.play()
+	cp._process(0.0)
+	run_to(cp, at(cp, 0.3))
+	var added := [0]
+	cp.child_entered_tree.connect(func(_node: Node) -> void:
+		added[0] += 1
+		clock += RATE / 10)
+	cp.change_source(large_cue())
+	check("a large cue is built without the running one losing notes", added[0] > 42 and cp.get_skipped_note_count() == 0,
+			"%d nodes, %d skipped" % [added[0], cp.get_skipped_note_count()])
+	drop(cp)
+
+# The heard position across a change, with clocks apart and a late output.
+func test_heard_clock() -> void:
+	var cp := make(A)
+	var late := roundi(0.2 * RATE)
+	cp._music.latency_source = func() -> float: return 0.2
+	cp.play()
+	cp._process(0.0)
+	run_to(cp, at(cp, 0.3))
+	var origin := cp.transport.origin_frame
+	cp.change_source(B)
+	shift_clock(cp, -30000)
+	var boundary := at(cp, 1.0)
+	var worst := 0.0
+	while clock < boundary + late + 30000:
+		clock += 1024
+		cp._process(0.0)
+		var expected := float(clock - late - origin) / RATE if cp._next != null else float(clock - late - boundary) / 52920.0
+		worst = maxf(worst, absf(cp.get_heard_cycle() - expected))
+	check("heard position: of each cue by its own clock, through the change", cp._next == null and worst < 0.01, "off by %f" % worst)
+	drop(cp)
 
 # Settings, prebuffer() and the counts reach the cues that are not current.
 func test_reach() -> void:
@@ -553,6 +720,12 @@ func test_interruptions() -> void:
 	for fading: bool in [false, true]:
 		var when := "in a fade" if fading else "in a wait"
 		var cp := half_way(fading)
+		var every := cp.get_children().filter(func(c: Node) -> bool: return c is AudioSynthPlayer and not c.is_queued_for_deletion())
+		cp._set_players_paused(true)
+		var paused_all := every.all(func(p: AudioSynthPlayer) -> bool: return p.stream_paused)
+		cp._set_players_paused(false)
+		check("pausing %s reaches every player" % when, every.size() > cp.players.size() and paused_all
+				and every.all(func(p: AudioSynthPlayer) -> bool: return not p.stream_paused), str(every.size()))
 		var changes := [0]
 		cp.cue_changed.connect(func(_to: CueFile) -> void: changes[0] += 1)
 		cp.stop()
@@ -612,6 +785,7 @@ func test_signals() -> void:
 		cp._process(0.0)
 		run_to(cp, at(cp, 0.3))
 		cp.change_source(B, {"fade": fade})
+		shift_clock(cp, -30000)
 		var boundary := at(cp, 1.0)
 		var upcoming := cp.get_upcoming_notes("kick", 3.0)
 		check("fade %d: upcoming notes end at the boundary" % fade, upcoming["until_cycle"] == 1.0
@@ -621,6 +795,8 @@ func test_signals() -> void:
 		var heard := cp.get_heard_cycle()
 		run_to(cp, boundary)
 		check("fade %d: the heard cycle goes to the new cue's count" % fade, heard > 0.99 and cp.get_heard_cycle() < 0.001, "%f then %f" % [heard, cp.get_heard_cycle()])
+		run_to(cp, boundary + 26460)
+		check("fade %d: and goes on by the new cue's clock" % fade, absf(cp.get_heard_cycle() - 0.5) < 0.001, str(cp.get_heard_cycle()))
 		run_to(cp, boundary + 52920 - 1)
 		var only := got.filter(func(s: Array) -> bool: return s[0] != "upcoming")
 		var changed := only.find(["cue"])
@@ -665,13 +841,17 @@ func test_one_shots() -> void:
 	cp._process(0.0)
 	run_to(cp, at(cp, 0.3))
 	cp.change_source(B)
+	shift_clock(cp, -30000)
 	var boundary := at(cp, 1.0)
 	var waiting := cp.play_quantized("snare", 60, "bar")
 	check("one-shot while waiting: on the old grid", waiting["scheduled"] and waiting["frame"] == boundary, str(waiting))
 	run_to(cp, boundary + 2000)
 	check("one-shot: the waiting one is still queued", cp._one_shots._waiting["snare"].size() == 1, str(cp._one_shots._waiting))
 	var after := cp.play_quantized("snare", 60, "beat")
-	check("one-shot after the change: on the new grid", after["frame"] == boundary + 17640, "%d, expected %d" % [after["frame"], boundary + 17640])
+	check("one-shot after the change: on the new grid, on the new clock", after["frame"] == boundary - 30000 + 17640,
+			"%d, expected %d" % [after["frame"], boundary - 30000 + 17640])
+	var player: AudioSynthPlayer = cp._one_shots.players["snare"]
+	check("one-shot player: it takes the new cue's tempo", await wait_for(func() -> bool: return player.tempo == 150.0), str(player.tempo))
 	drop(cp)
 
 func test_other_cues() -> void:
@@ -759,7 +939,7 @@ func test_pause() -> void:
 	cp.load_source(A)
 	cp.play()
 	await mix(4096)
-	cp.change_source(B, {"fade": 1})
+	cp.change_source(B, {"fade": 1, "at": "8 bars"}) # waits for all of this, however slow the frames are
 	var offset := cp._next.offset
 	for i in 10:
 		paused = true
@@ -791,6 +971,10 @@ func drain(into: PackedVector2Array) -> void:
 	if n > 0:
 		into.append_array(_capture.get_buffer(n))
 
+# The wall time by which `seconds` of audio must have arrived, however busy the machine is.
+func record_limit(seconds: float) -> int:
+	return Time.get_ticks_msec() + roundi((seconds * 3.0 + 10.0) * 1000.0)
+
 # Plays `from` on the real clock, changes to `to` after `after` seconds, records for `total`.
 func record(from: String, to: String, options: Dictionary, after: float, total: float) -> Dictionary:
 	var cp: CuePlayer = PlayerScript.new()
@@ -803,16 +987,24 @@ func record(from: String, to: String, options: Dictionary, after: float, total: 
 	_capture.clear_buffer()
 	cp.play()
 	var asked := false
-	var start := Time.get_ticks_msec()
+	var deadline := record_limit(total)
+	var rate := AudioServer.get_mix_rate()
+	var until := total * rate
 	var took := 0
-	while Time.get_ticks_msec() - start < total * 1000.0:
+	while audio.size() < until and Time.get_ticks_msec() < deadline:
 		await process_frame
 		drain(audio)
-		if to != "" and not asked and Time.get_ticks_msec() - start >= after * 1000.0:
+		if to != "" and not asked and audio.size() >= after * rate:
 			asked = true
 			var usec := Time.get_ticks_usec()
 			cp.change_source(to, options)
 			took = Time.get_ticks_usec() - usec
+			# A large cue takes a while to build: what follows it is recorded all the same.
+			drain(audio)
+			until = maxf(until, audio.size() + (total - after) * rate)
+			deadline += took / 1000
+	if audio.size() < until:
+		check("output: %.1f s recorded in time" % total, false, "%d frames" % audio.size())
 	var out := {"audio": audio, "changed": changed[0], "late": cp.get_late_event_count(), "skipped": cp.get_skipped_note_count(),
 			"old": cp._old.size(), "took": took}
 	drop(cp)
@@ -900,12 +1092,10 @@ func test_output() -> void:
 	check("output, fade: no late events either", faded_drums["late"] == 0 and faded_drums["skipped"] == 0, "%d %d" % [faded_drums["late"], faded_drums["skipped"]])
 	check("output: no late events, no skipped notes", drums["late"] == 0 and drums["skipped"] == 0, "%d %d" % [drums["late"], drums["skipped"]])
 
-	# A large cue: the running one must not lose notes while it is built.
-	var big := "tempo 240\n"
-	for i in 6:
-		big += "state s%d:\n  s(\"kick\")\n  s(\"snare\")\n  s(\"hat\")\n  s(\"arp\")\n  s(\"bass\")\n  s(\"pad\")\n  s(\"lead\")\n" % i
-	var large := await record("tempo 240\nstate a:\n  s(\"hat*16\")\n", big, {}, 0.5, 2.5)
-	check("output: a large cue is built without the running one losing notes", large["late"] == 0 and large["skipped"] == 0 and large["changed"] > 0,
+	# A large cue on the real clock. Whether notes are lost while it is built depends on how busy
+	# the machine is; test_large_build() checks that on a clock of its own.
+	var large := await record("tempo 240\nstate a:\n  s(\"hat*16\")\n", large_cue(), {}, 0.5, 2.5)
+	check("output: a large cue is changed to, with no late events", large["late"] == 0 and large["changed"] > 0,
 			"change_cue took %d ms, late %d, skipped %d" % [large["took"] / 1000, large["late"], large["skipped"]])
 	AudioServer.remove_bus(bus)
 
@@ -923,14 +1113,17 @@ func record_steps(from: String, steps: Array, total: float) -> Dictionary:
 	cp.play()
 	var next := 0
 	var released := false
-	var start := Time.get_ticks_msec()
-	while Time.get_ticks_msec() - start < total * 1000.0:
+	var deadline := record_limit(total)
+	var rate := AudioServer.get_mix_rate()
+	while audio.size() < total * rate and Time.get_ticks_msec() < deadline:
 		await process_frame
 		drain(audio)
 		if next < steps.size() and steps[next][0].call(cp, order):
 			released = cp._deck.release_sent
 			cp.change_source(steps[next][1], steps[next][2])
 			next += 1
+	if audio.size() < total * rate:
+		check("output: %.1f s recorded in time" % total, false, "%d frames" % audio.size())
 	var out := {"audio": audio, "order": order, "released": released, "steps": next}
 	drop(cp)
 	return out
