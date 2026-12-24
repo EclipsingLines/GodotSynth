@@ -643,10 +643,18 @@ func check_player_limits() -> void:
 			copied += name + " "
 	check("mutate with amount 0 is an exact copy", copied.is_empty(), copied)
 
+# Where the last take of capture_shot() was: for the message of a failed check.
+var last_take := {}
+
 # Frames of one recipe's shot, taken from the bus it plays on.
 func capture_shot(player: SynthSfxPlayer, capture: AudioEffectCapture, name: Variant, shot_seed: int) -> PackedVector2Array:
+	var discarded := capture.get_discarded_frames()
 	capture.clear_buffer()
+	var pushed := capture.get_pushed_frames()
 	player.play(name, {"seed": shot_seed})
+	var found: SynthSfxRecipe = name if name is SynthSfxRecipe else player.get_recipe(name)
+	var bank: Dictionary = player._banks[found.get_instance_id()]
+	var on: int = -1 if bank.shots.is_empty() else bank.shots.back().starts[0]
 	var frames := PackedVector2Array()
 	var deadline := Time.get_ticks_msec() + 10000
 	while frames.size() < SR * 2 / 5 and Time.get_ticks_msec() < deadline:
@@ -654,13 +662,39 @@ func capture_shot(player: SynthSfxPlayer, capture: AudioEffectCapture, name: Var
 		var ready := capture.get_frames_available()
 		if ready > 0:
 			frames.append_array(capture.get_buffer(ready))
+	# A shot alone on the bus is first heard at captured sample 72: the mixer's 64
+	# frames of delay and the 8 silent ones a shot begins with.
+	last_take = {"on_frame": on, "first_sound": first_sound(frames), "lead_peak": peak_of(frames, 0, 64), "captured": frames.size(),
+			"pushed_at_clear": pushed, "discarded": capture.get_discarded_frames() - discarded}
 	return from_first_sound(frames)
 
-func from_first_sound(frames: PackedVector2Array) -> PackedVector2Array:
+func first_sound(frames: PackedVector2Array) -> int:
 	var start := 0
 	while start < frames.size() and absf(frames[start].x) < 1.0e-6 and absf(frames[start].y) < 1.0e-6:
 		start += 1
+	return start
+
+func from_first_sound(frames: PackedVector2Array) -> PackedVector2Array:
+	var start := first_sound(frames)
 	return frames.slice(start, start + SR / 4)
+
+# How a take differs from the same shot rendered offline: from which sample, and at
+# which shift the two agree again further on.
+func against(take: PackedVector2Array, reference: PackedVector2Array) -> String:
+	var length := mini(take.size(), reference.size())
+	var from := 0
+	while from < length and absf(take[from].x - reference[from].x) < 1.0e-6:
+		from += 1
+	if from == length:
+		return "as rendered offline"
+	for distance in 2049:
+		for shift: int in [distance, -distance]:
+			var i := 2100
+			while i < 3100 and i < take.size() and i + shift < reference.size() and absf(take[i].x - reference[i + shift].x) < 1.0e-6:
+				i += 1
+			if i == 3100:
+				return "differs from sample %d, from 2100 on it is the offline render from sample %d" % [from, 2100 + shift]
+	return "differs from sample %d, at no shift" % from
 
 # The largest difference between two takes, allowing for a few samples of offset.
 func difference(a: PackedVector2Array, b: PackedVector2Array) -> float:
@@ -747,6 +781,7 @@ func check_overlapping_live() -> void:
 		player.prepare(player.get_recipe(name))
 		await create_timer(0.1).timeout
 		var alone := await capture_shot(player, capture, name, 7)
+		var alone_at := last_take
 		await create_timer(0.8).timeout
 		# Two shots too quiet to be heard, still sounding under the next one.
 		for k in 2:
@@ -758,7 +793,12 @@ func check_overlapping_live() -> void:
 			worst = 0.0
 			for i in mini(alone.size(), among.size()):
 				worst = maxf(worst, absf(alone[i].x - among[i].x))
-		check("live: %s is the same with other shots sounding" % name, worst < 1.0e-6 and peak_of(alone) > 0.02, str(worst))
+		var good := worst < 1.0e-6 and peak_of(alone) > 0.02
+		var detail := str(worst)
+		if not good:
+			var rendered := from_first_sound(raw(player.get_recipe(name), 7, int(AudioServer.get_mix_rate())))
+			detail += "; alone: %s %s; among: %s %s" % [against(alone, rendered), alone_at, against(among, rendered), last_take]
+		check("live: %s is the same with other shots sounding" % name, good, detail)
 		await create_timer(0.8).timeout
 	await drop_capture(player)
 
