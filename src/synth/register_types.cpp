@@ -54,6 +54,7 @@
 #include "effects/delay/multi_tap_delay.h"
 #include "effects/delay/ping_pong_delay.h"
 #include "effects/delay/reverse_delay.h"
+#include "effects/delay/string_resonator.h"
 #include "effects/delay/tape_delay.h"
 
 #include "effects/distortion/bitcrush_distortion.h"
@@ -148,6 +149,7 @@ void register_delay_effects() {
 	GDREGISTER_CLASS(TapeDelay);
 	GDREGISTER_CLASS(ReverseDelay);
 	GDREGISTER_CLASS(CombFilterDelay);
+	GDREGISTER_CLASS(SynthStringResonator);
 }
 
 void register_modulation_effects() {

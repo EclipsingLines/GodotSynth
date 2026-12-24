@@ -152,9 +152,9 @@ func make(cls: String, sr: int, values := {}, raw := false) -> SynthAudioEffect:
 	fx.reset()
 	return fx
 
-func context() -> SynthNoteContext:
+func context(note := 60.0) -> SynthNoteContext:
 	var c := SynthNoteContext.new()
-	c.note_on(60.0, 1.0)
+	c.note_on(note, 1.0)
 	return c
 
 # "impulse", "sine" (1 kHz) or "noise" (fixed seed): `length` samples, silent after `active`.
@@ -184,8 +184,8 @@ func combined(sr: int, part: int, rest: int) -> PackedFloat32Array:
 	out.append_array(silence)
 	return out
 
-func process(fx: SynthAudioEffect, input: PackedFloat32Array) -> PackedFloat32Array:
-	var ctx := context()
+func process(fx: SynthAudioEffect, input: PackedFloat32Array, note := 60.0) -> PackedFloat32Array:
+	var ctx := context(note)
 	var out := PackedFloat32Array()
 	out.resize(input.size())
 	for i in input.size():
@@ -471,7 +471,8 @@ func check_duplicate(cls: String, sr: int) -> void:
 		chain.add_effect(source)
 		config.effect_chain = chain
 		var wet := SynthOfflineRenderer.render_note(config, 57.0, 1.0, seconds, -1.0, sr)
-		var out := process(original, dry)
+		# The note of the render: a tuned effect follows it.
+		var out := process(original, dry, 57.0)
 		var diff := 0.0 if wet.size() == out.size() else INF
 		for i in mini(wet.size(), out.size()):
 			diff = maxf(diff, sample_diff(wet[i], out[i]))
