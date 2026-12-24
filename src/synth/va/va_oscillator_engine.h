@@ -82,6 +82,8 @@ private:
 	void advance_unison(float phase_increment);
 	void next_fade_stereo(float &r_left, float &r_right);
 
+	void reset_copy_phases();
+
 	void restart_note();
 	// Phase increment of the note's pitch at its current time.
 	_NO_INLINE_ float pitch_increment(const Ref<SynthNoteContext> &context, bool use_fast_pitch) const;
