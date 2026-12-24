@@ -45,6 +45,7 @@ public:
 	virtual float get_value(const Ref<SynthNoteContext> &context) const override;
 	// min_value, its value in silence: tail lengths are measured with it.
 	virtual bool get_held_value(float &r_value) const override;
+	virtual bool follows_sound() const override { return true; }
 	// Read as the sound goes, never once per block.
 	virtual bool needs_running_reads() const override { return true; }
 	virtual Ref<ModulationSource> duplicate() const override;
