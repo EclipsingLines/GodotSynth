@@ -66,6 +66,17 @@ void EffectChain::set_sample_rate(float p_sample_rate) {
 	rebuild_effect_ptrs();
 }
 
+void EffectChain::set_tempo(double p_bpm) {
+	for (SynthAudioEffect *effect : effect_ptrs) {
+		effect->set_tempo(p_bpm);
+	}
+	for (Ref<SynthAudioEffect> &copy : right_copies) {
+		if (copy.is_valid()) {
+			copy->set_tempo(p_bpm);
+		}
+	}
+}
+
 float EffectChain::get_sample_rate() const {
 	return sample_rate;
 }

@@ -49,6 +49,7 @@ var locked_calls: int = 0
 
 var _waiting: Dictionary = {} # instrument -> Array of {frame, note, grid}, frames on its own player's clock
 var _apart: Dictionary = {} # instrument -> its player's clock minus the music's, as last measured
+var _tempo: Dictionary = {} # instrument -> the transport's tempo_revision its player has
 var _latency: float = -1.0 # output latency in seconds, read once
 var _warned: Dictionary = {}
 
@@ -142,6 +143,7 @@ func drop_freed() -> void:
 			players.erase(name)
 			_waiting.erase(name)
 			_apart.erase(name)
+			_tempo.erase(name)
 
 ## The player of [param instrument], made as a child of [param owner] on first use. Null when the
 ## catalog has no such instrument or cannot build it, or the child cannot be added.
@@ -177,6 +179,22 @@ func ensure_player(owner: Node, from: CueCatalog, instrument: String) -> AudioSy
 	dirty = true
 	return player
 
+## Gives the players the music's tempo and position, each on its own clock. Cheap while nothing
+## has changed.
+func follow_tempo(transport: SynthTransport) -> void:
+	for name: String in players:
+		if _tempo.get(name) == transport.tempo_revision or not is_instance_valid(players[name]):
+			continue
+		var player: AudioSynthPlayer = players[name]
+		if not player.playing and not player.stream_paused:
+			continue # play() restarts it, and gives it the tempo then
+		# The clocks stand still under the lock, so their distance is exact.
+		AudioServer.lock()
+		var taken := transport.give_tempo(player, player.get_mixed_frames() - transport.now_frame())
+		AudioServer.unlock()
+		if taken:
+			_tempo[name] = transport.tempo_revision
+
 ## Queues one note on the player of [param instrument]. [param transport] is the music's clock, or
 ## null without music, which plays at once. [param steps] is [method steps_per_bar].
 ## [param snap], if valid, takes the cycle the note starts on and returns the note to play.
@@ -189,7 +207,10 @@ func play(transport: SynthTransport, instrument: String, note: int, steps: int, 
 		player.restart_stream() # stopped by stop()
 		_waiting[instrument] = []
 		_apart.erase(instrument)
+		_tempo.erase(instrument)
 		dirty = true
+	if transport != null:
+		follow_tempo(transport)
 	var rate: int = transport.sample_rate if transport != null else roundi(AudioServer.get_mix_rate())
 	var request := {"instrument": instrument, "note": note, "steps": steps, "snap": snap,
 			"velocity": clampf(options["velocity"], 0.0, 1.0), "max_wait": float(options["max_wait"]),
@@ -284,6 +305,7 @@ func _queue(request: Dictionary, own: int, on_frame: int, grid: bool) -> String:
 func stop() -> void:
 	drop_freed()
 	_apart.clear()
+	_tempo.clear()
 	if players.is_empty():
 		return
 	AudioServer.lock()
@@ -310,6 +332,7 @@ func free_players(owner: Node) -> void:
 	players.clear()
 	_waiting.clear()
 	_apart.clear()
+	_tempo.clear()
 
 ## A mistake in a call is reported once, not on every frame it is repeated.
 func warn_once(message: String) -> void:

@@ -294,6 +294,12 @@ Ref<AudioStreamGeneratorEngine> AudioStreamGeneratorEngine::duplicate() const {
 	return nullptr;
 }
 
+void AudioStreamGeneratorEngine::set_tempo(double p_bpm) {
+	if (effect_chain.is_valid()) {
+		effect_chain->set_tempo(p_bpm);
+	}
+}
+
 float AudioStreamGeneratorEngine::get_tail_length() const {
 	return effect_chain.is_valid() ? effect_chain->get_tail_length() : 0.0f;
 }

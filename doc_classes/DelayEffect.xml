@@ -11,6 +11,9 @@
 	<tutorials>
 	</tutorials>
 	<members>
+		<member name="delay_beats" type="float" setter="set_delay_beats" getter="get_delay_beats" default="0.0">
+			The delay time in beats of the stream's tempo (0.5 is an eighth note, 0.75 a dotted eighth); 0, the default, uses [code]delay_time[/code]. A time over 4 seconds is halved until it fits, which keeps it on the grid. A modulation source on [code]delay_time[/code] still moves the time, by what it adds to the base value. A tempo change crossfades to the new time over 30 ms.
+		</member>
 		<member name="delay_time" type="float" setter="set_delay_time_base_value" getter="get_delay_time_base_value" default="0.5">
 			Delay in seconds. Default 0.5. The value used is clamped to 0.01..2.
 		</member>

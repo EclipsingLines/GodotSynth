@@ -23,6 +23,12 @@ class CycleWindow extends RefCounted:
 ## Seconds between drift checks of the players' clocks while running.
 @export var drift_check_interval_sec: float = 1.0
 
+## Beats (quarter notes) in one cycle. The players are told the tempo and the position in these
+## (AudioSynthPlayer.schedule_tempo()), for LFOs and delays in beats; 0 leaves their tempo alone.
+## A tempo outside the 1 to 1000 BPM a player takes is not passed on: the players keep theirs.
+## A stopped player is not started for it, and only takes over the [code]tempo[/code].
+@export var beats_per_cycle: float = 4.0
+
 ## Players started together by [method start] and scheduled on the same clock.
 var players: Array[AudioSynthPlayer] = []
 ## Mix rate used by the tempo map, in frames per second.
@@ -43,9 +49,19 @@ var _scheduled_to: float = 0.0
 var _drift_warned: bool = false
 var _reanchored: bool = false
 var _drift_timer: float = 0.0
+var _queue_warned: bool = false
+## Changes whenever the players are told a new tempo (see [method give_tempo]).
+var tempo_revision: int = 0
 
 func _init() -> void:
 	reset_tempo(0.5)
+
+## The tempo in BPM to give a player for [param bpm], or 0.0 if a player takes none like it. A
+## tempo that went through cycles per second can be a rounding step past a limit.
+static func player_tempo(bpm: float) -> float:
+	if not (bpm >= 0.999999 and bpm <= 1000.000001):
+		return 0.0
+	return clampf(bpm, 1.0, 1000.0)
 
 ## Replaces the tempo map with a single segment at [param p_cps] and rewinds the window cursor to cycle 0.
 func reset_tempo(p_cps: float) -> void:
@@ -104,9 +120,52 @@ func poll_window(at_least_sec: float = 0.0) -> CycleWindow:
 	if to_cycle > _scheduled_to:
 		w.to_cycle = to_cycle
 		_scheduled_to = to_cycle
+		_send_tempo()
 	return w
 
-## The audio clock in frames: [member frame_source], or the first player's mixed frames.
+# A segment that lies before the end of what is scheduled is final: set_cps() cannot take it back.
+func _send_tempo() -> void:
+	if beats_per_cycle <= 0.0:
+		return
+	for s: Dictionary in _segments:
+		if s.get("sent", false) or float(s["start_cycle"]) >= _scheduled_to:
+			continue
+		_drop_freed_players()
+		var taken := true
+		for p in players:
+			taken = _schedule_tempo(p, s, 0) and taken
+		# A full queue: the next poll tries again.
+		if taken:
+			s["sent"] = true
+			tempo_revision += 1
+
+## Tells [param player], whose clock is [param offset] frames ahead of this one, the tempo of every
+## segment its players have been told. For a player outside [member players]. False if its queue is
+## full.
+func give_tempo(player: AudioSynthPlayer, offset: int) -> bool:
+	var taken := true
+	for s: Dictionary in _segments:
+		if s.get("sent", false):
+			taken = _schedule_tempo(player, s, offset) and taken
+	return taken
+
+func _schedule_tempo(player: AudioSynthPlayer, s: Dictionary, offset: int) -> bool:
+	var bpm := player_tempo(float(s["cps"]) * beats_per_cycle * 60.0)
+	if bpm == 0.0:
+		return true
+	if not player.playing and not player.stream_paused:
+		player.tempo = bpm # scheduling would start it again
+		return true
+	# A full queue: no try, so that the player does not warn on every poll.
+	if player.get_free_event_slots() < 1:
+		if not _queue_warned:
+			_queue_warned = true
+			push_warning("SynthTransport: a player's event queue is full, its tempo will follow")
+		return false
+	_queue_warned = false
+	return player.schedule_tempo(bpm, origin_frame + int(s["start_frame"]) + offset,
+			float(s["start_cycle"]) * beats_per_cycle)
+
 func now_frame() -> int:
 	return _now_frame()
 

@@ -258,6 +258,12 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog) ->
 		played.append_array(scan[group])
 	diagnostics.append_array(catalog.load_warnings(played))
 
+	# As SynthTransport tells live players: beat 0 is cycle 0.
+	var beats := float(tempo["beats"])
+	var bpm := SynthTransport.player_tempo(cps * beats * 60.0)
+	if bpm > 0.0:
+		mixer.schedule_tempo(bpm, 0, 0.0)
+
 	var transport := SynthTransport.new()
 	transport.sample_rate = sample_rate
 	transport.reset_tempo(cps)

@@ -31,6 +31,8 @@ protected:
 	// Sample rate of the voice this effect runs in. Set by EffectChain before
 	// playback (main thread); effects use it for every time-to-samples conversion.
 	float sample_rate = 44100.0f;
+	// Of the stream, for times in beats. Set on the audio thread.
+	double tempo_bpm = 120.0;
 
 	// Lookup cache for find_parameter(), keyed by the name pointer. Effects
 	// look their parameters up by static name constants (PARAM_*) on every
@@ -71,6 +73,12 @@ protected:
 	// modulation source can take it there. Audio thread: allocates nothing once
 	// the name has been looked up.
 	float get_parameter_reach(const char *p_name, float p_fallback) const;
+
+	// For delay effects with delay_beats. The offset that a modulation source adds
+	// to the parameter, over its base value. Audio thread.
+	float get_modulation_offset(const ModulatedParameter *p_param, const Ref<SynthNoteContext> &p_context) const {
+		return p_param && p_param->get_mod_source_ptr() ? p_param->get_value(p_context) - p_param->get_base_value() : 0.0f;
+	}
 
 	// The named parameter's get_held_value() for a tail length, or
 	// get_parameter_reach() if its source follows the sound. Audio thread.
@@ -127,6 +135,7 @@ public:
 	// version and may (re)allocate here.
 	virtual void set_sample_rate(float p_sample_rate);
 	float get_sample_rate() const;
+	void set_tempo(double p_bpm) { tempo_bpm = p_bpm; }
 
 	void set_parameter(const String &name, const Ref<ModulatedParameter> &param);
 	Ref<ModulatedParameter> get_parameter(const String &name) const;

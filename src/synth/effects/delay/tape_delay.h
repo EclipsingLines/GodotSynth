@@ -13,6 +13,8 @@ class TapeDelay : public SynthAudioEffect {
 
 private:
 	DelayLine line;
+	SyncedDelay synced;
+	float delay_beats = 0.0f; // Above 0: the delay time, in beats
 
 	int get_line_samples() const;
 
@@ -54,6 +56,12 @@ public:
 	float get_tail_length() const override;
 	float get_echo_gap() const override;
 	bool can_mute_output() const override;
+
+	// The delay time in beats of the stream's tempo; 0 uses delay_time.
+	void set_delay_beats(float p_beats);
+	float get_delay_beats() const { return delay_beats; }
+	// delay_time, or with delay_beats the longest it gets at the current tempo.
+	float get_delay_reach(float p_fallback) const;
 
 	// Create a duplicate of this effect
 	Ref<SynthAudioEffect> duplicate() const override;

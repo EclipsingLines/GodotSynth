@@ -291,6 +291,7 @@ func load_source(source: String) -> Array[Dictionary]:
 		push_warning("CuePlayer: " + String(warning["message"]))
 	transport = SynthTransport.new()
 	transport.lookahead_sec = lookahead
+	transport.beats_per_cycle = float(compiled["tempo"]["beats"])
 	add_child(transport)
 	for key: Variant in players:
 		transport.players.append(players[key])
@@ -978,6 +979,8 @@ func play_quantized(instrument: String, note: int, quant: String = "beat/4", opt
 	var snap := Callable()
 	if snaps and (chord or key == "" and conductor != null and conductor.has_keys):
 		snap = func(cycle: float) -> int: return _snapped(asked, cycle, chord)
+	if not running:
+		_follow_cue_tempo(_one_shots.players[instrument])
 	var out := _one_shots.play(transport if running else null, instrument, note, steps, opts, snap)
 	result["note"] = out["note"]
 	var reason: String = out["reason"]
@@ -1012,6 +1015,13 @@ func _one_shot_player(instrument: String) -> AudioSynthPlayer:
 			player.stream_paused = true
 	return player
 
+# Without music a one-shot goes by the tempo of the cue as it is now: another may have been
+# loaded, or set_tempo() called, since its player was made.
+func _follow_cue_tempo(player: AudioSynthPlayer) -> void:
+	var bpm := SynthTransport.player_tempo(get_tempo()) # 0 with no cue
+	if bpm > 0.0 and not is_equal_approx(player.tempo, bpm):
+		player.tempo = bpm
+
 func _apply_one_shot_mix() -> void:
 	_one_shots.drop_freed()
 	for name: String in _one_shots.players:
@@ -1040,6 +1050,7 @@ func _pump(at_least_sec: float = 0.0) -> void:
 		_sink.origin_frame = transport.origin_frame
 	_sink.flush()
 	_schedule_window(at_least_sec)
+	_one_shots.follow_tempo(transport)
 
 ## Schedules up to the lookahead horizon, or `at_least_sec` ahead if that is further.
 func _schedule_window(at_least_sec: float = 0.0) -> void:

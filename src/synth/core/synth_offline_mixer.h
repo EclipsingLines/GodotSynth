@@ -41,6 +41,7 @@ private:
 	int sample_rate = 0;
 	int64_t mixed_frames = 0;
 	std::vector<Track> tracks;
+	std::vector<SynthNoteEvent> tempo_events; // For the tracks added later
 
 	// The slot of a macro the track's configuration has, or -1 with a warning.
 	static int find_macro(const Track &p_track, const String &p_name);
@@ -60,6 +61,8 @@ public:
 	// As AudioSynthPlayer::schedule_macro.
 	bool schedule_macro(int p_track, const String &p_name, float p_value, int64_t p_frame);
 	bool schedule_gain_ramp(int p_track, float p_gain, int64_t p_frame, int p_ramp_frames, int p_stage = 0);
+	// As AudioSynthPlayer::schedule_tempo, for every track.
+	bool schedule_tempo(double p_bpm, int64_t p_frame, double p_beat);
 	PackedVector2Array render(int p_frames);
 	int64_t get_mixed_frames() const;
 	int get_track_count() const;

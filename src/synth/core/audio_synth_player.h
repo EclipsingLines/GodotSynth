@@ -62,6 +62,10 @@ private:
 	// The slot of a macro the configuration has, or -1 after a warning.
 	int find_macro(const String &p_name, const char *p_what);
 
+	// See set_tempo(). A new playback starts with it.
+	double tempo = SynthTempo::DEFAULT_BPM;
+	bool send_tempo(double p_bpm, int64_t p_frame, double p_beat);
+
 	// Voice pool management. The audio thread picks the voice of each note.
 	int polyphony = 8; // Default polyphony
 	StealPolicy steal_policy = STEAL_QUIETEST;
@@ -149,6 +153,7 @@ private:
 protected:
 	static void _bind_methods();
 	static void _bind_host_methods();
+	static void _bind_tempo_methods();
 	void _notification(int p_what);
 	// Only notes writes to `bus` and returns false, so that the engine still applies them.
 	bool _set(const StringName &p_name, const Variant &p_value);
@@ -187,6 +192,14 @@ public:
 	StealPolicy get_steal_policy() const { return steal_policy; }
 
 	Ref<SynthNoteContext> get_context();
+
+	// The tempo of the stream in BPM, for what is in beats (LFO.sync, delay_beats).
+	// A change while playing keeps the beat position.
+	void set_tempo(double p_bpm);
+	double get_tempo() const { return tempo; }
+	// From p_frame on (a mixed_frames value) the tempo is p_bpm, and p_beat is the
+	// position there, also for a frame in the past.
+	bool schedule_tempo(double p_bpm, int64_t p_frame, double p_beat);
 
 	// Frames the player's playback has mixed (the audio clock). 0 until the playback exists.
 	int64_t get_mixed_frames() const;

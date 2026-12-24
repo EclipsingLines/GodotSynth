@@ -53,6 +53,7 @@ struct SynthNoteEvent {
 		SET_MASTER_CHAIN, ///< Install `chain` as the master chain (`value` = its tail in seconds).
 		GAIN_RAMP, ///< Ramp the output gain of stage `gain_stage` to `value` over `ramp_frames` frames, starting at `frame`.
 		SET_MACRO, ///< Send macro `macro` to `value`, over its smoothing time or `ramp_frames` if longer, from `frame` on.
+		SET_TEMPO, ///< The tempo is `bpm` from `frame` on; `beat` is the position at `anchor_frame`, or NaN to go on.
 	};
 
 	Type type = START_VOICE;
@@ -69,6 +70,9 @@ struct SynthNoteEvent {
 	float note = 0.0f;
 	float velocity = 0.0f;
 	float value = 0.0f;
+	double bpm = 0.0; // SET_TEMPO
+	double beat = 0.0; // SET_TEMPO
+	int64_t anchor_frame = 0; // SET_TEMPO: may be before the stream's start
 	uint32_t chain_number = 0; // SET_MASTER_CHAIN
 	uint8_t gain_stage = 0; // GAIN_RAMP
 	uint8_t macro = 0; // SET_MACRO: the slot
@@ -191,6 +195,9 @@ private:
 	SynthMeter meter;
 	std::shared_ptr<SynthLevelTap> level_owner;
 	std::atomic<SynthLevelTap *> levels{ nullptr };
+
+	// Audio thread.
+	SynthTempo tempo;
 
 	// Audio thread.
 	SynthParameterRamps parameter_ramps;
@@ -364,6 +371,12 @@ public:
 	Ref<SynthNoteContext> queue_note_at(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity, int64_t p_on_frame, int64_t p_off_frame = -1);
 	// Queues NOTE_OFF (frame -1) for p_context. Returns false if the queue is full or p_context is null.
 	bool queue_note_off(const Ref<SynthNoteContext> &p_context);
+	// Queues a SET_TEMPO: from p_frame on the tempo is p_bpm, and p_beat is the
+	// position there. NaN for p_beat lets the position go on (p_frame < 0: from
+	// the next block). Returns false when the queue is full.
+	bool queue_tempo(double p_bpm, int64_t p_frame, double p_beat);
+	// The event queue_tempo() pushes.
+	static SynthNoteEvent tempo_event(double p_bpm, int64_t p_frame, double p_beat);
 	// Queues a GAIN_RAMP at p_frame (absolute mixed_frames; < 0 means next block).
 	// Returns false when the queue is full.
 	bool queue_gain_ramp(float p_gain, int64_t p_frame, int p_ramp_frames, int p_stage = 0);

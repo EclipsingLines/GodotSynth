@@ -50,6 +50,8 @@ void AudioSynthPlayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_macro_names"), &AudioSynthPlayer::get_macro_names);
 	ClassDB::bind_method(D_METHOD("schedule_macro", "name", "value", "frame"), &AudioSynthPlayer::schedule_macro);
 
+	_bind_tempo_methods();
+
 	// Add polyphony property
 	ClassDB::bind_method(D_METHOD("set_polyphony", "polyphony"), &AudioSynthPlayer::set_polyphony);
 	ClassDB::bind_method(D_METHOD("get_polyphony"), &AudioSynthPlayer::get_polyphony);
@@ -242,6 +244,10 @@ void AudioSynthPlayer::acquire_playback() {
 			// A new playback starts without a master chain or output settings.
 			sync_master_chain();
 			sync_output_stage();
+			// Beat 0 is frame 0 of a new playback.
+			if (tempo != SynthTempo::DEFAULT_BPM) {
+				send_tempo(tempo, 0, 0.0);
+			}
 			sync_host();
 		}
 	}

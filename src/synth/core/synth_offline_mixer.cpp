@@ -21,6 +21,7 @@ void SynthOfflineMixer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("schedule_macro", "track", "name", "value", "frame"), &SynthOfflineMixer::schedule_macro);
 	ClassDB::bind_method(D_METHOD("get_ramp_overflow_count"), &SynthOfflineMixer::get_ramp_overflow_count);
 	ClassDB::bind_method(D_METHOD("schedule_gain_ramp", "track", "gain", "frame", "ramp_frames", "stage"), &SynthOfflineMixer::schedule_gain_ramp, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("schedule_tempo", "bpm", "frame", "beat"), &SynthOfflineMixer::schedule_tempo);
 	ClassDB::bind_method(D_METHOD("render", "frames"), &SynthOfflineMixer::render);
 	ClassDB::bind_method(D_METHOD("get_mixed_frames"), &SynthOfflineMixer::get_mixed_frames);
 	ClassDB::bind_method(D_METHOD("get_track_count"), &SynthOfflineMixer::get_track_count);
@@ -34,6 +35,7 @@ bool SynthOfflineMixer::init(int p_sample_rate) {
 	ERR_FAIL_COND_V_MSG(p_sample_rate < 8000 || p_sample_rate > 192000, false, "SynthOfflineMixer: sample_rate must be between 8000 and 192000.");
 
 	tracks.clear();
+	tempo_events.clear();
 	mixed_frames = 0;
 	sample_rate = p_sample_rate;
 	return true;
@@ -76,6 +78,7 @@ int SynthOfflineMixer::add_track(const Ref<SynthConfiguration> &p_config, int p_
 	}
 
 	track.playback->set_master_effect_chain(p_config->get_master_effect_chain());
+	track.queue = tempo_events;
 	tracks.push_back(track);
 	return (int)tracks.size() - 1;
 }
@@ -239,6 +242,23 @@ bool SynthOfflineMixer::schedule_parameter(int p_track, const String &p_name, fl
 
 bool SynthOfflineMixer::schedule_parameter_ramp(int p_track, const String &p_name, float p_value, int64_t p_frame, int64_t p_ramp_frames) {
 	return queue_parameter(SynthNoteEvent::RAMP_PARAMETER, p_track, p_name, p_value, p_frame, p_ramp_frames);
+}
+
+bool SynthOfflineMixer::schedule_tempo(double p_bpm, int64_t p_frame, double p_beat) {
+	ERR_FAIL_COND_V_MSG(sample_rate <= 0, false, "SynthOfflineMixer: init() must be called before schedule_tempo().");
+	if (!SynthTempo::is_valid(p_bpm) || !Math::is_finite(p_beat)) {
+		UtilityFunctions::push_warning("SynthOfflineMixer: schedule_tempo needs a tempo of 1 to 1000 BPM and a finite beat.");
+		return false;
+	}
+	SynthNoteEvent event = SynthAudioStreamPlayback::tempo_event(p_bpm, p_frame, p_beat);
+	if (event.frame >= 0 && event.frame < mixed_frames) {
+		event.frame = -1;
+	}
+	tempo_events.push_back(event);
+	for (Track &track : tracks) {
+		track.queue.push_back(event);
+	}
+	return true;
 }
 
 bool SynthOfflineMixer::schedule_gain_ramp(int p_track, float p_gain, int64_t p_frame, int p_ramp_frames, int p_stage) {

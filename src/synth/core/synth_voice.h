@@ -163,6 +163,19 @@ public:
 		context.unref();
 	}
 
+	// Audio thread: the tempo for the block about to be rendered, which starts
+	// at frame p_frame of the stream.
+	void follow_tempo(const SynthTempo &p_tempo, int64_t p_frame, double p_rate) {
+		if (context.is_null()) {
+			return;
+		}
+		const double time = engine.is_valid() ? engine->get_next_sample_time(*context.ptr()) : context->get_absolute_time();
+		context->set_beat_clock({ p_tempo, time, p_frame, p_rate });
+		if (engine.is_valid()) {
+			engine->set_tempo(p_tempo.bpm);
+		}
+	}
+
 	// Audio thread: the pitch offset (semitones) for the block about to be rendered.
 	// A note that sounds moves towards p_target by p_step of the way; one that
 	// starts takes it at once, whatever the other voices do.

@@ -12,7 +12,7 @@ The Godot Synth Engine features a powerful modulation system that allows you to 
 - **ADSR Envelopes**: Control how parameters change over time with Attack, Decay, Sustain, and Release stages
 ![image](assets/img/adsr.png)
 
-- **LFOs**: Low Frequency Oscillators for cyclic modulation
+- **LFOs**: Low Frequency Oscillators for cyclic modulation, in Hz or [in time with the music](#in-time-with-the-music)
 ![image](./assets/img/lfo.png)
 
 - **Velocity Tracking**: Modulate parameters based on note velocity (hardcoded to amplitude)
@@ -282,6 +282,117 @@ func _process(delta: float) -> void:
 		player.play_note_on_context(note, 45, 0.8)
 		note.note_off_deferred()
 ```
+
+## In Time With the Music
+
+An LFO can last a number of beats in place of a rate in Hz, and a delay can echo after a number of beats. Both follow the tempo of the player, so a wobble bass stays in eighths and an echo stays a dotted eighth when the tempo changes. A beat is a quarter note.
+
+This script is a whole example. Put it on a `Node` in an empty scene and run it: a bass whose filter opens in eighths, with a dotted-eighth echo, speeds up after four seconds.
+
+```gdscript
+extends Node
+
+var player := AudioSynthPlayer.new()
+
+func _ready() -> void:
+	var sound := VASynthConfiguration.new()
+	sound.bottom_waveform = 3 # Saw
+	sound.middle_waveform = 3
+	sound.top_waveform = 3
+
+	var wobble := LFO.new()
+	wobble.sync = LFO.SYNC_SONG
+	wobble.beats = 0.5 # An eighth
+	var filter := LowPassFilter.new()
+	filter.cutoff_parameter.base_value = 900.0
+	filter.cutoff_parameter.mod_amount = 700.0
+	filter.cutoff_parameter.source = wobble
+
+	var echo := DelayEffect.new()
+	echo.delay_beats = 0.75 # A dotted eighth
+	echo.feedback = 0.35
+	echo.mix = 0.3
+
+	var effects := EffectChain.new()
+	effects.add_effect(filter)
+	effects.add_effect(echo)
+	sound.effect_chain = effects
+	sound.headroom_db = 6.0
+
+	player.configuration = sound
+	player.tempo = 100.0
+	add_child(player)
+	var note := player.get_context()
+	player.play_note_on_context(note, 33, 0.8)
+	await get_tree().create_timer(4.0).timeout
+	player.tempo = 140.0
+```
+
+### LFO
+
+| `sync` | One turn | Phase |
+|---|---|---|
+| `SYNC_OFF` (default) | `1 / rate` seconds | From the note's start |
+| `SYNC_NOTE` | `beats` beats | From the note's start: each note has its own. A legato note goes on from the one before |
+| `SYNC_SONG` | `beats` beats | From the position of the music: all notes and the master effects move together |
+
+`beats` goes from 1/32 to 64: 0.5 is an eighth note, 1 a quarter, 4 a bar of 4/4. `phase_offset` still shifts the wave. A tempo change does not make the wave jump. While `sync` is on, `rate` is not used (setting `<param>.source.rate` changes nothing), and `beats` is not a parameter name. Change it on the resource and assign the configuration to the player again: until then the change is not heard, not even by the next note. The same holds for `delay_beats`. Thirds and other whole parts of 1/24 beat are taken as exact, so 0.33333 is a triplet that stays on the grid. In a master chain use `SYNC_SONG`. As for a free LFO, the pitch of a note is read once per block.
+
+### Delays
+
+`delay_beats` on `DelayEffect`, `PingPongDelay` and `TapeDelay` gives the time in beats; 0 (the default) uses `delay_time`.
+
+- A modulation source on `delay_time` still moves the time: what it adds to the base value is added to the synced time.
+- A time over 4 seconds is halved until it fits, so it stays on the grid: 8 beats at 60 BPM echo after 4 beats.
+- A tempo change crossfades to the new time over 30 ms.
+- The second line of a `PingPongDelay` is longer by its `offset`: set 0 for both echoes on the grid.
+- A synced delay keeps a longer line, about 1 MB per delay and voice (2 to 3 MB for ping-pong).
+
+### Tempo and position
+
+`AudioSynthPlayer.tempo` is in BPM, 1 to 1000, 120 by default. A change keeps the position of the music. Beat 0 is the first frame of the stream, so `play()` and `restart_stream()` start the count again. To line it up with something else, say where the music is at a frame of the audio clock:
+
+```gdscript
+# From `frame` on the tempo is 128 BPM, and the music is at beat 16 there.
+player.schedule_tempo(128.0, frame, 16.0)
+```
+
+`SynthOfflineMixer.schedule_tempo(bpm, frame, beat)` does the same for every track, and `SynthOfflineRenderer` takes a tempo as its last argument. `SynthSfxRecipe.bake()` renders at 120 BPM.
+
+A [cue](cue-language.md) needs no code: `CuePlayer` gives its `tempo` and position to its players (also those of `play_quantized`), `set_tempo()` changes it at the next bar, and `cue_render` does the same. An instrument with a synced LFO or delay, saved as `res://wobble.tres` and listed in a [catalog](cue-language.md) as a `config`, plays in time:
+
+```gdscript
+extends Node
+
+func _ready() -> void:
+	var sound := VASynthConfiguration.new()
+	sound.bottom_waveform = 3
+	sound.middle_waveform = 3
+	sound.top_waveform = 3
+	var wobble := LFO.new()
+	wobble.sync = LFO.SYNC_SONG
+	wobble.beats = 0.5
+	var filter := LowPassFilter.new()
+	filter.cutoff_parameter.base_value = 900.0
+	filter.cutoff_parameter.mod_amount = 700.0
+	filter.cutoff_parameter.source = wobble
+	var effects := EffectChain.new()
+	effects.add_effect(filter)
+	sound.effect_chain = effects
+	ResourceSaver.save(sound, "res://wobble.tres")
+
+	var cue := CuePlayer.new()
+	cue.catalog = CueCatalog.from_dict({"version": 1, "instruments": {
+		"wobble": {"config": "res://wobble.tres", "polyphony": 2},
+	}})
+	add_child(cue)
+	cue.load_source("tempo 90\nstate a:\n  note(\"a1 a1 e2 g1\").s(\"wobble\")\n")
+	cue.play()
+	await get_tree().create_timer(5.0).timeout
+	cue.set_tempo(130.0) # At the next bar
+```
+
+A `SynthTransport` of your own tells its players the tempo too, with `beats_per_cycle` beats to a cycle (4 by default, 0 to leave their tempo alone). A tempo outside 1 to 1000 BPM is not passed on, and a stopped player is not started for it.
 
 ## Note Starts
 

@@ -19,6 +19,11 @@ void DelayEffect::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "delay_time", PROPERTY_HINT_RANGE, "0.01,2,0.001,suffix:s"),
 			"set_delay_time_base_value", "get_delay_time_base_value");
 
+	ClassDB::bind_method(D_METHOD("set_delay_beats", "beats"), &DelayEffect::set_delay_beats);
+	ClassDB::bind_method(D_METHOD("get_delay_beats"), &DelayEffect::get_delay_beats);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "delay_beats", PROPERTY_HINT_RANGE, "0,16,0.00001,or_greater,suffix:beats"),
+			"set_delay_beats", "get_delay_beats");
+
 	ClassDB::bind_method(D_METHOD("set_delay_time_parameter", "param"), &DelayEffect::set_delay_time_parameter);
 	ClassDB::bind_method(D_METHOD("get_delay_time_parameter"), &DelayEffect::get_delay_time_parameter);
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "delay_time_parameter", PROPERTY_HINT_RESOURCE_TYPE, "ModulatedParameter"),
@@ -82,7 +87,8 @@ float DelayEffect::process_sample(float sample, const Ref<SynthNoteContext> &con
 	float mix = 0.5f; // Default: 50% wet/dry
 
 	ModulatedParameter *delay_param = find_parameter(PARAM_DELAY_TIME);
-	if (delay_param) {
+	const bool sync = delay_beats > 0.0f;
+	if (delay_param && !sync) {
 		delay_time = delay_param->get_value(context);
 	}
 
@@ -97,7 +103,7 @@ float DelayEffect::process_sample(float sample, const Ref<SynthNoteContext> &con
 	}
 
 	// Read before writing, so the delay is counted from this sample
-	float delayed_sample = line.read_linear(read_bias.apply(delay_time * sample_rate));
+	float delayed_sample = unlikely(sync) ? read_synced(delay_param, context) : line.read_linear(read_bias.apply(delay_time * sample_rate));
 
 	// Write to delay buffer with feedback
 	line.push(sample + delayed_sample * feedback);
@@ -106,13 +112,20 @@ float DelayEffect::process_sample(float sample, const Ref<SynthNoteContext> &con
 	return sample * (1.0f - mix) + delayed_sample * mix;
 }
 
+float DelayEffect::read_synced(const ModulatedParameter *p_time, const Ref<SynthNoteContext> &p_context) {
+	const float samples = std::round(SyncedDelay::seconds(delay_beats, tempo_bpm) * sample_rate);
+	return synced.read(line, samples, get_modulation_offset(p_time, p_context) * sample_rate, sample_rate);
+}
+
 void DelayEffect::reset() {
 	line.clear();
 	read_bias.reset();
+	synced.reset();
 }
 
 int DelayEffect::get_line_samples() const {
-	return DelayLine::samples_for(get_parameter_limit(PARAM_DELAY_TIME, 2.0f), sample_rate);
+	const float limit = get_parameter_limit(PARAM_DELAY_TIME, 2.0f);
+	return DelayLine::samples_for(delay_beats > 0.0f ? MAX(limit, SyncedDelay::MAX_SECONDS) : limit, sample_rate);
 }
 
 void DelayEffect::parameters_changed() {
@@ -134,7 +147,7 @@ float DelayEffect::get_tail_length() const {
 
 	ModulatedParameter *delay_param = find_parameter(PARAM_DELAY_TIME);
 	if (delay_param) {
-		delay_time = get_parameter_reach(PARAM_DELAY_TIME, delay_time);
+		delay_time = get_delay_reach(delay_time);
 	}
 
 	ModulatedParameter *fb_param = find_parameter(PARAM_FEEDBACK);
@@ -165,7 +178,7 @@ float DelayEffect::get_tail_length() const {
 }
 
 float DelayEffect::get_echo_gap() const {
-	return get_parameter_reach(PARAM_DELAY_TIME, 0.5f);
+	return get_delay_reach(0.5f);
 }
 
 bool DelayEffect::can_mute_output() const {
@@ -187,9 +200,39 @@ Ref<SynthAudioEffect> DelayEffect::duplicate() const {
 		}
 	}
 
+	new_delay->delay_beats = delay_beats;
+	new_delay->tempo_bpm = tempo_bpm;
 	new_delay->set_sample_rate(sample_rate);
 
 	return new_delay;
+}
+
+void DelayEffect::set_delay_beats(float p_beats) {
+	if (!has_delay_beats()) {
+		return;
+	}
+	if (!Math::is_finite(p_beats) || p_beats < 0.0f) {
+		UtilityFunctions::push_warning("DelayEffect: delay_beats must be 0 or above, got " + String::num(p_beats));
+		return;
+	}
+	delay_beats = MIN(p_beats, 64.0f);
+	line.set_max_delay(get_line_samples());
+}
+
+float DelayEffect::get_delay_reach(float p_fallback) const {
+	const float reach = get_parameter_reach(PARAM_DELAY_TIME, p_fallback);
+	if (!(delay_beats > 0.0f)) {
+		return reach;
+	}
+	const ModulatedParameter *param = find_parameter(PARAM_DELAY_TIME);
+	const float swing = param && param->get_mod_source_ptr() ? MAX(0.0f, reach - param->get_base_value()) : 0.0f;
+	return SyncedDelay::seconds(delay_beats, tempo_bpm) + swing;
+}
+
+void DelayEffect::_validate_property(PropertyInfo &p_property) const {
+	if (!has_delay_beats() && p_property.name == StringName("delay_beats")) {
+		p_property.usage = PROPERTY_USAGE_NONE;
+	}
 }
 
 // Parameter accessors

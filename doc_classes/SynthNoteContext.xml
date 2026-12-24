@@ -11,6 +11,18 @@
 	<tutorials>
 	</tutorials>
 	<methods>
+		<method name="get_beat_position" qualifiers="const">
+			<return type="float" />
+			<description>
+				Position of the music in beats at the context's current time, by the tempo of the stream the note plays in. A context outside a stream counts 120 beats per minute from time 0.
+			</description>
+		</method>
+		<method name="get_beats_since_note_on" qualifiers="const">
+			<return type="float" />
+			<description>
+				Beats passed since [method note_on]. A tempo change does not make it jump.
+			</description>
+		</method>
 		<method name="get_has_active_tail" qualifiers="const">
 			<return type="bool" />
 			<description>

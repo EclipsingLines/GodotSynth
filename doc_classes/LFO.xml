@@ -28,6 +28,9 @@
 		<member name="amplitude" type="float" setter="set_amplitude" getter="get_amplitude" default="1.0">
 			Peak output, 0 to 1. Default 1.
 		</member>
+		<member name="beats" type="float" setter="set_beats" getter="get_beats" default="1.0">
+			Length of one turn in beats while [member sync] is on: 0.5 is an eighth note, 4 a bar of 4/4. Default 1, from 1/32 to 64. Not a parameter name for [code]set_parameter[/code].
+		</member>
 		<member name="phase_offset" type="float" setter="set_phase_offset" getter="get_phase_offset" default="0.0">
 			Start phase as a fraction of a cycle. Default 0. Whole cycles are discarded.
 		</member>
@@ -37,8 +40,22 @@
 		<member name="rate" type="float" setter="set_rate" getter="get_rate" default="1.0">
 			Cycles per second (Hz). Default 1. Minimum 0.01; the inspector offers up to 20.
 		</member>
+		<member name="sync" type="int" setter="set_sync" getter="get_sync" enum="LFO.Sync" default="0">
+			[constant SYNC_OFF] (default): [member rate] in Hz, from the note's start. Otherwise one turn lasts [member beats] of the stream's tempo and [member rate] is not used. See [member AudioSynthPlayer.tempo].
+		</member>
 		<member name="wave_type" type="int" setter="set_wave_type" getter="get_wave_type" enum="WaveHelper.WaveType" default="0">
 			Waveform. Default 0. Values: 0 Sine, 1 Square, 2 Triangle, 3 Saw, 4 Log Saw, 5 Exp Saw, 6 Pulse, 7 Noise, 8 Super Saw, 9 Sub Square, 10 Pulse Train, 11 Sine Fold, 12 Additive, 13 Sync Saw.
 		</member>
 	</members>
+	<constants>
+		<constant name="SYNC_OFF" value="0" enum="Sync">
+			The rate is in Hz.
+		</constant>
+		<constant name="SYNC_NOTE" value="1" enum="Sync">
+			In beats, from the note's start: each note has its own phase.
+		</constant>
+		<constant name="SYNC_SONG" value="2" enum="Sync">
+			In beats, from the position of the music: every voice and the master effects move together.
+		</constant>
+	</constants>
 </class>

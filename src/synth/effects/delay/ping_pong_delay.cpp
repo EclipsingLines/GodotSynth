@@ -15,6 +15,11 @@ const char *PingPongDelay::PARAM_OFFSET = "offset";
 
 void PingPongDelay::_bind_methods() {
     // Bind parameter accessors
+    ClassDB::bind_method(D_METHOD("set_delay_beats", "beats"), &PingPongDelay::set_delay_beats);
+    ClassDB::bind_method(D_METHOD("get_delay_beats"), &PingPongDelay::get_delay_beats);
+    ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "delay_beats", PROPERTY_HINT_RANGE, "0,16,0.00001,or_greater,suffix:beats"),
+            "set_delay_beats", "get_delay_beats");
+
     ClassDB::bind_method(D_METHOD("set_delay_time_parameter", "param"), &PingPongDelay::set_delay_time_parameter);
     ClassDB::bind_method(D_METHOD("get_delay_time_parameter"), &PingPongDelay::get_delay_time_parameter);
     ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "delay_time_parameter", PROPERTY_HINT_RESOURCE_TYPE, "ModulatedParameter"),
@@ -82,7 +87,10 @@ PingPongDelay::Settings PingPongDelay::read_settings(const Ref<SynthNoteContext>
     Settings s;
 
     ModulatedParameter *delay_param = find_parameter(PARAM_DELAY_TIME);
-    if (delay_param) {
+    if (delay_beats > 0.0f) {
+        s.delay_time = SyncedDelay::seconds(delay_beats, tempo_bpm);
+        s.modulation = get_modulation_offset(delay_param, context);
+    } else if (delay_param) {
         s.delay_time = delay_param->get_value(context);
     }
 
@@ -111,8 +119,14 @@ PingPongDelay::Settings PingPongDelay::read_settings(const Ref<SynthNoteContext>
 
 void PingPongDelay::step(float input, const Settings &s, float &delayed_sample_1, float &delayed_sample_2) {
     // The second line is longer by the offset
-    delayed_sample_1 = line_1.read_linear(bias_1.apply(s.delay_time * sample_rate));
-    delayed_sample_2 = line_2.read_linear(bias_2.apply(s.delay_time * (1.0f + s.offset * 0.5f) * sample_rate));
+    const float longer = 1.0f + s.offset * 0.5f;
+    if (delay_beats > 0.0f) {
+        delayed_sample_1 = synced_1.read(line_1, std::round(s.delay_time * sample_rate), s.modulation * sample_rate, sample_rate);
+        delayed_sample_2 = synced_2.read(line_2, std::round(s.delay_time * longer * sample_rate), s.modulation * longer * sample_rate, sample_rate);
+    } else {
+        delayed_sample_1 = line_1.read_linear(bias_1.apply(s.delay_time * sample_rate));
+        delayed_sample_2 = line_2.read_linear(bias_2.apply(s.delay_time * longer * sample_rate));
+    }
 
     // Write to delay buffers with cross-feedback
     line_1.push(input + delayed_sample_2 * s.feedback * s.cross_feedback);
@@ -157,10 +171,13 @@ void PingPongDelay::reset() {
     line_2.clear();
     bias_1.reset();
     bias_2.reset();
+    synced_1.reset();
+    synced_2.reset();
 }
 
 void PingPongDelay::size_lines() {
-    const float delay_limit = get_parameter_limit(PARAM_DELAY_TIME, 1.5f);
+    const float limit = get_parameter_limit(PARAM_DELAY_TIME, 1.5f);
+    const float delay_limit = delay_beats > 0.0f ? MAX(limit, SyncedDelay::MAX_SECONDS) : limit;
     const float offset_limit = MAX(0.0f, get_parameter_limit(PARAM_OFFSET, 1.0f));
     line_1.set_max_delay(DelayLine::samples_for(delay_limit, sample_rate));
     line_2.set_max_delay(DelayLine::samples_for(delay_limit * (1.0f + offset_limit * 0.5f), sample_rate));
@@ -186,7 +203,7 @@ float PingPongDelay::get_tail_length() const {
     
     ModulatedParameter *delay_param = find_parameter(PARAM_DELAY_TIME);
     if (delay_param) {
-        delay_time = get_parameter_reach(PARAM_DELAY_TIME, delay_time);
+        delay_time = get_delay_reach(delay_time);
     }
     
     ModulatedParameter *fb_param = find_parameter(PARAM_FEEDBACK);
@@ -219,7 +236,7 @@ float PingPongDelay::get_tail_length() const {
 
 float PingPongDelay::get_echo_gap() const {
 	// The longer of the two lines (see step)
-	return get_parameter_reach(PARAM_DELAY_TIME, 0.4f) * (1.0f + MAX(0.0f, get_parameter_reach(PARAM_OFFSET, 0.5f)) * 0.5f);
+	return get_delay_reach(0.4f) * (1.0f + MAX(0.0f, get_parameter_reach(PARAM_OFFSET, 0.5f)) * 0.5f);
 }
 
 bool PingPongDelay::can_mute_output() const {
@@ -241,9 +258,30 @@ Ref<SynthAudioEffect> PingPongDelay::duplicate() const {
         }
     }
 
+    new_delay->delay_beats = delay_beats;
+    new_delay->tempo_bpm = tempo_bpm;
     new_delay->set_sample_rate(sample_rate);
 
     return new_delay;
+}
+
+void PingPongDelay::set_delay_beats(float p_beats) {
+	if (!Math::is_finite(p_beats) || p_beats < 0.0f) {
+		UtilityFunctions::push_warning("PingPongDelay: delay_beats must be 0 or above, got " + String::num(p_beats));
+		return;
+	}
+	delay_beats = MIN(p_beats, 64.0f);
+	size_lines();
+}
+
+float PingPongDelay::get_delay_reach(float p_fallback) const {
+	const float reach = get_parameter_reach(PARAM_DELAY_TIME, p_fallback);
+	if (!(delay_beats > 0.0f)) {
+		return reach;
+	}
+	const ModulatedParameter *param = find_parameter(PARAM_DELAY_TIME);
+	const float swing = param && param->get_mod_source_ptr() ? MAX(0.0f, reach - param->get_base_value()) : 0.0f;
+	return SyncedDelay::seconds(delay_beats, tempo_bpm) + swing;
 }
 
 // Parameter accessors
