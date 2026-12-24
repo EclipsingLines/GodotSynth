@@ -5,6 +5,7 @@
 #include "../core/modulated_parameter.h"
 #include "../core/synth_note_context.h"
 #include "../core/synth_voice.h"
+#include "synth_layer.h"
 #include <vector>
 
 namespace godot {
@@ -36,12 +37,12 @@ public:
 		Ref<SynthVoice> voice;
 		Ref<SynthNoteContext> context;
 		float gain = 1.0f;
+		bool left_out = false; // Its note is the silent one of a layer not played
 	};
 
 private:
 	static constexpr int CHUNK = 512; // SynthAudioStreamPlayback::MIX_CHUNK
 	static constexpr double GAIN_SECONDS = 0.002;
-	static constexpr float MAX_GAIN = 16.0f;
 
 	std::vector<Part> parts;
 	// Scratch for a layer's block, and for the mean of two sides.
@@ -50,8 +51,12 @@ private:
 	float mean_right[CHUNK];
 	bool started = false; // A note was started since note_start()
 	ModulatedParameter *param_seed = nullptr;
+	// The outer context's `restarts` when its layers were started.
+	uint32_t handled_restarts = 0;
+	bool took_over = false; // By a legato note, since the last block
 	ModulatedParameter *param_pitch = nullptr;
 
+	void start_new_note(SynthNoteContext *p_context);
 	void start_layers(SynthNoteContext *p_context);
 	void render_chunk(float *left, float *right, int frames, const Ref<SynthNoteContext> &context, bool use_fast_pitch);
 

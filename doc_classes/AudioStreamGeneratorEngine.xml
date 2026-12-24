@@ -9,6 +9,12 @@
 	<tutorials>
 	</tutorials>
 	<methods>
+		<method name="duplicate_engine" qualifiers="const">
+			<return type="AudioStreamGeneratorEngine" />
+			<description>
+				A copy of the engine with its settings, parameters and effect chains, and for a layered engine those of its layers. [method Resource.duplicate] copies the stored properties only.
+			</description>
+		</method>
 		<method name="process_block">
 			<return type="PackedFloat32Array" />
 			<param index="0" name="buffer" type="int" />

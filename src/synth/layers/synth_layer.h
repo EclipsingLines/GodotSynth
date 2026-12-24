@@ -19,9 +19,9 @@ private:
 	float velocity_high = 1.0f;
 	float transpose = 0.0f;
 	float detune = 0.0f;
-	float volume_db = 0.0f;
 	bool enabled = true;
-	// volume_db as a linear gain: what "layer<i>.volume" moves.
+	// The level, as a linear gain: what "layer<i>.volume" moves and what
+	// volume_db is read from, so that the two are one value.
 	Ref<ModulatedParameter> volume;
 
 protected:
@@ -30,6 +30,8 @@ protected:
 public:
 	static constexpr float MIN_VOLUME_DB = -80.0f;
 	static constexpr float MAX_VOLUME_DB = 24.0f;
+	// MAX_VOLUME_DB as a gain: the most "layer<i>.volume" plays.
+	static constexpr float MAX_GAIN = 15.848932f;
 
 	SynthLayer();
 
@@ -48,7 +50,7 @@ public:
 	void set_detune(float p_cents);
 	float get_detune() const { return detune; }
 	void set_volume_db(float p_db);
-	float get_volume_db() const { return volume_db; }
+	float get_volume_db() const;
 	void set_enabled(bool p_enabled);
 	bool is_enabled() const { return enabled; }
 

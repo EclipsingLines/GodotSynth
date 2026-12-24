@@ -184,6 +184,12 @@ func _initialize() -> void:
 	test_stereo_and_blocks()
 	test_resources()
 	test_catalog()
+	test_volume_saved()
+	test_note_changes()
+	test_layer_effects()
+	test_resonator_legato()
+	await test_voice_reuse()
+	await test_pitch_scale()
 	print("%d failures" % failures.size())
 	quit(1 if not failures.is_empty() else 0)
 
@@ -605,17 +611,237 @@ func test_resources() -> void:
 			and loaded.layers[0].volume_db == -6.0 and loaded.layers[0].key_low == 12)
 	var copy := saved.duplicate(true) as SynthLayeredConfiguration
 	check("a deep duplicate", difference(expected, render(copy, 0.5, 60.0, 0.3, 512, 0.8)) < 1.0e-6)
-	var engine := saved.create_engine()
-	var twin: Variant = engine.duplicate()
+
+# One voice played through by hand: the context can be changed between blocks.
+func pull(playback: SynthAudioStreamPlayback, frames: int) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	while out.size() < frames:
+		out.append_array(playback.render_offline(mini(512, frames - out.size())))
+	return out
+
+# [plain, layered] renders of one held note, with p_change made after 4096 frames.
+func changed_note(plain: SynthConfiguration, sound: SynthConfiguration, change: Callable, velocity := 1.0) -> Array[PackedFloat32Array]:
+	var out: Array[PackedFloat32Array] = []
+	for config: SynthConfiguration in [plain, sound]:
+		var playback := SynthAudioStreamPlayback.new()
+		playback.set_sample_rate(SR)
+		var context := playback.queue_note_at(config, 57.0, velocity, 0, -1)
+		var frames := pull(playback, 4096)
+		change.call(context)
+		frames.append_array(pull(playback, 8192))
+		out.append(mono(frames))
+	return out
+
+func test_volume_saved() -> void:
+	var sound := layered([layer(va(SINE))])
+	var part: SynthLayer = sound.layers[0]
+	var bake := SynthBake.new()
+	bake.source = sound
+	var before := bake.get_source_hash()
+	var changes := [0]
+	part.changed.connect(func() -> void: changes[0] += 1)
+	var player := AudioSynthPlayer.new()
+	player.configuration = sound
+	player.set_parameter("layer0.volume", 0.25)
+	player.free()
+	var quarter := linear_to_db(0.25)
+	check("volume by name is volume_db", absf(part.volume_db - quarter) < 0.001 and changes[0] == 1, "%f dB, %d changes" % [part.volume_db, changes[0]])
+	check("and the bake sees it", bake.get_source_hash() != before)
+	ResourceSaver.save(sound, SAVE_PATH)
+	var loaded := ResourceLoader.load(SAVE_PATH, "", ResourceLoader.CACHE_MODE_IGNORE_DEEP) as SynthLayeredConfiguration
+	var copy := sound.duplicate(true) as SynthLayeredConfiguration
+	for other: Array in [["saved", loaded], ["duplicated", copy]]:
+		var got: SynthLayeredConfiguration = other[1]
+		check("and is " + other[0], absf(got.layers[0].volume_db - quarter) < 0.001 and absf(peak(render(got), 0.05, 0.25) - 0.05) < 0.001,
+				"%f dB, peak %f" % [got.layers[0].volume_db, peak(render(got), 0.05, 0.25)])
+	part.volume_db = -6.0
+	check("volume_db reads back", part.volume_db == -6.0, str(part.volume_db))
+	var silent := AudioSynthPlayer.new()
+	silent.configuration = sound
+	silent.set_parameter("layer0.volume", 0.0)
+	silent.free()
+	ResourceSaver.save(sound, SAVE_PATH)
+	loaded = ResourceLoader.load(SAVE_PATH, "", ResourceLoader.CACHE_MODE_IGNORE_DEEP) as SynthLayeredConfiguration
+	check("silence by name is saved as silence", part.volume_db == -80.0 and loaded.layers[0].volume_db == -80.0 and peak(render(loaded)) == 0.0,
+			"%f, %f, peak %f" % [part.volume_db, loaded.layers[0].volume_db, peak(render(loaded))])
+
+func test_note_changes() -> void:
+	var plain := va(SINE)
+	var softer := changed_note(plain, layered([layer(plain)]), func(c: SynthNoteContext) -> void: c.velocity = 0.2)
+	check("a change of velocity reaches a layer", difference(softer[0], softer[1]) < 1.0e-6 and absf(peak(softer[1], 0.15) - 0.04) < 0.002,
+			"differs by %f, peak %f" % [difference(softer[0], softer[1]), peak(softer[1], 0.15)])
+	# The ranges stay as they were at the start, and the silent note stays silent.
+	var split := layered([layer(plain, {"velocity_low": 0.5}), layer(plain, {"velocity_high": 0.4, "transpose": 12})])
+	var kept := changed_note(plain, split, func(c: SynthNoteContext) -> void: c.velocity = 0.2)
+	check("ranges are decided at the start", difference(kept[0], kept[1]) < 1.0e-6, "differs by %f" % difference(kept[0], kept[1]))
+	var other := va(SINE)
+	var halves := layered([layer(plain, {"key_high": 50}), layer(other, {"key_low": 51})])
+	var low := mixer(halves, 1)
+	low.schedule_note(0, 45, 1.0, 0, -1)
+	low.schedule_note(0, 60, 1.0, frame(0.1), -1)
+	var first := mono(low.render(frame(0.3)))
+	check("a left-out layer's silent note", absf(peak(first, 0.15) - 0.2) < 0.002, "%f" % peak(first, 0.15))
+
+	var touch := ArticulationModSource.new()
+	var reading := va(SINE)
+	touch.max_value = 0.3
+	reading.amplitude_modulation = param(0.0, 0.0, 1.0, touch, 1.0)
+	reading.amplitude_modulation.mod_type = 2
+	var articulated := changed_note(reading, layered([layer(reading)]), func(c: SynthNoteContext) -> void: c.articulation = 0.3)
+	check("articulation reaches a layer", difference(articulated[0], articulated[1]) < 1.0e-6
+			and absf(peak(articulated[1], 0.15) - peak(articulated[1], 0.02, 0.08)) > 0.05,
+			"differs by %f" % difference(articulated[0], articulated[1]))
+
+	# A new note_on() on the same context, with its trigger already taken by an
+	# update of the time, as when it arrives while a block is mixed.
+	var again := func(c: SynthNoteContext) -> void:
+		c.note_off(c.get_absolute_time())
+		c.note_on(64, 1.0)
+		c.update_time(c.get_absolute_time())
+	var restarted := changed_note(plain, layered([layer(plain)]), again)
+	check("a note_on() whose trigger was taken is not lost", peak(restarted[1], 0.2) > 0.19 and absf(frequency(restarted[1], 0.15, 0.27) - 329.63) < 1.0,
+			"peak %f, %f Hz" % [peak(restarted[1], 0.2), frequency(restarted[1], 0.15, 0.27)])
+
+	var high := mixer(layered([layer(va(SINE))]))
+	high.schedule_note(0, 130, 1.0, 0, -1)
+	var above := mono(high.render(frame(0.1)))
+	var ordinary := mixer(va(SINE))
+	ordinary.schedule_note(0, 130, 1.0, 0, -1)
+	check("an untouched layer plays a note above 127", difference(above, mono(ordinary.render(frame(0.1)))) < 1.0e-6 and peak(above) > 0.1,
+			"%f" % peak(above))
+	var bounded := mixer(layered([layer(va(SINE), {"key_high": 126})]))
+	bounded.schedule_note(0, 130, 1.0, 0, -1)
+	check("a border of its own still limits", peak(mono(bounded.render(frame(0.1)))) == 0.0)
+
+func test_layer_effects() -> void:
+	# A runaway that a later effect hides is reported by the chain's levels, and
+	# the next note on the voice starts from a cleared chain.
+	for hidden: bool in [false, true]:
+		var effects := [runaway()]
+		if hidden:
+			effects.append(ClipDistortion.new())
+		var broken := va(SINE)
+		broken.effect_chain = chain(effects)
+		var results: Array[PackedFloat32Array] = []
+		var counts: Array[int] = []
+		for config: SynthConfiguration in [broken, layered([layer(broken)])]:
+			var m := mixer(config, 1)
+			m.schedule_note(0, 57, 1.0, 0, frame(0.2))
+			m.schedule_note(0, 57, 1.0, frame(0.4), frame(0.6))
+			results.append(mono(m.render(frame(0.8))))
+			counts.append(m.get_non_finite_sample_count())
+		check("a runaway in a layer's effect" + (", hidden" if hidden else "") + " is reported and cleared",
+				counts[1] > 0 and counts[0] == counts[1] and difference(results[0], results[1]) < 1.0e-6 and peak(results[1], 0.4, 0.41) > 0.01,
+				"%s, differs by %f" % [counts, difference(results[0], results[1])])
+
+	var wide := va(SAW)
+	wide.unison = 5
+	wide.unison_spread = 1.0
+	wide.effect_chain = chain([low_pass(8000.0)])
+	var sides: Array[PackedVector2Array] = []
+	for pair: Array in [[wide, "fx0.cutoff"], [layered([layer(wide)]), "layer0.fx0.cutoff"]]:
+		var m := mixer(pair[0])
+		m.schedule_note(0, 57, 1.0, 0, -1)
+		m.schedule_parameter(0, pair[1], 1500.0, frame(0.1))
+		m.schedule_parameter_ramp(0, pair[1], 300.0, frame(0.2), frame(0.1))
+		sides.append(m.render(frame(0.4)))
+	for side in 2:
+		check("changes of a stereo layer's effect, side %d" % side, difference(mono(sides[0], side), mono(sides[1], side)) < 1.0e-6,
+				"differs by %f" % difference(mono(sides[0], side), mono(sides[1], side)))
+	var mean := render(layered([layer(wide)]))
+	check("the mono render of a stereo layered sound", difference(mean, render(wide)) < 1.0e-6, "differs by %f" % difference(mean, render(wide)))
+
+	var tailed := va(SINE, adsr(0.001, 0.03, 0.0, 0.03))
+	tailed.effect_chain = chain([delay(0.3, 0.5)])
+	var alone := play(tailed, 0.4, 0.05)
+	var inside := play(layered([layer(tailed)]), 0.4, 0.05)
+	check("the note reads released while a layer's tail rings", inside.context.get_note_state() == SynthNoteContext.NOTE_STATE_RELEASED
+			and inside.context.get_note_state() == alone.context.get_note_state(), inside.context.get_note_state_name())
+
+	var whole := layered([layer(va(SINE), {"transpose": 7}), layer(va(SAW), {"transpose": -12, "volume_db": -9.0})])
+	whole.effect_chain = chain([low_pass(900.0)])
+	var engine := whole.create_engine()
 	var voices: Array[PackedFloat32Array] = []
-	for e: AudioStreamGeneratorEngine in [engine, twin]:
+	for e: AudioStreamGeneratorEngine in [engine, engine.duplicate_engine()]:
 		var voice := SynthVoice.new()
-		if e != null:
-			voice.engine = e
+		voice.engine = e
 		var context := voice.get_context()
-		context.note_on(60, 0.8)
+		context.note_on(57, 0.8)
 		voices.append(voice.process_block(4096, 0.0))
-	check("an engine's duplicate() is complete", twin != null and peak(voices[0]) > 0.05 and peak(voices[1]) > 0.05)
+	check("duplicate() keeps the outer chain and the layers' settings", difference(voices[0], voices[1]) < 1.0e-6 and peak(voices[0]) > 0.05,
+			"differs by %f" % difference(voices[0], voices[1]))
+
+# A delay whose feedback gain is far above 1: it grows without limit.
+func runaway() -> DelayEffect:
+	var echo := delay(0.01, 0.5)
+	echo.get_parameter("feedback").mod_max = 1.0e12
+	echo.get_parameter("feedback").base_value = 100.0
+	return echo
+
+func test_resonator_legato() -> void:
+	# A resonator cannot be taken over: legato plays as mono, with a new attack.
+	var results: Array[PackedFloat32Array] = []
+	for mode: int in [SynthConfiguration.VOICE_MONO, SynthConfiguration.VOICE_LEGATO]:
+		var sound := layered([layer(va(SINE, adsr(0.05, 0.02, 1.0, 0.05))), layer(pluck())])
+		sound.voice_mode = mode
+		var m := mixer(sound)
+		m.schedule_note(0, 45, 1.0, 0, frame(0.5))
+		m.schedule_note(0, 52, 1.0, frame(0.2), frame(0.4))
+		results.append(mono(m.render(frame(0.6))))
+	check("legato with a resonator layer starts a new attack", difference(results[0], results[1]) == 0.0 and peak(results[1]) > 0.2,
+			"differs by %f" % difference(results[0], results[1]))
+
+# A player's voice is used again after its stream is restarted: nothing of the
+# note it was cut off in may be left in a layer.
+func test_voice_reuse() -> void:
+	var player := AudioSynthPlayer.new()
+	player.configuration = layered([layer(pluck())])
+	player.polyphony = 1
+	root.add_child(player)
+	await process_frame
+	# Held, so that only this test mixes.
+	AudioServer.lock()
+	var after: Array[PackedVector2Array] = []
+	for cut: bool in [true, false]:
+		if cut:
+			player.restart_stream()
+			player.schedule_note(45, 1.0, 0, -1)
+			(player.get_stream_playback() as SynthAudioStreamPlayback).render_offline(1001)
+			player.restart_stream()
+		else:
+			player.configuration = player.configuration # Fresh voices
+			player.restart_stream()
+		player.schedule_note(57, 1.0, 0, -1)
+		after.append((player.get_stream_playback() as SynthAudioStreamPlayback).render_offline(2048))
+	AudioServer.unlock()
+	check("a restarted stream leaves nothing in a layer", difference(mono(after[0]), mono(after[1])) < 1.0e-6 and peak(mono(after[1])) > 0.05,
+			"differs by %f, peak %f" % [difference(mono(after[0]), mono(after[1])), peak(mono(after[1]))])
+	player.free()
+
+func test_pitch_scale() -> void:
+	AudioServer.add_bus()
+	var bus := AudioServer.bus_count - 1
+	AudioServer.set_bus_name(bus, "Layers")
+	var capture := AudioEffectCapture.new()
+	capture.buffer_length = 4.0
+	AudioServer.add_bus_effect(bus, capture)
+	var player := AudioSynthPlayer.new()
+	player.configuration = layered([layer(va(SINE))])
+	player.bus = "Layers"
+	player.pitch_scale = 2.0
+	root.add_child(player)
+	await process_frame
+	capture.clear_buffer()
+	player.get_context().note_on(57, 1.0)
+	var rate := AudioServer.get_mix_rate()
+	var until := Time.get_ticks_msec() + 5000
+	while capture.get_frames_available() < int(rate * 0.4) and Time.get_ticks_msec() < until:
+		await process_frame
+	var heard := mono(capture.get_buffer(capture.get_frames_available()))
+	var hz := frequency(heard, 0.15, 0.35) * rate / SR if heard.size() > int(0.35 * SR) else 0.0
+	check("the player's pitch_scale reaches the layers", heard.size() > int(rate * 0.35) and absf(hz - 440.0) < 2.0, "%f Hz, %d frames" % [hz, heard.size()])
+	player.free()
+	AudioServer.remove_bus(bus)
 
 func test_catalog() -> void:
 	var sound := layered([layer(va(SINE)), layer(va(SAW))])

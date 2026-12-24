@@ -2,6 +2,7 @@
 #include "synth_layered_configuration.h"
 #include <cmath>
 #include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/variant/callable_method_pointer.hpp>
 
 namespace godot {
 
@@ -40,6 +41,8 @@ SynthLayer::SynthLayer() {
 	volume.instantiate();
 	volume->set_mod_max(16.0f);
 	volume->set_base_value(1.0f);
+	// A change by name is a change of the resource, as one of volume_db.
+	volume->connect("changed", callable_mp(static_cast<Resource *>(this), &Resource::emit_changed));
 }
 
 void SynthLayer::set_configuration(const Ref<SynthConfiguration> &p_configuration) {
@@ -86,9 +89,19 @@ void SynthLayer::set_detune(float p_cents) {
 
 void SynthLayer::set_volume_db(float p_db) {
 	ERR_FAIL_COND_MSG(!Math::is_finite(p_db), "SynthLayer: volume_db must be finite.");
-	volume_db = CLAMP(p_db, MIN_VOLUME_DB, MAX_VOLUME_DB);
-	volume->set_base_value((float)std::pow(10.0, volume_db / 20.0));
-	emit_changed();
+	const float db = CLAMP(p_db, MIN_VOLUME_DB, MAX_VOLUME_DB);
+	// The lowest step is silence, which has no number in dB.
+	volume->set_base_value(db > MIN_VOLUME_DB ? (float)std::pow(10.0, db / 20.0) : 0.0f);
+}
+
+float SynthLayer::get_volume_db() const {
+	const float gain = volume->get_base_value();
+	if (!(gain > 0.0f)) {
+		return MIN_VOLUME_DB;
+	}
+	// Rounded, so that what was set reads and saves as it was.
+	const double db = Math::snapped(20.0 * std::log10((double)gain), 0.0001);
+	return (float)CLAMP(db, (double)MIN_VOLUME_DB, (double)MAX_VOLUME_DB);
 }
 
 void SynthLayer::set_enabled(bool p_enabled) {

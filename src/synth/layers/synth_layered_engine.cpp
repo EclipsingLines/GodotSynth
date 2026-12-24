@@ -35,6 +35,27 @@ void SynthLayeredEngine::set_parameter(const String &p_name, const Ref<Modulated
 	}
 }
 
+// A note_on() since the layers were started, on this context too: a new note.
+// Counted, not read from the trigger flag, which an update of the time clears.
+void SynthLayeredEngine::start_new_note(SynthNoteContext *p_context) {
+	const uint32_t restarts = p_context->restarts.load(std::memory_order_acquire);
+	if (took_over) {
+		// A legato note goes on in the layers of the one before, unless that one
+		// was never rendered.
+		took_over = false;
+		if (started && !p_context->get_is_note_triggered()) {
+			handled_restarts = restarts;
+			return;
+		}
+	}
+	// Not before note_on() has set the note up.
+	if (p_context->is_note_ready() || (started ? restarts == handled_restarts : p_context->is_note_finished())) {
+		return;
+	}
+	handled_restarts = restarts;
+	start_layers(p_context);
+}
+
 // A new note: which layers play it is decided here, once.
 void SynthLayeredEngine::start_layers(SynthNoteContext *p_context) {
 	started = true;
@@ -51,13 +72,17 @@ void SynthLayeredEngine::start_layers(SynthNoteContext *p_context) {
 			continue;
 		}
 		const bool sounds = part.voice->is_active();
-		const bool plays = part.enabled && !p_context->was_started_silent() && key >= part.key_low && key <= part.key_high &&
+		// A border at the end of the keyboard does not limit: a note above 127
+		// plays, as on a plain sound.
+		const bool in_keys = (part.key_low <= 0 || key >= part.key_low) && (part.key_high >= 127 || key <= part.key_high);
+		const bool plays = part.enabled && !p_context->was_started_silent() && in_keys &&
 				velocity >= part.velocity_low && velocity <= part.velocity_high;
 		// A layer left out whose last note still rings gets a silent note, which
 		// lets that one fade and ring out. One that is quiet costs nothing.
 		if (!plays && !sounds) {
 			continue;
 		}
+		part.left_out = !plays;
 		SynthNoteContext *note = part.context.ptr();
 		note->note_on(p_context->get_note() + part.offset, plays ? p_context->get_velocity() : 0.0f);
 		note->set_voice_id(p_context->get_voice_id());
@@ -75,7 +100,7 @@ void SynthLayeredEngine::start_layers(SynthNoteContext *p_context) {
 		part.voice->resume(part.context);
 		// A layer that sounds moves to the new note's volume without a step.
 		if (plays && !sounds) {
-			part.gain = CLAMP(part.volume->get_base_value(), 0.0f, MAX_GAIN);
+			part.gain = CLAMP(part.volume->get_base_value(), 0.0f, SynthLayer::MAX_GAIN);
 		}
 	}
 }
@@ -86,6 +111,11 @@ void SynthLayeredEngine::render_chunk(float *left, float *right, int frames, con
 	if (right != nullptr) {
 		std::memset(right, 0, sizeof(float) * frames);
 	}
+
+	// A note_on() from the main thread can arrive while this block is mixed. Such
+	// a note has no layers yet: it is left as it is for the next block.
+	const uint32_t at_start = ctx->restarts.load(std::memory_order_acquire);
+	const bool handled = started && at_start == handled_restarts;
 
 	// Counted as the virtual analog engine does, so that the layers' clocks and
 	// this one agree to the bit: a float's inverse.
@@ -102,6 +132,10 @@ void SynthLayeredEngine::render_chunk(float *left, float *right, int frames, con
 		}
 		SynthNoteContext *note = part.context.ptr();
 		note->follow(*ctx, part.offset);
+		// Ranges were decided at the start; the level follows the note's velocity.
+		if (!part.left_out) {
+			note->set_velocity(ctx->get_velocity());
+		}
 		const float bend = param_pitch != nullptr ? param_pitch->get_base_value() : 0.0f;
 		part.engine->set_pitch_offset(pitch_offset + bend);
 		float *side = right != nullptr && part.voice->is_stereo() ? layer_right : nullptr;
@@ -110,7 +144,7 @@ void SynthLayeredEngine::render_chunk(float *left, float *right, int frames, con
 
 		const float volume = part.volume->get_base_value();
 		// A volume that is not a number is heard as bad samples, as any parameter.
-		const float goal = volume != volume ? volume : CLAMP(volume, 0.0f, MAX_GAIN);
+		const float goal = volume != volume ? volume : CLAMP(volume, 0.0f, SynthLayer::MAX_GAIN);
 		float gain = part.gain;
 		for (int i = 0; i < frames; i++) {
 			if (gain != goal) {
@@ -140,10 +174,12 @@ void SynthLayeredEngine::render_chunk(float *left, float *right, int frames, con
 	const bool stereo_chain = right != nullptr;
 	double time = start;
 	for (int i = 0; i < frames; i++) {
-		ctx->update_time(time);
-		// The note is over once the last layer's is, on that very sample.
-		if (!open && time >= ended_at && !ctx->is_note_ready()) {
-			ctx->end_note();
+		if (ctx->restarts.load(std::memory_order_relaxed) == at_start) {
+			ctx->update_time(time);
+			// The note is over once the last layer's is, on that very sample.
+			if (handled && !open && time >= ended_at && !ctx->is_note_ready()) {
+				ctx->end_note();
+			}
 		}
 		if (chain != nullptr) {
 			if (stereo_chain) {
@@ -154,7 +190,9 @@ void SynthLayeredEngine::render_chunk(float *left, float *right, int frames, con
 		}
 		time += seconds_per_sample;
 	}
-	ctx->set_absolute_time(time);
+	if (ctx->restarts.load(std::memory_order_acquire) == at_start) {
+		ctx->set_absolute_time(time);
+	}
 
 	if (glide_frames > 0) {
 		glide_pos += frames;
@@ -174,10 +212,7 @@ void SynthLayeredEngine::render_stereo(float *left, float *right, int frames, co
 		std::memset(right, 0, sizeof(float) * frames);
 		return;
 	}
-	// note_on() again on the same context is a new note.
-	if (!context->is_note_ready() && (context->get_is_note_triggered() || (!started && !context->is_note_finished()))) {
-		start_layers(context.ptr());
-	}
+	start_new_note(context.ptr());
 	for (int done = 0; done < frames; done += CHUNK) {
 		const int count = MIN(frames - done, (int)CHUNK);
 		render_chunk(left + done, right + done, count, context, use_fast_pitch);
@@ -189,9 +224,7 @@ void SynthLayeredEngine::render(float *out, int frames, const Ref<SynthNoteConte
 		std::memset(out, 0, sizeof(float) * frames);
 		return;
 	}
-	if (!context->is_note_ready() && (context->get_is_note_triggered() || (!started && !context->is_note_finished()))) {
-		start_layers(context.ptr());
-	}
+	start_new_note(context.ptr());
 	const bool stereo = is_stereo();
 	for (int done = 0; done < frames; done += CHUNK) {
 		const int count = MIN(frames - done, (int)CHUNK);
@@ -267,6 +300,7 @@ bool SynthLayeredEngine::is_fading() const {
 
 void SynthLayeredEngine::note_start() {
 	started = false;
+	took_over = false;
 	AudioStreamGeneratorEngine::note_start();
 	for (Part &part : parts) {
 		if (part.engine.is_null()) {
@@ -281,6 +315,7 @@ void SynthLayeredEngine::note_start() {
 
 void SynthLayeredEngine::note_takeover() {
 	AudioStreamGeneratorEngine::note_takeover();
+	took_over = true;
 	for (Part &part : parts) {
 		if (part.engine.is_valid()) {
 			part.engine->note_takeover();
