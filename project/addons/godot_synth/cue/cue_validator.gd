@@ -28,6 +28,8 @@ const WINDOWS_PER_SECOND: int = 60
 const MAX_PLAYERS: int = 128
 ## Named layers in one state.
 const MAX_LAYERS: int = 16
+## "when" rules in one cue. The conductor looks at each of them once a window.
+const MAX_RULES: int = 64
 const MAX_PATTERN_SIZE: int = 20000
 const MAX_TIME_RESOLUTION: int = 32000000
 ## The parts a cycle may be cut into when a signal or game() value is also used
@@ -160,6 +162,8 @@ class _Run:
 				"let":
 					_check_let(node)
 				"state":
+					if node.has("hold") and not float(node["hold"]) > 0.0:
+						_err("E_RANGE", "hold is a number of bars above 0", _node_line(node), int(node["hold_col"]))
 					var layers: Array = node.get("layers", [])
 					for layer: Variant in layers:
 						_check_playing_expr(layer, playing)
@@ -175,6 +179,7 @@ class _Run:
 					_check_bind(node)
 					binds.append(node)
 
+		_check_rules(items)
 		_check_outros_play(items)
 		_check_keys(items)
 		_check_bind_conflicts(playing, binds)
@@ -500,6 +505,90 @@ class _Run:
 						or absi(CueMini.to_int_clamped(text)) > MAX_NUMBER:
 					_err("E_CHORD", "a chord is written as a degree of the key, a whole number, not '%s'" % text,
 						_node_line(string_node), col)
+
+	func _check_rules(items: Array) -> void:
+		var seen: Array[Dictionary] = []   # the rules above that are sound
+		var held: Dictionary = {}   # state -> it has a hold
+		var count := 0
+		for item: Variant in items:
+			if item is Dictionary and item.get("type") == "state":
+				held[String(item.get("name", ""))] = item.has("hold")
+		for item: Variant in items:
+			if not (item is Dictionary) or item.get("type") != "rule":
+				continue
+			var rule: Dictionary = item
+			var line := _node_line(rule)
+			count += 1
+			if count == MAX_RULES + 1:
+				_err("E_LIMIT_RULES", "a cue has at most %d rules" % MAX_RULES, line, _node_col(rule))
+			var from := String(rule["from"])
+			var to := String(rule["to"])
+			var sound := true
+			if from != "*" and not states.has(from):
+				_err("E_UNKNOWN_STATE", "unknown state '%s'" % from, line, int(rule["from_col"]))
+				sound = false
+			if not states.has(to):
+				_err("E_UNKNOWN_STATE", "unknown state '%s'" % to, line, int(rule["to_col"]))
+				sound = false
+			if rule["for"] != null and not float(rule["for"]) > 0.0:
+				_err("E_RANGE", "for is a number of bars above 0; leave it out to switch at once", line, int(rule["for_col"]))
+				sound = false
+			var name := String(rule["param"])
+			if not params.has(name):
+				_err("E_UNKNOWN_PARAM", "unknown param '%s'" % name, line, int(rule["param_col"]))
+				continue
+			var lo := float(params[name].get("lo", 0.0))
+			var hi := float(params[name].get("hi", 1.0))
+			var above: bool = rule["above"]
+			var threshold := float(rule["threshold"])
+			var col := int(rule["threshold_col"])
+			if (threshold >= hi) if above else (threshold <= lo):
+				_warn("W_RULE_NEVER", "this rule never applies: '%s' stays within %s..%s" % [name, lo, hi], line, col)
+				continue
+			if (threshold < lo) if above else (threshold > hi):
+				_warn("W_RULE_ALWAYS", "this condition always holds: '%s' stays within %s..%s" % [name, lo, hi], line, col)
+			if not sound:
+				continue
+			if from == to:
+				_warn("W_RULE_SELF", "this rule never switches: it only keeps '%s' from the rules below; write * -> %s to switch there from other states" % [to, to],
+						line, int(rule["from_col"]))
+			for earlier: Dictionary in seen:
+				if _covers(earlier, rule):
+					_warn("W_RULE_NEVER", "this rule never applies: the rule on line %d decides whenever it would" % _node_line(earlier),
+							line, _node_col(rule))
+					break
+				if _flaps(earlier, rule, held):
+					_warn("W_RULE_FLAPS", "this rule and the one on line %d lead back and forth with no gap: set their limits apart, or add for or hold" % _node_line(earlier),
+							line, col)
+					break
+			seen.append(rule)
+
+	# Whether `later` holds only when `earlier` does, so long enough for it, in every state it names.
+	func _covers(earlier: Dictionary, later: Dictionary) -> bool:
+		if earlier["param"] != later["param"] or earlier["above"] != later["above"]:
+			return false
+		if earlier["from"] != "*" and earlier["from"] != later["from"]:
+			return false
+		if float(0.0 if earlier["for"] == null else earlier["for"]) > float(0.0 if later["for"] == null else later["for"]):
+			return false
+		var a := float(earlier["threshold"])
+		var b := float(later["threshold"])
+		return a <= b if earlier["above"] else a >= b
+
+	# Two rules that undo each other with nothing to slow them down: the same limit from both
+	# sides, or limits that overlap where the first rule does not stay on to block the second.
+	func _flaps(first: Dictionary, second: Dictionary, held: Dictionary) -> bool:
+		if first["param"] != second["param"] or first["above"] == second["above"] \
+				or first["for"] != null or second["for"] != null or first["to"] == second["to"]:
+			return false
+		if not (second["from"] in ["*", first["to"]] and first["from"] in ["*", second["to"]]):
+			return false
+		if held.get(first["to"], false) or held.get(second["to"], false):
+			return false
+		var up := float(first["threshold"] if first["above"] else second["threshold"])
+		var down := float(second["threshold"] if first["above"] else first["threshold"])
+		# The first rule, where it applies in its own target, keeps the second from deciding.
+		return down == up or down > up and first["from"] != "*"
 
 	# An outro is played on the way to another state, by a transition that does not skip it.
 	func _check_outros_play(items: Array) -> void:

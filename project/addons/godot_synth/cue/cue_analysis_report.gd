@@ -121,7 +121,7 @@ static func summary(report: Dictionary) -> Array:
 			String(transition.get("to", "")),
 			float(transition.get("requested_cycle", 0.0)),
 			float(transition.get("switch_cycle", 0.0)),
-			quant if not quant.is_empty() else "no request",
+			_how(quant, int(transition.get("when_line", 0))),
 			float(transition.get("fade_end_cycle", 0.0)),
 		])
 
@@ -132,6 +132,12 @@ static func summary(report: Dictionary) -> Array:
 		if float(section.get("onsets_per_cycle_total", 0.0)) == 0.0:
 			lines.append("warning: section %s has no note onsets" % _label(section))
 	return lines
+
+# "bar", or "bar, rule on line 9" for a switch a "when" rule asked for.
+static func _how(quant: String, when_line: int) -> String:
+	if quant.is_empty():
+		return "no request"
+	return quant if when_line <= 0 else "%s, rule on line %d" % [quant, when_line]
 
 # "combat", or "combat (intro)" in a cue with intros or outros.
 static func _label(section: Dictionary) -> String:

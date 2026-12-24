@@ -218,6 +218,8 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 	var transitions: Array = []
 	var params: Dictionary = {}
 	var binds: Array = []
+	var rules: Array = []   # in file order
+	var holds: Dictionary = {}   # state -> the bars it stays at least
 	var tempo := {"bpm": 120.0, "beats": 4, "unit": 4}
 
 	for item: Variant in items:
@@ -257,6 +259,8 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 				elif shared_chords != null:
 					chords[name] = shared_chords
 				states[name] = _layer_stack(node.get("layers", []), ctx)
+				if node.has("hold"):
+					holds[name] = float(node["hold"])
 				var blocks: Array = []
 				for block: Dictionary in node.get("blocks", []):
 					blocks.append({
@@ -313,6 +317,16 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 					"skip_outro": bool(node.get("skip_outro", false)),
 					"fill": fill,
 				})
+			"rule":
+				rules.append({
+					"param": String(node["param"]),
+					"above": bool(node["above"]),
+					"threshold": float(node["threshold"]),
+					"for": _num(node.get("for"), 0.0),
+					"from": String(node["from"]),
+					"to": String(node["to"]),
+					"line": int(node["line"]),
+				})
 			"bind":
 				binds.append({
 					"inst": String(node.get("inst", "")),
@@ -338,6 +352,8 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 		"transitions": transitions,
 		"params": params,
 		"binds": binds,
+		"rules": rules,
+		"holds": holds,
 		"key": file_key,
 		"keys": state_keys,
 		"chords": chords,

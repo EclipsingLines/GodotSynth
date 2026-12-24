@@ -1208,6 +1208,11 @@ func test_underlines() -> void:
 	underlines.set_diagnostics([diagnostic(1, 206), diagnostic(2, 3)])
 	await frames()
 	found = underlines.rects()
+	for i: int in 200: # The wrapped layout may take more frames on a busy machine.
+		if found.size() == 2:
+			break
+		await frames(1)
+		found = underlines.rects()
 	check("underlines follow wrapped lines", found.size() == 2 and found[0]["rect"] == cells(code, 0, 205, 209)
 			and found[0]["rect"].position.y > code.get_rect_at_line_column(0, 1).position.y
 			and found[1]["rect"].position.y > found[0]["rect"].position.y, str(found))

@@ -199,7 +199,8 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 	// also ends at any event of another voice. So its modulated pitch is not
 	// read once per block, but with the other parameters in the loop below,
 	// which also makes a fast sweep smooth.
-	const bool follow_pitch = noise_state != 0 && param_pitch && param_pitch->get_mod_source_ptr();
+	const ModulationSource *pitch_source = param_pitch ? param_pitch->get_mod_source_ptr() : nullptr;
+	const bool follow_pitch = pitch_source && (noise_state != 0 || pitch_source->needs_running_reads());
 	float phase_increment = follow_pitch ? phase_dt : pitch_increment(context, use_fast_pitch);
 	// A NaN or infinite pitch would stay in the phase accumulators for good, so
 	// the phases hold still and everything it covers is reported as bad (see below).

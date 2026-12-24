@@ -48,6 +48,9 @@ public:
 
 	bool has_chain() const;
 
+	// Audio thread: the context the master effects read their modulation from.
+	SynthNoteContext *get_context_ptr() const { return context.ptr(); }
+
 	// Audio thread: parameters of the chain were changed. The tail may now be
 	// longer, and it is never made shorter.
 	void parameters_moved(float p_sample_rate);

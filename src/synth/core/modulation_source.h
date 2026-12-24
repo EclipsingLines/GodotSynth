@@ -48,6 +48,10 @@ public:
 	// value while a sound rings on (a macro). Tail lengths are measured with it.
 	virtual bool get_held_value(float &r_value) const { return false; }
 
+	// Audio thread: true for a source whose value moves with the clock, so that a
+	// parameter otherwise read once per block has to be read as the sound goes.
+	virtual bool needs_running_reads() const { return false; }
+
 	// Reset the modulation source state
 	virtual void reset();
 
