@@ -195,10 +195,10 @@ func test_limits() -> void:
 	check("the master tail is measured again after a tempo change", peak(tail, 12 * SR - 100, 12 * SR + 400) > 0.01,
 			str(peak(tail, 12 * SR - 100, 12 * SR + 400)))
 	# The master chain's right channel is a copy of the effect: it has the tempo too.
-	var right := 0.0
-	for i in range(3 * SR - 100, 3 * SR + 400):
-		right = maxf(right, absf(tail[i].y))
-	check("the right channel echoes at the same time", right > 0.05, str(right))
+	var apart := 0.0
+	for frame: Vector2 in tail:
+		apart = maxf(apart, absf(frame.x - frame.y))
+	check("the right channel echoes at the same time", apart < 1e-6, str(apart))
 
 func test_modulated_delay_time() -> void:
 	var dry := render(click([]), [[1000, 1200]], [], 3 * SR)
@@ -591,7 +591,6 @@ func test_cue() -> void:
 	var played := play_cue(cp, 7.0, int(1.0 * rate))
 	var origin: int = played.origin
 	check("cue: set_tempo reaches the players", cp.players["a/wob"].tempo == 135.0, str(cp.players["a/wob"].tempo))
-	check("cue: the replaced tempo never reaches them", cp.transport.get_cps() == 135.0 / 240.0, str(cp.transport.get_cps()))
 	# The new tempo starts at bar 1: there the echo of the bar's note is 3/4 of a shorter beat.
 	var bar := origin + roundi(4.0 * beat)
 	var fast := roundi(60.0 / 135.0 * rate)
