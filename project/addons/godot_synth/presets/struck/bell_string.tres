@@ -1,0 +1,130 @@
+[gd_resource type="SynthLayeredConfiguration" format=3 uid="uid://kbonotvao52j"]
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_flx38"]
+base_value = 0.9
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_io4j1"]
+base_value = 0.55
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_weodt"]
+base_value = 0.35
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_12oht"]
+base_value = 3.5
+mod_min = 0.01
+mod_max = 30.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_bsci7"]
+mod_max = 5.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_ftsbk"]
+base_value = 0.6
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_ckswc"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_adjmk"]
+base_value = 0.15
+mod_min = 0.005
+mod_max = 2.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_t0rkg"]
+base_value = 0.18
+mod_max = 0.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_brgdv"]
+base_value = 0.02
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_jvngp"]
+base_value = 0.3
+
+[sub_resource type="ResonatorSynthConfiguration" id="ResonatorSynthConfiguration_u2j41"]
+amplitude = 0.9
+decay = 3.5
+damping = 0.35
+brightness = 0.55
+noise = 0.6
+pick_position = 0.18
+stiffness = 0.02
+strike_position = 0.3
+pitch_modulation = SubResource("ModulatedParameter_ckswc")
+amplitude_modulation = SubResource("ModulatedParameter_flx38")
+decay_modulation = SubResource("ModulatedParameter_12oht")
+damping_modulation = SubResource("ModulatedParameter_weodt")
+release_modulation = SubResource("ModulatedParameter_adjmk")
+brightness_modulation = SubResource("ModulatedParameter_io4j1")
+noise_modulation = SubResource("ModulatedParameter_ftsbk")
+pick_position_modulation = SubResource("ModulatedParameter_t0rkg")
+stiffness_modulation = SubResource("ModulatedParameter_brgdv")
+material_modulation = SubResource("ModulatedParameter_bsci7")
+strike_position_modulation = SubResource("ModulatedParameter_jvngp")
+parameters = {
+"amplitude": SubResource("ModulatedParameter_flx38"),
+"brightness": SubResource("ModulatedParameter_io4j1"),
+"damping": SubResource("ModulatedParameter_weodt"),
+"decay": SubResource("ModulatedParameter_12oht"),
+"material": SubResource("ModulatedParameter_bsci7"),
+"noise": SubResource("ModulatedParameter_ftsbk"),
+"pick_position": SubResource("ModulatedParameter_t0rkg"),
+"pitch": SubResource("ModulatedParameter_ckswc"),
+"release": SubResource("ModulatedParameter_adjmk"),
+"stiffness": SubResource("ModulatedParameter_brgdv"),
+"strike_position": SubResource("ModulatedParameter_jvngp")
+}
+
+[sub_resource type="SynthLayer" id="SynthLayer_2v54o"]
+configuration = SubResource("ResonatorSynthConfiguration_u2j41")
+
+[sub_resource type="ADSR" id="ADSR_3fhf0"]
+attack = 0.002
+decay = 1.2
+sustain_level = 0.0
+release = 0.6
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_gna8v"]
+mod_amount = 1.0
+mod_max = 0.2
+source = SubResource("ADSR_3fhf0")
+mod_type = 2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_8wwbv"]
+base_value = 0.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_bbr7m"]
+mod_min = -48.0
+mod_max = 48.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_aa2wg"]
+base_value = 0.5
+
+[sub_resource type="VASynthConfiguration" id="VASynthConfiguration_0ai4b"]
+middle_waveform = 0
+top_waveform = 0
+waveform_modulation = SubResource("ModulatedParameter_8wwbv")
+amplitude_modulation = SubResource("ModulatedParameter_gna8v")
+pitch_modulation = SubResource("ModulatedParameter_bbr7m")
+pulse_width_modulation = SubResource("ModulatedParameter_aa2wg")
+parameters = {
+"amplitude": SubResource("ModulatedParameter_gna8v"),
+"pitch": SubResource("ModulatedParameter_bbr7m"),
+"pulse_width": SubResource("ModulatedParameter_aa2wg"),
+"waveform": SubResource("ModulatedParameter_8wwbv")
+}
+
+[sub_resource type="SynthLayer" id="SynthLayer_f3a4r"]
+configuration = SubResource("VASynthConfiguration_0ai4b")
+transpose = 24.0
+volume_db = -10.0
+
+[sub_resource type="SynthLayer" id="SynthLayer_u0b1o"]
+configuration = SubResource("VASynthConfiguration_0ai4b")
+transpose = 31.0
+detune = 6.0
+volume_db = -18.0
+
+[resource]
+layers = Array[SynthLayer]([SubResource("SynthLayer_2v54o"), SubResource("SynthLayer_f3a4r"), SubResource("SynthLayer_u0b1o")])
+headroom_db = 9.2
+metadata/synth_note = 60
+metadata/synth_tags = PackedStringArray("struck", "bell", "plucked", "layered")
