@@ -30,6 +30,10 @@ const MAX_PLAYERS: int = 128
 const MAX_LAYERS: int = 16
 ## "when" rules in one cue. The conductor looks at each of them once a window.
 const MAX_RULES: int = 64
+## "duck" statements in one cue.
+const MAX_DUCKS: int = 32
+## The longest way back up of a "duck", in bars.
+const MAX_DUCK_OVER: int = 16
 const MAX_PATTERN_SIZE: int = 20000
 const MAX_TIME_RESOLUTION: int = 32000000
 ## The parts a cycle may be cut into when a signal or game() value is also used
@@ -185,6 +189,7 @@ class _Run:
 
 		_check_tempo_owners(items)
 		_check_rules(items)
+		_check_ducks(ast)
 		_check_outros_play(items)
 		_check_keys(items)
 		_check_bind_conflicts(playing, binds)
@@ -570,6 +575,50 @@ class _Run:
 							line, col)
 					break
 			seen.append(rule)
+
+	func _check_ducks(ast: Dictionary) -> void:
+		var ducks: Array = (ast.get("items", []) as Array).filter(func(item: Variant) -> bool:
+			return item is Dictionary and item.get("type") == "duck")
+		if ducks.is_empty():
+			return
+		if ducks.size() > MAX_DUCKS:
+			var extra: Dictionary = ducks[MAX_DUCKS]
+			_err("E_LIMIT_DUCKS", "a cue has at most %d duck statements" % MAX_DUCKS, _node_line(extra), _node_col(extra))
+			return
+		var played: Dictionary = {}
+		var scan := CueScan.instruments(ast)
+		for group: String in scan:
+			for inst: String in scan[group]:
+				played[inst] = true
+		var seen: Dictionary = {}
+		for duck: Dictionary in ducks:
+			var line := _node_line(duck)
+			var target := String(duck["target"])
+			var trigger := String(duck["trigger"])
+			for part: String in ["target", "trigger"]:
+				var inst := String(duck[part])
+				var col := int(duck[part + "_col"])
+				if inst == "*":
+					if not played.keys().any(func(name: String) -> bool: return name != trigger and not _is_silent(name)):
+						_warn("W_DUCK_UNUSED", "the cue plays nothing that '%s' could duck" % trigger, line, col)
+				elif not catalog.has(inst):
+					_err("E_UNKNOWN_INSTRUMENT", "unknown instrument '%s'" % inst, line, col)
+				elif part == "target" and _is_silent(inst):
+					_err("E_DUCK_SILENT", "'%s' makes no sound: it can trigger a duck but not be ducked" % inst, line, col)
+				elif not played.has(inst):
+					_warn("W_DUCK_UNUSED", "the cue never plays '%s'" % inst, line, col)
+			if target == trigger:
+				_err("E_DUCK_SELF", "'%s' cannot duck itself" % trigger, line, int(duck["trigger_col"]))
+			if seen.has(target + " " + trigger):
+				_err("E_DUPLICATE", "duck %s by %s is declared more than once" % [target, trigger], line, _node_col(duck))
+			seen[target + " " + trigger] = true
+			if duck["to"] != null and not (float(duck["to"]) >= 0.0 and float(duck["to"]) <= 1.0):
+				_err("E_RANGE", "a duck goes to a gain between 0 and 1", line, int(duck["to_col"]))
+			if duck["over"] != null and not (float(duck["over"]) > 0.0 and float(duck["over"]) <= MAX_DUCK_OVER):
+				_err("E_RANGE", "over is a number of bars above 0, at most %d" % MAX_DUCK_OVER, line, int(duck["over_col"]))
+
+	func _is_silent(inst: String) -> bool:
+		return catalog.get(inst) is Dictionary and bool((catalog[inst] as Dictionary).get("silent", false))
 
 	# Whether `later` holds only when `earlier` does, so long enough for it, in every state it names.
 	func _covers(earlier: Dictionary, later: Dictionary) -> bool:

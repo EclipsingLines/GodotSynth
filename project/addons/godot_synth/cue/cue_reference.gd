@@ -88,6 +88,18 @@ const SETTINGS: Dictionary = {
 	"hold": {"statement": false, "form": "state name hold bars:",
 		"help": "How long the state stays at least, from where it is entered, before a rule can leave it. set_state() is not held back.",
 		"example": "state fight hold 4:"},
+	"duck": {"statement": true, "form": "duck target by trigger [to gain] [over bars]",
+		"help": "Dips the target instrument on every hit of the trigger and lets it swell back. target may be * for all but the trigger. A silent marker can be the trigger.",
+		"example": "duck pad by kick to 0.4 over 0.25"},
+	"by": {"statement": false, "form": "duck target by trigger",
+		"help": "Names the instrument whose hits duck the target.",
+		"example": "duck bass by kick"},
+	"to": {"statement": false, "form": "to gain",
+		"help": "The gain at the bottom of a duck, 0 to 1 (default 0.4).",
+		"example": "duck pad by kick to 0.2"},
+	"over": {"statement": false, "form": "over bars",
+		"help": "How many bars a duck takes from the bottom back to full, above 0 and at most 16 (default 0.25).",
+		"example": "duck pad by kick over 0.5"},
 }
 
 ## Absolute path of docs/cue-language.md.

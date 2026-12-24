@@ -2,7 +2,7 @@ root        ::= item*
 item        ::= blank | stmt-line | state-block
 blank       ::= sp comment? nl
 stmt-line   ::= stmt sp comment? nl
-stmt        ::= tempo | seed | let | param | transition | stinger | bind | key | chords | rule
+stmt        ::= tempo | seed | let | param | transition | stinger | bind | key | chords | rule | duck
 
 tempo       ::= "tempo" sp1 number (sp1 int "/" int)?
 seed        ::= "seed" sp1 int
@@ -12,6 +12,7 @@ transition  ::= "transition" sp1 (ident | "*") sp "->" sp ident (sp1 "on" sp1 qu
 stinger     ::= "stinger" sp1 ident (sp1 "on" sp1 quant)? (sp1 "len" sp1 number)? sp ":" sp expr
 bind        ::= "bind" sp1 (ident "." ident sp "<-" sp ident (sp1 range)? | "tempo" sp "<-" sp ident sp1 range)
 rule        ::= "when" sp1 ident sp ("<" | ">") sp number (sp1 "for" sp1 number)? sp ":" sp (ident | "*") sp "->" sp ident
+duck        ::= "duck" sp1 (ident | "*") sp1 "by" sp1 ident (sp1 "to" sp1 number)? (sp1 "over" sp1 number)?
 key         ::= "key" sp1 scalename
 chords      ::= "chords" sp1 string
 scalename   ::= [a-zA-Z] [a-zA-Z0-9#]* ":" [a-zA-Z]+

@@ -59,12 +59,18 @@ func layer_gain_ramp(group: String, gain: float, frame: int, ramp_frames: int) -
 	_group_ramp(group, gain, frame, ramp_frames, 1)
 
 func level_gain_ramp(track: String, gain: float, frame: int, ramp_frames: int) -> void:
+	_track_ramp(track, gain, frame, ramp_frames, 2)
+
+func duck_gain_ramp(track: String, gain: float, frame: int, ramp_frames: int) -> void:
+	_track_ramp(track, gain, frame, ramp_frames, 3)
+
+func _track_ramp(track: String, gain: float, frame: int, ramp_frames: int, stage: int) -> void:
 	if mixer == null:
 		return
 	if not track_index.has(track):
 		_warn_unknown(track)
 		return
-	mixer.schedule_gain_ramp(track_index[track], gain, maxi(origin_frame + frame, 0), ramp_frames, 2)
+	mixer.schedule_gain_ramp(track_index[track], gain, maxi(origin_frame + frame, 0), ramp_frames, stage)
 
 func _group_ramp(group: String, gain: float, frame: int, ramp_frames: int, stage: int) -> void:
 	if mixer == null:

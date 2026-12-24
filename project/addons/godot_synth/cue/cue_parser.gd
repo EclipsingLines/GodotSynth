@@ -94,7 +94,7 @@ class _Parser:
 		return program
 
 	func _parse_statement() -> Variant:
-		var keyword := _match_word(["tempo", "seed", "let", "param", "transition", "stinger", "bind", "state", "key", "chords", "when"])
+		var keyword := _match_word(["tempo", "seed", "let", "param", "transition", "stinger", "bind", "state", "key", "chords", "when", "duck"])
 		if keyword == "":
 			# A layer header at column 0: the likeliest way to get here with these letters.
 			if not error.is_empty() and text.substr(pos, 6) == "layer ":
@@ -129,6 +129,8 @@ class _Parser:
 				return _parse_chords(keyword_pos)
 			"when":
 				return _parse_rule(keyword_pos)
+			"duck":
+				return _parse_duck(keyword_pos)
 		return null
 
 	# key ROOT:MODE, without quotes. Whether it names a scale is CueValidator's to say.
@@ -526,6 +528,47 @@ class _Parser:
 			"to_col": _col_at(to_pos),
 		})
 		return _make_node("rule", keyword_pos, condition)
+
+	# duck TARGET|* by TRIGGER [to LEVEL] [over BARS]
+	func _parse_duck(keyword_pos: int) -> Variant:
+		var target_pos := pos
+		var target := "*"
+		if _peek() == "*":
+			pos += 1
+		else:
+			target = _ident()
+			if not error.is_empty():
+				return null
+		_sp1()
+		if not error.is_empty():
+			return null
+		_expect("by")
+		if not error.is_empty():
+			error["message"] += ": write duck %s by kick" % target
+			return null
+		_sp1()
+		if not error.is_empty():
+			return null
+		var trigger_pos := pos
+		var trigger := _ident()
+		if not error.is_empty():
+			return null
+		var node := {"target": target, "target_col": _col_at(target_pos),
+				"trigger": trigger, "trigger_col": _col_at(trigger_pos),
+				"to": null, "to_col": 0, "over": null, "over_col": 0}
+		for clause: Array in [["to", ["over"]], ["over", []]]:
+			if _try_clause(clause[0], clause[1]):
+				node[clause[0] + "_col"] = _col_at(pos)
+				var number := _number(true)
+				if not error.is_empty():
+					return null
+				node[clause[0]] = number["value"]
+			if not error.is_empty():
+				return null
+		_end_of_line()
+		if not error.is_empty():
+			return null
+		return _make_node("duck", keyword_pos, node)
 
 	# PARAM >|< NUMBER, as layers and rules write their conditions; {} on an error.
 	func _parse_comparison(what: String) -> Dictionary:
