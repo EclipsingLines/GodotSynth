@@ -158,9 +158,11 @@ void AudioSynthPlayer::_process(double delta) {
 }
 
 bool AudioSynthPlayer::has_mixed_since(uint64_t p_msec) {
+	// Read first: if this thread is held up in between, the answer is no, and is asked again.
+	const double passed_msec = (double)(Time::get_singleton()->get_ticks_msec() - p_msec);
 	const double since_mix_msec = AudioServer::get_singleton()->get_time_since_last_mix() * 1000.0;
 	// One less: the ticks are cut to whole milliseconds.
-	return since_mix_msec < (double)(Time::get_singleton()->get_ticks_msec() - p_msec) - 1.0;
+	return since_mix_msec < passed_msec - 1.0;
 }
 
 void AudioSynthPlayer::release_playback() {

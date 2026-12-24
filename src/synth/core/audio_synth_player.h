@@ -118,7 +118,8 @@ private:
 	// play() on a playing player gives it a new playback: takes that one over.
 	void follow_play();
 	void abandon_replaced();
-	// Whether a mix step has started since p_msec (Time ticks). Godot mixes a
+	// Whether the audio driver has asked for sound since p_msec (Time ticks), which
+	// is a mix step unless its buffer is smaller than one. Godot mixes a
 	// stopped playback once more to fade it out: given up before that, it would
 	// render silence there, and the sound would step to it.
 	static bool has_mixed_since(uint64_t p_msec);
