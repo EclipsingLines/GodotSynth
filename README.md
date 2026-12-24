@@ -47,6 +47,7 @@ On Linux, MIDI needs an ALSA sound device (`/dev/snd`).
 - **Polyphonic Playback**: Support for multiple simultaneous voices
 - **Preset System**: Create and save your own sound presets
 - **Sounds dock**: search every sound of the project, hear it with a click, drag it onto a player or make your own copy. See [The Sounds dock](docs/presets.md#the-sounds-dock)
+- **MIDI**: play a synth from a MIDI keyboard, and export what a cue played as a MIDI file for a DAW. See [MIDI](docs/midi.md)
 - **Positional Audio**: hear a synth, or one instrument of the music, through an `AudioStreamPlayer2D` or `3D`: an engine hum on a car, a radio in a room. See [Positional Audio](docs/positional-audio.md)
 - **Babbling Characters**: `BabbleVoice` gives dialogue cheerful gibberish, one sound per syllable, while the text appears. See [Babbling Characters](docs/babble-voices.md)
 - **Sound Effects**: `SynthSfxPlayer` plays coins, footsteps, lasers and more from one line, never quite the same twice, from recipes you can edit, generate or bake. See [Sound Effects](docs/sound-effects.md)

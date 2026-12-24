@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- MIDI export: `cue_render ... --midi song.mid` writes what a cue played as a standard MIDI file, one track per instrument with its tempo changes, for a DAW. `SynthMidiFile` and `CueMidiExport` do it from a script. See [MIDI](docs/midi.md) (`tests/test_midi_file.gd`).
+- MIDI keyboards: a `SynthMidiInput` node plays an `AudioSynthPlayer`, with velocity, sustain pedal, pitch bend and mod wheel. The keyboard test scene has one. See [MIDI](docs/midi.md) (`tests/test_midi_input.gd`).
 - Cues: `duck pad by kick to 0.4 over 0.25` dips an instrument on every hit of another and lets it swell back, with no compressor or side-chain bus. The dips are on the exact frame and the same live and rendered offline. `AudioSynthPlayer.schedule_gain_ramp` has a fourth stage (3) for it.
 - A **Sounds** dock in the editor: every synth sound and sound effect recipe of the project with its waveform and tags, to search, filter, hear with one click, drag onto a player and copy out of the addon in one step. The ready-made recipes have tags now. See [The Sounds dock](docs/presets.md#the-sounds-dock) (`tests/test_sound_browser.gd`).
 - Layered sounds: a `SynthLayeredConfiguration` plays up to four sounds (`SynthLayer`: virtual analog or resonator, with key and velocity ranges, `transpose`, `detune`, `volume_db`) as one instrument, with an effect chain on their sum and their parameters as `layer<i>.<name>`. Three preset files: `drums/click_kick`, `synth/sub_pad` and `struck/bell_string`. See [Layered Sounds](docs/engines.md#layered-sounds) `AudioStreamGeneratorEngine` gained `resolve_parameter()` and `duplicate_engine()` (`tests/test_layers.gd`).
