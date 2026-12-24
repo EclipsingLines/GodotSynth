@@ -4,7 +4,7 @@
 		What all the synths of the running game cost together.
 	</brief_description>
 	<description>
-		Sums over every synth stream playback of the process: those of [AudioSynthPlayer] nodes, of cue players and of one-shot sounds. Offline renders are left out. There is nothing to create: call [code]SynthStats.get_totals()[/code]. [code]SynthMonitors.add()[/code] shows the values in Debugger &gt; Monitors, and [code]SynthStatsOverlay[/code] on screen.
+		Sums over every synth stream playback of the process: those of [AudioSynthPlayer] nodes, of cue players and of one-shot sounds. Offline renders are left out. A synth joins the totals with its first mixed block: what happened to it before, such as events its full queue refused, shows until then in [method AudioSynthPlayer.get_stats] only. There is nothing to create: call [code]SynthStats.get_totals()[/code]. [code]SynthMonitors.add()[/code] shows the values in Debugger &gt; Monitors, and [code]SynthStatsOverlay[/code] on screen.
 	</description>
 	<tutorials>
 	</tutorials>

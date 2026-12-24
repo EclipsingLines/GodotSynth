@@ -88,9 +88,11 @@ func _run() -> void:
 	await test_voices_and_load()
 	await test_totals_and_counters()
 	await test_pause_and_stop()
+	await test_counters_of_idle_players()
 	await test_positional()
 	await test_monitors()
 	await test_overlay()
+	await test_overlay_layout()
 	# Left in place on purpose: quitting with monitors added must be quiet.
 	SynthMonitors.add()
 	reference.queue_free()
@@ -303,6 +305,28 @@ func test_pause_and_stop() -> void:
 	synth.queue_free()
 	await wait(8)
 
+# A player that no longer renders keeps its counters in the totals, also once freed.
+func test_counters_of_idle_players() -> void:
+	for how: String in ["paused", "stopped"]:
+		var synth := make_synth(make_config(), 2)
+		await wait(8)
+		hold(synth, 5)
+		await wait(16)
+		var before: int = SynthStats.get_totals()["stolen_notes"]
+		var own := synth.get_stolen_note_count()
+		if how == "paused":
+			synth.stream_paused = true
+		else:
+			synth.stop()
+		await wait_msec(800)
+		var idle: int = SynthStats.get_totals()["stolen_notes"]
+		synth.queue_free()
+		await wait_msec(300)
+		await wait(8)
+		var after: int = SynthStats.get_totals()["stolen_notes"]
+		check("a %s player keeps its counters" % how, own >= 3 and idle == before and after == before,
+				"own %d, totals %d, then %d, freed %d" % [own, before, idle, after])
+
 func test_positional() -> void:
 	var camera := Camera3D.new()
 	root.add_child(camera)
@@ -415,3 +439,39 @@ func test_overlay() -> void:
 	overlay.queue_free()
 	synth.queue_free()
 	await wait(8)
+
+# The size and layout the user gives the overlay are left as they are.
+func test_overlay_layout() -> void:
+	var parent := Control.new()
+	parent.size = Vector2(1152, 648)
+	root.add_child(parent)
+
+	var corner := SynthStatsOverlay.new()
+	corner.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	corner.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	corner.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	parent.add_child(corner)
+	var wide := SynthStatsOverlay.new()
+	wide.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	parent.add_child(wide)
+	var minimum := SynthStatsOverlay.new()
+	minimum.custom_minimum_size = Vector2(400, 0)
+	parent.add_child(minimum)
+	var sized := SynthStatsOverlay.new()
+	sized.size = Vector2(500, 200)
+	parent.add_child(sized)
+	await process_frame
+	await process_frame
+	var small := corner.size
+	for overlay: SynthStatsOverlay in [corner, wide, minimum, sized]:
+		overlay.font_size = 28
+	await process_frame
+	await process_frame
+	check("a corner panel grows inwards", corner.size.x > small.x and corner.size.y > small.y
+			and corner.get_rect().end.is_equal_approx(parent.size), "%s, was %s wide" % [corner.get_rect(), small])
+	check("a wide preset stays wide", wide.size.x == parent.size.x, str(wide.get_rect()))
+	check("the user's minimum size is kept", minimum.custom_minimum_size == Vector2(400, 0) and minimum.size.x >= 400.0,
+			"%s, size %s" % [minimum.custom_minimum_size, minimum.size])
+	check("the user's size is kept", sized.size == Vector2(500, 200) and sized.custom_minimum_size == Vector2.ZERO, str(sized.size))
+	parent.queue_free()
+	await process_frame

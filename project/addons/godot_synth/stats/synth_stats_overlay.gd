@@ -34,6 +34,8 @@ const _PADDING: float = 6.0
 var _lines: PackedStringArray = PackedStringArray()
 var _warning: bool = false
 var _next_msec: int = 0
+# What the text needs. Size, custom_minimum_size and anchors are the user's.
+var _needed: Vector2 = Vector2.ZERO
 
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -81,13 +83,13 @@ func get_text() -> String:
 func is_warning() -> bool:
 	return _warning
 
-# The text got smaller or larger as a whole: fits the panel to it again.
+func _get_minimum_size() -> Vector2:
+	return _needed
+
+# The text got smaller or larger as a whole: measures it anew.
 func _refit() -> void:
-	if _lines.is_empty():
-		return
-	custom_minimum_size = Vector2.ZERO
+	_needed = Vector2.ZERO
 	_layout()
-	reset_size()
 
 # While the numbers change it only grows, so that it does not jitter.
 func _layout() -> void:
@@ -98,7 +100,8 @@ func _layout() -> void:
 	for line: String in _lines:
 		width = maxf(width, font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x)
 	var needed: Vector2 = Vector2(width, font.get_height(font_size) * _lines.size()) + Vector2.ONE * _PADDING * 2.0
-	custom_minimum_size = custom_minimum_size.max(needed.ceil())
+	_needed = _needed.max(needed.ceil())
+	update_minimum_size()
 	queue_redraw()
 
 func _draw() -> void:
