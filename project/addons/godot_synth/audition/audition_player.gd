@@ -10,6 +10,7 @@ const Notes := preload("audition_notes.gd")
 const Debounce := preload("audition_debounce.gd")
 const Changes := preload("audition_changes.gd")
 const Keys := preload("audition_keys.gd")
+const MidiDevices := preload("../midi/synth_midi_devices.gd")
 const Thumbnail := preload("../thumbnails/sound_thumbnail.gd")
 
 # Held notes, toggles or the sound itself changed: strips redraw.
@@ -405,12 +406,8 @@ static func rebuild_inspector(edited: Object) -> void:
 		edited.notify_property_list_changed.call_deferred()
 
 
-# Godot 4.7 on Linux crashes in open_midi_inputs() with the Dummy audio driver
-# (libasound is not loaded then), and without /dev/snd ALSA prints an error.
 static func can_open_midi() -> bool:
-	if OS.get_name() != "Linux":
-		return true
-	return AudioServer.get_driver_name() != "Dummy" and DirAccess.dir_exists_absolute("/dev/snd")
+	return MidiDevices.can_open()
 
 
 func set_midi_enabled(enabled: bool) -> void:
