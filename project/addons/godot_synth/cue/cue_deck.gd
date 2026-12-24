@@ -31,6 +31,12 @@ var clock_player: AudioSynthPlayer
 var max_cps: float = INF
 var log_seen: int = 0
 var announce: Array[Dictionary] = []
+## The cycle the music started on: 0 but after [method CuePlayer.play_from].
+var from_cycle: float = 0.0
+## The cue's source text.
+var source: String = ""
+## The seed the cue was loaded with.
+var seed: int = 0
 ## The cycle up to which the conductor has made its windows.
 var made_to: float = 0.0
 ## No window is made past this cycle.
@@ -79,6 +85,7 @@ func nodes() -> Array:
 ## Back to the start of the cue, for play().
 func rewind() -> void:
 	log_seen = 0
+	from_cycle = 0.0
 	made_to = 0.0
 	cap = INF
 	end_frame = -1

@@ -5,7 +5,8 @@ extends RefCounted
 ## Clock-agnostic.
 ##
 ## It drives a CueScheduler and a CueSink, so the live CuePlayer and the offline cue_render share
-## the same state logic. Frames are relative to cycle 0, as the scheduler and sink expect.
+## the same state logic. Frames are relative to cycle 0, as the scheduler and sink expect; after
+## start_at() they are relative to the cycle it started on.
 
 const FADE_SEGMENTS := 16
 ## A change of gain that would be a step is ramped over at least this many frames where something
@@ -139,6 +140,49 @@ func start_bpm(initial: String = "", params: Dictionary = {}) -> float:
 
 ## Resets all runtime state and starts `initial` (empty or unknown: the first state) at cycle 0.
 func start(initial: String = "") -> void:
+	_reset()
+	var states: Dictionary = compiled["states"]
+	if states.is_empty():
+		push_error("CueConductor: no states to start")
+		return
+	_current = initial if states.has(initial) else String(states.keys()[0])
+	if has_tempo_changes() and set_cps_at.is_valid():
+		set_cps_at.call(0.0, _cps(start_bpm(_current)))
+	_add_state(_current, 0.0, false)
+	_note_span(0.0)
+	_record_section(0.0, "intro" if _body_due else "body")
+	_started = true
+
+## Like [method start], part way through: as if `p["state"]` had been playing since the cycle
+## `p["entry"]`, from the cycle `p["at"]` on. p is what CueResume.read() returns. The state's
+## patterns count from "origin" (its intro from "intro_from"), so that random choices and all
+## that depends on the cycle are as they were. Crossfades and glides are over. "params" are set,
+## "layers" are the layer groups that were on, and "to" is the state a switch was waiting for
+## ("" none), asked for at the cycle "asked". cycle_to_frame has to give 0 for "at".
+func start_at(p: Dictionary) -> void:
+	_reset()
+	var at: float = p["at"]
+	_current = p["state"]
+	var params: Dictionary = p["params"]
+	for name: String in params:
+		scheduler.controls["params"][name] = params[name]
+	for group: String in p["layers"]:
+		_latch[group] = true
+	if has_tempo_changes() and set_cps_at.is_valid():
+		set_cps_at.call(at, _cps(start_bpm(_current, params)))
+	_scheduled_to = at
+	_entry = _on_beat(p["entry"])
+	_switched_in = _entry > 0.0
+	_add_held_state(_current, _on_beat(p["intro_from"]), _on_beat(p["origin"]), at)
+	_spans.append({"at": _entry, "state": _current, "origin": _origin, "intro_from": _intro_from})
+	for name: String in params:
+		_record({"type": "param", "cycle": at, "name": name, "value": params[name]})
+	_record_section(at, "intro" if _body_due else "body")
+	_started = true
+	if p["to"] != "":
+		_request(p["to"], maxf(at, p["asked"]), -1)
+
+func _reset() -> void:
 	_current = ""
 	_current_srcs = PackedStringArray()
 	_origin = 0.0
@@ -168,17 +212,6 @@ func start(initial: String = "") -> void:
 	_spans = []
 	_bound_beat = -1
 	_make_scheduler()
-	var states: Dictionary = compiled["states"]
-	if states.is_empty():
-		push_error("CueConductor: no states to start")
-		return
-	_current = initial if states.has(initial) else String(states.keys()[0])
-	if has_tempo_changes() and set_cps_at.is_valid():
-		set_cps_at.call(0.0, _cps(start_bpm(_current)))
-	_add_state(_current, 0.0, false)
-	_note_span(0.0)
-	_record_section(0.0, "intro" if _body_due else "body")
-	_started = true
 
 func is_started() -> bool:
 	return _started
@@ -637,6 +670,58 @@ func _add_state(state: String, at: float, sync: bool, origin: float = 0.0) -> vo
 		id = _new_id("layer", layer["group"])
 		scheduler.add_source(id, layer["group"], layer["pattern"], _origin, start)
 		_current_srcs.append(id)
+
+# The sources of a state that is playing already at `at`: as _add_state() left them, from there on,
+# with the notes that still sound.
+func _add_held_state(state: String, intro_from: float, origin: float, at: float) -> void:
+	var intro := _section(state, "intro")
+	_origin = origin
+	_intro_from = intro_from
+	_body_due = not intro.is_empty() and at < origin
+	_current_srcs = PackedStringArray()
+	var start := maxf(at, origin) if _body_due else at
+	if not intro.is_empty() and intro_from < origin:
+		if _body_due:
+			_current_srcs.append(_new_id("intro", state))
+			scheduler.add_source(_current_srcs[0], state, intro["pattern"], intro_from, at, origin)
+		scheduler.hold_over(state, intro["pattern"], intro_from, intro_from, at, origin)
+	var id := _new_id("state", state)
+	scheduler.add_source(id, state, compiled["states"][state], origin, start)
+	_current_srcs.append(id)
+	# A synced state counts from before it was entered: nothing of it sounded then.
+	var since := maxf(origin, _entry)
+	scheduler.hold_over(state, compiled["states"][state], origin, since, at)
+	for layer: Dictionary in _layers_of(state):
+		id = _new_id("layer", layer["group"])
+		scheduler.add_source(id, layer["group"], layer["pattern"], origin, start)
+		_current_srcs.append(id)
+		scheduler.hold_over(layer["group"], layer["pattern"], origin, since, at)
+
+## Where the state heard at `cycle` came from: {at, state, origin, intro_from, last}, "last" when
+## no later one has been scheduled. A switch that is only pending does not count.
+func heard_span(cycle: float) -> Dictionary:
+	if _spans.is_empty():
+		return {}
+	var i := _spans.size() - 1
+	while i > 0 and cycle + ON_BEAT < float(_spans[i]["at"]):
+		i -= 1
+	var out: Dictionary = _spans[i].duplicate()
+	out["last"] = i == _spans.size() - 1
+	return out
+
+## Whether the current state's outro plays at `cycle`.
+func in_outro(cycle: float) -> bool:
+	return _outro and cycle + ON_BEAT >= _outro_from
+
+## The layer groups that are on, in the order of the cue.
+func get_layers_on() -> PackedStringArray:
+	var out := PackedStringArray()
+	var all: Dictionary = compiled.get("layers", {})
+	for state: String in all:
+		for layer: Dictionary in all[state]:
+			if _latch.get(layer["group"], false):
+				out.append(layer["group"])
+	return out
 
 func _is_sounding(state: String) -> bool:
 	if state == _current:

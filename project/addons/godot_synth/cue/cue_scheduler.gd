@@ -21,6 +21,14 @@ var audible_until: Dictionary = {}
 ## cues with intros, outros or "when" rules.
 var skip_empty_spans: bool = false
 
+## How far back hold_over() looks for notes that are still sounding, in cycles.
+const HELD_LOOKBACK := 16
+## What is left of such a note has to be at least this long, in cycles: an eighth of a bar.
+const HELD_LEAST := 0.125
+## And at most this many notes are looked at for one source, so that a dense cue costs little.
+const HELD_WORK := 4096
+
+var _held: Array[Dictionary] = []   # entries of hold_over(), for the next window
 var _sources: Array[Dictionary] = []
 var _warned: Dictionary = {}
 
@@ -99,12 +107,50 @@ func collect(from_c: float, to_c: float) -> Array[Dictionary]:
 		return a["hi"] < b["hi"])
 	return entries
 
+## For music that starts at [param at] as if it had been playing: the notes of [param pattern],
+## counted from [param t0] and playing since [param since], that began before [param at] and still
+## sound there. The next window starts them at [param at] with what is left of their length. Drums
+## and markers are left out (a hit is not a held sound), as are short rests of notes and notes that
+## began more than HELD_LOOKBACK cycles back. [param until] is where the pattern stopped, if before
+## [param at], as an intro does.
+func hold_over(group: String, pattern: CuePattern, t0: float, since: float, at: float, until: float = INF) -> void:
+	var work := HELD_WORK
+	var to := minf(at, until)
+	var first := maxf(since, at - HELD_LOOKBACK)
+	while to > first + 1.0e-9 and work > 0:
+		var from := maxf(first, to - 1.0)
+		var begin := CueFrac.from_float(from - t0)
+		var stop := CueFrac.from_float(to - t0)
+		to = from
+		if not begin.lt(stop):
+			continue
+		for hap: CueHap in pattern.onsets_in(begin, stop, controls):
+			work -= 1
+			if work < 0:
+				break
+			if not hap.value is Dictionary:
+				continue
+			var value: Dictionary = hap.value
+			var s := String(value.get("s", ""))
+			if s == "" or not catalog.has_instrument(s) or catalog.is_silent(s) or catalog.role(s) == "drums":
+				continue
+			var on := t0 + hap.whole.begin.to_float()
+			var off := on + (hap.whole.end.to_float() - hap.whole.begin.to_float()) * _num(value.get("legato", 1.0), 1.0)
+			if on < at - 1.0e-9 and off - at >= HELD_LEAST - 1.0e-9:
+				_held.append({"on": at, "off": off, "hap": hap, "src": {"group": group}})
+
 ## Emits the note events of every source for [from_c, to_c).
 func process_window(from_c: float, to_c: float) -> void:
 	if to_c <= from_c:
 		return
 	var entries := collect(from_c, to_c)
-	for entry in entries:
+	var all := entries
+	if not _held.is_empty():
+		for entry in _held:
+			entry["muted"] = from_c >= float(audible_until.get(entry["src"]["group"], INF))
+		all = _held + entries
+		_held = []
+	for entry in all:
 		var hap: CueHap = entry["hap"]
 		var v: Variant = hap.value
 		if not v is Dictionary:
@@ -124,7 +170,7 @@ func process_window(from_c: float, to_c: float) -> void:
 		var on_c: float = entry["on"]
 		var dur := hap.whole.end.to_float() - hap.whole.begin.to_float()
 		var on_frame := int(cycle_to_frame.call(on_c))
-		var off_frame := int(cycle_to_frame.call(on_c + dur * legato))
+		var off_frame := int(cycle_to_frame.call(float(entry.get("off", on_c + dur * legato))))
 		if off_frame <= on_frame:
 			off_frame = on_frame + 1
 		var src: Dictionary = entry["src"]
@@ -142,7 +188,7 @@ func process_window(from_c: float, to_c: float) -> void:
 	if on_hits.is_valid():
 		on_hits.call(entries)
 	if on_window.is_valid():
-		on_window.call(entries, to_c)
+		on_window.call(all, to_c)
 
 	# Sources past their end can never produce another onset.
 	for i in range(_sources.size() - 1, -1, -1):
