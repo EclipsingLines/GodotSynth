@@ -162,6 +162,8 @@ func _exit_tree() -> void:
 func _build() -> bool:
 	if cue_audition_player != null:
 		cue_audition_player.stop()
+	if cue_editor != null:
+		cue_editor.timeline.stop()
 	if instrument_rack != null:
 		instrument_rack.panel.stop()
 	if sound_browser != null:

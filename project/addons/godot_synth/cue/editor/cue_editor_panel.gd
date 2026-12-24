@@ -369,6 +369,23 @@ func set_side(side: Control) -> void:
 	_fit_split()
 
 
+## Adds a toolbar toggle that shows `view` in place of the text and what is beside it.
+func set_alternate(text: String, view: Control) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.toggle_mode = true
+	tabs.get_parent().add_child(button)
+	tabs.get_parent().move_child(button, tabs.get_index())
+	view.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	view.visible = false
+	add_child(view)
+	button.toggled.connect(func(on: bool) -> void:
+		var usual: Control = _split if _split != null else _stack
+		usual.visible = not on
+		view.visible = on)
+	return button
+
+
 ## Closes a tab and drops whatever was not saved.
 func close(entry: Entry) -> void:
 	var index := entries.find(entry)

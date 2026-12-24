@@ -75,6 +75,35 @@ The **Cue** dock plays the open tab, so you can hear a cue without running a sce
 - After an edit, or when the catalog or a saved patch changes, **Update** (**Alt+Enter** again) plays the new version. It starts again at bar 1, at once, in the same state (with the same pending switch) and with the same param values. It is not a seamless swap: notes and effect tails that are sounding are cut. If the new version has errors, the old one plays on.
 - Playback stops when you run the project or a scene, close the tab that plays, hide the dock (for example by opening another bottom panel), disable the plugin or close the editor. A floating dock, or one in a side slot, keeps playing while you work elsewhere.
 
+### The timeline: see, hear and export a cue
+
+**Timeline** in the Cue dock's toolbar swaps the text for a picture of what the open tab plays, without running a scene. **Preview** renders the text as it is, saved or not.
+
+- There is one row per instrument with its notes at their pitch (drums, and anything that plays one pitch only, get a low row), bar numbers, and the states as coloured bands with their intros and outros. An orange line in the **Events** row leads from where a change was asked for to where it happens, a rising line under a state's name is a fade, a dashed line is a stinger or a layer going in or out, and a note drawn as an outline belongs to a layer that is off. Silent markers have a row but no notes: they make no sound and are not part of a render.
+- The wheel zooms around the pointer, Shift+wheel or a drag scrolls, and hovering a note gives its instrument, pitch, velocity, bar.beat and length.
+- What happens is scripted in the **Events** row. Click in it (or use **+ Event**, which adds at the playhead) to go to a state, play a stinger or set a param at a beat. Drag an event to move it, double-click to change it, and remove it with a right click or **Delete**. A new preview of a cue with several states visits each in turn; **Reset events** brings that back. **Bars** sets the length, 1 to 128.
+- After an edit the picture says that it is out of date until you press **Preview** again. Events that name something the cue no longer has are struck through and left out.
+- **Play** plays the preview from the playhead and a click in the picture moves it. Showing the timeline stops the live playback, whose controls it hides; starting either stops the other. The preview also stops when the dock is hidden or the game is run.
+- **Export WAV...** writes the preview and lists its loudness, peak and clipping per state, as `--analysis` of `tools/cue_render.gd` does.
+
+**Copy scenario** puts the length and events on the clipboard as the JSON that `tools/cue_render.gd` takes, so a preview can be rendered again from the command line:
+
+```json
+{
+    "duration_cycles": 16,
+    "events": [
+        {"at": 4, "set_param": "danger", "value": 0.9},
+        {"at": 5, "set_state": "tense"},
+        {"at": 7, "stinger": "found"},
+        {"at": 11, "set_state": "combat"}
+    ]
+}
+```
+
+```
+godot --headless --path project -s ../tools/cue_render.gd -- res://addons/godot_synth/cue/demo/forest_demo.cue --scenario scenario.json --out forest.wav
+```
+
 ## 2. Change state
 
 ```gdscript

@@ -1,0 +1,712 @@
+@tool
+extends VBoxContainer
+## The Cue dock's timeline: renders the open tab with a scripted scenario on a worker thread, shows
+## what it plays, plays it and writes it to a WAV file. It does not use EditorInterface.
+##
+## Each tab keeps its own length, events, zoom and last picture.
+
+const PanelScript = preload("res://addons/godot_synth/cue/editor/cue_editor_panel.gd")
+const AuditionScript = preload("res://addons/godot_synth/cue/editor/cue_audition.gd")
+const ViewScript = preload("res://addons/godot_synth/cue/editor/timeline/cue_timeline_view.gd")
+const ModelScript = preload("res://addons/godot_synth/cue/editor/timeline/cue_timeline_model.gd")
+const TaskScript = preload("res://addons/godot_synth/cue/editor/timeline/cue_timeline_task.gd")
+const TimelineCatalogScript = preload("res://addons/godot_synth/cue/editor/timeline/cue_timeline_catalog.gd")
+const CatalogScript = preload("res://addons/godot_synth/cue/cue_catalog.gd")
+const ParserScript = preload("res://addons/godot_synth/cue/cue_parser.gd")
+const ValidatorScript = preload("res://addons/godot_synth/cue/cue_validator.gd")
+const LibScript = preload("res://addons/godot_synth/cue/cue_lib.gd")
+const ScanScript = preload("res://addons/godot_synth/cue/cue_scan.gd")
+
+
+class State:
+	var bars: int = ModelScript.DEFAULT_BARS
+	var markers: Array = []
+	## The user changed the events, so the default ones are not made again.
+	var edited: bool = false
+	var compiled: Dictionary = {}
+	var model: Dictionary = {}
+	var result: Dictionary = {}
+	var wav: AudioStreamWAV
+	var roles: Dictionary = {}
+	## What the picture was made from, "" while there is none.
+	var rendered: String = ""
+	var error: String = ""
+	var pixels_per_cycle: float = 0.0
+	var scroll := Vector2.ZERO
+	var playhead: float = 0.0
+
+
+var view: ViewScript
+var preview_button: Button
+var play_button: Button
+var stop_button: Button
+var bars_box: SpinBox
+var event_button: MenuButton
+var copy_button: Button
+var reset_button: Button
+var export_button: Button
+var volume_slider: HSlider
+var status_label: Label
+var summary_box: VBoxContainer
+var summary_text: TextEdit
+var speaker: AudioStreamPlayer
+var file_dialog: FileDialog
+var add_menu: PopupMenu
+var value_popup: PopupPanel
+var value_box: SpinBox
+
+var _cues: PanelScript
+var _audition: AuditionScript
+var _states: Dictionary = {}   # entry -> State
+var _entry: PanelScript.Entry
+var _state: State
+var _render := TaskScript.new()
+var _export := TaskScript.new()
+var _rendering: State
+var _exporting: bool = false
+var _menu_at: float = 0.0
+var _menu_index: int = -1      # the marker being changed, -1 to add one
+var _value_index: int = -1
+var _note: String = ""         # about the last action, until the next one
+
+
+func _init(cue_panel: PanelScript, audition: AuditionScript = null) -> void:
+	_cues = cue_panel
+	_audition = audition
+	var bar := HFlowContainer.new()
+	add_child(bar)
+	preview_button = _button(bar, "Preview", preview, "Render this tab's text, saved or not, and show what it plays.")
+	play_button = _button(bar, "Play", play, "Play the preview from the playhead. A click in the timeline moves it.")
+	stop_button = _button(bar, "Stop", stop, "Stop the playback of the preview.")
+	var length := Label.new()
+	length.text = "Bars"
+	bar.add_child(length)
+	bars_box = SpinBox.new()
+	bars_box.min_value = 1
+	bars_box.max_value = ModelScript.SCENARIO_MAX_BARS
+	bars_box.value = ModelScript.DEFAULT_BARS
+	bars_box.tooltip_text = "Length of the preview."
+	bars_box.value_changed.connect(func(value: float) -> void: set_bars(int(value)))
+	bar.add_child(bars_box)
+	event_button = MenuButton.new()
+	event_button.text = "+ Event"
+	event_button.flat = false
+	event_button.tooltip_text = "Add a state change, a stinger or a param at the playhead. " \
+			+ "A click in the Events row of the timeline adds one there."
+	event_button.about_to_popup.connect(_fill_menu_button)
+	event_button.get_popup().index_pressed.connect(func(i: int) -> void: _on_menu(event_button.get_popup(), i))
+	bar.add_child(event_button)
+	reset_button = _button(bar, "Reset events", reset_markers, "Visit each state in turn, spread evenly.")
+	copy_button = _button(bar, "Copy scenario", copy_scenario,
+			"Copy the length and events as the JSON that tools/cue_render.gd takes with --scenario.")
+	export_button = _button(bar, "Export WAV...", _ask_export, "Write the preview to a WAV file and measure its loudness.")
+	volume_slider = HSlider.new()
+	volume_slider.custom_minimum_size.x = 70.0
+	volume_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	volume_slider.tooltip_text = "Volume of the playback here. The game's volume is not changed."
+	bar.add_child(volume_slider)
+
+	status_label = Label.new()
+	status_label.clip_text = true
+	status_label.mouse_filter = Control.MOUSE_FILTER_PASS
+	add_child(status_label)
+
+	view = ViewScript.new()
+	view.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	view.seek_requested.connect(seek)
+	view.add_requested.connect(_open_add_menu)
+	view.move_requested.connect(move_marker)
+	view.edit_requested.connect(_edit_marker)
+	view.remove_requested.connect(remove_marker)
+	add_child(view)
+
+	# The summary takes the picture's place: a bottom dock has no room for both.
+	summary_box = VBoxContainer.new()
+	summary_box.visible = false
+	summary_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	summary_box.visibility_changed.connect(func() -> void: view.visible = not summary_box.visible)
+	add_child(summary_box)
+	summary_text = TextEdit.new()
+	summary_text.editable = false
+	summary_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	summary_text.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	summary_text.theme_changed.connect(func() -> void:
+		var color := summary_text.get_theme_color("font_color", "Label")
+		if summary_text.get_theme_color("font_readonly_color") != color:
+			summary_text.add_theme_color_override("font_readonly_color", color))
+	summary_box.add_child(summary_text)
+	_button(summary_box, "Close summary", func() -> void: summary_box.visible = false, "").size_flags_horizontal = Control.SIZE_SHRINK_END
+
+	speaker = AudioStreamPlayer.new()
+	speaker.finished.connect(_on_finished)
+	add_child(speaker)
+
+	add_menu = PopupMenu.new()
+	add_menu.index_pressed.connect(func(i: int) -> void: _on_menu(add_menu, i))
+	add_child(add_menu)
+	value_popup = PopupPanel.new()
+	value_box = SpinBox.new()
+	value_box.step = 0.01
+	value_box.custom_minimum_size.x = 120.0
+	value_box.value_changed.connect(_on_value_changed)
+	value_popup.add_child(value_box)
+	add_child(value_popup)
+
+	# The audition's volume is the one volume: the two sliders share their value.
+	if audition != null:
+		audition.controls.volume_slider.share(volume_slider)
+		audition.player.changed.connect(_on_audition_changed)
+	else:
+		volume_slider.min_value = -48.0
+		volume_slider.max_value = 6.0
+		volume_slider.value = -12.0
+	volume_slider.value_changed.connect(func(db: float) -> void: speaker.volume_db = db)
+
+	_render.finished.connect(_on_rendered)
+	_export.finished.connect(_on_exported)
+	cue_panel.refreshed.connect(_on_cues_refreshed)
+	cue_panel.entry_closed.connect(_on_entry_closed)
+	set_process(false)
+	_on_cues_refreshed()
+
+
+## Renders the current tab.
+func preview() -> void:
+	if _state == null:
+		return
+	if not ClassDB.class_exists("AudioSynthPlayer"):
+		_state.error = "The Godot Synth native library is not loaded."
+		_refresh()
+		return
+	_note = ""
+	summary_box.visible = false
+	var source := _entry.editor.get_text()
+	var catalog := CatalogScript.load_project()
+	if not _compile(source, catalog):
+		stop()
+		_state.model = {}
+		_state.result = {}
+		_state.wav = null
+		_state.rendered = ""
+		_show()
+		return
+	var scenario := current_scenario()
+	var scan := ScanScript.instruments(ParserScript.parse(source)["ast"])
+	var job := TaskScript.Render.new()
+	job.source = source
+	job.scenario = scenario
+	job.catalog = TimelineCatalogScript.new()
+	job.catalog.prepare(catalog, scan)
+	_state.roles = {}
+	for group: Variant in scan:
+		for name: String in scan[group]:
+			job.instruments[name] = {"role": catalog.role(name), "silent": catalog.is_silent(name)}
+			if not catalog.role(name).is_empty():
+				_state.roles[name] = catalog.role(name)
+	job.set_meta("rendered", _key(source, scenario))
+	_rendering = _state
+	_render.request(job)
+	set_process(true)
+	_refresh()
+
+
+func is_rendering() -> bool:
+	return _render.is_busy()
+
+
+func is_exporting() -> bool:
+	return _exporting
+
+
+## Whether the picture is of another text or other events than there are now.
+func is_out_of_date() -> bool:
+	return _state != null and _state.rendered != "" \
+			and _state.rendered != _key(_entry.editor.get_text(), current_scenario())
+
+
+## The picture of the current tab: the model of cue_timeline_model.gd, {} while there is none.
+func model() -> Dictionary:
+	return _state.model if _state != null else {}
+
+
+func markers() -> Array:
+	return _state.markers if _state != null else []
+
+
+func current_scenario() -> Dictionary:
+	if _state == null:
+		return {}
+	return ModelScript.scenario(_state.markers, _state.compiled, _state.bars)
+
+
+func copy_scenario() -> void:
+	if _state == null:
+		return
+	DisplayServer.clipboard_set(JSON.stringify(current_scenario(), "\t", false))
+	_note = "The scenario is on the clipboard."
+	_refresh()
+
+
+func set_bars(bars: int) -> void:
+	if _state == null or bars == _state.bars:
+		return
+	_state.bars = clampi(bars, 1, ModelScript.SCENARIO_MAX_BARS)
+	bars_box.set_value_no_signal(_state.bars)
+	if not _state.edited:
+		_default_markers()
+	_update_markers()
+
+
+func add_marker(kind: String, name: String, at: float, value: float = 0.0) -> void:
+	if _state == null:
+		return
+	_state.edited = true
+	_state.markers.append({"at": at, "kind": kind, "name": name, "value": value})
+	view.selected = _state.markers.size() - 1
+	_update_markers()
+
+
+func move_marker(index: int, at: float) -> void:
+	if _state == null or index < 0 or index >= _state.markers.size():
+		return
+	_state.edited = true
+	_state.markers[index]["at"] = at
+	_update_markers()
+
+
+func remove_marker(index: int) -> void:
+	if _state == null or index < 0 or index >= _state.markers.size():
+		return
+	_state.edited = true
+	_state.markers.remove_at(index)
+	view.selected = -1
+	_update_markers()
+
+
+func reset_markers() -> void:
+	if _state == null:
+		return
+	_compile(_entry.editor.get_text(), CatalogScript.load_project())
+	_state.edited = false
+	_default_markers()
+	_update_markers()
+
+
+func play() -> void:
+	if _state == null or _state.wav == null:
+		return
+	if _audition != null:
+		_audition.stop()
+	var at := ModelScript.cycle_to_frame(_state.result["tempo_map"], _state.result["sample_rate"], _state.playhead) \
+			/ float(_state.result["sample_rate"])
+	if at >= _state.wav.get_length() - 0.05:
+		at = 0.0
+	speaker.stream = _state.wav
+	speaker.volume_db = volume_slider.value
+	speaker.play(at)
+	set_process(true)
+	_refresh()
+
+
+func stop() -> void:
+	if speaker.playing:
+		speaker.stop()
+	_refresh()
+
+
+func is_playing() -> bool:
+	return speaker.playing
+
+
+## Moves the playhead, and what plays with it.
+func seek(cycle: float) -> void:
+	if _state == null:
+		return
+	_state.playhead = clampf(cycle, 0.0, view.length())
+	view.playhead = _state.playhead
+	if speaker.playing:
+		play()
+
+
+## Writes the preview to `path` and shows the loudness summary when that is done.
+func export_wav(path: String) -> void:
+	if _state == null or _state.wav == null or _exporting:
+		return
+	if path.get_extension().to_lower() != "wav":
+		path += ".wav"
+	var job := TaskScript.Export.new()
+	job.path = path
+	job.cue_name = _entry.doc.path
+	job.wav = _state.wav
+	job.result = _state.result
+	job.roles = _state.roles
+	_exporting = true
+	_note = "Writing %s and measuring it..." % path
+	_export.request(job)
+	set_process(true)
+	_refresh()
+
+
+## Stops the playback and the work in the background. Call it before the panel goes.
+func shutdown() -> void:
+	stop()
+	_render.stop()
+	_export.stop()
+	_rendering = null
+	_exporting = false
+	set_process(false)
+
+
+func _process(_delta: float) -> void:
+	_render.poll()
+	_export.poll()
+	if speaker.playing and _state != null and not _state.result.is_empty():
+		var heard := speaker.get_playback_position() + AudioServer.get_time_since_last_mix() - AudioServer.get_output_latency()
+		var rate: int = _state.result["sample_rate"]
+		_state.playhead = ModelScript.frame_to_cycle(_state.result["tempo_map"], rate, int(maxf(0.0, heard) * rate))
+		view.playhead = _state.playhead
+		var x := view.x_of(_state.playhead)
+		if x > view.size.x - 8.0 or x < view.gutter():
+			view.scroll.x = maxf(0.0, _state.playhead - 1.0)
+			view.queue_redraw()
+	if not speaker.playing and not _render.is_busy() and not _export.is_busy():
+		set_process(false)
+
+
+static func _key(source: String, scenario: Dictionary) -> String:
+	return source + "\n" + JSON.stringify(scenario)
+
+
+# Parses as CueRenderer.render does, keeping what the events can name. False with _state.error set.
+func _compile(source: String, catalog: CueCatalog) -> bool:
+	var parsed: Dictionary = ParserScript.parse(source)
+	var errors: Array = []
+	if not bool(parsed.get("ok", false)):
+		errors = parsed.get("diagnostics", [])
+	else:
+		for diagnostic: Dictionary in ValidatorScript.validate(parsed["ast"], catalog.validator_catalog()):
+			if String(diagnostic.get("severity", "")) == "error":
+				errors.append(diagnostic)
+	var compiled: Dictionary = {}
+	if errors.is_empty():
+		compiled = LibScript.compile(parsed["ast"], 0)
+		errors = compiled.get("errors", [])
+	if not errors.is_empty():
+		_state.error = _first_error(errors)
+		return false
+	_state.error = ""
+	_state.compiled = compiled
+	if not _state.edited:
+		_default_markers()
+	_update_markers()
+	return true
+
+
+static func _first_error(diagnostics: Array) -> String:
+	for d: Dictionary in diagnostics:
+		if String(d.get("severity", "error")) == "error":
+			var line := int(d.get("line", 0))
+			return ("line %d: " % line if line > 0 else "") + String(d["message"])
+	return "The cue has errors."
+
+
+func _default_markers() -> void:
+	_state.markers = ModelScript.default_markers((_state.compiled.get("states", {}) as Dictionary).keys(), _state.bars)
+
+
+func _update_markers() -> void:
+	var problems := PackedStringArray()
+	for marker: Dictionary in _state.markers:
+		problems.append("" if _state.compiled.is_empty()
+				else ModelScript.marker_problem(marker, _state.compiled, float(_state.bars)))
+	view.bars = _state.bars
+	view.set_markers(_state.markers, problems)
+	_refresh()
+
+
+func _on_cues_refreshed() -> void:
+	var entry := _cues.current_entry()
+	if entry == _entry:
+		_refresh()
+		return
+	if _state != null:
+		stop()
+		_state.pixels_per_cycle = view.pixels_per_cycle
+		_state.scroll = view.scroll
+	_entry = entry
+	_state = null
+	_note = ""
+	summary_box.visible = false
+	if entry != null:
+		if not _states.has(entry):
+			_states[entry] = State.new()
+			entry.editor.text_changed.connect(_on_text_changed)
+		_state = _states[entry]
+		bars_box.set_value_no_signal(_state.bars)
+	_show()
+
+
+# Puts the current tab's picture into the view.
+func _show() -> void:
+	if _state == null:
+		view.set_model({})
+		view.set_markers([], PackedStringArray())
+		_refresh()
+		return
+	view.bars = _state.bars
+	view.set_model(_state.model)
+	view.pixels_per_cycle = _state.pixels_per_cycle
+	view.scroll = _state.scroll
+	view.playhead = _state.playhead
+	view.selected = -1
+	_update_markers()
+
+
+func _on_text_changed() -> void:
+	_note = ""
+	# What was wrong may be gone; Preview says again.
+	if _state != null:
+		_state.error = ""
+	_refresh()
+
+
+func _on_entry_closed(entry: PanelScript.Entry) -> void:
+	var state: State = _states.get(entry)
+	_states.erase(entry)
+	if state != null and state == _rendering:
+		_render.stop()
+		_rendering = null
+	if entry == _entry:
+		stop()
+		_entry = null
+		_state = null
+		_show()
+
+
+func _on_rendered(job: TaskScript.Job) -> void:
+	var done := job as TaskScript.Render
+	var state := _rendering
+	_rendering = null
+	if state == null:
+		return
+	if not done.result.get("ok", false):
+		state.error = _first_error(done.result.get("diagnostics", []))
+		state.model = {}
+		state.result = {}
+		state.wav = null
+		state.rendered = ""
+	else:
+		state.error = ""
+		state.model = done.model
+		state.result = done.result
+		state.wav = done.wav
+		state.rendered = done.get_meta("rendered")
+	if state == _state:
+		# Zoom, scroll and playhead stay where the user has them.
+		stop()
+		view.set_model(state.model)
+		_update_markers()
+
+
+func _on_exported(job: TaskScript.Job) -> void:
+	var done := job as TaskScript.Export
+	_exporting = false
+	if done.error != OK:
+		_note = "Cannot write %s: %s" % [done.path, error_string(done.error)]
+	else:
+		_note = "Written: " + done.path
+		summary_text.text = "\n".join(PackedStringArray(done.summary))
+		summary_box.visible = true
+	_refresh()
+
+
+func _on_finished() -> void:
+	if _state != null:
+		_state.playhead = 0.0
+		view.playhead = 0.0
+	_refresh()
+
+
+func _on_audition_changed() -> void:
+	if _audition.player.is_active():
+		stop()
+
+
+func _refresh() -> void:
+	var has := _state != null
+	var made := has and _state.wav != null
+	preview_button.disabled = not has
+	event_button.disabled = not has
+	reset_button.disabled = not has
+	copy_button.disabled = not has
+	bars_box.editable = has
+	play_button.disabled = not made
+	stop_button.disabled = not speaker.playing
+	export_button.disabled = not made or _exporting
+
+	var message := "Open a cue file."
+	var color := ""
+	if has:
+		var left_out := 0
+		for problem: String in view.problems:
+			left_out += int(problem != "")
+		if _render.is_busy() and _rendering == _state:
+			message = "Rendering..."
+		elif _state.error != "":
+			message = _state.error
+			color = "error_color"
+		elif _state.model.is_empty():
+			message = "Press Preview to see what this cue plays."
+		elif is_out_of_date():
+			message = "Out of date: press Preview."
+			color = "warning_color"
+		else:
+			message = "%s: %d bars." % [_entry.doc.path.get_file(), _state.result["duration_cycles"]]
+		if left_out > 0 and _state.error == "":
+			message += " %d event%s left out (struck through)." % [left_out, "" if left_out == 1 else "s"]
+		if _note != "":
+			message += " " + _note
+		if speaker.playing and AudioServer.get_driver_name() == "Dummy":
+			message += " No audio device, so nothing is heard."
+	status_label.text = message
+	status_label.tooltip_text = message
+	if color != "" and has_theme_color(color, "Editor"):
+		status_label.add_theme_color_override("font_color", get_theme_color(color, "Editor"))
+	else:
+		status_label.remove_theme_color_override("font_color")
+
+
+# The events the cue offers, as items whose metadata is the marker to make.
+func _fill(menu: PopupMenu) -> void:
+	menu.clear()
+	var catalog := CatalogScript.load_project()
+	# The text as it is now; with errors, what was last understood.
+	_compile(_entry.editor.get_text(), catalog)
+	for entry: Array in [["set_state", "states", "Go to %s"], ["stinger", "stingers", "Stinger %s"], ["set_param", "params", "Set %s..."]]:
+		for name: String in _state.compiled.get(entry[1], {}):
+			menu.add_item(entry[2] % name)
+			menu.set_item_metadata(menu.item_count - 1, {"kind": entry[0], "name": name})
+	if menu.item_count == 0:
+		menu.add_item("The cue has nothing to change")
+		menu.set_item_disabled(0, true)
+
+
+func _fill_menu_button() -> void:
+	_menu_at = view.snapped_to_beat(_state.playhead)
+	_menu_index = -1
+	_fill(event_button.get_popup())
+
+
+func _open_add_menu(at: float, screen_position: Vector2) -> void:
+	if _state == null:
+		return
+	_menu_at = at
+	_menu_index = -1
+	_fill(add_menu)
+	_popup_at(add_menu, screen_position)
+
+
+func _edit_marker(index: int, screen_position: Vector2) -> void:
+	if _state == null or index >= _state.markers.size():
+		return
+	var marker: Dictionary = _state.markers[index]
+	if marker["kind"] == "set_param":
+		_open_value(index, screen_position)
+		return
+	_menu_at = marker["at"]
+	_menu_index = index
+	_fill(add_menu)
+	_popup_at(add_menu, screen_position)
+
+
+func _on_menu(menu: PopupMenu, item: int) -> void:
+	var chosen: Variant = menu.get_item_metadata(item)
+	if not chosen is Dictionary or _state == null:
+		return
+	var value := 0.0
+	if chosen["kind"] == "set_param":
+		value = float(_state.compiled["params"][chosen["name"]]["default"])
+	if _menu_index >= 0 and _menu_index < _state.markers.size():
+		_state.edited = true
+		_state.markers[_menu_index].merge({"kind": chosen["kind"], "name": chosen["name"], "value": value}, true)
+		_update_markers()
+	else:
+		add_marker(chosen["kind"], chosen["name"], _menu_at, value)
+		_menu_index = _state.markers.size() - 1
+	if chosen["kind"] == "set_param":
+		var rect := view.marker_rect(_menu_index)
+		_open_value(_menu_index, view.get_screen_position() + rect.position + Vector2(0, rect.size.y))
+
+
+func _open_value(index: int, screen_position: Vector2) -> void:
+	var marker: Dictionary = _state.markers[index]
+	var param: Dictionary = (_state.compiled.get("params", {}) as Dictionary).get(marker["name"], {})
+	if param.is_empty():
+		return
+	_value_index = -1
+	value_box.min_value = param["lo"]
+	value_box.max_value = param["hi"]
+	value_box.set_value_no_signal(marker["value"])
+	value_box.prefix = String(marker["name"]) + " ="
+	_value_index = index
+	_popup_at(value_popup, screen_position)
+
+
+func _popup_at(popup: Window, screen_position: Vector2) -> void:
+	if not is_inside_tree() or DisplayServer.get_name() == "headless":
+		return
+	popup.reset_size()
+	popup.position = Vector2i(screen_position)
+	popup.popup()
+
+
+func _on_value_changed(value: float) -> void:
+	if _state == null or _value_index < 0 or _value_index >= _state.markers.size():
+		return
+	_state.edited = true
+	_state.markers[_value_index]["value"] = value
+	_update_markers()
+
+
+func _ask_export() -> void:
+	if file_dialog == null:
+		file_dialog = FileDialog.new()
+		file_dialog.access = FileDialog.ACCESS_FILESYSTEM
+		file_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+		file_dialog.filters = PackedStringArray(["*.wav ; WAV files"])
+		file_dialog.title = "Export the preview"
+		file_dialog.current_dir = ProjectSettings.globalize_path("res://")
+		file_dialog.file_selected.connect(export_wav)
+		add_child(file_dialog)
+	file_dialog.current_file = _entry.doc.path.get_file().get_basename() + ".wav"
+	file_dialog.popup_centered_ratio(0.6)
+
+
+# Hidden, there is nothing to stop the sound with. Deferred: moving the dock hides it for a moment.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_VISIBILITY_CHANGED or what == NOTIFICATION_EXIT_TREE:
+		_stop_if_hidden.call_deferred()
+
+
+func _stop_if_hidden() -> void:
+	if speaker.playing and (not is_inside_tree() or not is_visible_in_tree()):
+		stop()
+
+
+func _input(event: InputEvent) -> void:
+	var key := event as InputEventKey
+	if key != null and key.pressed and is_visible_in_tree() \
+			and key.get_keycode_with_modifiers() == KEY_MASK_ALT | KEY_PERIOD:
+		var focus := get_viewport().gui_get_focus_owner()
+		if focus != null and (focus == self or is_ancestor_of(focus)):
+			stop()
+			get_viewport().set_input_as_handled()
+
+
+static func _button(parent: Control, text: String, action: Callable, tooltip: String) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.tooltip_text = tooltip
+	button.pressed.connect(action)
+	parent.add_child(button)
+	return button
