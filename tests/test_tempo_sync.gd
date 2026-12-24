@@ -557,6 +557,26 @@ func test_transport() -> void:
 	check("beats_per_cycle 0 leaves the tempo alone", player.tempo == 77.0, str(player.tempo))
 	run.call(4.0, 8.0) # 1920 BPM
 	check("a tempo above 1000 BPM is not passed on", player.tempo == 77.0, str(player.tempo))
+	# 1000 BPM is a rounding step above it after cycles per second and back.
+	run.call(4.0, 1000.0 / 60.0 / 4.0)
+	check("a transport passes on 1000 BPM", player.tempo == 1000.0, str(player.tempo))
+	# A full queue: the tempo follows once there is room.
+	run.call(4.0, 0.5)
+	AudioServer.lock()
+	var slots := player.get_free_event_slots()
+	for i in slots:
+		player.schedule_gain_ramp(1.0, 1 << 40, 0)
+	transport.set_cps(0.75)
+	clock[0] += 200000
+	transport.poll_window()
+	clock[0] += 1000
+	transport.poll_window()
+	var waiting := player.tempo
+	player.restart_stream() # Empties the queue
+	transport.poll_window(1.0)
+	check("a transport tries again after a full queue", slots > 0 and waiting == 120.0 and player.tempo == 180.0,
+			"%d %s %s" % [slots, waiting, player.tempo])
+	AudioServer.unlock()
 	run.call(4.0, 0.5)
 	player.stop()
 	transport.set_cps(0.75)
@@ -721,6 +741,19 @@ func test_three_four() -> void:
 	cp.stop()
 	cp.free()
 
+func test_thousand() -> void:
+	var fast := CUE.replace("tempo 90", "tempo 1000")
+	var cat := catalog()
+	var rate := int(AudioServer.get_mix_rate())
+	var rendered := RendererScript.render(fast, {"duration_cycles": 4, "sample_rate": rate, "tail_sec": 0.0}, cat)
+	var cp := cue_player(fast)
+	var played := play_cue(cp, 0.6)
+	check("a cue at 1000 BPM gives it to its players", cp.players["a/wob"].tempo == 1000.0, str(cp.players["a/wob"].tempo))
+	var difference := largest_difference((played.out as PackedVector2Array).slice(0, played.origin + rate / 2),
+			rendered.frames, played.origin)
+	check("cue_render at 1000 BPM is the live cue", rendered.ok and difference < 0.0001, str(difference))
+	cp.free()
+
 func test_one_shot_positions() -> void:
 	var cp := cue_player(CUE)
 	AudioServer.lock()
@@ -812,6 +845,7 @@ func _process(_delta: float) -> bool:
 		test_transport()
 		test_cue()
 		test_three_four()
+		test_thousand()
 		test_one_shot_positions()
 		test_one_shots_without_music()
 	for file: String in DirAccess.get_files_at(DIR):

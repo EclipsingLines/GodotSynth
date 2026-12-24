@@ -283,6 +283,11 @@ public:
 	double get_beats_since_note_on() const {
 		return std::isnan(note_on_beat) ? note_time * beat_clock.tempo.bpm / 60.0 : get_beat_position() - note_on_beat;
 	}
+	// The "seed" control a note was sent with, 0 for none. Set by the engine.
+	uint32_t note_seed = 0;
+	// The id random values come from when it is not this note's own: a legato
+	// note goes on with those of the note it took over from.
+	int64_t value_id = 0;
 
 	// Main thread: the playback that keeps a reference to this context, so that
 	// the audio thread never holds the last one.

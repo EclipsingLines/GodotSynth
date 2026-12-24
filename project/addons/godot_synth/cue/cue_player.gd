@@ -1016,8 +1016,8 @@ func _one_shot_player(instrument: String) -> AudioSynthPlayer:
 # Without music a one-shot goes by the tempo of the cue as it is now: another may have been
 # loaded, or set_tempo() called, since its player was made.
 func _follow_cue_tempo(player: AudioSynthPlayer) -> void:
-	var bpm := get_tempo() # 0 with no cue
-	if SynthTransport.is_player_tempo(bpm) and not is_equal_approx(player.tempo, bpm):
+	var bpm := SynthTransport.player_tempo(get_tempo()) # 0 with no cue
+	if bpm > 0.0 and not is_equal_approx(player.tempo, bpm):
 		player.tempo = bpm
 
 func _apply_one_shot_mix() -> void:

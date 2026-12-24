@@ -49,15 +49,19 @@ var _scheduled_to: float = 0.0
 var _drift_warned: bool = false
 var _reanchored: bool = false
 var _drift_timer: float = 0.0
+var _queue_warned: bool = false
 ## Changes whenever the players are told a new tempo (see [method give_tempo]).
 var tempo_revision: int = 0
 
 func _init() -> void:
 	reset_tempo(0.5)
 
-## True for a tempo in BPM that a player takes.
-static func is_player_tempo(bpm: float) -> bool:
-	return bpm >= 1.0 and bpm <= 1000.0
+## The tempo in BPM to give a player for [param bpm], or 0.0 if a player takes none like it. A
+## tempo that went through cycles per second can be a rounding step past a limit.
+static func player_tempo(bpm: float) -> float:
+	if not (bpm >= 0.999999 and bpm <= 1000.000001):
+		return 0.0
+	return clampf(bpm, 1.0, 1000.0)
 
 ## Replaces the tempo map with a single segment at [param p_cps] and rewinds the window cursor to cycle 0.
 func reset_tempo(p_cps: float) -> void:
@@ -146,12 +150,19 @@ func give_tempo(player: AudioSynthPlayer, offset: int) -> bool:
 	return taken
 
 func _schedule_tempo(player: AudioSynthPlayer, s: Dictionary, offset: int) -> bool:
-	var bpm := float(s["cps"]) * beats_per_cycle * 60.0
-	if not is_player_tempo(bpm):
+	var bpm := player_tempo(float(s["cps"]) * beats_per_cycle * 60.0)
+	if bpm == 0.0:
 		return true
 	if not player.playing and not player.stream_paused:
 		player.tempo = bpm # scheduling would start it again
 		return true
+	# A full queue: no try, so that the player does not warn on every poll.
+	if player.get_free_event_slots() < 1:
+		if not _queue_warned:
+			_queue_warned = true
+			push_warning("SynthTransport: a player's event queue is full, its tempo will follow")
+		return false
+	_queue_warned = false
 	return player.schedule_tempo(bpm, origin_frame + int(s["start_frame"]) + offset,
 			float(s["start_cycle"]) * beats_per_cycle)
 

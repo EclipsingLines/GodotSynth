@@ -190,6 +190,7 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 	if (ctx->get_is_note_triggered()) {
 		restart_note();
 		apply_seed();
+		ctx->note_seed = noise_state;
 	}
 
 	// The sample rate can change after construction (set_sample_rate).
