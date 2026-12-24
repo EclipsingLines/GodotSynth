@@ -80,6 +80,10 @@ protected:
 		return p_param && p_param->get_mod_source_ptr() ? p_param->get_value(p_context) - p_param->get_base_value() : 0.0f;
 	}
 
+	// The named parameter's get_held_value() for a tail length, or
+	// get_parameter_reach() if its source follows the sound. Audio thread.
+	float get_tail_value(const char *p_name, float p_fallback) const;
+
 	// Whether a modulation source moves the named parameter. Audio thread, like
 	// get_parameter_reach().
 	bool is_modulated(const char *p_name) const;

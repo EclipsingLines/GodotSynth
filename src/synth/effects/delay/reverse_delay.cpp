@@ -173,10 +173,7 @@ float ReverseDelay::get_tail_length() const {
 	if (delay_param) {
 		delay_time = delay_param->get_held_value();
 	}
-	ModulatedParameter *fb_param = find_parameter(PARAM_FEEDBACK);
-	if (fb_param) {
-		feedback = fb_param->get_held_value();
-	}
+	feedback = get_tail_value(PARAM_FEEDBACK, feedback);
 	ModulatedParameter *crossfade_param = find_parameter(PARAM_CROSSFADE);
 	if (crossfade_param) {
 		crossfade = crossfade_param->get_held_value();

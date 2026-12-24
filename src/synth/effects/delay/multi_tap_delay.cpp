@@ -289,10 +289,7 @@ float MultiTapDelay::get_tail_length() const {
 		num_taps = std::max(2, num_taps);
 	}
 
-	ModulatedParameter *decay_param = find_parameter(PARAM_DECAY);
-	if (decay_param) {
-		decay = decay_param->get_held_value();
-	}
+	decay = get_tail_value(PARAM_DECAY, decay);
 	num_taps = MIN(num_taps, static_cast<int>(tap_bias.size()));
 
 	// The line can be shorter than the longest tap, which then reads at its end

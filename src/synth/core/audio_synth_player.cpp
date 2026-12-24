@@ -463,6 +463,7 @@ bool AudioSynthPlayer::ensure_playback() {
 	// play() would give it a second, running playback with its clock back at 0.
 	if (!is_playing() && !get_stream_paused()) {
 		release_playback();
+		renew_level_tap();
 		play();
 		playback.unref();
 	}
