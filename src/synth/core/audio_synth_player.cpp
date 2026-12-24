@@ -1,4 +1,5 @@
 #include "audio_synth_player.h"
+#include "../va/va_synth_configuration.h"
 #include "../effects/effect_chain.h"
 #include "audio_stream_generator_engine.h"
 #include "engine_factory.h"
@@ -761,7 +762,12 @@ void AudioSynthPlayer::schedule_gain_ramp(float p_gain, int64_t p_frame, int p_r
 }
 
 Ref<ModulatedParameter> AudioSynthPlayer::resolve_configuration_parameter(const String &p_name) const {
-	const Ref<ModulatedParameter> param = configuration->get_parameter(p_name);
+	Ref<ModulatedParameter> param = configuration->get_parameter(p_name);
+	// The unison settings have no parameter until one is set.
+	VASynthConfiguration *va = Object::cast_to<VASynthConfiguration>(configuration.ptr());
+	if (param.is_null() && va != nullptr) {
+		param = va->require_unison_parameter(p_name);
+	}
 	return param.is_valid() ? param : AudioStreamGeneratorEngine::resolve_effect_parameter(configuration->get_effect_chain(), p_name);
 }
 
@@ -949,7 +955,7 @@ void AudioSynthPlayer::set_parameter(const String &p_name, float p_value) {
 				continue;
 			}
 			if (!target.note_scoped && target.parameter.is_valid()) {
-				target.parameter->set_base_value(p_value);
+				target.set_base(p_value);
 			} else {
 				target.drop_note();
 				target.write_shared(p_value);

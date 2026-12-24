@@ -253,11 +253,21 @@ void EffectChain::note_start() {
 	for (SynthAudioEffect *effect : effect_ptrs) {
 		effect->note_start();
 	}
+	for (Ref<SynthAudioEffect> &copy : right_copies) {
+		if (copy.is_valid()) {
+			copy->note_start();
+		}
+	}
 }
 
 void EffectChain::note_takeover() {
 	for (SynthAudioEffect *effect : effect_ptrs) {
 		effect->note_takeover();
+	}
+	for (Ref<SynthAudioEffect> &copy : right_copies) {
+		if (copy.is_valid()) {
+			copy->note_takeover();
+		}
 	}
 }
 

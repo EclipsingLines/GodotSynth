@@ -84,6 +84,13 @@ static func targets(cfg: SynthConfiguration, used: Array = []) -> Array[Dictiona
 		found.append({"target": extra, "label": extra, "class": "",
 					"key": extra.get_slice(".", extra.get_slice_count(".") - 1), "min": 0.0,
 					"max": 1.0 if extra in ["pan", "amplitude.source.sustain"] else 5.0})
+	# A unison sound has these also before either is set.
+	var va := cfg as VASynthConfiguration
+	if va != null and va.unison > 1:
+		for name: String in ["unison_detune", "unison_spread"]:
+			if not found.any(func(info: Dictionary) -> bool: return info["target"] == name):
+				found.append({"target": name, "label": "%s (%s)" % [name.capitalize(), name], "class": "",
+						"key": name, "min": 0.0, "max": 100.0 if name == "unison_detune" else 1.0})
 	var listed := found.map(func(info: Dictionary) -> String: return info["target"])
 	for target: Variant in used:
 		if target is String and not target in listed:
@@ -105,6 +112,8 @@ static func value_of(cfg: SynthConfiguration, target: String) -> Variant:
 		return null
 	if target == "pan":
 		return 0.5
+	if target in ["unison_detune", "unison_spread"]:
+		return cfg.get(target)
 	if target.begins_with("macro."):
 		var macro := macro_of(cfg, target.trim_prefix("macro."))
 		return macro.default_value if macro != null else 0.0

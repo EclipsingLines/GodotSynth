@@ -17,6 +17,8 @@ const char *VASynthConfiguration::PARAM_AMPLITUDE = "amplitude";
 const char *VASynthConfiguration::PARAM_PITCH = "pitch";
 const char *VASynthConfiguration::PARAM_PULSE_WIDTH = "pulse_width";
 const char *VASynthConfiguration::PARAM_SEED = "seed";
+const char *VASynthConfiguration::PARAM_UNISON_DETUNE = "unison_detune";
+const char *VASynthConfiguration::PARAM_UNISON_SPREAD = "unison_spread";
 
 void VASynthConfiguration::_bind_methods() {
 	// Bind waveform properties
@@ -76,6 +78,27 @@ void VASynthConfiguration::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "pulse_width_modulation", PROPERTY_HINT_RESOURCE_TYPE, "ModulatedParameter"),
 			"set_pulse_width_parameter", "get_pulse_width_parameter");
 
+	ADD_GROUP("Unison", "unison");
+	ClassDB::bind_method(D_METHOD("set_unison", "count"), &VASynthConfiguration::set_unison);
+	ClassDB::bind_method(D_METHOD("get_unison"), &VASynthConfiguration::get_unison);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "unison", PROPERTY_HINT_RANGE, "1,7,1"), "set_unison", "get_unison");
+	ClassDB::bind_method(D_METHOD("set_unison_detune", "cents"), &VASynthConfiguration::set_unison_detune);
+	ClassDB::bind_method(D_METHOD("get_unison_detune"), &VASynthConfiguration::get_unison_detune);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "unison_detune", PROPERTY_HINT_RANGE, "0,100,0.1,suffix:cents"), "set_unison_detune", "get_unison_detune");
+	ClassDB::bind_method(D_METHOD("set_unison_detune_parameter", "param"), &VASynthConfiguration::set_unison_detune_parameter);
+	ClassDB::bind_method(D_METHOD("get_unison_detune_parameter"), &VASynthConfiguration::get_unison_detune_parameter);
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "unison_detune_modulation", PROPERTY_HINT_RESOURCE_TYPE, "ModulatedParameter"),
+			"set_unison_detune_parameter", "get_unison_detune_parameter");
+	ClassDB::bind_method(D_METHOD("set_unison_spread", "spread"), &VASynthConfiguration::set_unison_spread);
+	ClassDB::bind_method(D_METHOD("get_unison_spread"), &VASynthConfiguration::get_unison_spread);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "unison_spread", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_unison_spread", "get_unison_spread");
+	ClassDB::bind_method(D_METHOD("set_unison_spread_parameter", "param"), &VASynthConfiguration::set_unison_spread_parameter);
+	ClassDB::bind_method(D_METHOD("get_unison_spread_parameter"), &VASynthConfiguration::get_unison_spread_parameter);
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "unison_spread_modulation", PROPERTY_HINT_RESOURCE_TYPE, "ModulatedParameter"),
+			"set_unison_spread_parameter", "get_unison_spread_parameter");
+	// Ends the group.
+	ADD_GROUP("", "");
+
 	ClassDB::bind_method(D_METHOD("set_effect_chain", "chain"), &SynthConfiguration::set_effect_chain);
 	ClassDB::bind_method(D_METHOD("get_effect_chain"), &SynthConfiguration::get_effect_chain);
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "effect_chain", PROPERTY_HINT_RESOURCE_TYPE, "EffectChain"), "set_effect_chain", "get_effect_chain");
@@ -96,8 +119,13 @@ VASynthConfiguration::VASynthConfiguration() {
 	}
 }
 
+bool VASynthConfiguration::has_sound_parameters() const {
+	const Dictionary &all = raw_parameters();
+	return all.size() > (int)all.has(PARAM_UNISON_DETUNE) + (int)all.has(PARAM_UNISON_SPREAD);
+}
+
 void VASynthConfiguration::ensure_parameters() const {
-	if (has_parameters()) {
+	if (has_sound_parameters()) {
 		return;
 	}
 	VASynthConfiguration *self = const_cast<VASynthConfiguration *>(this);
@@ -120,14 +148,14 @@ void VASynthConfiguration::_validate_property(PropertyInfo &p_property) const {
 	// base value of the parameter the editor fills in when it loads the file.
 	const char *names[BASE_COUNT] = { PARAM_WAVEFORM, PARAM_AMPLITUDE, PARAM_PITCH, PARAM_PULSE_WIDTH };
 	for (const char *name : names) {
-		if (p_property.name == StringName(name) && has_parameters() && get_parameter(name).is_null()) {
+		if (p_property.name == StringName(name) && has_sound_parameters() && get_parameter(name).is_null()) {
 			p_property.usage &= ~PROPERTY_USAGE_STORAGE;
 		}
 	}
 }
 
 void VASynthConfiguration::set_base_value(int p_index, const char *p_name, float p_value) {
-	if (!has_parameters()) {
+	if (!has_sound_parameters()) {
 		early_values[p_index] = p_value;
 		has_early_value[p_index] = true;
 		return;
@@ -150,6 +178,7 @@ Ref<AudioStreamGeneratorEngine> VASynthConfiguration::create_engine() const {
 	engine->set_bottom_waveform(bottom_waveform);
 	engine->set_middle_waveform(middle_waveform);
 	engine->set_top_waveform(top_waveform);
+	engine->set_unison(unison);
 
 	// Transfer all parameters to the engine
 	Dictionary params = get_parameters();
@@ -168,6 +197,13 @@ Ref<AudioStreamGeneratorEngine> VASynthConfiguration::create_engine() const {
 		Ref<ModulatedParameter> seed = memnew(ModulatedParameter);
 		seed->set_mod_max(16777215.0f); // The largest step-1 range a float holds
 		engine->set_parameter(PARAM_SEED, seed);
+	}
+
+	// Like "seed", on every voice, so that they can be set by name.
+	for (const char *name : { PARAM_UNISON_DETUNE, PARAM_UNISON_SPREAD }) {
+		if (!params.has(name)) {
+			engine->set_parameter(name, make_unison_parameter(name));
+		}
 	}
 
 	// Set effect chain if available
@@ -297,6 +333,92 @@ float VASynthConfiguration::get_pulse_width_base_value() const {
 		return param->get_base_value();
 	}
 	return 0.0f;
+}
+
+void VASynthConfiguration::set_unison(int p_count) {
+	unison = CLAMP(p_count, 1, 7);
+	emit_changed();
+}
+
+Ref<ModulatedParameter> VASynthConfiguration::make_unison_parameter(const String &p_name) {
+	Ref<ModulatedParameter> param = memnew(ModulatedParameter);
+	if (p_name == PARAM_UNISON_DETUNE) {
+		param->set_mod_max(MAX_UNISON_DETUNE);
+		param->set_base_value(DEFAULT_UNISON_DETUNE);
+	}
+	return param;
+}
+
+// Without ensure_parameters(): a file that leaves parameters out keeps them out.
+Ref<ModulatedParameter> VASynthConfiguration::find_unison_parameter(const char *p_name) const {
+	if (raw_parameters().has(p_name)) {
+		return raw_parameters()[p_name];
+	}
+	return Ref<ModulatedParameter>();
+}
+
+Ref<ModulatedParameter> VASynthConfiguration::require_unison_parameter(const String &p_name) {
+	for (const char *name : { PARAM_UNISON_DETUNE, PARAM_UNISON_SPREAD }) {
+		if (p_name == name) {
+			Ref<ModulatedParameter> param = find_unison_parameter(name);
+			if (param.is_null()) {
+				param = make_unison_parameter(p_name);
+				set_parameter(name, param);
+			}
+			return param;
+		}
+	}
+	return Ref<ModulatedParameter>();
+}
+
+// The default makes no parameter, so that a sound that leaves it alone does not
+// save one.
+void VASynthConfiguration::set_unison_value(const char *p_name, float p_value) {
+	const float unset = make_unison_parameter(p_name)->get_base_value();
+	if (find_unison_parameter(p_name).is_null() && p_value == unset) {
+		return;
+	}
+	require_unison_parameter(p_name)->set_base_value(p_value);
+}
+
+void VASynthConfiguration::set_unison_source(const char *p_name, const Ref<ModulatedParameter> &p_param) {
+	if (p_param.is_valid()) {
+		set_parameter(p_name, p_param);
+	}
+}
+
+void VASynthConfiguration::set_unison_detune(float p_cents) {
+	set_unison_value(PARAM_UNISON_DETUNE, p_cents);
+}
+
+float VASynthConfiguration::get_unison_detune() const {
+	const Ref<ModulatedParameter> param = find_unison_parameter(PARAM_UNISON_DETUNE);
+	return param.is_valid() ? param->get_base_value() : DEFAULT_UNISON_DETUNE;
+}
+
+void VASynthConfiguration::set_unison_detune_parameter(const Ref<ModulatedParameter> &p_param) {
+	set_unison_source(PARAM_UNISON_DETUNE, p_param);
+}
+
+Ref<ModulatedParameter> VASynthConfiguration::get_unison_detune_parameter() const {
+	return find_unison_parameter(PARAM_UNISON_DETUNE);
+}
+
+void VASynthConfiguration::set_unison_spread(float p_spread) {
+	set_unison_value(PARAM_UNISON_SPREAD, p_spread);
+}
+
+float VASynthConfiguration::get_unison_spread() const {
+	const Ref<ModulatedParameter> param = find_unison_parameter(PARAM_UNISON_SPREAD);
+	return param.is_valid() ? param->get_base_value() : 0.0f;
+}
+
+void VASynthConfiguration::set_unison_spread_parameter(const Ref<ModulatedParameter> &p_param) {
+	set_unison_source(PARAM_UNISON_SPREAD, p_param);
+}
+
+Ref<ModulatedParameter> VASynthConfiguration::get_unison_spread_parameter() const {
+	return find_unison_parameter(PARAM_UNISON_SPREAD);
 }
 
 // Preset management
