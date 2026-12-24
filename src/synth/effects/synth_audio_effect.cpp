@@ -125,6 +125,12 @@ void SynthAudioEffect::note_start() {
 	}
 }
 
+void SynthAudioEffect::note_takeover() {
+	for (const Ref<ModulatedParameter> &param : note_start_params) {
+		param->end_note_values();
+	}
+}
+
 void SynthAudioEffect::refresh_note_start_params() {
 	note_start_params.clear();
 	const Array values = parameters.values();

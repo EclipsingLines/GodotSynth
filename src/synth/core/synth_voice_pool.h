@@ -38,7 +38,52 @@ public:
 	// Distinct control names that notes of one pool can carry.
 	static constexpr int MAX_CONTROLS = 128;
 
+	// Mono and legato, and glide in any mode. Filled and read by the audio
+	// thread (SynthAudioStreamPlayback), which never holds the last reference to
+	// a context: the playback keeps one until the main thread collects it.
+	struct MonoState {
+		static constexpr int HELD_NOTES = 16; // Under the sounding one; the oldest is dropped
+		static constexpr int WAITING_NOTES = 32; // Started, note_on() not yet seen
+		static constexpr int WAITING_CONTROLS = 4 * WAITING_NOTES;
+
+		struct Waiting {
+			Ref<SynthNoteContext> context;
+			int voice = -1; // The voice already given (POLY), -1 in mono and legato
+		};
+		struct Control {
+			const SynthNoteContext *context = nullptr;
+			int slot = 0;
+			float value = 0.0f;
+		};
+
+		Ref<SynthNoteContext> held[HELD_NOTES]; // Oldest first
+		Waiting waiting[WAITING_NOTES]; // In order of start
+		Control controls[WAITING_CONTROLS];
+		Ref<SynthNoteContext> sounding; // The last note played, on voices[voice]
+		int held_count = 0;
+		int waiting_count = 0;
+		int control_count = 0;
+		int voice = 0;
+		float last_note = 0.0f;
+		bool has_last = false;
+
+		bool is_idle() const { return held_count == 0 && waiting_count == 0; }
+		bool is_waiting(const SynthNoteContext *p_context) const {
+			for (int i = 0; i < waiting_count; i++) {
+				if (waiting[i].context.ptr() == p_context && waiting[i].voice < 0) {
+					return true;
+				}
+			}
+			return false;
+		}
+	};
+	MonoState mono;
+
 private:
+	// Set on the main thread, read on the audio thread (see set_voice_settings()).
+	std::atomic<int> voice_mode{ 0 };
+	std::atomic<float> glide_time{ 0.0f };
+	std::atomic<bool> glide_always{ false };
 	std::vector<Ref<SynthVoice>> voices;
 	std::atomic<int> policy{ STEAL_QUIETEST };
 	// Audio thread.
@@ -78,6 +123,16 @@ public:
 	const Ref<SynthVoice> &get_voice(int p_index) const { return voices[p_index]; }
 
 	void set_steal_policy(int p_policy) { policy.store(p_policy, std::memory_order_relaxed); }
+
+	// The values of SynthConfiguration's voice_mode, glide_time and glide_mode.
+	void set_voice_settings(int p_mode, float p_glide_time, int p_glide_mode) {
+		voice_mode.store(p_mode, std::memory_order_relaxed);
+		glide_time.store(p_glide_time, std::memory_order_relaxed);
+		glide_always.store(p_glide_mode != 0, std::memory_order_relaxed);
+	}
+	int get_voice_mode() const { return voice_mode.load(std::memory_order_relaxed); }
+	float get_glide_time() const { return glide_time.load(std::memory_order_relaxed); }
+	bool get_glide_always() const { return glide_always.load(std::memory_order_relaxed); }
 
 	// Main thread: the slot of the control p_name for note events, or -1 when no
 	// voice has such a parameter (or MAX_CONTROLS names are in use).

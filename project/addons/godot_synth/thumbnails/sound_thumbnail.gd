@@ -60,6 +60,8 @@ static func times(config: SynthConfiguration) -> Vector2:
 		# Long enough for a slow pad to reach its level, short enough for a click.
 		hold = clampf(envelope.attack + envelope.decay + 0.1, 0.15, 2.5)
 		release = clampf(envelope.release, 0.05, 1.0)
+	elif amplitude != null and amplitude.source is SynthCurveModSource:
+		hold = clampf((amplitude.source as SynthCurveModSource).duration, 0.15, 2.5)
 	# Each effect adds to the time a render takes: show less of a heavy patch.
 	var chain: EffectChain = config.get("effect_chain") as EffectChain
 	var effects := chain.get_effects().size() if chain != null else 0

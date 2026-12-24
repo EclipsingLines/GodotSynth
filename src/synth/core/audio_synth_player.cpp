@@ -320,6 +320,7 @@ bool AudioSynthPlayer::_set(const StringName &p_name, const Variant &p_value) {
 void AudioSynthPlayer::on_configuration_changed() {
 	macro_block->declare(configuration);
 	sync_output_stage();
+	sync_voice_settings();
 	// Engines already in the pool; new ones copy it when they are made.
 	for (int i = 0; voice_pool.is_valid() && i < voice_pool->get_voice_count(); i++) {
 		const Ref<SynthVoice> &voice = voice_pool->get_voice(i);
@@ -415,6 +416,7 @@ void AudioSynthPlayer::initialize_voice_pool(bool p_read_macros) {
 	}
 	voice_pool.instantiate();
 	voice_pool->set_steal_policy(steal_policy);
+	sync_voice_settings();
 
 	for (int i = 0; i < polyphony; i++) {
 		Ref<SynthVoice> voice;
@@ -434,6 +436,12 @@ void AudioSynthPlayer::initialize_voice_pool(bool p_read_macros) {
 		voice_pool->add_voice(voice);
 	}
 	warn_if_level_tap_full();
+}
+
+void AudioSynthPlayer::sync_voice_settings() {
+	if (voice_pool.is_valid() && configuration.is_valid()) {
+		voice_pool->set_voice_settings(configuration->get_voice_mode(), configuration->get_glide_time(), configuration->get_glide_mode());
+	}
 }
 
 bool AudioSynthPlayer::ensure_voice_pool() {
@@ -481,6 +489,7 @@ Ref<SynthNoteContext> AudioSynthPlayer::prepare_note() {
 	// map then kept only the last of them (issue #1).
 	context->set_voice_id(next_voice_id++);
 	context->set_player_id(get_instance_id());
+	context->set_releases_wait(voice_pool->get_voice_mode() != 0);
 
 	return context;
 }
@@ -821,7 +830,7 @@ bool AudioSynthPlayer::has_parameter(const String &p_name) const {
 	if (engine.is_null()) {
 		return false;
 	}
-	return p_name == SynthPan::NAME || engine->resolve_target(p_name).is_valid();
+	return p_name == SynthPan::NAME || (p_name == SynthVoice::GLIDE_NAME && engine->can_glide()) || engine->resolve_target(p_name).is_valid();
 }
 
 void AudioSynthPlayer::restart_stream() {

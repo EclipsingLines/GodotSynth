@@ -190,6 +190,7 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 	if (ctx->get_is_note_triggered()) {
 		restart_note();
 		apply_seed();
+		ctx->note_seed = noise_state;
 	}
 
 	// The sample rate can change after construction (set_sample_rate).
@@ -234,7 +235,7 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 	// One test in the loop for what a plain note never does: a bad pitch, or the
 	// noise of a seed. A test of its own for the seed measured slower.
 	const bool seeded = noise_state != 0;
-	bool unusual = bad_pitch || seeded;
+	bool unusual = bad_pitch || seeded || glide_frames > 0;
 	EffectChain *chain = effect_chain.is_valid() ? effect_chain.ptr() : nullptr;
 	// Velocity 0 and negative notes are silent; the note still runs and ends.
 	const float velocity = ctx->get_note() >= 0.0f && ctx->get_velocity() > 0.0f ? ctx->get_velocity() : 0.0f;
@@ -262,7 +263,7 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 				phase_dt = pitch_increment(context, use_fast_pitch);
 				bad_pitch = OutputStage::is_non_finite(phase_dt);
 				phase_increment = bad_pitch ? 0.0f : phase_dt;
-				unusual = bad_pitch || seeded;
+				unusual = bad_pitch || seeded || glide_frames > 0;
 			}
 			ending.judge(ctx, param_amplitude, param_amplitude ? cached_amplitude : 0.0f, sample_rate);
 		}
@@ -284,6 +285,24 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 		// chain is not fed.
 		float sample;
 		if (unlikely(unusual || OutputStage::is_non_finite(cached_pulse_width))) {
+			// A glide moves the pitch every mod_update_rate samples, counted from
+			// its start, so that block sizes do not matter. Its end is exact.
+			if (glide_frames > 0) {
+				if (glide_pos % mod_update_rate == 0 || glide_pos >= glide_frames) {
+					if (glide_pos >= glide_frames) {
+						glide_offset = 0.0f;
+						glide_frames = 0;
+					} else {
+						glide_offset = glide_from * (float)(1.0 - (double)glide_pos / (double)glide_frames);
+					}
+					ctx->set_glide_offset(glide_offset);
+					phase_dt = pitch_increment(context, use_fast_pitch);
+					bad_pitch = OutputStage::is_non_finite(phase_dt);
+					phase_increment = bad_pitch ? 0.0f : phase_dt;
+					unusual = bad_pitch || seeded || glide_frames > 0;
+				}
+				glide_pos++;
+			}
 			if (bad_pitch || OutputStage::is_non_finite(cached_pulse_width)) {
 				last_gain = 0.0f;
 				out[i] = std::numeric_limits<float>::quiet_NaN();
@@ -291,7 +310,8 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 				current_time += time_increment;
 				continue;
 			}
-			sample = get_seeded_sample(cached_morph_position, cached_pulse_width);
+			sample = seeded ? get_seeded_sample(cached_morph_position, cached_pulse_width)
+							: get_morphed_sample(cached_morph_position, cached_pulse_width);
 		} else {
 			sample = get_morphed_sample(cached_morph_position, cached_pulse_width);
 		}
@@ -316,7 +336,7 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 
 float VAOscillatorEngine::pitch_increment(const Ref<SynthNoteContext> &context, bool use_fast_pitch) const {
 	// Note plus pitch modulation, in semitones relative to A4 (MIDI 69).
-	float semitones = context->get_note() - 69.0f + pitch_offset;
+	float semitones = context->get_note() - 69.0f + pitch_offset + glide_offset;
 	if (param_pitch) {
 		semitones += param_pitch->get_value(context);
 	}

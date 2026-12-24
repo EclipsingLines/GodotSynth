@@ -37,7 +37,7 @@ void ModulatedParameter::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_invert_mod"), &ModulatedParameter::get_invert_mod);
 
 	ClassDB::bind_method(D_METHOD("get_value", "context"), &ModulatedParameter::get_value);
-	ClassDB::bind_method(D_METHOD("duplicate"), &ModulatedParameter::duplicate);
+	ClassDB::bind_method(D_METHOD("duplicate"), &ModulatedParameter::duplicate_apart);
 
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "base_value"), "set_base_value", "get_base_value");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "mod_amount"), "set_mod_amount", "get_mod_amount");
@@ -139,6 +139,14 @@ float ModulatedParameter::get_value_for(float p_mod_value) const {
 	}
 
 	return Math::clamp(value, mod_min, mod_max);
+}
+
+Ref<ModulatedParameter> ModulatedParameter::duplicate_apart() const {
+	Ref<ModulatedParameter> copy = duplicate();
+	if (copy->mod_source.is_valid()) {
+		copy->mod_source->own_tables();
+	}
+	return copy;
 }
 
 Ref<ModulatedParameter> ModulatedParameter::duplicate() const {

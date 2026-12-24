@@ -25,6 +25,24 @@ void SynthConfiguration::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("create_engine"), &SynthConfiguration::create_engine);
 
+	ADD_GROUP("Voice", "");
+	ClassDB::bind_method(D_METHOD("set_voice_mode", "mode"), &SynthConfiguration::set_voice_mode);
+	ClassDB::bind_method(D_METHOD("get_voice_mode"), &SynthConfiguration::get_voice_mode);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "voice_mode", PROPERTY_HINT_ENUM, "Poly,Mono,Legato"), "set_voice_mode", "get_voice_mode");
+	ClassDB::bind_method(D_METHOD("set_glide_time", "seconds"), &SynthConfiguration::set_glide_time);
+	ClassDB::bind_method(D_METHOD("get_glide_time"), &SynthConfiguration::get_glide_time);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "glide_time", PROPERTY_HINT_RANGE, "0,2,0.001,or_greater,suffix:s"), "set_glide_time", "get_glide_time");
+	ClassDB::bind_method(D_METHOD("set_glide_mode", "mode"), &SynthConfiguration::set_glide_mode);
+	ClassDB::bind_method(D_METHOD("get_glide_mode"), &SynthConfiguration::get_glide_mode);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "glide_mode", PROPERTY_HINT_ENUM, "Overlap,Always"), "set_glide_mode", "get_glide_mode");
+	BIND_ENUM_CONSTANT(VOICE_POLY);
+	BIND_ENUM_CONSTANT(VOICE_MONO);
+	BIND_ENUM_CONSTANT(VOICE_LEGATO);
+	BIND_ENUM_CONSTANT(GLIDE_OVERLAP);
+	BIND_ENUM_CONSTANT(GLIDE_ALWAYS);
+	// Ends the group.
+	ADD_GROUP("", "");
+
 	ClassDB::bind_method(D_METHOD("set_master_effect_chain", "chain"), &SynthConfiguration::set_master_effect_chain);
 	ClassDB::bind_method(D_METHOD("get_master_effect_chain"), &SynthConfiguration::get_master_effect_chain);
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "master_effect_chain", PROPERTY_HINT_RESOURCE_TYPE, "EffectChain"), "set_master_effect_chain", "get_master_effect_chain");
@@ -157,6 +175,24 @@ void SynthConfiguration::set_reset_phase_on_note(bool p_enabled) {
 
 bool SynthConfiguration::get_reset_phase_on_note() const {
 	return reset_phase_on_note;
+}
+
+void SynthConfiguration::set_voice_mode(VoiceMode p_mode) {
+	ERR_FAIL_INDEX_MSG((int)p_mode, 3, "SynthConfiguration: unknown voice_mode.");
+	voice_mode = p_mode;
+	emit_changed();
+}
+
+void SynthConfiguration::set_glide_time(float p_seconds) {
+	ERR_FAIL_COND_MSG(!Math::is_finite(p_seconds), "SynthConfiguration: glide_time must be finite.");
+	glide_time = MAX(p_seconds, 0.0f);
+	emit_changed();
+}
+
+void SynthConfiguration::set_glide_mode(GlideMode p_mode) {
+	ERR_FAIL_INDEX_MSG((int)p_mode, 2, "SynthConfiguration: unknown glide_mode.");
+	glide_mode = p_mode;
+	emit_changed();
 }
 
 Ref<AudioStreamGeneratorEngine> SynthConfiguration::create_engine() const {

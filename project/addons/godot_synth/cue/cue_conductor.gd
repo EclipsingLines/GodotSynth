@@ -228,15 +228,34 @@ func process_window(from_c: float, to_c: float) -> void:
 	to_c = _on_beat(to_c)
 	if to_c <= from_c:
 		return
-	if _rules.is_empty() or not rules_enabled or not _started:
-		_process_span(from_c, to_c, to_c)
-		return
-	# The window is cut wherever the rules have to be looked at again, so that what they do does
-	# not depend on how long the windows are. Binds glide over the whole window.
+	# With rules, the window is cut wherever they have to be looked at again, so that what they do
+	# does not depend on how long the windows are. Binds glide over the whole window.
 	var at := from_c
-	while at < to_c:
-		var cut := minf(to_c, _apply_rules(at))
-		_process_span(at, cut, to_c if at == from_c else -1.0)
+	var window_end := to_c
+	while at < window_end:
+		var cut := window_end
+		if not _rules.is_empty() and rules_enabled and _started:
+			cut = minf(cut, _apply_rules(at))
+		var live: Array[Dictionary] = []
+		for entry in _live:
+			if scheduler.has_source(String(entry["id"])):
+				live.append(entry)
+		_live = live
+		# Before the switch: what enters in this window is still to come, and is set, not faded.
+		_update_layers(at, cut)
+		_reach_body(cut)
+		if not _outro and not _pending.is_empty() and float(_pending["t_sw"]) < cut and _outro_bars() > 0:
+			_start_outro()
+		# A long window can hold the outro, the switch at its end and the intro after it.
+		if not _pending.is_empty() and float(_pending["t_sw"]) < cut:
+			_apply_switch()
+			_reach_body(cut)
+		_emit_ramps(cut)
+		_emit_layers(at, cut)
+		if at == from_c:
+			_emit_binds(from_c, window_end)
+		scheduler.process_window(at, cut)
+		_scheduled_to = cut
 		at = cut
 
 # Looks at the rules at cycle `at` and returns the next cycle at which to look again, INF if
@@ -291,29 +310,6 @@ func _due(i: int) -> float:
 	if _switched_in:
 		due = maxf(due, _entry + 1.0 / beats_per_bar)
 	return _on_beat(due)
-
-# `binds_to` is where the binds glide to, below 0 to send none.
-func _process_span(from_c: float, to_c: float, binds_to: float) -> void:
-	var live: Array[Dictionary] = []
-	for entry in _live:
-		if scheduler.has_source(String(entry["id"])):
-			live.append(entry)
-	_live = live
-	# Before the switch: what enters in this window is still to come, and is set, not faded.
-	_update_layers(from_c, to_c)
-	_reach_body(to_c)
-	if not _outro and not _pending.is_empty() and float(_pending["t_sw"]) < to_c and _outro_bars() > 0:
-		_start_outro()
-	# A long window can hold the outro, the switch at its end and the intro after it.
-	if not _pending.is_empty() and float(_pending["t_sw"]) < to_c:
-		_apply_switch()
-		_reach_body(to_c)
-	_emit_ramps(to_c)
-	_emit_layers(from_c, to_c)
-	if binds_to >= 0.0:
-		_emit_binds(from_c, binds_to)
-	scheduler.process_window(from_c, to_c)
-	_scheduled_to = to_c
 
 ## The most recent entries, oldest first. See log_limit.
 func get_log() -> Array[Dictionary]:

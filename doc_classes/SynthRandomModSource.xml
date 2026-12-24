@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthRandomModSource" inherits="ModulationSource" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Random values: one per note, or several per second.
+	</brief_description>
+	<description>
+		Every value between [member min_value] and [member max_value] is worked out from [member seed], the note and the number of the value, so no random generator is used and a render can be repeated. A legato note that takes over a voice keeps the values of the note before it. A jump to a new value on a volume clicks; [member smooth] avoids it.
+		On the virtual analog engine a note sent with a [code]seed[/code] control repeats its values.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="max_value" type="float" setter="set_max_value" getter="get_max_value" default="1.0">
+			One end of the range.
+		</member>
+		<member name="min_value" type="float" setter="set_min_value" getter="get_min_value" default="0.0">
+			The other end of the range.
+		</member>
+		<member name="rate" type="float" setter="set_rate" getter="get_rate" default="0.0">
+			New values per second, up to 1000. 0 is one value for the whole note.
+		</member>
+		<member name="seed" type="int" setter="set_seed" getter="get_seed" default="0">
+			0: each note of a player has values of its own. The same series comes again after a restart and on another player with the same sound; use another seed in each player's sound for different ones. On virtual analog, a note sent with a [code]seed[/code] control repeats by that. Any other number: every note has the same values, and sources with the same seed and rate move together.
+		</member>
+		<member name="smooth" type="bool" setter="set_smooth" getter="get_smooth" default="false">
+			Draws a smooth line through the values instead of holding each one.
+		</member>
+	</members>
+</class>
