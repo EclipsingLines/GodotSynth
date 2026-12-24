@@ -279,9 +279,12 @@ With cue files, pass the resource: `music.change_cue(preload("res://music/boss.c
 | `params` | `{name: value}` for the new cue. A param both cues have (`danger` above) keeps its value unless given here |
 
 - The music is scheduled a little ahead. Where the next bar line is too near for that, the change takes the one after, so `"now"` means about 0.15 s from now.
-- `cue_changed` fires when the change is heard. From then on `beat`, `bar`, `note_played`, `state_changed`, `get_state()`, `get_heard_cycle()` and `play_quantized`'s grid are the new cue's, counted from its start. Until then they are the old cue's, and so are `set_state` and `stinger`; `get_pending_cue()` says what is coming.
-- Asking again while a change waits replaces it. A change during a fade ends the oldest cue at once, with a short ramp.
-- The call makes the new cue's players, which takes a few milliseconds for each, more for a large cue. The running cue is kept fed meanwhile.
+- `cue_changed` fires when the change is heard. From then on `beat`, `bar`, `note_played`, `state_changed`, `get_state()`, `get_heard_cycle()` and `play_quantized`'s grid are the new cue's, counted from its start. Until then they are the old cue's; `get_pending_cue()` says what is coming.
+- While a change waits, `set_state` and `stinger` go to the old cue only, so a state asked for then may never be heard: give the new cue's in `state`, or call again on `cue_changed`. `set_param` sets the old cue's param and that of the coming cue, unless `params` named it.
+- After a change `music.conductor`, `music.transport` and `music.players` are other objects: read them again rather than keeping a reference.
+- Asking again while a change waits replaces it. From shortly before the boundary of a cut (about the lookahead), and once the new cue has started to be mixed, it can no longer be withdrawn: it happens, and the new request follows it, counted in that cue (with `"4 bars"`, its fourth bar line). `cue_changed` fires for both.
+- A change during a fade lets the older cue finish its fade. Above three old cues that still fade or ring out, the quietest ends with a short ramp.
+- The call makes the new cue's players, which takes a few milliseconds for each, more for a large cue. The running cue is kept fed meanwhile. Starting them also holds up the mixer for a moment (about 1 ms for 7 instruments, 5 to 8 ms for 42, on one test machine): try a very large cue on the slowest device you target.
 - `stop()`, `play()` and `load_cue()` drop a waiting change and whatever is still fading.
 
 ## Ducking: music that pumps

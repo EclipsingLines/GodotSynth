@@ -56,7 +56,7 @@ func _initialize() -> void:
 
 func _process(delta: float) -> bool:
 	_wall += delta
-	if _wall > 100.0:
+	if _wall > 200.0:
 		check("test finished in time", false, "timeout")
 		quit(1)
 		return true
@@ -71,12 +71,16 @@ func _run() -> void:
 	test_not_playing()
 	test_replace()
 	test_change_during_fade()
+	test_withdrawal()
+	test_reach()
 	await test_interruptions()
 	test_signals()
 	test_one_shots()
 	test_other_cues()
 	await test_pause()
+	await test_late_count()
 	await test_output()
+	await test_two_changes()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
 	quit(0 if failures.is_empty() else 1)
 
@@ -343,21 +347,30 @@ func test_replace() -> void:
 	drop(cp)
 
 	# Again after the boundary has been mixed but before it is heard (a late output): the first
-	# change has begun, so the second one follows it.
-	cp = make(A)
+	# change happens, the second follows it, and no marker is lost.
+	cp = make("tempo 240\nstate m:\n  s(\"marker*16\")\n")
 	cp._music.latency_source = func() -> float: return 0.3
-	changes = []
-	cp.cue_changed.connect(func(to: CueFile) -> void: changes.append(to.source.get_slice("\n", 0)))
+	var order: Array = []
+	cp.cue_changed.connect(func(to: CueFile) -> void: order.append(to.source.get_slice("\n", 0)))
+	cp.note_played.connect(func(n: String, _m: int, _v: float) -> void:
+		if order.is_empty() and n == "marker":
+			order.append("m"))
+	var markers := [0]
+	cp.note_played.connect(func(_n: String, _m: int, _v: float) -> void:
+		if cp.get_state_names()[0] == "m":
+			markers[0] += 1)
 	cp.play()
 	cp._process(0.0)
 	run_to(cp, at(cp, 0.3))
 	cp.change_source(B)
 	boundary = at(cp, 1.0)
 	run_to(cp, boundary + RATE / 10)
-	check("not yet heard: the change still waits", cp.get_pending_cue() != null and changes.is_empty())
+	check("not yet heard: the change still waits", cp.get_pending_cue() != null and order == ["m"], str(order))
 	cp.change_source(A, {"at": "beat"})
+	check("not yet heard: the pending cue is the later one", cp.get_pending_cue().source.begins_with("tempo 240\n"))
 	run_to(cp, clock + 3 * RATE)
-	check("not yet heard: both changes are told, in order", changes == ["tempo 150 3/4", "tempo 240"] and cp.get_state() == "one", str(changes))
+	check("not yet heard: both changes are told, in order", order == ["m", "tempo 150 3/4", "tempo 240"] and cp.get_state() == "one", str(order))
+	check("not yet heard: every marker of the old cue arrives", markers[0] == 16, "%d of 16" % markers[0])
 	drop(cp)
 
 func test_change_during_fade() -> void:
@@ -368,22 +381,19 @@ func test_change_during_fade() -> void:
 	run_to(cp, at(cp, 0.3))
 	cp.change_source(B, {"fade": 4})
 	run_to(cp, at(cp, 1.5))
-	check("during a fade: the first old cue is fading", cp._old.size() == 1 and cp._old[0].is_fading(), str(cp._old.size()))
+	check("during a fade: the first old cue is fading", cp._old.size() == 1 and cp._old[0].end_frame > clock, str(cp._old.size()))
 	var first_old := cp._old[0]
+	var its_end := first_old.end_frame
 	var middle := spy_on(cp._deck)
-	var fades := oldest.fades.size()
-	var from := clock
 	cp.change_source(A, {"fade": 2})
-	check("during a fade: the older cue is being ended", first_old.is_ending() and first_old.end_frame - from < roundi(0.3 * RATE),
-			"%d frames" % (first_old.end_frame - from))
-	run_to(cp, from + roundi(0.4 * RATE))
-	var kill: Array = oldest.fades.slice(fades)
-	check("during a fade: with a short ramp to silence", not kill.is_empty() and kill[0][0] == 0.0 and kill[0][2] == CueDeck.KILL_FRAMES, str(kill.slice(0, 1)))
-	check("during a fade: and then its players go", not cp._old.has(first_old), str(cp._old.size()))
+	check("during a fade: the older cue keeps its fade", not first_old.is_ending() and first_old.end_frame == its_end)
 	var boundary := at(cp, cp._next_at)
 	run_to(cp, boundary + RATE / 10)
 	var out: Array = middle.fades.filter(func(f: Array) -> bool: return f[1] >= boundary)
-	check("during a fade-in: the fade out starts from the gain it has", cp._old.size() == 1 and not out.is_empty() and out[0][0] < 1.0, str(out.slice(0, 1)))
+	check("during a fade: the next one starts from the gain the cue has", cp._old.size() == 2 and not out.is_empty() and out[0][0] < 1.0, str(out.slice(0, 1)))
+	run_to(cp, its_end - 1000)
+	check("during a fade: the older cue's players last to the end of its fade", cp._old.has(first_old) and not first_old.is_ending()
+			and oldest.fades[-1][0] == 0.0 and oldest.fades[-1][1] + oldest.fades[-1][2] == its_end, str(oldest.fades[-1].slice(0, 3)))
 	run_to(cp, boundary + 30 * RATE)
 	check("during a fade: in the end only the current cue's nodes are left", cp._old.is_empty() and nodes(cp) == cp.players.size() + 1,
 			"%d old, %d nodes" % [cp._old.size(), nodes(cp)])
@@ -399,6 +409,132 @@ func test_change_during_fade() -> void:
 		run_to(cp, clock + RATE / 2)
 		most = maxi(most, cp._old.filter(func(d: CueDeck) -> bool: return not d.is_ending()).size())
 	check("many changes: at most 3 old cues ring out", most <= 3, str(most))
+	drop(cp)
+
+	# Long fades in quick succession: above the limit one ends, with the short ramp.
+	cp = make(A)
+	cp.play()
+	cp._process(0.0)
+	most = 0
+	var ended := {}
+	for i in 6:
+		cp.change_source(A if i % 2 == 0 else B, {"at": "beat", "fade": 16})
+		for step in 16:
+			run_to(cp, clock + RATE / 16)
+			most = maxi(most, cp._old.filter(func(d: CueDeck) -> bool: return not d.is_ending()).size())
+			for d: CueDeck in cp._old:
+				if d.is_ending():
+					ended[d] = true
+	check("many fades: at most 3 old cues, the others ended", most == 3 and ended.size() == 3, "%d, %d ended" % [most, ended.size()])
+	drop(cp)
+
+# A cut whose release is queued cannot be withdrawn: the next request follows it.
+func test_withdrawal() -> void:
+	for at_what: String in ["4 bars", "bar"]:
+		var cp := make(A)
+		var order: Array = []
+		cp.cue_changed.connect(func(to: CueFile) -> void: order.append(to.source.get_slice("\n", 0)))
+		cp.play()
+		cp._process(0.0)
+		run_to(cp, at(cp, 0.3))
+		cp.change_source(B)
+		run_to(cp, at(cp, 0.95))
+		check("released (%s): the release is queued" % at_what, cp._deck.release_sent)
+		var waiting := cp._next
+		var count := nodes(cp)
+		cp.change_source(B, {"params": {"nothing": 1}})
+		cp.change_source("state q:\n  s(\"nothing\")\n")
+		check("released (%s): an invalid later cue changes nothing" % at_what, cp._next == waiting and cp._after == null and nodes(cp) == count)
+		var third := "tempo 200\nparam heat 0..1 = 0\nstate end:\n  s(\"hat*4\")\n"
+		cp.change_source("state dropped:\n  s(\"hat\")\n", {"at": at_what})
+		cp.change_source(third, {"at": at_what})
+		cp.set_param("heat", 0.65)
+		check("released (%s): the first change stays, the newest request follows it" % at_what, cp._next == waiting and cp._deck.cap == 1.0
+				and cp.get_pending_cue().source == third and nodes(cp) > count, cp.get_pending_cue().source)
+		run_to(cp, at(cp, 1.0) + 100)
+		check("released (%s): then only the later one waits, counted in the new cue" % at_what, order == ["tempo 150 3/4"]
+				and cp.get_pending_cue().source == third and cp._next_at == (4.0 if at_what == "4 bars" else 1.0), "%s %f" % [order, cp._next_at])
+		run_to(cp, clock + 8 * RATE)
+		check("released (%s): it ends up playing" % at_what, order == ["tempo 150 3/4", "tempo 200"] and cp.get_state() == "end"
+				and cp.get_pending_cue() == null and is_equal_approx(cp.get_param("heat"), 0.65) and nodes(cp) == cp.players.size() + 1,
+				"%s %s %d" % [order, cp.get_state(), nodes(cp)])
+		drop(cp)
+
+	var cp2 := make(A)
+	cp2.play()
+	cp2._process(0.0)
+	run_to(cp2, at(cp2, 0.95))
+	cp2.change_source(B)
+	run_to(cp2, at(cp2, 1.95))
+	cp2.change_source(A)
+	cp2.stop()
+	check("released: stop() drops the request that follows too", cp2._after == null and cp2.get_pending_cue() == null and nodes(cp2) == cp2.players.size() + 1, str(nodes(cp2)))
+	drop(cp2)
+
+# Settings, prebuffer() and the counts reach the cues that are not current.
+func test_reach() -> void:
+	var rules := "tempo 240\nparam x 0..1 = 0\nstate a:\n  s(\"kick*4\")\nstate b:\n  s(\"hat*4\")\nwhen x > 0.5: a -> b\n"
+	var cp := make(rules)
+	var box := AudioStreamPlayer2D.new()
+	root.add_child(box)
+	cp.play()
+	cp._process(0.0)
+	run_to(cp, at(cp, 0.3))
+	cp.change_source(rules, {"fade": 4})
+	run_to(cp, at(cp, 1.5))
+	var fading: CueDeck = cp._old[0]
+	cp.change_source(rules)
+	cp.rules_enabled = false
+	cp.lookahead = 0.3
+	cp.set_track_emitter("kick", box)
+	var decks: Array = [fading, cp._deck, cp._next]
+	check("rules_enabled reaches the fading and the waiting cue", decks.all(func(d: CueDeck) -> bool: return not d.conductor.rules_enabled))
+	check("lookahead reaches the fading and the waiting cue", decks.all(func(d: CueDeck) -> bool: return d.transport.lookahead_sec == 0.3))
+	check("an emitter reaches the fading and the waiting cue", decks.all(func(d: CueDeck) -> bool:
+			return d.players.has("a/kick") and d.players["a/kick"].get_host() == box))
+
+	# A distance between the clocks that changed under a pause is taken again.
+	var offset := cp._next.offset
+	var origin := cp._next.transport.origin_frame
+	cp._next.offset = offset - 512
+	cp._next.transport.origin_frame = origin - 512
+	cp._set_players_paused(true)
+	cp._set_players_paused(false)
+	check("after a pause the clocks' distance is measured again", cp._next.offset == offset and cp._next.transport.origin_frame == origin
+			and cp._next.sink.origin_frame == origin, "%d %d" % [cp._next.offset - offset, cp._next.transport.origin_frame - origin])
+	drop(cp)
+	box.free()
+
+	for fade: int in [0, 1, 4]:
+		cp = make(A)
+		cp.play()
+		cp._process(0.0)
+		run_to(cp, at(cp, 0.3))
+		cp.change_source(B, {"fade": fade})
+		var ahead := cp.prebuffer(3.0)
+		check("prebuffer while a change waits (fade %d) says how far the music is scheduled" % fade, absf(ahead - 3.0) < 0.1
+				and absf(cp.get_scheduled_ahead() - ahead) < 0.01, "%f %f" % [ahead, cp.get_scheduled_ahead()])
+		drop(cp)
+
+# Late events of a cue that is gone stay counted.
+func test_late_count() -> void:
+	var cp: CuePlayer = PlayerScript.new()
+	root.add_child(cp)
+	cp.load_source(A)
+	cp.play()
+	await mix(2048)
+	cp.change_source(B, {"at": "now"})
+	while cp.get_pending_cue() != null:
+		await process_frame
+	var old: CueDeck = cp._old[0]
+	var before := cp.get_late_event_count()
+	(old.players["one/kick"] as AudioSynthPlayer).schedule_gain_ramp(1.0, 0, 0, 0)
+	await mix(4096)
+	var late := cp.get_late_event_count()
+	old.kill()
+	while cp._old.has(old):
+		await process_frame
+	check("late events of a removed cue stay counted", late == before + 1 and cp.get_late_event_count() == late, "%d, %d, %d" % [before, late, cp.get_late_event_count()])
 	drop(cp)
 
 # Brings a player to the middle of a wait or of a fade.
@@ -771,4 +907,84 @@ func test_output() -> void:
 	var large := await record("tempo 240\nstate a:\n  s(\"hat*16\")\n", big, {}, 0.5, 2.5)
 	check("output: a large cue is built without the running one losing notes", large["late"] == 0 and large["skipped"] == 0 and large["changed"] > 0,
 			"change_cue took %d ms, late %d, skipped %d" % [large["took"] / 1000, large["late"], large["skipped"]])
+	AudioServer.remove_bus(bus)
+
+# Plays `from` on the real clock and makes each of `steps` ([when(cp) -> bool, source, options])
+# once its turn has come and it says so.
+func record_steps(from: String, steps: Array, total: float) -> Dictionary:
+	var cp: CuePlayer = PlayerScript.new()
+	root.add_child(cp)
+	cp.load_source(from)
+	cp.bus = &"CueChangeTest"
+	var audio := PackedVector2Array()
+	var order: Array = []
+	cp.cue_changed.connect(func(to: CueFile) -> void: order.append(to.source))
+	_capture.clear_buffer()
+	cp.play()
+	var next := 0
+	var released := false
+	var start := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - start < total * 1000.0:
+		await process_frame
+		drain(audio)
+		if next < steps.size() and steps[next][0].call(cp, order):
+			released = cp._deck.release_sent
+			cp.change_source(steps[next][1], steps[next][2])
+			next += 1
+	var out := {"audio": audio, "order": order, "released": released, "steps": next}
+	drop(cp)
+	return out
+
+# The lowest and highest level of the quarter seconds from `from` to `to` seconds after the sound begins.
+func levels(audio: PackedVector2Array, from: float, to: float) -> Vector2:
+	var rate := int(AudioServer.get_mix_rate())
+	var start := first_sound(audio)
+	var out := Vector2(INF, 0.0)
+	var at_sec := from
+	while start >= 0 and at_sec + 0.25 <= to:
+		var level := rms(audio, start + roundi(at_sec * rate), start + roundi((at_sec + 0.25) * rate))
+		out = Vector2(minf(out.x, level), maxf(out.y, level))
+		at_sec += 0.25
+	return out
+
+func pad(tempo: int, note: int) -> String:
+	return "tempo %d\nstate p%d:\n  note(\"%d\").s(\"pad\").slow(8)\n" % [tempo, note, note]
+
+func test_two_changes() -> void:
+	AudioServer.add_bus()
+	var bus := AudioServer.bus_count - 1
+	AudioServer.set_bus_name(bus, "CueChangeTest")
+	_capture = AudioEffectCapture.new()
+	_capture.buffer_length = 2.0
+	AudioServer.add_bus_effect(bus, _capture)
+
+	# A held pad, a cut, then another request before and after the cut's release is queued.
+	var first := pad(240, 48)
+	var second := pad(240, 55)
+	var third := pad(240, 60)
+	var begin := func(cp: CuePlayer, _order: Array) -> bool: return cp.transport.get_current_cycle() >= 0.2
+	var before := func(cp: CuePlayer, _order: Array) -> bool: return cp.transport.get_current_cycle() >= 0.45
+	var after := func(cp: CuePlayer, _order: Array) -> bool: return cp._deck.release_sent
+	for at_what: String in ["4 bars", "bar"]:
+		for late: bool in [false, true]:
+			var name := "output, cut then %s %s the release" % [at_what, "after" if late else "before"]
+			var total := (6.0 if late else 5.0) if at_what == "4 bars" else 3.6
+			var run := await record_steps(first, [[begin, second, {}], [after if late else before, third, {"at": at_what}]], total)
+			var held := levels(run["audio"], 0.5, 1.0).y
+			var rest := levels(run["audio"], 1.0, total - 0.5)
+			check(name + ": asked at the moment meant", run["steps"] == 2 and run["released"] == late, str(run["released"]))
+			check(name + ": the later cue ends up playing", run["order"] == ([second, third] if late else [third]), str(run["order"].size()))
+			check(name + ": the music never stops", held > 0.02 and rest.x > held * (0.3 if late or at_what == "bar" else 0.6),
+					"%f before the bar, lowest %f after" % [held, rest.x])
+
+	# A second change early in a crossfade: the older cue fades on, so there is no hole.
+	for fade: int in [1, 2]:
+		var early := func(cp: CuePlayer, order: Array) -> bool: return order.size() == 1 and cp.get_heard_cycle() >= 0.1
+		var total := 2.0 * (2 + fade) + 1.0
+		var run := await record_steps(pad(120, 48), [[begin, pad(120, 55), {"fade": fade}], [early, pad(120, 60), {"fade": fade}]], total)
+		var held := levels(run["audio"], 1.25, 2.0).y
+		var rest := levels(run["audio"], 2.0, total - 1.0)
+		check("output, two changes at fade %d: both happen" % fade, run["order"].size() == 2, str(run["order"].size()))
+		check("output, two changes at fade %d: no hole" % fade, held > 0.02 and rest.x > held * 0.6,
+				"%f alone, %f to %f through both fades" % [held, rest.x, rest.y])
 	AudioServer.remove_bus(bus)

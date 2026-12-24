@@ -82,8 +82,8 @@ signal cue_changed(to: CueFile)
 		if value == rules_enabled:
 			return
 		rules_enabled = value
-		if _next != null:
-			_next.conductor.rules_enabled = value
+		for deck: CueDeck in _other_decks():
+			deck.conductor.rules_enabled = value
 		if conductor != null:
 			conductor.rules_enabled = value
 			_upcoming_void = true
@@ -209,11 +209,12 @@ const _PREBUFFER_WAIT_MSEC := 100   # for the mixer to take events off a full qu
 
 ## The longest fade of change_cue(), in bars, and the largest N of its "N bars".
 const _MAX_CHANGE_BARS := 64
-## Old cues that may ring out at a time: one more ends the oldest.
+## Old cues that may fade or ring out at a time: one more ends the quietest.
 const _MAX_OLD_DECKS := 3
 
 var _deck := CueDeck.new()             # the cue that is current; empty with nothing loaded
 var _next: CueDeck                     # the cue of a change_cue() that waits for its boundary
+var _after: CueDeck                    # asked for when _next could no longer be withdrawn: follows it
 var _old: Array[CueDeck] = []          # cues that fade or ring out
 var _next_at: float = 0.0              # the boundary, in cycles of the current cue
 var _next_fade: float = 0.0            # in bars of the current cue
@@ -291,8 +292,14 @@ func load_source(source: String) -> Array[Dictionary]:
 ## nothing changes. While the cue is not playing, it loads the new one and does not start it.
 ##
 ## Until [signal cue_changed], everything else ([method set_state], [method get_state],
-## [method play_quantized] and so on) is about the running cue. Another change_cue() replaces one
-## that waits; a cue that is still fading out then ends at once, with a short ramp.
+## [method play_quantized] and so on) is about the running cue.
+##
+## Another change_cue() replaces one that waits. Shortly before the boundary of a cut, and from
+## when the new cue has started to be mixed, the waiting change cannot be withdrawn: it then
+## happens, and the new request is counted from that cue and follows it. An older cue that is
+## still fading out finishes its fade; above three old cues, the quietest ends with a short ramp.
+##
+## After a change [member conductor], [member transport] and [member players] are other objects.
 ## The players are made during the call, which for a large cue takes some milliseconds.
 func change_cue(to: CueFile, options: Dictionary = {}) -> Array[Dictionary]:
 	if to == null:
@@ -305,8 +312,11 @@ func change_source(source: String, options: Dictionary = {}) -> Array[Dictionary
 	file.source = source
 	return _change(file, options)
 
-## The cue a [method change_cue] is waiting to change to, null when none is.
+## The cue the last [method change_cue] is waiting to change to, null when none is. Where two
+## changes follow each other, [signal cue_changed] reports each as it is heard.
 func get_pending_cue() -> CueFile:
+	if _after != null:
+		return _after.cue
 	return _next.cue if _next != null else null
 
 func _change_refused(code: String, message: String) -> Array[Dictionary]:
@@ -396,19 +406,17 @@ func _change(to: CueFile, options: Dictionary) -> Array[Dictionary]:
 			var limits := get_param_range(name)
 			_param_presets[name] = clampf(float(carried[name]), limits.x, limits.y)
 		return found
-	if _next != null:
-		# One that has begun to sound is the current cue by now.
-		if _next_committed and _next.transport.now_frame() + CueDeck.SOON_FRAMES >= _next.transport.origin_frame:
-			_hand_over()
-		else:
+	# Its release is queued, or it is being mixed: the waiting change happens, this one follows.
+	if _next != null and (_deck.release_sent or _next.transport.now_frame() + CueDeck.SOON_FRAMES >= _next.transport.origin_frame):
+		if _after != null:
+			_free_deck(_after)
+		deck.options = opts
+		deck.carried = _carried_params(deck)
+		_after = deck
+	else:
+		if _next != null:
 			_drop_next()
-	for old: CueDeck in _old:
-		if old.is_fading():
-			old.kill()
-	var ringing := _old.filter(func(d: CueDeck) -> bool: return not d.is_ending())
-	if ringing.size() >= _MAX_OLD_DECKS:
-		(ringing[0] as CueDeck).kill()
-	_start_next(deck, opts)
+		_start_next(deck, opts)
 	_upcoming_void = true
 	return found
 
@@ -424,7 +432,8 @@ func _start_next(deck: CueDeck, opts: Dictionary) -> void:
 	deck.conductor.start(opts["state"])
 	deck.conductor.scheduler.on_window = deck.collect
 	deck.given = opts["params"]
-	var values := _carried_params(deck)
+	var values := deck.carried.duplicate()
+	values.merge(_carried_params(deck), true)
 	values.merge(opts["params"], true)
 	for name: String in values:
 		deck.conductor.set_param(name, float(values[name]))
@@ -481,6 +490,7 @@ func _hand_over() -> void:
 	for player: AudioSynthPlayer in old.all_players():
 		player.meter_enabled = true # to tell when it has rung out
 	_old.append(old)
+	_end_above_limit()
 	_one_shots.music_changed()
 	_state_preset = ""
 	_param_presets.clear()
@@ -488,6 +498,22 @@ func _hand_over() -> void:
 	_upcoming_void = true
 	_tell_change = _deck.cue
 	notify_property_list_changed()
+	if _after != null:
+		var after := _after
+		_after = null
+		_start_next(after, after.options)
+
+# Ends the quietest of the old cues while there are too many. The one that has just become old is
+# not among them.
+func _end_above_limit() -> void:
+	var ringing := _old.filter(func(d: CueDeck) -> bool: return not d.is_ending())
+	while ringing.size() > _MAX_OLD_DECKS:
+		var quietest: CueDeck = ringing[0]
+		for i in range(1, ringing.size() - 1):
+			if (ringing[i] as CueDeck).loudness() < quietest.loudness():
+				quietest = ringing[i]
+		quietest.kill()
+		ringing.erase(quietest)
 
 # Stops the players of a deck and removes its nodes.
 func _free_deck(deck: CueDeck) -> void:
@@ -504,6 +530,9 @@ func _drop_changes() -> void:
 	var gone := _old.duplicate()
 	if _next != null:
 		gone.append(_next)
+	if _after != null:
+		gone.append(_after)
+	_after = null
 	_next = null
 	_next_committed = false
 	_tell_change = null
@@ -516,6 +545,8 @@ func _other_decks() -> Array[CueDeck]:
 	var out: Array[CueDeck] = _old.duplicate()
 	if _next != null:
 		out.append(_next)
+	if _after != null:
+		out.append(_after)
 	return out
 
 func _decks() -> Array[CueDeck]:
@@ -895,6 +926,8 @@ func _change_param(name: String, value: float) -> bool:
 	var params: Dictionary = conductor.scheduler.controls["params"]
 	var before: Variant = params.get(name)
 	var accepted := conductor.set_param(name, value)
+	if accepted and _after != null and not (_after.options["params"] as Dictionary).has(name) and (_after.conductor.compiled["params"] as Dictionary).has(name):
+		_after.carried[name] = float(params[name])
 	if accepted and _next != null and not _next.given.has(name) and (_next.conductor.compiled["params"] as Dictionary).has(name):
 		_next.conductor.set_param(name, float(params[name]))
 	if accepted and params[name] != before and (conductor.scheduler.controls["read"] as Dictionary).has(name):
@@ -1145,14 +1178,20 @@ func prebuffer(seconds: float) -> float:
 	return get_scheduled_ahead()
 
 ## How far ahead of the audio clock every player has its events, in seconds. 0 while stopped.
+## While a [method change_cue] waits or fades, that is of every cue that has notes to come.
 func get_scheduled_ahead() -> float:
 	if not _playing or not is_instance_valid(transport):
 		return 0.0
-	var frame := transport.cycle_to_absolute_frame(conductor.get_scheduled_to())
-	var held := _sink.get_first_held_frame()
-	if held >= 0:
-		frame = mini(frame, held)
-	return maxf(0.0, float(frame - transport.now_frame())) / float(transport.sample_rate)
+	var decks: Array[CueDeck] = _old.duplicate()
+	decks.append(_deck)
+	if _next != null and _next_committed:
+		decks.append(_next)
+	var least := -1
+	for deck: CueDeck in decks:
+		var frames := deck.frames_ahead()
+		if frames >= 0 and (least < 0 or frames < least):
+			least = frames
+	return maxf(0.0, float(least)) / float(transport.sample_rate)
 
 ## The key in effect at [param at_cycle], by default at the heard position: [member key] if it is
 ## set, else the key of the cue's state there, "" if there is none. A scheduled switch counts from
@@ -1400,8 +1439,11 @@ func _apply_one_shot_mix() -> void:
 # makes room by taking events off the queue; events still waiting for their frame do not move.
 func _send_held(deadline_msec: int) -> bool:
 	while true:
-		_sink.flush()
-		if _sink.get_held_count() == 0:
+		var held := 0
+		for deck: CueDeck in _decks():
+			deck.sink.flush()
+			held += deck.sink.get_held_count()
+		if held == 0:
 			return true
 		if Time.get_ticks_msec() >= deadline_msec:
 			return false

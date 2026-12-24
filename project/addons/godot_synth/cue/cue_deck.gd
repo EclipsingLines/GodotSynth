@@ -42,6 +42,12 @@ var windows: Array[Dictionary] = []
 var cue: CueFile
 ## Params that change_cue() was given: the old cue's values do not replace them.
 var given: Dictionary = {}
+## Of a change that is asked for while another can no longer be withdrawn, until it starts: its
+## options, and the values of the params it is to take over.
+var options: Dictionary = {}
+var carried: Dictionary = {}
+## Set once a release of the notes is queued in a player: it cannot be taken back.
+var release_sent: bool = false
 ## This deck's clock minus the clock of the deck it follows.
 var offset: int = 0
 ## The frame of this deck's clock at which it stops playing, -1 while it goes on.
@@ -56,6 +62,7 @@ var _fade_in_from: int = 0
 var _fade_in_length: int = 0
 var _fade_from: int = -1           # where this deck's fade out begins
 var _fade_end: int = -1            # and ends
+var _fade_gain: float = 1.0        # from this gain
 
 ## The players of the cue and the one that only counts time, without those freed by other code.
 func all_players() -> Array:
@@ -77,6 +84,7 @@ func rewind() -> void:
 	announce.clear()
 	windows.clear()
 	_released = false
+	release_sent = false
 	_die_frame = -1
 	_quiet_from = -1
 	_ramps.clear()
@@ -147,6 +155,7 @@ func _release() -> void:
 	var done := true
 	for player: AudioSynthPlayer in players.values().filter(func(p: Variant) -> bool: return is_instance_valid(p)):
 		if player.has_stream_playback():
+			release_sent = true
 			done = bool(player.get_stream_playback().call("release_all", maxi(0, end_frame))) and done
 	_released = done
 
@@ -183,9 +192,10 @@ func fade_out(from: int, length: int) -> void:
 	_take_stage(from, 9223372036854775807)
 	_fade_from = from
 	_fade_end = from + length
+	_fade_gain = gain
 	_curve(from, length, gain, 0.0, false)
 
-## Takes back a fade_out() or a cut: the deck plays on.
+## Takes back a fade_out() or a cut whose release has not been sent: the deck plays on.
 func stay() -> void:
 	cap = INF
 	end_frame = -1
@@ -202,6 +212,29 @@ func stay() -> void:
 	_fade_from = -1
 	_fade_end = -1
 	sink.taken.clear()
+
+## How loud the deck is now, as a power: its meters (which read the sound before the gains), with
+## the gain of its fade.
+func loudness() -> float:
+	var now := transport.now_frame()
+	var gain := _gain_at(now)
+	if _fade_from >= 0 and now >= _fade_from:
+		gain = _fade_gain * cos(clampf(float(now - _fade_from) / float(maxi(1, _fade_end - _fade_from)), 0.0, 1.0) * PI / 2.0)
+	var power := 0.0
+	for player: AudioSynthPlayer in players.values().filter(func(p: Variant) -> bool: return is_instance_valid(p)):
+		power += player.get_level() * player.get_level()
+	return power * gain * gain
+
+## The clock frames from now up to which everything this deck will play is in its players, -1 when
+## it has nothing left to send.
+func frames_ahead() -> int:
+	var frame := -1
+	if made_to < cap:
+		frame = transport.cycle_to_absolute_frame(made_to)
+	var held := sink.get_first_held_frame()
+	if held >= 0:
+		frame = held if frame < 0 else mini(frame, held)
+	return -1 if frame < 0 else maxi(0, frame - transport.now_frame())
 
 func _gain_at(frame: int) -> float:
 	if _fade_in_length <= 0:
@@ -234,10 +267,6 @@ func _send_ramps(at_least_sec: float) -> void:
 			if is_instance_valid(players[track]):
 				sink.fade_ramp(players[track], ramp["gain"], maxi(0, ramp["frame"]), ramp["length"], _stage(track))
 		_sent_frame = maxi(_sent_frame, int(ramp["frame"]))
-
-## Whether the deck is still in a fade out.
-func is_fading() -> bool:
-	return _fade_end >= 0 and transport.now_frame() < _fade_end and _die_frame < 0
 
 ## Whether kill() has been called.
 func is_ending() -> bool:
