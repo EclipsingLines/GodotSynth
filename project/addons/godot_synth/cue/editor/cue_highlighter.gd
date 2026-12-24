@@ -123,6 +123,8 @@ static func _words_here(line: String) -> PackedStringArray:
 		return ["when", "for"]
 	if first == "state":
 		return ["hold"]
+	if first == "duck":
+		return ["duck", "by", "to", "over"]
 	for word: String in ["key", "chords"]:
 		var after_word := line.trim_prefix("  ").trim_prefix(word)
 		# The setting, at the top of a file or in a state, not a let of that name.

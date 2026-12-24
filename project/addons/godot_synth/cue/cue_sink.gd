@@ -25,6 +25,10 @@ func layer_gain_ramp(_group: String, _gain: float, _frame: int, _ramp_frames: in
 func level_gain_ramp(_track: String, _gain: float, _frame: int, _ramp_frames: int) -> void:
 	pass
 
+## The gain of one track while "duck" dips it. It multiplies with the other three.
+func duck_gain_ramp(_track: String, _gain: float, _frame: int, _ramp_frames: int) -> void:
+	pass
+
 ## A note of a layer that is off: it plays, at gain 0, but the game is not told of it. A sink
 ## that plays sound treats it like any other note.
 func muted_note(track: String, note_number: float, velocity: float, on_frame: int, off_frame: int, controls: Dictionary) -> void:

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Cues: `duck pad by kick to 0.4 over 0.25` dips an instrument on every hit of another and lets it swell back, with no compressor or side-chain bus. The dips are on the exact frame and the same live and rendered offline. `AudioSynthPlayer.schedule_gain_ramp` has a fourth stage (3) for it.
 - A **Sounds** dock in the editor: every synth sound and sound effect recipe of the project with its waveform and tags, to search, filter, hear with one click, drag onto a player and copy out of the addon in one step. The ready-made recipes have tags now. See [The Sounds dock](docs/presets.md#the-sounds-dock) (`tests/test_sound_browser.gd`).
 - Bake sounds to WAV files from the editor: a `SynthBake` resource writes a `SynthConfiguration` or a `SynthSfxRecipe` to WAVs, with several takes in an `AudioStreamRandomizer`. **Bake to WAV...** on a sound, **Project > Tools > Bake synth sounds**, and `bake/bake_all.gd` (with `--check`) for the command line. See [Bake to files](docs/sound-effects.md#bake-to-files) (`tests/test_bake.gd`).
 - `SynthSfxRecipe.render_shot()` and `SynthSfxRecipe.to_wav()`.

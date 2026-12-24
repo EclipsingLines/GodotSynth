@@ -289,6 +289,9 @@ func _read_place(source: TextEdit, line: int, column: int) -> Dictionary:
 			"when":
 				_rule(out, tokens)
 				return out
+			"duck":
+				_duck(out, tokens)
+				return out
 			"state":
 				if tokens.size() == 2:
 					_words(out, ["hold", "tempo"])
@@ -380,6 +383,22 @@ static func _rule(out: Dictionary, tokens: Array) -> void:
 		out["words"] = PackedStringArray(["*"])
 	elif last == "->":
 		out["place"] = "state"
+
+
+static func _duck(out: Dictionary, tokens: Array) -> void:
+	var size := tokens.size()
+	var last: String = tokens[size - 1][1]
+	if size == 1:
+		out["place"] = "instrument"
+		out["words"] = PackedStringArray(["*"])
+	elif size == 2:
+		_words(out, ["by"])
+	elif size == 3 and last == "by":
+		out["place"] = "instrument"
+	elif size == 4:
+		_words(out, ["to", "over"])
+	elif size == 6 and tokens[4][1] == "to":
+		_words(out, ["over"])
 
 
 static func _bind(out: Dictionary, tokens: Array) -> void:

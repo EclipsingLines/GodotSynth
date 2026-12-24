@@ -6,9 +6,11 @@ extends CueSink
 ## A player takes only so many events at once. What does not fit is held here, in order, and sent
 ## by flush() as the player catches up, so a dense window loses no notes. Params and gain ramps are
 ## state, so only the newest of them is held: one value per player and param, and the last
-## MAX_HELD_RAMPS ramps per player and gain (enough for a fade out and the fade back in).
+## MAX_HELD_RAMPS ramps per player and gain (enough for a fade out and the fade back in), and
+## MAX_HELD_DUCKS of "duck", whose dips come in quick succession.
 
 const MAX_HELD_RAMPS := 4
+const MAX_HELD_DUCKS := 16
 
 var tracks: Dictionary = {} # "group/instrument" -> AudioSynthPlayer
 var groups: Dictionary = {} # group -> Array[AudioSynthPlayer]
@@ -91,6 +93,12 @@ func layer_gain_ramp(group: String, gain: float, frame: int, ramp_frames: int) -
 	_group_ramp(group, gain, frame, ramp_frames, 1)
 
 func level_gain_ramp(track: String, gain: float, frame: int, ramp_frames: int) -> void:
+	_track_ramp(track, gain, frame, ramp_frames, 2)
+
+func duck_gain_ramp(track: String, gain: float, frame: int, ramp_frames: int) -> void:
+	_track_ramp(track, gain, frame, ramp_frames, 3)
+
+func _track_ramp(track: String, gain: float, frame: int, ramp_frames: int, stage: int) -> void:
 	if not tracks.has(track):
 		_warn_unknown(track)
 		return
@@ -98,7 +106,7 @@ func level_gain_ramp(track: String, gain: float, frame: int, ramp_frames: int) -
 		_warn_non_finite(track + " gain")
 		return
 	if is_instance_valid(tracks[track]):
-		_gain_stage(tracks[track], gain, frame, ramp_frames, 2)
+		_gain_stage(tracks[track], gain, frame, ramp_frames, stage)
 
 func _group_ramp(group: String, gain: float, frame: int, ramp_frames: int, stage: int) -> void:
 	if not groups.has(group):
@@ -115,7 +123,7 @@ func _group_ramp(group: String, gain: float, frame: int, ramp_frames: int, stage
 func _gain_stage(player: AudioSynthPlayer, gain: float, frame: int, ramp_frames: int, stage: int) -> void:
 	_submit(player, 1, origin_frame + frame, false,
 			player.schedule_gain_ramp.bind(gain, maxi(origin_frame + frame, 0), ramp_frames, stage),
-			"gain%d" % stage, MAX_HELD_RAMPS)
+			"gain%d" % stage, MAX_HELD_DUCKS if stage == 3 else MAX_HELD_RAMPS)
 
 ## Sends what has been held back, as far as the players have room. Held notes whose start has
 ## passed in the meantime are skipped like any other late note.

@@ -95,8 +95,8 @@ public:
 	// so it never allocates whatever block size the mixer asks for.
 	static const int MIX_CHUNK = 512;
 	// Output gains that ramp independently and multiply. The first is the one a
-	// plain gain ramp sets; cues use the others for layers and bound gains.
-	static const int GAIN_STAGES = 3;
+	// plain gain ramp sets; cues use the others for layers, bound gains and ducking.
+	static const int GAIN_STAGES = 4;
 	// A gain ramp that arrives late is shortened to end on time, but not below this.
 	static const int LATE_GAIN_RAMP_FRAMES = 256;
 

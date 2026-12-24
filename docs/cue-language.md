@@ -100,6 +100,10 @@ Every keyword, with the form it is written in:
 | `when` | `when param > number [for bars]: from -> to` | Switches state by itself when a param passes a limit (> or <). from may be * for any state. The first rule that applies wins. |
 | `for` | `for bars` | How long the condition of a rule must have held. Left out: not at all. |
 | `hold` | `state name hold bars:` | How long the state stays at least, from where it is entered, before a rule can leave it. set_state() is not held back. |
+| `duck` | `duck target by trigger [to gain] [over bars]` | Dips the target instrument on every hit of the trigger and lets it swell back. target may be * for all but the trigger. A silent marker can be the trigger. |
+| `by` | `duck target by trigger` | Names the instrument whose hits duck the target. |
+| `to` | `to gain` | The gain at the bottom of a duck, 0 to 1 (default 0.4). |
+| `over` | `over bars` | How many bars a duck takes from the bottom back to full, above 0 and at most 16 (default 0.25). |
 <!-- END GENERATED: keywords -->
 
 Quantization `Q` is one of: `now` (the next scheduler window edge), `beat` (the next multiple of 1 / beats-per-bar cycle), `bar` (the next whole cycle), `N bars` (the next global cycle that is a multiple of N, counted from cue start), or `N beats`. Transitions default to `on bar` and stingers to `on beat`.

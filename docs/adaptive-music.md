@@ -232,6 +232,33 @@ godot --headless --path project -s ../tools/cue_render.gd -- res://addons/godot_
 
 The summary of the analysis lists each switch with the line of the rule that asked for it. The [language reference](cue-language.html#rules-when) has the exact rules.
 
+## Ducking: music that pumps
+
+`duck` dips an instrument on every hit of another and lets it swell back. There is no compressor and no side-chain bus: the cue knows every hit before it sounds, so the dip starts on the hit's own frame, and an offline render is the same as live.
+
+```cue
+tempo 120
+
+duck pad by kick to 0.3 over 0.25
+duck bass by kick to 0.4 over 0.2
+
+state groove:
+  s("kick*4")
+  note("<[48,55,63] [44,51,60]>").s("pad")
+  note("36*8").s("bass")
+```
+
+`duck target by trigger [to gain] [over bars]` stands at the top of the file:
+
+- **target**: an instrument, or `*` for every instrument of the cue but the trigger. It ducks in every state and layer, fills and stingers included.
+- **trigger**: an instrument. A `marker` makes no sound, so `duck * by marker` pumps without a drum.
+- **to**: the gain at the bottom, 0 to 1. Default 0.4.
+- **over**: bars from the bottom back to full, at most 16. Default 0.25. The way down is 256 frames.
+
+Several statements may name one target; where their dips overlap, the deepest counts. A trigger ducks only when it is heard: a layer that is off and a note of velocity 0 do nothing, and while a trigger is turned down by a fade of its layer, a crossfade or `bind <trigger>.gain` its dips are smaller by as much (a bound gain above 1 makes them no deeper). With `duck * by kick` and `duck * by snare` the kick and the snare duck each other; name the targets to keep the drums steady.
+
+Sound effects played with `play_quantized` are not ducked and do not trigger. The demo is `cue/demo/duck_demo.cue`.
+
 ## 3. Play your own patches
 
 A cue can play any sound you have made, not only the built-in instruments.
