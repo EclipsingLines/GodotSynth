@@ -5,8 +5,10 @@ extends Node
 ##
 ## Add it as a child of the player, or set [member player_path]. Handles notes, velocity, the
 ## sustain pedal (CC 64), all notes off and all sound off (CC 123, CC 120, which release this
-## node's notes), pitch bend and the mod wheel. The computer's MIDI inputs are opened while a
-## node of this class is enabled and in the tree. Does nothing where Godot has no MIDI input.
+## node's notes), reset all controllers (CC 121), pitch bend and the mod wheel. The computer's
+## MIDI inputs are opened while a node of this class is enabled and in the tree (macOS: they stay
+## open). Does nothing where Godot has no MIDI input. A game that uses this node should not call
+## [method OS.open_midi_inputs] itself.
 
 ## A key was played. [param note] is after [member transpose], [param velocity] 0 to 1.
 signal note_started(note: int, velocity: float)
@@ -14,6 +16,7 @@ signal note_started(note: int, velocity: float)
 signal note_stopped(note: int)
 
 const Devices = preload("res://addons/godot_synth/midi/synth_midi_devices.gd")
+const GROUP := &"_synth_midi_input"
 
 ## The player to play. Empty: the parent, if it is an [AudioSynthPlayer].
 @export_node_path("AudioSynthPlayer") var player_path: NodePath:
@@ -65,7 +68,10 @@ var _configuration: SynthConfiguration
 var _bend := 0.0        # the wheel, -1 to 1
 var _bent := 0.0        # semitones the player has been given
 var _bend_pending := false
+var _playback_id := 0   # the player's stream playback and polyphony: another has new voices
+var _polyphony := 0
 var _mod := -1.0        # the mod wheel, 0 to 1, when it has still to be sent
+var _mod_used := false
 
 
 ## Nodes of this class that keep the MIDI inputs open.
@@ -89,6 +95,7 @@ func release_all() -> void:
 
 
 func _enter_tree() -> void:
+	add_to_group(GROUP)
 	if enabled:
 		_open()
 
@@ -102,6 +109,10 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_PAUSED or what == NOTIFICATION_DISABLED:
 		release_all()
 		_pedal.clear()
+		# Nor would the wheel's return to the middle arrive.
+		_bend = 0.0
+		_bend_pending = false
+		_unbend()
 
 
 func _input(event: InputEvent) -> void:
@@ -129,6 +140,7 @@ func _process(_delta: float) -> void:
 	if not enabled:
 		return
 	_follow_player()
+	_follow_voices()
 	# Once a frame: a wheel sends far more than the player needs to hear.
 	if _bend_pending:
 		_apply_bend()
@@ -147,6 +159,7 @@ func _press(from: int, key: int, velocity: int) -> void:
 	var voice := player.get_context()
 	if voice == null:
 		return
+	_follow_voices()
 	if _bend_pending:
 		_apply_bend()
 	voice.note_on_deferred(note, strength)
@@ -168,16 +181,29 @@ func _control(from: int, number: int, value: int) -> void:
 	match number:
 		1:
 			_mod = value / 127.0
+			_mod_used = true
 		64:
-			_pedal[from] = value >= 64
-			if value < 64:
-				for id: int in _held.keys():
-					if id / 128 == from and _held[id]["sustained"]:
-						_release(id)
+			_set_pedal(from, value >= 64)
+		121: # Reset all controllers
+			_set_pedal(from, false)
+			_bend = 0.0
+			_bend_pending = true
+			# A mod wheel never moved leaves its target as the game set it.
+			if _mod_used:
+				_mod = 0.0
 		120, 123:
 			for id: int in _held.keys():
 				if id / 128 == from:
 					_release(id)
+
+
+func _set_pedal(from: int, down: bool) -> void:
+	_pedal[from] = down
+	if down:
+		return
+	for id: int in _held.keys():
+		if id / 128 == from and _held[id]["sustained"]:
+			_release(id)
 
 
 func _release(id: int) -> void:
@@ -217,6 +243,25 @@ func _follow_player() -> void:
 	_bend_pending = _bend != 0.0
 
 
+# play() on a playing player and a new polyphony make new voices, at the sound's own pitch.
+func _follow_voices() -> void:
+	var player := _player()
+	if player == null or not player.has_stream_playback():
+		return
+	var playback := player.get_stream_playback().get_instance_id()
+	if playback == _playback_id and player.polyphony == _polyphony:
+		return
+	_playback_id = playback
+	_polyphony = player.polyphony
+	if _bent != 0.0:
+		_send_bend_again()
+
+
+func _send_bend_again() -> void:
+	_bent = 0.0
+	_bend_pending = true
+
+
 func _apply_bend() -> void:
 	var player := _player()
 	if player == null or not (player.playing or player.stream_paused):
@@ -237,6 +282,10 @@ func _unbend() -> void:
 		else:
 			# Stopped: this reaches its voices at once and does not start it.
 			player.set_parameter("pitch", _own_pitch(player))
+		# That took the bend of the player's other nodes along.
+		for other: SynthMidiInput in get_tree().get_nodes_in_group(GROUP):
+			if other != self and other._player_id == _player_id and other._bent != 0.0:
+				other._send_bend_again()
 	_bent = 0.0
 
 
@@ -268,8 +317,9 @@ func _open() -> void:
 		return
 	_using = true
 	_users += 1
-	# Inputs the game opened itself are left for the game to close.
-	if _users == 1 and Devices.can_open() and OS.get_connected_midi_inputs().is_empty():
+	# Inputs the game opened itself are left for the game to close. Godot only tells which
+	# keyboards were found, so with none a game's own opening is not seen.
+	if _users == 1 and not _opened and Devices.can_open() and OS.get_connected_midi_inputs().is_empty():
 		OS.open_midi_inputs()
 		_opened = true
 
@@ -280,6 +330,7 @@ func _shut_down() -> void:
 	_bend = 0.0
 	_bend_pending = false
 	_mod = -1.0
+	_mod_used = false
 	_pedal.clear()
 	_player_id = 0
 	_configuration = null
@@ -287,6 +338,7 @@ func _shut_down() -> void:
 		return
 	_using = false
 	_users -= 1
-	if _users == 0 and _opened:
+	# macOS cannot open them a second time, so there they stay open.
+	if _users == 0 and _opened and OS.get_name() != "macOS":
 		OS.close_midi_inputs()
 		_opened = false

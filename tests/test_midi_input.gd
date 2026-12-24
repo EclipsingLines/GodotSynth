@@ -32,6 +32,7 @@ func _initialize() -> void:
 	await test_pedal()
 	await test_letting_go()
 	await test_bend()
+	await test_bend_kept()
 	await test_mod_wheel()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
 	quit(0 if failures.is_empty() else 1)
@@ -265,6 +266,16 @@ func test_pedal() -> void:
 	cc(64, 0, 1)
 
 	cc(64, 127)
+	cc(64, 127, 1)
+	on(60)
+	on(62, 100, 1)
+	off(60)
+	off(62, 1)
+	cc(64, 0)
+	check("pedal up leaves what another channel's pedal holds", input.get_held_notes() == [62], str(input.get_held_notes()))
+	cc(64, 0, 1)
+
+	cc(64, 127)
 	on(60)
 	note = voices(input)[60]
 	off(60)
@@ -409,6 +420,69 @@ func test_bend() -> void:
 	off(69)
 	input.free()
 	other.free()
+	player.free()
+
+
+# The game's own note, heard after what sounded before has ended.
+func own_note(player: AudioSynthPlayer) -> float:
+	var voice := player.get_context()
+	voice.note_on_deferred(69, 0.8)
+	await silent_old_notes()
+	var heard := await frequency()
+	voice.note_off_deferred()
+	return heard
+
+
+func test_bend_kept() -> void:
+	var player := make_player()
+	var input := make_input(player)
+
+	# The wheel is let go where the node cannot hear it.
+	for how: String in ["a paused tree", "a disabled process_mode"]:
+		bend(16383)
+		await process_frame
+		check("bent before " + how, near(await own_note(player), 71))
+		if how == "a paused tree":
+			paused = true
+		else:
+			input.process_mode = Node.PROCESS_MODE_DISABLED
+		await process_frame
+		bend(8192)
+		await process_frame
+		paused = false
+		input.process_mode = Node.PROCESS_MODE_INHERIT
+		var heard := await own_note(player)
+		check("no bend left after " + how, near(heard, 69), str(heard))
+
+	bend(16383)
+	await process_frame
+	player.play()
+	await process_frame
+	var again := await own_note(player)
+	check("the bend stays over play()", near(again, 71), str(again))
+	player.polyphony = 4
+	await process_frame
+	again = await own_note(player)
+	check("and over another polyphony", near(again, 71), str(again))
+
+	var other := make_input(player)
+	bend(16383)
+	await process_frame
+	other.free()
+	await process_frame
+	again = await own_note(player)
+	check("a freed node leaves the other's bend", near(again, 71), str(again))
+
+	input.mod_wheel_target = &"amplitude"
+	cc(64, 127)
+	on(60)
+	var note: SynthNoteContext = voices(input)[60]
+	off(60)
+	cc(121, 0)
+	check("CC 121 lifts the pedal", input.get_held_notes().is_empty() and await released(note))
+	await process_frame
+	again = await own_note(player)
+	check("CC 121 puts the pitch wheel back", near(again, 69), str(again))
 	player.free()
 
 

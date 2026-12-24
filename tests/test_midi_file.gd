@@ -74,6 +74,7 @@ func _initialize() -> void:
 	test_tempo("glide", GLIDE, [{"at": 0.5, "set_state": "b"}, {"at": 5.5, "set_state": "a"}], 8.0)
 	test_tempo("bound tempo", BOUND, [{"at": 1.1, "set_param": "danger", "value": 1.0},
 			{"at": 3.3, "set_param": "danger", "value": 0.3}], 6.0)
+	test_constant_meter()
 	test_long_course()
 	test_layers()
 	test_mapping()
@@ -357,6 +358,15 @@ func test_tempo(name: String, source: String, events: Array, cycles: float) -> v
 		var meter: Array = file.tracks[0].filter(func(e: Dictionary) -> bool: return e.meta == 0x58)
 		check("time signature 3/4", meter.size() == 1 and meter[0].data[0] == 3, str(meter))
 		check("a bar of 3/4 is three quarters", track(file, "kick")[6].on == 2880, str(track(file, "kick")[6]))
+
+
+# One tempo and a bar that is not of four beats.
+func test_constant_meter() -> void:
+	var result := render("tempo 90 3/4\nstate a:\n  s(\"kick*3\")\n")
+	var file := export_of(result)
+	var tempos: Array = file.tracks[0].filter(func(e: Dictionary) -> bool: return e.meta == 0x51)
+	check("3/4 at 90: one tempo of 90 BPM", tempos.size() == 1 and tempos[0].data == PackedByteArray([0x0A, 0x2C, 0x2B]), str(tempos))
+	check_times("3/4 at 90", result, file, 0.5 / 960.0)
 
 
 # A tempo map as a long glide makes it, of steps that each round to whole frames the same way:

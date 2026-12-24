@@ -106,8 +106,9 @@ The keyboard test scene, `keyboard/piano_keyboard.tscn`, listens to a MIDI keybo
 | `mod_wheel_target` | empty | A [macro](modulation.md), or a parameter that takes 0 to 1, for the mod wheel. |
 
 - The signals are `note_started(note, velocity)` and `note_stopped(note)`.
-- The sustain pedal (CC 64) holds released keys. All notes off (CC 123) and all sound off (CC 120) release this node's notes of that channel; their release tails still ring.
+- The sustain pedal (CC 64) holds released keys. All notes off (CC 123) and all sound off (CC 120) release this node's notes of that channel; their release tails still ring. Reset all controllers (CC 121) lifts that channel's pedal and puts the pitch wheel and the mod wheel back to rest.
 - The pitch wheel adds to the sound's `pitch` parameter, for every note of the player, and the sound's own value comes back when the node lets go of the player. The player's `pitch_scale` is not touched.
-- All notes are released when the node leaves the tree, is disabled, paused, or loses its player, and when the player gets another configuration.
-- The computer's MIDI inputs (`OS.open_midi_inputs()`) are open while at least one such node is enabled and in the tree. The node does this on Windows, macOS, Linux and the web; elsewhere it does nothing. A browser asks the player for permission and not every browser has Web MIDI. On Linux it needs an audio device.
+- All notes are released when the node leaves the tree, is disabled, paused, or loses its player, and when the player gets another configuration. After a pause or a disabled `process_mode` the pitch wheel counts as at rest until it moves again, since its return may have been missed.
+- The computer's MIDI inputs (`OS.open_midi_inputs()`) are open while at least one such node is enabled and in the tree. The node does this on Windows, macOS, Linux and the web; elsewhere it does nothing. A browser asks the player for permission and not every browser has Web MIDI. On Linux it needs an audio device. On macOS they stay open, as Godot cannot open them a second time.
+- Do not also call `OS.open_midi_inputs()` in a game that uses the node. Godot only tells which keyboards were found, so with none connected the node cannot see that the game opened the inputs: it opens them again (an error on Linux and macOS, every event twice on the web) and closes them when its last node goes. With a keyboard found, the game's inputs are left to the game.
 - In the editor, the preview strips of the inspector have their own **MIDI** button.
