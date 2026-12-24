@@ -100,6 +100,15 @@ public:
 	// Audio thread: SynthAudioEffect::note_start() on every effect in the chain.
 	// For per-voice chains; the master chain has no note starts.
 	void note_start();
+	// Audio thread: SynthAudioEffect::follows_pitch() of any effect.
+	bool follows_pitch() const {
+		for (const SynthAudioEffect *effect : effect_ptrs) {
+			if (effect->follows_pitch()) {
+				return true;
+			}
+		}
+		return false;
+	}
 	// Audio thread: AudioStreamGeneratorEngine::note_takeover() for the effects.
 	void note_takeover();
 

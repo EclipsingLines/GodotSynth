@@ -37,6 +37,12 @@ void FormantFilter::_bind_methods() {
 			"set_vowel_position_parameter", "get_vowel_position_parameter");
 }
 
+void FormantFilter::_validate_property(PropertyInfo &p_property) const {
+	if (p_property.name == StringName("key_tracking")) {
+		p_property.usage = PROPERTY_USAGE_NONE;
+	}
+}
+
 FormantFilter::FormantFilter() {
 	// Initialize vowel position parameter
 	Ref<ModulatedParameter> vowel_mp = memnew(ModulatedParameter);
@@ -184,6 +190,7 @@ Ref<SynthAudioEffect> FormantFilter::duplicate() const {
 	}
 
 	// Also recomputes the coefficients from the copied vowel position
+	new_filter->set_key_tracking(get_key_tracking());
 	new_filter->set_sample_rate(sample_rate);
 
 	return new_filter;

@@ -127,6 +127,10 @@ public:
 	// EffectChain::get_echo_gap). The default is a modulated "output_gain".
 	virtual bool can_mute_output() const;
 
+	// Audio thread: whether what comes out depends on the pitch of the note, so
+	// that a glide has to go on after the oscillator has ended.
+	virtual bool follows_pitch() const { return false; }
+
 	// Create a duplicate of this effect with the same parameters
 	virtual Ref<SynthAudioEffect> duplicate() const;
 

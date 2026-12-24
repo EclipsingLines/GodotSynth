@@ -44,6 +44,8 @@ private:
 	void update_from_base_value();
 
 protected:
+	// A formant filter has no cutoff to follow the keyboard with.
+	void _validate_property(PropertyInfo &p_property) const;
 	static void _bind_methods();
 
 public:
