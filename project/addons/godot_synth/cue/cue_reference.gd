@@ -70,6 +70,17 @@ const KEYWORDS: Dictionary = {
 		"example": "transition * -> calm on 2 beats"},
 }
 
+## Words that start a line, at the top of the file or under a state's header, and are no reserved
+## names: a let may be called the same.
+const SETTINGS: Dictionary = {
+	"key": {"statement": true, "form": "key root:mode",
+		"help": "The key of the cue, or under a state's header of that state: what scale() without an argument and the game's sound effects use.",
+		"example": "key D:minor"},
+	"chords": {"statement": true, "form": "chords \"degrees\"",
+		"help": "The chords the game's sound effects can follow, as degrees of the key, at the top of the file or under a state's header.",
+		"example": "chords \"<0 5 3 4>\""},
+}
+
 ## Absolute path of docs/cue-language.md.
 static func default_doc_path() -> String:
 	return ProjectSettings.globalize_path("res://").path_join("../docs/cue-language.md")
@@ -122,8 +133,8 @@ static func keywords_block() -> String:
 	var lines := PackedStringArray()
 	lines.append("| Keyword | Form | What it does |")
 	lines.append("|---|---|---|")
-	for name: String in KEYWORDS:
-		var entry: Dictionary = KEYWORDS[name]
+	for name: String in KEYWORDS.keys() + SETTINGS.keys():
+		var entry: Dictionary = KEYWORDS.get(name, SETTINGS.get(name))
 		lines.append("| `%s` | `%s` | %s |" % [name, entry["form"], entry["help"]])
 	return "\n".join(lines)
 

@@ -1,6 +1,9 @@
 // forest_demo.cue: adaptive demo for the GodotSynth cue runtime (real catalog instruments only)
 tempo 96
 seed 7
+// the key and chords: for the game's sound effects, the music below names its own scales
+key D:minor
+chords "<0 5 2 6>"
 param danger 0..1 = 0
 
 let bass = n("0 ~ 0 3").scale("D:minor").s("bass")
