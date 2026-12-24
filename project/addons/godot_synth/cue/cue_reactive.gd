@@ -17,14 +17,19 @@ extends Node
 ## [br]
 ## [br]While no note sounds, and after the music stops, the target is at [member minimum]. The value
 ## it had before is put back when this node leaves the tree, is disabled
-## ([constant Node.PROCESS_MODE_DISABLED]) or is pointed elsewhere. Nothing is written in the editor.
+## ([constant Node.PROCESS_MODE_DISABLED]) or is pointed elsewhere; what the game itself wrote to it
+## in between is lost then (animate a parent node instead, or use [method get_value]). Nothing is
+## written in the editor.
+## [br]
+## [br]Several of these nodes may change one property or uniform, also of a shared material: the value
+## from before is theirs together and returns when the last one lets go. While they hold it the one
+## with the highest envelope counts, with its own [member minimum] and [member maximum].
 ## [br]
 ## [br]While the tree is paused the node pauses like any other. For a cue with
 ## [member CuePlayer.keep_playing_when_paused], make this node a child of the player or set its
 ## process mode to Always.
 
-## A note of the chosen instruments is heard. Comes with the same timing as the envelope. Notes
-## missed in a very long frame may be left out: for gameplay use [signal CuePlayer.note_played].
+## A note of the chosen instruments is heard: [signal CuePlayer.note_played], filtered.
 signal hit(instrument: String, note: int, velocity: float)
 ## The envelope ([method get_value]) changed.
 signal value_changed(value: float)
@@ -54,12 +59,109 @@ class Envelope extends RefCounted:
 			value = maxf(value, float(h[1]) * shape(time - float(h[0]), attack, decay, anticipate))
 		return value
 
+## The notes to come of one player, asked for once for all its followers that rise before the hit.
+class Lookahead extends RefCounted:
+	# Seconds of music between two questions.
+	const EVERY := 0.1
+	# Seconds asked for past what the earliest rise needs, EVERY included.
+	const SPARE := 0.12
+
+	var owner_id := 0
+	var reaches: Dictionary = {}   # follower id -> seconds it rises before a hit
+	var notes: Array = []          # the last answer, all instruments
+	var from := 0.0                # cycles: what is after this is in the answer
+	var version := 0
+	var _asked := -INF
+	var _next := -INF
+	var _reach := 0.0
+
+	# The one of this player, kept on it.
+	static func of(music: CuePlayer) -> Lookahead:
+		var found: Lookahead = music.get_meta(&"_cue_lookahead") if music.has_meta(&"_cue_lookahead") else null
+		if found == null or found.owner_id != music.get_instance_id():
+			found = Lookahead.new()
+			found.owner_id = music.get_instance_id()
+			music.set_meta(&"_cue_lookahead", found)
+		return found
+
+	func forget() -> void:
+		_next = -INF
+
+	# Asks when it is time: at [param now], in cycles of [param cycle_sec] seconds.
+	func update(music: CuePlayer, now: float, cycle_sec: float, frame_sec: float) -> void:
+		var reach: float = reaches.values().max()
+		if now < _next and now >= _asked and reach <= _reach:
+			return
+		_asked = now
+		_reach = reach
+		_next = now + EVERY / cycle_sec
+		notes = music.get_upcoming_notes("", (reach + SPARE + frame_sec) / cycle_sec)["notes"]
+		# The music moves on while the player is asked.
+		var heard := music.get_heard_cycle()
+		from = maxf(now, heard) if heard > 0.0 else now
+		version += 1
+
+## One property or uniform of one object, for all the nodes that change it.
+class Hold extends RefCounted:
+	var owner: Object
+	var name: StringName
+	var uniform := false
+	var original: Variant
+	var base: Variant              # what the outputs are applied to
+	var users: Dictionary = {}     # node id -> [parts below the property, envelope, minimum, maximum]
+
+	func write() -> void:
+		if not is_instance_valid(owner) or users.is_empty():
+			return
+		var winners: Dictionary = {}
+		for user: Array in users.values():
+			if not winners.has(user[0]) or float(user[1]) > float(winners[user[0]][1]):
+				winners[user[0]] = user
+		var parts := winners.keys()
+		# The whole property before its parts.
+		parts.sort()
+		var value: Variant = base
+		for part: String in parts:
+			var user: Array = winners[part]
+			value = _put(value, part.split(":", false), base, lerpf(user[2], user[3], user[1]))
+		_set_value(value)
+
+	func release(id: int) -> void:
+		users.erase(id)
+		if not users.is_empty():
+			write()
+		elif is_instance_valid(owner):
+			_set_value(original)
+
+	func _set_value(value: Variant) -> void:
+		if uniform:
+			(owner as ShaderMaterial).set_shader_parameter(name, value)
+		else:
+			owner.set(name, value)
+
+	# `into` with the part that `parts` names made `from`'s times the output (a number: the output).
+	static func _put(into: Variant, parts: PackedStringArray, from: Variant, output: float) -> Variant:
+		if not parts.is_empty():
+			into[parts[0]] = _put(into[parts[0]], parts.slice(1), from[parts[0]], output)
+			return into
+		match typeof(from):
+			TYPE_VECTOR2, TYPE_VECTOR3, TYPE_VECTOR4:
+				return from * output
+			TYPE_COLOR:
+				var color: Color = from
+				return Color(color.r * output, color.g * output, color.b * output, color.a)
+		return output
+
+# [object id, property or uniform, is a uniform] -> Hold
+static var _holds: Dictionary = {}
+
 ## The player to follow. Empty: the parent, if it is a [CuePlayer].
 @export var player: CuePlayer:
 	set(value):
 		_disconnect_player()
 		player = value
-		_stale = true
+		if is_inside_tree() and not Engine.is_editor_hint():
+			_connect_player()
 		update_configuration_warnings()
 
 @export_group("Notes")
@@ -68,13 +170,13 @@ class Envelope extends RefCounted:
 @export var instruments: PackedStringArray = PackedStringArray():
 	set(value):
 		instruments = value
-		_stale = true
+		_changed_notes()
 		update_configuration_warnings()
 ## Also follow the instruments of this role of the catalog, such as "drums".
 @export_custom(PROPERTY_HINT_ENUM_SUGGESTION, "drums,bass,lead,pad,arp,marker") var role: String = "":
 	set(value):
 		role = value
-		_stale = true
+		_changed_notes()
 		update_configuration_warnings()
 ## Each note peaks at its velocity. Off: every note peaks at 1.
 @export var use_velocity: bool = true
@@ -84,7 +186,8 @@ class Envelope extends RefCounted:
 @export_range(0.0, 1000.0, 1.0, "or_greater", "suffix:ms") var attack_ms: float = 0.0
 ## The time in which the value falls from its peak to 5 % of it, in milliseconds.
 @export_range(1.0, 2000.0, 1.0, "or_greater", "suffix:ms") var decay_ms: float = 200.0
-## Starts the rise this many milliseconds before the hit. At [member attack_ms] or more, the peak is
+## Starts the rise this many milliseconds before the hit (0: the node only listens to the notes as
+## they are heard, and asks for none ahead). At [member attack_ms] or more, the peak is
 ## on the hit and the rise takes this long. A note that is only known later than that (after a state
 ## switch or a changed param) rises from where it then is.
 @export_range(0.0, 500.0, 1.0, "suffix:ms") var anticipate_ms: float = 0.0
@@ -96,9 +199,12 @@ class Envelope extends RefCounted:
 	set(value):
 		_restore()
 		target = value
+		notify_property_list_changed()
 		update_configuration_warnings()
 ## A property of [member target], also a part of one: "energy", "scale", "scale:x", "modulate:a".
-@export var target_property: NodePath:
+## The inspector suggests them. With [member minimum] 0, a "scale" or "modulate" makes the target
+## vanish or go black between hits: set it to 1, or somewhat below.
+@export var target_property: String = "":
 	set(value):
 		_restore()
 		target_property = value
@@ -124,34 +230,19 @@ class Envelope extends RefCounted:
 
 # Cycles: what float rounding and whole frames can put a position behind an onset that is due.
 const _EPS := 2.0e-5
-# Seconds asked for past what anticipation needs.
-const _SPARE_SEC := 0.25
-# Cycles between two questions to the player. Asked often for little, each costs less.
-const _ASK_EVERY := 0.25
-
-# The answers of this frame, for the other followers of the same player: all of them ask at once.
-static var _answers: Dictionary = {}
-static var _answers_at: Array = []
-static var _queried: bool = false
-
 var _value: float = 0.0
 var _connected: CuePlayer
-var _stale: bool = true            # the upcoming notes have to be asked for again
-var _pending: Array = []           # {cycle, note, velocity, instrument}, not heard yet, in order
+var _due: Array = []               # [instrument, note, velocity] heard since the last frame
+var _pending: Array = []           # notes of the look-ahead, in order: {cycle, note, velocity, instrument, heard}
 var _hits: Array = []              # [music seconds, peak] of the notes heard and still fading
 var _clock: float = 0.0            # seconds of music heard, the time of _hits
 var _position: float = -INF        # heard cycles at the last frame, below 0 in the count-in
 var _cycle_sec: float = 0.0        # seconds one cycle lasts, as last measured
-var _ask_at: float = 0.0           # the position at which to ask again
-var _queue := PackedStringArray()  # instruments still to ask about, a frame apart
+var _lookahead: Lookahead
+var _seen: int = -1                # the version of its answer that _pending has
 var _written: float = -1.0         # the envelope last written, -1: write again
-# What was there before the first write.
-var _property_held: bool = false
-var _property_before: Variant
-var _material: ShaderMaterial
-var _uniform: StringName
-var _uniform_before: Variant
-var _uniform_base: Variant
+var _holding: Array = []           # [property's, uniform's] key of _holds this node uses, or null
+var _names_checked: bool = false
 
 ## The envelope now, 0..1, before [member minimum] and [member maximum].
 func get_value() -> float:
@@ -159,6 +250,10 @@ func get_value() -> float:
 
 func _ready() -> void:
 	set_process(not Engine.is_editor_hint())
+
+func _enter_tree() -> void:
+	if not Engine.is_editor_hint():
+		_connect_player()
 
 func _notification(what: int) -> void:
 	if Engine.is_editor_hint():
@@ -170,13 +265,36 @@ func _notification(what: int) -> void:
 func _exit_tree() -> void:
 	_disconnect_player()
 
-func _forget() -> void:
+func _validate_property(property: Dictionary) -> void:
+	if property.name == "target_property":
+		property.hint = PROPERTY_HINT_ENUM_SUGGESTION
+		property.hint_string = ",".join(_suggestions())
+
+# The float, vector and color properties of the target, and their parts.
+func _suggestions() -> PackedStringArray:
+	var out := PackedStringArray()
+	if not is_instance_valid(target):
+		return out
+	var parts := {TYPE_VECTOR2: ["x", "y"], TYPE_VECTOR3: ["x", "y", "z"], TYPE_VECTOR4: ["x", "y", "z", "w"], TYPE_COLOR: ["r", "g", "b", "a"]}
+	for info: Dictionary in target.get_property_list():
+		var type: int = info["type"]
+		if int(info["usage"]) & PROPERTY_USAGE_EDITOR and (type == TYPE_FLOAT or parts.has(type)):
+			out.append(info["name"])
+			for part: String in parts.get(type, []):
+				out.append("%s:%s" % [info["name"], part])
+	return out
+
+func _changed_notes() -> void:
 	_pending.clear()
-	_queue.clear()
+	_seen = -1
+	_names_checked = false
+
+func _forget() -> void:
+	_due.clear()
 	_hits.clear()
+	_leave_lookahead()
 	_position = -INF
 	_value = 0.0
-	_stale = true
 
 # The player followed, or null.
 func _find_player() -> CuePlayer:
@@ -185,62 +303,126 @@ func _find_player() -> CuePlayer:
 	var parent := get_parent()
 	return parent as CuePlayer if parent is CuePlayer else null
 
-func _on_upcoming_changed() -> void:
-	_stale = true
-	_answers_at.clear()
+func _connect_player() -> void:
+	var music := _find_player()
+	if music != null and is_instance_valid(_connected) and music == _connected:
+		return
+	_disconnect_player()
+	if music == null:
+		return
+	_changed_notes()
+	_position = -INF
+	music.note_played.connect(_on_note_played)
+	_connected = music
+	# Runs after the player, so that a note is shown on the frame it is reported.
+	process_priority = maxi(process_priority, music.process_priority + 1)
 
 func _disconnect_player() -> void:
-	if is_instance_valid(_connected) and _connected.upcoming_notes_changed.is_connected(_on_upcoming_changed):
-		_connected.upcoming_notes_changed.disconnect(_on_upcoming_changed)
+	_leave_lookahead()
+	if is_instance_valid(_connected) and _connected.note_played.is_connected(_on_note_played):
+		_connected.note_played.disconnect(_on_note_played)
 	_connected = null
+
+func _on_note_played(instrument: String, note: int, velocity: float) -> void:
+	if can_process() and _follows(_connected, instrument):
+		_due.append([instrument, note, velocity])
+
+func _follows(music: CuePlayer, instrument: String) -> bool:
+	if instruments.has(instrument):
+		return true
+	if music.catalog == null:
+		return false
+	if role != "":
+		return music.catalog.role(instrument) == role
+	return instruments.is_empty() and not music.catalog.is_silent(instrument)
+
+# A sentence for every name in instruments and role that the catalog does not have.
+func _unknown_names(catalog: CueCatalog) -> PackedStringArray:
+	var out := PackedStringArray()
+	for instrument: String in instruments:
+		if not catalog.has_instrument(instrument):
+			out.append("Unknown instrument \"%s\"." % instrument)
+	if role != "" and not Array(catalog.instrument_names()).any(func(n: String) -> bool: return catalog.role(n) == role):
+		out.append("No instrument of the catalog has the role \"%s\"." % role)
+	return out
 
 func _process(delta: float) -> void:
 	if Engine.is_editor_hint():
 		return
-	var music := _find_player()
-	if music != _connected or not is_instance_valid(_connected):
-		_disconnect_player()
-		if music != null:
-			music.upcoming_notes_changed.connect(_on_upcoming_changed)
-			_connected = music
-		_pending.clear()
-		_position = -INF
-		_stale = true
-	var due: Array = []
+	_connect_player()
+	var music := _connected if is_instance_valid(_connected) else null
+	if music != null and not _names_checked and music.catalog != null:
+		_names_checked = true
+		for warning: String in _unknown_names(music.catalog):
+			push_warning("CueReactive: " + warning)
+	var heard := _due
+	_due = []
 	if music != null and music.is_playing():
-		due = _follow(music)
+		_follow(music, delta)
 	else:
 		# Stopped: what was heard fades out in the game's time.
 		_pending.clear()
+		if _lookahead != null:
+			_lookahead.forget()
 		_position = -INF
-		_stale = true
 		_clock += delta
+	for note: Array in heard:
+		_hear(note, delta)
 	_update_value()
-	for note: Dictionary in due:
+	for note: Array in heard:
 		# A handler may remove this node.
 		if not is_inside_tree():
 			return
-		hit.emit(note["instrument"], note["note"], note["velocity"])
+		hit.emit(note[0], note[1], note[2])
 
-# Moves on with the heard music; returns the notes that are now heard.
-func _follow(music: CuePlayer) -> Array:
+# Moves on with the heard music.
+func _follow(music: CuePlayer, delta: float) -> void:
 	var now := _read_position(music)
 	if now < _position - _EPS:
 		# The cue was started again.
 		_pending.clear()
-		_stale = true
 		_position = -INF
 	if _position > -INF:
 		_clock += maxf(0.0, now - _position) * _cycle_sec
 	_position = now
-	var due: Array = []
-	while not _pending.is_empty() and float(_pending[0]["cycle"]) <= now + _EPS:
-		var note: Dictionary = _pending.pop_front()
-		var peak := clampf(note["velocity"], 0.0, 1.0) if use_velocity else 1.0
-		_hits.append([_clock - maxf(0.0, now - float(note["cycle"])) * _cycle_sec, peak])
-		due.append(note)
-	_ask(music, now)
-	return due
+	if anticipate_ms <= 0.0:
+		_leave_lookahead()
+		return
+	if _lookahead == null or _lookahead.owner_id != music.get_instance_id():
+		_lookahead = Lookahead.of(music)
+		_seen = -1
+	_lookahead.reaches[get_instance_id()] = anticipate_ms / 1000.0
+	_lookahead.update(music, now, _cycle_sec, delta)
+	if _seen == _lookahead.version:
+		return
+	_seen = _lookahead.version
+	var from := maxf(now, _lookahead.from) + _EPS
+	_pending = _pending.filter(func(note: Dictionary) -> bool: return float(note["cycle"]) <= from)
+	for note: Dictionary in _lookahead.notes:
+		if float(note["cycle"]) > from and _follows(music, note["instrument"]):
+			_pending.append(note.duplicate())
+	_pending.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["cycle"] < b["cycle"])
+
+func _leave_lookahead() -> void:
+	if _lookahead != null:
+		_lookahead.reaches.erase(get_instance_id())
+		_lookahead = null
+	_pending.clear()
+
+# A note is heard. If the look-ahead told of it, that entry has its exact time and shows it already;
+# if not (no look-ahead, a late change, a long frame), it starts here.
+func _hear(note: Array, delta: float) -> void:
+	for entry: Dictionary in _pending:
+		var since := (_position - float(entry["cycle"])) * _cycle_sec
+		if since < -0.005:
+			break
+		if not entry.has("heard") and entry["instrument"] == note[0] and entry["note"] == note[1] and since <= delta + 0.05:
+			entry["heard"] = true
+			return
+	_hits.append([_clock, _peak(note[2])])
+
+func _peak(velocity: float) -> float:
+	return clampf(velocity, 0.0, 1.0) if use_velocity else 1.0
 
 # The heard position in cycles. CuePlayer gives 0 until cycle 0 is heard: the time left to it says
 # how far before it the music is. The same time to a later bar line gives the length of a cycle,
@@ -260,66 +442,6 @@ func _read_position(music: CuePlayer) -> float:
 		_cycle_sec = to_bar / left
 	return cycle
 
-# Takes the notes to come from the player: a query of its patterns, so not for every frame. After a
-# change every instrument at once; to look further ahead, one query a frame for all followers, as
-# what is known reaches far enough to wait for that.
-func _ask(music: CuePlayer, now: float) -> void:
-	var all := _stale
-	if _stale or now >= _ask_at:
-		_stale = false
-		_ask_at = now + _ASK_EVERY
-		_queue = _followed(music)
-		if all:
-			_pending = _pending.filter(func(note: Dictionary) -> bool:
-				return float(note["cycle"]) <= now + _EPS or _queue.has(note["instrument"]))
-	var cycles := (anticipate_ms / 1000.0 + _SPARE_SEC) / _cycle_sec + _ASK_EVERY
-	while not _queue.is_empty():
-		var at := [Engine.get_process_frames(), music.get_instance_id(), music.get_current_cycle()]
-		if at != _answers_at:
-			_answers_at = at
-			_answers = {}
-			_queried = false
-		var instrument := _queue[0]
-		var answer: Array = _answers.get(instrument, [-1.0, []])
-		if float(answer[0]) < cycles:
-			if _queried and not all:
-				return
-			_queried = true
-			answer = [cycles, music.get_upcoming_notes(instrument, cycles)["notes"]]
-			_answers[instrument] = answer
-		_queue.remove_at(0)
-		_take(music, instrument, answer[1], now)
-
-# Puts an answer in the place of what was known of the instrument.
-func _take(music: CuePlayer, instrument: String, notes: Array, now: float) -> void:
-	# The music moves on while the player is asked: what has just come to be heard is in no later
-	# answer, so it stays from the old list.
-	var heard := music.get_heard_cycle()
-	var from := (maxf(now, heard) if heard > 0.0 else now) + _EPS
-	_pending = _pending.filter(func(note: Dictionary) -> bool:
-		return note["instrument"] != instrument or float(note["cycle"]) <= from)
-	for note: Dictionary in notes:
-		if float(note["cycle"]) > from:
-			var own := note.duplicate()
-			own["instrument"] = instrument
-			_pending.append(own)
-	_pending.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["cycle"] < b["cycle"])
-
-# The instruments of the loaded cue that are followed.
-func _followed(music: CuePlayer) -> PackedStringArray:
-	var out := PackedStringArray()
-	var catalog := music.catalog
-	if catalog == null:
-		return out
-	var all := instruments.is_empty() and role == ""
-	for group: Variant in music.pairs:
-		for name: String in music.pairs[group]:
-			if out.has(name):
-				continue
-			if instruments.has(name) or (role != "" and catalog.role(name) == role) or (all and not catalog.is_silent(name)):
-				out.append(name)
-	return out
-
 func _update_value() -> void:
 	var attack := attack_ms / 1000.0
 	var decay := decay_ms / 1000.0
@@ -327,13 +449,14 @@ func _update_value() -> void:
 	var over := maxf(attack, anticipate) - anticipate + Envelope.TAIL * maxf(decay, 0.001)
 	while not _hits.is_empty() and _clock - float(_hits[0][0]) > over:
 		_hits.pop_front()
+	while not _pending.is_empty() and (_position - float(_pending[0]["cycle"])) * _cycle_sec > over:
+		_pending.pop_front()
 	var value := Envelope.value_at(_hits, _clock, attack, decay, anticipate)
 	for note: Dictionary in _pending:
 		var since := (_position - float(note["cycle"])) * _cycle_sec
 		if since < -anticipate:
 			break
-		var peak := clampf(note["velocity"], 0.0, 1.0) if use_velocity else 1.0
-		value = maxf(value, peak * Envelope.shape(since, attack, decay, anticipate))
+		value = maxf(value, _peak(note["velocity"]) * Envelope.shape(since, attack, decay, anticipate))
 	var changed := value != _value
 	_value = value
 	if value != _written:
@@ -341,31 +464,72 @@ func _update_value() -> void:
 	if changed:
 		value_changed.emit(value)
 
+static func _is_usable(value: Variant) -> bool:
+	return typeof(value) in [TYPE_FLOAT, TYPE_INT, TYPE_VECTOR2, TYPE_VECTOR3, TYPE_VECTOR4, TYPE_COLOR]
+
 func _write(value: float) -> void:
-	_written = value
 	if not is_instance_valid(target):
+		_restore()
+		_written = value
 		return
-	var output := lerpf(minimum, maximum, value)
-	if not target_property.is_empty():
-		var path := target_property.get_as_property_path()
-		if not _property_held:
-			_property_before = target.get_indexed(path)
-			_property_held = _is_usable(_property_before)
-		if _property_held:
-			target.set_indexed(path, _scaled(_property_before, output))
-	if shader_uniform != &"":
-		if _material == null:
-			_material = _find_material()
-			if _material != null:
-				_uniform = shader_uniform
-				_uniform_before = _material.get_shader_parameter(_uniform)
-				_uniform_base = _uniform_before
-				if _uniform_base == null and _material.shader != null:
-					_uniform_base = RenderingServer.shader_get_parameter_default(_material.shader.get_rid(), _uniform)
-				if _uniform_base == null:
-					_uniform_base = _one_of(_material, _uniform)
-		if _material != null:
-			_material.set_shader_parameter(_uniform, _scaled(_uniform_base, output))
+	_written = value
+	if _holding.is_empty():
+		_holding = [_take_property(), _take_uniform()]
+	for held: Variant in _holding:
+		if held == null:
+			continue
+		var hold: Hold = _holds[held[0]]
+		hold.users[get_instance_id()] = [held[1], value, minimum, maximum]
+		hold.write()
+
+# [key of the hold, parts below its property] for target_property, or null.
+func _take_property() -> Variant:
+	if target_property == "":
+		return null
+	var path := NodePath(target_property).get_as_property_path()
+	if not _is_usable(target.get_indexed(path)):
+		return null
+	var owner: Object = target
+	var at := 0
+	while at < path.get_subname_count() - 1 and owner.get(path.get_subname(at)) is Object:
+		owner = owner.get(path.get_subname(at))
+		at += 1
+	var first := String(path.get_subname(at))
+	var parts := PackedStringArray()
+	for i in range(at + 1, path.get_subname_count()):
+		parts.append(path.get_subname(i))
+	var uniform := owner is ShaderMaterial and first.begins_with("shader_parameter/")
+	if uniform:
+		first = first.trim_prefix("shader_parameter/")
+	return [_hold(owner, StringName(first), uniform), ":".join(parts)]
+
+func _take_uniform() -> Variant:
+	if shader_uniform == &"":
+		return null
+	var material := _find_material()
+	return null if material == null else [_hold(material, shader_uniform, true), ""]
+
+# The key of the hold on this property or uniform, made with its present value if nobody has it.
+static func _hold(owner: Object, property: StringName, uniform: bool) -> Array:
+	var key := [owner.get_instance_id(), property, uniform]
+	if not _holds.has(key):
+		var hold := Hold.new()
+		hold.owner = owner
+		hold.name = property
+		hold.uniform = uniform
+		if uniform:
+			var material := owner as ShaderMaterial
+			hold.original = material.get_shader_parameter(property)
+			hold.base = hold.original
+			if hold.base == null and material.shader != null:
+				hold.base = RenderingServer.shader_get_parameter_default(material.shader.get_rid(), property)
+			if hold.base == null:
+				hold.base = _one_of(material, property)
+		else:
+			hold.original = owner.get(property)
+			hold.base = hold.original
+		_holds[key] = hold
+	return key
 
 # For a uniform without a value to read: white or ones for a color or a vector uniform, else null.
 static func _one_of(material: ShaderMaterial, uniform: StringName) -> Variant:
@@ -376,30 +540,16 @@ static func _one_of(material: ShaderMaterial, uniform: StringName) -> Variant:
 				return ones.get(u["type"])
 	return null
 
-static func _is_usable(value: Variant) -> bool:
-	return typeof(value) in [TYPE_FLOAT, TYPE_INT, TYPE_VECTOR2, TYPE_VECTOR3, TYPE_VECTOR4, TYPE_COLOR]
-
-# The value to write where `before` was: the number itself, or a vector or color times it.
-static func _scaled(before: Variant, output: float) -> Variant:
-	match typeof(before):
-		TYPE_VECTOR2, TYPE_VECTOR3, TYPE_VECTOR4:
-			return before * output
-		TYPE_COLOR:
-			var color: Color = before
-			return Color(color.r * output, color.g * output, color.b * output, color.a)
-	return output
-
-# Puts back what was there before the first write.
+# Lets go of what this node holds: the last one to do so puts the old value back.
 func _restore() -> void:
-	if _property_held and is_instance_valid(target):
-		target.set_indexed(target_property.get_as_property_path(), _property_before)
-	if _material != null:
-		_material.set_shader_parameter(_uniform, _uniform_before)
-	_property_held = false
-	_property_before = null
-	_material = null
-	_uniform_before = null
-	_uniform_base = null
+	for held: Variant in _holding:
+		if held == null or not _holds.has(held[0]):
+			continue
+		var hold: Hold = _holds[held[0]]
+		hold.release(get_instance_id())
+		if hold.users.is_empty():
+			_holds.erase(held[0])
+	_holding = []
 	_written = -1.0
 
 func _find_material() -> ShaderMaterial:
@@ -423,12 +573,14 @@ func _get_configuration_warnings() -> PackedStringArray:
 	var out := PackedStringArray()
 	if _find_player() == null:
 		out.append("No CuePlayer: set \"player\" or make this node a child of one.")
+	if not instruments.is_empty() or role != "":
+		out.append_array(_unknown_names(CueCatalog.load_project()))
 	if not is_instance_valid(target):
 		out.append("No target: nothing is changed (get_value() and the signals still work).")
 		return out
-	if target_property.is_empty() and shader_uniform == &"":
+	if target_property == "" and shader_uniform == &"":
 		out.append("Set \"target_property\" or \"shader_uniform\".")
-	if not target_property.is_empty() and not _is_usable(target.get_indexed(target_property.get_as_property_path())):
+	if target_property != "" and not _is_usable(target.get_indexed(NodePath(target_property).get_as_property_path())):
 		out.append("The target has no float, vector or color property \"%s\"." % target_property)
 	if shader_uniform != &"":
 		var material := _find_material()

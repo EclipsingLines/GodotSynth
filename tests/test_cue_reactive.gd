@@ -59,6 +59,9 @@ func _process(_delta: float) -> bool:
 	_test_targets()
 	_test_restore()
 	_test_warnings()
+	_test_shared()
+	_test_lookahead()
+	_test_no_starving()
 	_drop()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
 	quit(0 if failures.is_empty() else 1)
@@ -191,7 +194,9 @@ func _test_timing() -> void:
 	_check_peaks("peak on the hit after a tempo change", trace.filter(func(s: Array) -> bool: return s[0] > RATE), onsets, 735)
 	var at: int = onsets[7]
 	var later: Array = trace.filter(func(s: Array) -> bool: return s[0] >= at + 4410)[0]
-	var want: float = 0.8 * exp(-3.0 * (later[0] - at) / RATE / 0.1)   # the kick has velocity 0.8
+	# Without a look-ahead the fall counts from the frame that reports the note.
+	var first: int = trace.filter(func(s: Array) -> bool: return s[0] >= at - 1)[0][0]
+	var want: float = 0.8 * exp(-3.0 * (later[0] - first) / RATE / 0.1)   # the kick has velocity 0.8
 	check("the decay is in seconds at the new tempo", absf(later[1] - want) < 0.005, "%f %f" % [later[1], want])
 
 func _test_anticipation() -> void:
@@ -208,6 +213,7 @@ func _test_anticipation() -> void:
 	check("anticipation: the peak is on the hit", absf(node.get_value() - 0.8) < 0.001, str(node.get_value()))
 	check("anticipation: the signal is on the hit", hits.size() == 2 and absi(hits[1]["frame"] - beat) <= 1, str(hits))
 	# Across a bar line, where the notes were asked for long before.
+	_trace(node, RATE - 6000, 735)
 	_step(_at(RATE - 2205))
 	check("anticipation across a bar line", absf(node.get_value() - 0.4) < 0.01, str(node.get_value()))
 
@@ -297,10 +303,10 @@ func _test_targets() -> void:
 		root.add_child(n)
 		nodes.append(n)
 	var kick := {"instruments": PackedStringArray(["kick"]), "use_velocity": false}
-	var energy := _add(kick.merged({"target": light, "target_property": ^"energy", "minimum": 1.0, "maximum": 3.0}))
-	_add(kick.merged({"target": sprite, "target_property": ^"scale", "minimum": 1.0, "maximum": 1.5}))
-	_add(kick.merged({"target": sprite, "target_property": ^"modulate", "minimum": 0.5, "maximum": 1.0}))
-	_add(kick.merged({"target": sprite, "target_property": ^"position:x", "maximum": 10.0}))
+	var energy := _add(kick.merged({"target": light, "target_property": "energy", "minimum": 1.0, "maximum": 3.0}))
+	_add(kick.merged({"target": sprite, "target_property": "scale", "minimum": 1.0, "maximum": 1.5}))
+	_add(kick.merged({"target": sprite, "target_property": "modulate", "minimum": 0.5, "maximum": 1.0}))
+	_add(kick.merged({"target": sprite, "target_property": "position:x", "maximum": 10.0}))
 	_add(kick.merged({"target": rect, "shader_uniform": &"glow", "minimum": 0.1, "maximum": 0.9}))
 	_add(kick.merged({"target": mesh, "shader_uniform": &"glow"}))
 	_add(kick.merged({"target": mesh, "shader_uniform": &"tint", "maximum": 2.0}))
@@ -349,7 +355,7 @@ func _test_restore() -> void:
 	for n: Node in [light, other, rect]:
 		root.add_child(n)
 		nodes.append(n)
-	var node := _add({"target": light, "target_property": ^"energy"})
+	var node := _add({"target": light, "target_property": "energy"})
 	var glow := _add({"target": rect, "shader_uniform": &"glow"})
 	_play()
 	_step(0)
@@ -408,12 +414,137 @@ func _test_warnings() -> void:
 	root.add_child(light)
 	node.target = light
 	check("warns: nothing to set", has.call("target_property") and not has.call("CuePlayer"))
-	node.target_property = ^"brightness"
+	node.target_property = "brightness"
 	check("warns: unknown property", has.call("brightness"))
-	node.target_property = ^"energy"
+	node.target_property = "energy"
 	check("no warning for a good setup", node._get_configuration_warnings().is_empty(), str(node._get_configuration_warnings()))
 	node.shader_uniform = &"glow"
 	check("warns: no shader material", has.call("ShaderMaterial"))
+
+# Several nodes on one uniform and on one property: one original, given back by the last.
+func _test_shared() -> void:
+	_make()
+	var material := ShaderMaterial.new()
+	material.shader = Shader.new()
+	material.shader.code = SHADER
+	material.set_shader_parameter("tint", Color(1.0, 0.5, 0.25))
+	_play()
+	var peaks: Array = []
+	var left: Array = []
+	for wave in 3:
+		var added: Array = []
+		for k in 3:
+			var rect := ColorRect.new()
+			rect.material = material
+			root.add_child(rect)
+			nodes.append(rect)
+			added.append(_add({"target": rect, "shader_uniform": &"tint", "minimum": 0.3, "instruments": PackedStringArray(["kick"])}))
+			added.append(_add({"target": rect, "shader_uniform": &"glow"}))
+			added.append(rect)
+			_step(735)
+		var peak := 0.0
+		for i in 60:
+			_step(735)
+			peak = maxf(peak, (material.get_shader_parameter("tint") as Color).r)
+		# The first added first, and a target before its followers.
+		added[2].free()
+		for x: Variant in added:
+			if is_instance_valid(x):
+				x.free()
+		peaks.append(peak)
+		left.append([material.get_shader_parameter("tint"), material.get_shader_parameter("glow")])
+	check("shared material: full brightness in every wave", peaks.all(func(p: float) -> bool: return p > 0.8), str(peaks))
+	check("shared material: the old values come back, unset stays unset",
+			left.all(func(l: Array) -> bool: return l[0] == Color(1.0, 0.5, 0.25) and l[1] == null), str(left))
+	_make()
+	var light := PointLight2D.new()
+	light.energy = 7.0
+	root.add_child(light)
+	nodes.append(light)
+	for reverse: bool in [false, true]:
+		var pair: Array = [_add({"target": light, "target_property": "energy", "instruments": PackedStringArray(["kick"]), "use_velocity": false}),
+				_add({"target": light, "target_property": "energy", "maximum": 5.0, "instruments": PackedStringArray(["snare"])})]
+		_play()
+		_step(0)
+		_step(_at(0))
+		check("two nodes on one property: the higher envelope counts", light.energy == 1.0, str(light.energy))
+		if reverse:
+			pair.reverse()
+		pair[0].process_mode = Node.PROCESS_MODE_DISABLED
+		pair[1].process_mode = Node.PROCESS_MODE_DISABLED
+		check("two nodes on one property: the old value comes back in either order", light.energy == 7.0, str(light.energy))
+		pair[0].free()
+		pair[1].free()
+	var sprite := Sprite2D.new()
+	sprite.scale = Vector2(2.0, 3.0)
+	root.add_child(sprite)
+	nodes.append(sprite)
+	var whole := _add({"target": sprite, "target_property": "scale", "minimum": 2.0, "maximum": 2.0})
+	var part := _add({"target": sprite, "target_property": "scale:x", "minimum": 5.0, "maximum": 5.0})
+	_step(735)
+	check("a property and a part of it", sprite.scale == Vector2(5.0, 6.0), str(sprite.scale))
+	whole.free()
+	part.free()
+	check("a property and a part of it: both gone", sprite.scale == Vector2(2.0, 3.0), str(sprite.scale))
+	var suggested: PackedStringArray = _add({"target": sprite})._suggestions()
+	check("property suggestions", suggested.has("scale") and suggested.has("modulate:a") and not suggested.has("texture"), str(suggested.size()))
+
+# The look-ahead is one for the player, and only for those that rise before the hit.
+func _test_lookahead() -> void:
+	_make()
+	var plain := _add({"role": "drums"})
+	_play()
+	_trace(plain, RATE, 735)
+	check("no anticipation: nothing is asked ahead", not cp.has_meta(&"_cue_lookahead"))
+	var near := _add({"instruments": PackedStringArray(["kick"]), "anticipate_ms": 50.0})
+	var far := _add({"instruments": PackedStringArray(["hat"]), "anticipate_ms": 500.0, "use_velocity": false, "decay_ms": 1.0})
+	_step(735)
+	var shared: Variant = cp.get_meta(&"_cue_lookahead")
+	check("one look-ahead for the followers of a player", near._lookahead == shared and far._lookahead == shared)
+	var versions: int = shared.version
+	_trace(near, 2 * RATE, 735)
+	check("asked about every 100 ms, not every frame", shared.version - versions >= 8 and shared.version - versions <= 12, str(shared.version - versions))
+	# Longer than the player has scheduled: the patterns are asked.
+	_trace(near, 3 * RATE - 17640, 735)
+	_step(_at(3 * RATE - 11025))
+	check("anticipation of half a second", absf(far.get_value() - 0.5) < 0.05, str(far.get_value()))
+	near.free()
+	far.free()
+	check("the last one leaves the look-ahead", shared.reaches.is_empty())
+	var all: Dictionary = cp.get_upcoming_notes("", 1.0)
+	var names: Array = all["notes"].map(func(n: Dictionary) -> String: return n["instrument"])
+	check("get_upcoming_notes(\"\"): every instrument, named", names.has("kick") and names.has("hat") and names.has("bass")
+			and cp.get_upcoming_notes("hat", 1.0)["notes"][0]["instrument"] == "hat", str(names.size()))
+	# Overlapping hits through the node, and silent markers left out without a filter.
+	_make("tempo 240\nstate a:\n  s(\"kick*16\")\n  s(\"marker*3\")\n")
+	var node := _add({"use_velocity": false, "decay_ms": 500.0, "anticipate_ms": 100.0})
+	var named := _add({"instruments": PackedStringArray(["marker"])})
+	_play()
+	var trace := _trace(node, RATE, 735)
+	check("overlapping hits do not add up", trace.map(func(t: Array) -> float: return t[1]).max() <= 1.0, "")
+	var of := func(n: Node) -> int: return hits.filter(func(h: Dictionary) -> bool: return h["node"] == n and h["instrument"] == "marker").size()
+	check("silent markers only when named", of.call(node) == 0 and of.call(named) >= 3, "%d %d" % [of.call(node), of.call(named)])
+	var warned := _add({"instruments": PackedStringArray(["kik"]), "role": "drum"})
+	check("warns: unknown instrument and role", "\n".join(warned._get_configuration_warnings()).contains("kik")
+			and "\n".join(warned._get_configuration_warnings()).contains("\"drum\""), str(warned._get_configuration_warnings()))
+
+# One node per instrument at low frame rates and a fast tempo: every note reaches its node.
+func _test_no_starving() -> void:
+	var names := ["kick", "snare", "hat", "bass", "pad", "lead", "arp"]
+	var source := "tempo 160 2/4\nstate a:\n"
+	for n: String in names:
+		source += "  s(\"%s*2\")\n" % n
+	for setting: Array in [[30, 0.0], [12, 0.0], [12, 80.0]]:
+		_make(source)
+		var played := {}
+		cp.note_played.connect(func(i: String, _n: int, _v: float) -> void: played[i] = played.get(i, 0) + 1)
+		var followers: Array = names.map(func(n: String) -> Node: return _add({"instruments": PackedStringArray([n]), "anticipate_ms": setting[1]}))
+		_play()
+		while clock < 8 * RATE:
+			_step(RATE / int(setting[0]))
+		var bad: Array = names.filter(func(n: String) -> bool:
+			return played.get(n, 0) < 10 or hits.filter(func(h: Dictionary) -> bool: return h["instrument"] == n).size() != played[n])
+		check("no follower is starved at %d fps, anticipate %d" % setting, bad.is_empty() and followers.size() == 7, str(bad) + str(played))
 
 class ErrorCount extends Logger:
 	var errors := 0

@@ -565,7 +565,7 @@ state loop:
     pulse.player = music
     pulse.instruments = PackedStringArray(["kick"])
     pulse.target = square
-    pulse.target_property = ^"scale"
+    pulse.target_property = "scale"
     pulse.minimum = 1.0          # its own scale between hits
     pulse.maximum = 1.5          # and half as much again on a hit
     pulse.anticipate_ms = 60.0   # starts to grow just before the kick

@@ -295,6 +295,7 @@ func offset_from_grid_ms(transport: SynthTransport, offset_ms: float, steps: int
 
 ## The notes of [param instrument] that are still to be heard, before cycle [param end_c]:
 ## those already scheduled, then those [param scheduler] will produce with its present sources.
+## [param instrument] "" is every instrument.
 func upcoming(transport: SynthTransport, scheduler: CueScheduler, scheduled_to: float, instrument: String, end_c: float) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	var heard := -1
@@ -316,8 +317,8 @@ func _add_upcoming(out: Array[Dictionary], transport: SynthTransport, catalog: C
 		if on >= end_c or transport.cycle_to_frame(on) <= heard:
 			continue
 		var note := _note_of(catalog, entry)
-		if not note.is_empty() and note["instrument"] == instrument:
-			out.append({"cycle": on, "note": note["note"], "velocity": note["velocity"]})
+		if not note.is_empty() and (instrument == "" or note["instrument"] == instrument):
+			out.append({"cycle": on, "note": note["note"], "velocity": note["velocity"], "instrument": note["instrument"]})
 
 # {instrument, note, velocity} of a scheduler entry, or {} for one that is not a note to report.
 func _note_of(catalog: CueCatalog, entry: Dictionary) -> Dictionary:
