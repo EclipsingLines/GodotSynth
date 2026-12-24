@@ -99,6 +99,9 @@ public:
 
 	virtual float process_sample(float sample, const Ref<SynthNoteContext> &context);
 	virtual void reset();
+	// Audio thread: a seeded note starts and must not hear what earlier notes
+	// left here. What is only dying away from them may go on.
+	virtual void reset_for_seed() { reset(); }
 
 	// Audio thread, when the voice this effect runs in starts a new note: resets
 	// the parameters' modulation sources. The effect's buffers are kept.

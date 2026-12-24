@@ -100,6 +100,8 @@ public:
 	// Audio thread: SynthAudioEffect::note_start() on every effect in the chain.
 	// For per-voice chains; the master chain has no note starts.
 	void note_start();
+	// Audio thread: reset_realtime() for a seeded note, by SynthAudioEffect::reset_for_seed().
+	void reset_for_seed();
 	// Audio thread: SynthAudioEffect::follows_pitch() of any effect.
 	bool follows_pitch() const {
 		for (const SynthAudioEffect *effect : effect_ptrs) {

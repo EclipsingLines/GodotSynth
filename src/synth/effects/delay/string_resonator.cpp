@@ -74,12 +74,26 @@ void SynthStringResonator::reset() {
 	clear_string();
 	fade_at = 0;
 	fade_end = 0;
+	join_end = 0;
+	last_input = 0.0f;
+	last_open = 1.0f;
 }
 
 // A new note is a new string. What the old one would still have played fades
 // out over a few milliseconds, at its own pitch, beside the new one.
 void SynthStringResonator::note_start() {
 	SynthAudioEffect::note_start();
+	fade_string();
+}
+
+// The seeded note has to start from a string as new as one that was never used,
+// which note_start() has seen to; what still fades belongs to the note before.
+void SynthStringResonator::reset_for_seed() {
+	fade_string();
+	join_end = 0;
+}
+
+void SynthStringResonator::fade_string() {
 	if (!ringing) {
 		fresh = true;
 		control = 0;
@@ -87,6 +101,11 @@ void SynthStringResonator::note_start() {
 	}
 	const int length = static_cast<int>(fade.size());
 	const int left = fade_end - fade_at; // Of an earlier fade, not yet heard
+	// An input that has ended needs no leading over, and a pluck stays as it is.
+	const bool held = std::fabs(last_input) > 1.0e-4f;
+	join_open = last_open;
+	join_at = 0;
+	join_end = 0;
 	delay.land();
 	loop_gain.land();
 	tap_delay.land();
@@ -100,6 +119,8 @@ void SynthStringResonator::note_start() {
 	}
 	fade_at = 0;
 	fade_end = length;
+	join_end = held ? length : 0;
+	last_input = 0.0f;
 	clear_string();
 }
 
@@ -129,7 +150,10 @@ void SynthStringResonator::tune(float p_pitch, float p_decay, float p_damping) {
 
 	const double total = rate / frequency - lowpass_delay + blocker_lead;
 	const double period_gain = std::pow(10.0, -3.0 / ((double)MAX(p_decay, 0.01f) * frequency));
-	const double gain = MIN(period_gain / (lowpass_gain * blocker_gain), 1.02);
+	// Above the fundamental the DC blocker passes everything, so what makes up
+	// for it there must not take a harmonic over 1. The second passes the most.
+	const double second = (1.0 - a) / std::sqrt(1.0 - 2.0 * a * std::cos(2.0 * w) + a * a);
+	const double gain = MIN(MIN(period_gain / (lowpass_gain * blocker_gain), 1.02), 0.999999 / second);
 
 	const int samples = static_cast<int>(total - ALLPASS_MIN);
 	const double fraction = total - samples;
@@ -194,7 +218,7 @@ void SynthStringResonator::update(const Ref<SynthNoteContext> &p_context) {
 	}
 }
 
-float SynthStringResonator::tick(float p_input) {
+float SynthStringResonator::tick(float p_input, float p_offset, float p_weight) {
 	const bool moving = delay.step != 0.0f;
 	const int samples = static_cast<int>(delay.value - ALLPASS_MIN);
 	if (moving) {
@@ -215,8 +239,10 @@ float SynthStringResonator::tick(float p_input) {
 	blocker_state = passed - blocker_in + blocker * blocker_state;
 	blocker_in = passed;
 
-	const float open = CLAMP((2.0f * KNEE - level) * (1.0f / KNEE), 0.0f, 1.0f);
-	float value = p_input * open + loop_gain.value * blocker_state;
+	float open = CLAMP((2.0f * KNEE - level) * (1.0f / KNEE), 0.0f, 1.0f);
+	open += (join_open - open) * p_weight;
+	last_open = open;
+	float value = (p_input - p_offset) * open + loop_gain.value * blocker_state;
 	// No denormals in the loop.
 	if (std::fabs(value) < 1.0e-15f) {
 		value = 0.0f;
@@ -228,7 +254,7 @@ float SynthStringResonator::tick(float p_input) {
 
 	const float tapped = tap_amount.value > 0.0f ? value - tap_amount.value * line.read_linear(tap_delay.value) : value;
 	line.push(value);
-	return tapped;
+	return tapped + p_offset * open;
 }
 
 float SynthStringResonator::process_sample(float sample, const Ref<SynthNoteContext> &context) {
@@ -243,7 +269,18 @@ float SynthStringResonator::process_sample(float sample, const Ref<SynthNoteCont
 	if (control == 0) {
 		update(context);
 	}
-	const float wet = tick(sample);
+	float offset = 0.0f;
+	float weight = 0.0f;
+	if (join_at < join_end) {
+		if (join_at == 0) {
+			join_offset = std::isfinite(sample) ? sample : 0.0f;
+		}
+		weight = 0.5f + 0.5f * std::cos(static_cast<float>(Math::PI) * join_at / join_end);
+		offset = join_offset * weight;
+		join_at++;
+	}
+	const float wet = tick(sample, offset, weight);
+	last_input = sample;
 	ringing = ringing || sample != 0.0f;
 	const float blend = mix.value;
 	float out = sample * (1.0f - blend) + wet * blend;

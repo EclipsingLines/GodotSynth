@@ -296,6 +296,128 @@ func test_new_notes() -> void:
 	var dry := mix(plain, [[0, 4000, 57]], 150, 1)
 	check("a note starts from silence", difference(first, dry) < 1.0e-7, "%f from the dry note" % difference(first, dry))
 
+# Notes with controls, as [on, off, midi, seed]; seed 0 is none.
+func seeded(config: SynthConfiguration, notes: Array, frames: int, polyphony := 1, block := 0) -> PackedFloat32Array:
+	var mixer := SynthOfflineMixer.new()
+	mixer.init(SR)
+	var track := mixer.add_track(config, polyphony)
+	for n: Array in notes:
+		mixer.schedule_note(track, n[2], 1.0, n[0], n[1], {"seed": n[3]} if n[3] > 0 else {})
+	if block <= 0:
+		return mono(mixer.render(frames))
+	var out := PackedVector2Array()
+	while out.size() < frames:
+		out.append_array(mixer.render(mini(block, frames - out.size())))
+	return mono(out)
+
+# A seeded note takes the voice of a ringing one: the old string still fades,
+# and after that the note is the one it is alone.
+func test_seeded_steal() -> void:
+	for wave: int in [SINE, 7]:
+		var config := va(wave, 0.02, 0.0, string_fx({"decay": 6.0, "damping": 0.0}))
+		config.mod_update_rate = 1
+		config.amplitude_modulation.source.attack = 0.02
+		var on := int(0.3 * SR) + 50
+		var s := seeded(config, [[0, 4 * SR, 57, 3], [on, 4 * SR, 60, 5]], on + SR / 2)
+		var alone := seeded(config, [[on, 4 * SR, 60, 5]], on + SR / 2)
+		var rest := PackedFloat32Array()
+		for i in s.size():
+			rest.append(s[i] - alone[i])
+		if wave == SINE:
+			var before := roughness(rest, on - 4000, on)
+			var worst := roughness(rest, on - 2, on + 600)
+			check("a seeded note lets the old string fade", peak(rest, on - 200, on) > 0.02 and worst < before * 1.6,
+					"%.5f at the steal, %.5f before" % [worst, before])
+		var from := on + int(0.005 * SR)
+		check("a seeded note repeats exactly after a steal, wave %d" % wave, peak(rest, from) == 0.0 and peak(s, from) > 0.01,
+				"%f apart" % peak(rest, from))
+
+# A held smooth exciter, its voice taken by the next note: no step at the note,
+# none a period later and none after that.
+func test_held_takeover() -> void:
+	for mode: int in [1, 0]: # Mono, and a stolen voice
+		for damping: float in [0.1, 0.45]:
+			for seed: int in [0, 4]:
+				var config := va(SINE, 0.01, 0.5, string_fx({"decay": 1.0, "damping": damping}))
+				config.voice_mode = mode
+				config.mod_update_rate = 1
+				config.headroom_db = 9.0
+				var worst := 0.0
+				var allowed := 0.0
+				# Takeovers at several places of the old wave.
+				for on: int in [22050, 22100, 22150, 22200]:
+					var s := seeded(config, [[0, 2 * SR, 57, seed], [on, 2 * SR, 64, seed]], on + 2000)
+					# The new note alone builds up as far as the level limit too.
+					var alone := seeded(config, [[on, 2 * SR, 64, seed]], on + 2000)
+					var before := roughness(s, on - 4000, on)
+					# The note itself and one period (134 samples) later.
+					var at := maxf(roughness(s, on - 2, on + 40), roughness(s, on + 100, on + 180))
+					var after := roughness(s, on - 2, s.size())
+					if at / before > worst / maxf(allowed, 1.0e-9) or allowed == 0.0:
+						worst = at
+						allowed = before
+					check("no step later, mode %d, damping %s, seed %d, at %d" % [mode, damping, seed, on],
+							after < maxf(before, roughness(alone, on, alone.size())) * 1.5, "%.5f" % after)
+				check("no step when a held note is taken, mode %d, damping %s, seed %d" % [mode, damping, seed],
+						worst < allowed * 1.3, "%.5f at the note or a period later, %.5f before" % [worst, allowed])
+
+# The harmonics of the highest notes must not grow at high rates.
+func test_high_rates() -> void:
+	for sr: int in [96000, 192000]:
+		var s := pluck(string_fx({"damping": 0.0, "decay": 20.0}, sr), 127, 3.0, sr)
+		var early := peak(s, sr / 2, sr)
+		var late := peak(s, sr * 5 / 2)
+		check("the highest note does not grow @%d" % sr, late <= early, "%.4f, later %.4f" % [early, late])
+
+# The pitch an ADSR moves, heard in the string long after a short exciter.
+func test_pitch_in_the_tail() -> void:
+	var config := va(7, 0.02, 0.0, string_fx({"decay": 6.0}))
+	config.amplitude_modulation.source.attack = 0.001
+	var fall := ADSR.new()
+	fall.attack = 0.0
+	fall.decay = 0.5
+	fall.sustain_level = 0.0
+	config.pitch_modulation.mod_amount = 1.0
+	config.pitch_modulation.mod_type = 2
+	config.pitch_modulation.mod_min = 0.0
+	config.pitch_modulation.mod_max = 12.0
+	config.pitch_modulation.source = fall
+	var s := seeded(config, [[0, 4 * SR, 60, 5]], 2 * SR)
+	var off := cents(frequency(s, hertz(60), SR, 1.0), hertz(60))
+	check("a seeded note's pitch goes on after the oscillator", absf(off) < 3.0, "%.2f cents" % off)
+	var whole := seeded(config, [[0, 4 * SR, 60, 5]], SR)
+	for block: int in [64, 977]:
+		check("and the same for block size %d" % block, difference(seeded(config, [[0, 4 * SR, 60, 5]], SR, 1, block), whole) == 0.0)
+
+# A layered sound publishes its glide, and a context used again forgets the pitch.
+func test_layered_glide_and_reuse() -> void:
+	var layer := SynthLayer.new()
+	layer.configuration = va(SINE, 0.02, 1.0)
+	var layered := SynthLayeredConfiguration.new()
+	var layers: Array[SynthLayer] = [layer]
+	layered.layers = layers
+	layered.voice_mode = 2 # Legato
+	layered.glide_time = 0.4
+	var chain := EffectChain.new()
+	chain.add_effect(string_fx({"decay": 6.0}))
+	layered.effect_chain = chain
+	# The layer is silent after its burst, so the string on the sum is heard alone.
+	layer.configuration = va(7, 0.02, 0.002)
+	var on := int(0.2 * SR)
+	var s := mix(layered, [[0, 4 * SR, 57], [on, 4 * SR, 64]], SR)
+	var half := level_at(s, on + int(0.17 * SR), 2048, hertz(60.5))
+	var ends := maxf(level_at(s, on + int(0.17 * SR), 2048, hertz(57)), level_at(s, on + int(0.17 * SR), 2048, hertz(64)))
+	check("the string on layers glides", half > ends * 1.5, "%.4f, at the ends %.4f" % [half, ends])
+	var note := context(50)
+	note.set_note(50.0)
+	var bent := va(SINE, 0.02, 1.0)
+	bent.pitch_modulation.base_value = 3.0
+	var engine := bent.create_engine()
+	engine.process_block(64, note, true)
+	check("the engine publishes on the context", absf(note.get_sounding_note() - 53.0) < 0.01, str(note.get_sounding_note()))
+	note.note_on(70, 1.0)
+	check("a context used again has its new note's pitch", note.get_sounding_note() == 70.0, str(note.get_sounding_note()))
+
 # --- level and the life of a voice ----------------------------------------
 
 func test_level() -> void:
@@ -505,6 +627,11 @@ func _initialize() -> void:
 	test_blocks_and_copies()
 	test_engine_pitch()
 	test_glide_in_the_tail()
+	test_pitch_in_the_tail()
+	test_layered_glide_and_reuse()
+	test_seeded_steal()
+	test_held_takeover()
+	test_high_rates()
 	test_key_tracking()
 	await test_published_pitch()
 	print("%d failures" % failures.size())

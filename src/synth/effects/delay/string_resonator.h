@@ -23,7 +23,7 @@ namespace godot {
 // Level: the input passes unchanged while the string is quieter than KNEE and
 // fades out from there to twice KNEE. A struck string is not touched; a
 // sustained input at the resonance, whose gain would be 1 / (1 - loop gain),
-// settles near full scale. The loop itself stays linear, so nothing distorts.
+// settles near full scale. Only the input is limited, never the loop.
 class SynthStringResonator : public SynthAudioEffect {
 	GDCLASS(SynthStringResonator, SynthAudioEffect)
 
@@ -65,6 +65,15 @@ private:
 
 	DelayLine line;
 	std::vector<float> fade; // What is left of the string before the last note
+	// A note that takes over while the input still sounds: the input steps into
+	// an empty string, and the string forgets how far it had faded the input
+	// out. Both are led over during the first samples, as many as the fade.
+	int join_at = 0;
+	int join_end = 0;
+	float join_offset = 0.0f; // The input's first value, kept out of the line
+	float join_open = 1.0f; // How open the input was before the note
+	float last_input = 0.0f;
+	float last_open = 1.0f;
 	int fade_at = 0;
 	int fade_end = 0;
 
@@ -104,8 +113,11 @@ private:
 
 	void update(const Ref<SynthNoteContext> &p_context);
 	void tune(float p_pitch, float p_decay, float p_damping);
-	// One sample of the string. p_input excites it.
-	float tick(float p_input);
+	// One sample of the string. p_input excites it. p_weight goes from 1 to 0
+	// after a takeover, and p_offset is heard but not put into the line.
+	float tick(float p_input, float p_offset = 0.0f, float p_weight = 0.0f);
+	// Renders what the string would still play into the fade, and empties it.
+	void fade_string();
 	void clear_string();
 
 protected:
@@ -117,6 +129,7 @@ public:
 	float process_sample(float sample, const Ref<SynthNoteContext> &context) override;
 	void reset() override;
 	void note_start() override;
+	void reset_for_seed() override;
 	void set_sample_rate(float p_sample_rate) override;
 	float get_tail_length() const override;
 	float get_echo_gap() const override;

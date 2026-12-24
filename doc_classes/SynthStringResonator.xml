@@ -7,7 +7,7 @@
 		A Karplus-Strong string in an effect chain: a delay line one period of the note long, fed back. A short burst from the oscillator becomes a pluck or a mallet, a held tone a bowed one, in tune with the note played.
 		It is for a sound's own [code]effect_chain[/code], where each voice has a string. It follows the pitch that voice sounds: glide, pitch modulation, [member AudioSynthPlayer.pitch_scale] and the centre of a unison. In a master chain there is no note, and it is a fixed resonator at note 60 moved by [member transpose].
 		A new note on the voice is a new string; what the old one still played fades out over 4 ms. A legato note keeps the string and moves it. Releasing a note does not damp the string: it rings for [member decay], and the voice lives until it has faded.
-		The input passes unchanged while the string is quieter than 0.7 and fades out towards 1.4, so a held input at the resonance stays near full scale. The pitch is held between 20 Hz and an eighth of the sample rate.
+		The input passes unchanged while the string is quieter than 0.7 and fades out towards 1.4, so a held input at the resonance cannot run away; on high notes with a long decay it can reach a few dB over full scale. The pitch is held between 20 Hz and an eighth of the sample rate.
 		Parameter names: [code]decay[/code], [code]damping[/code], [code]transpose[/code], [code]fine[/code], [code]position[/code], [code]mix[/code].
 		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
 	</description>

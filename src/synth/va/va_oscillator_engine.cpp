@@ -443,8 +443,10 @@ void VAOscillatorEngine::render_block(float *out, float *right, int buffer_size,
 	const bool seeded = noise_state != 0;
 	bool unusual = bad_pitch || seeded || glide_frames > 0;
 	EffectChain *chain = effect_chain.is_valid() ? effect_chain.ptr() : nullptr;
-	// A string or a tracking filter goes on gliding after the oscillator.
-	const bool tail_glides = glide_frames > 0 && chain != nullptr && chain->follows_pitch();
+	// A string or a tracking filter follows the pitch after the oscillator too.
+	const bool tail_follows = (follow_pitch || glide_frames > 0) && chain != nullptr && chain->follows_pitch();
+	const bool tail_glides = tail_follows && glide_frames > 0;
+	const bool tail_reads = tail_follows && follow_pitch;
 	// Velocity 0 and negative notes are silent; the note still runs and ends.
 	const float velocity = ctx->get_note() >= 0.0f && ctx->get_velocity() > 0.0f ? ctx->get_velocity() : 0.0f;
 
@@ -497,14 +499,21 @@ void VAOscillatorEngine::render_block(float *out, float *right, int buffer_size,
 			}
 			ending.judge(ctx, param_amplitude, param_amplitude ? cached_amplitude : 0.0f, sample_rate);
 		}
+		const bool step_starts = mod_counter == 0;
 		mod_counter = mod_counter + 1 < mod_update_rate ? mod_counter + 1 : 0;
 		const float gain = ending.next_gain(ctx);
 
 		// After the note only the effects run. The phases stop where it ended.
 		if (ending.is_ended()) {
 			last_gain = 0.0f;
-			if (unlikely(tail_glides && glide_frames > 0)) {
-				step_glide();
+			if (unlikely(tail_follows)) {
+				if (tail_glides && glide_frames > 0) {
+					step_glide();
+				}
+				// Read as before the end, so that block sizes do not matter.
+				if (tail_reads && step_starts) {
+					phase_dt = pitch_increment(context, use_fast_pitch);
+				}
 			}
 			if constexpr (UNISON) {
 				float l = 0.0f;
@@ -638,7 +647,7 @@ void VAOscillatorEngine::apply_seed() {
 	// What earlier notes left in the effects would change this one. Not while a
 	// stolen note is still fading through them: that would click.
 	if (fade_frames == 0 && effect_chain.is_valid()) {
-		effect_chain.ptr()->reset_realtime();
+		effect_chain.ptr()->reset_for_seed();
 	}
 }
 
