@@ -62,6 +62,9 @@ func _process(_delta: float) -> bool:
 	_test_shared()
 	_test_lookahead()
 	_test_no_starving()
+	_test_parts()
+	_test_stop_and_restart()
+	_test_late()
 	_drop()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
 	quit(0 if failures.is_empty() else 1)
@@ -545,6 +548,82 @@ func _test_no_starving() -> void:
 		var bad: Array = names.filter(func(n: String) -> bool:
 			return played.get(n, 0) < 10 or hits.filter(func(h: Dictionary) -> bool: return h["instrument"] == n).size() != played[n])
 		check("no follower is starved at %d fps, anticipate %d" % setting, bad.is_empty() and followers.size() == 7, str(bad) + str(played))
+
+# A node on a part of a property leaves the other parts to the game.
+func _test_parts() -> void:
+	_make()
+	var sprite := Sprite2D.new()
+	sprite.position = Vector2(100.0, 50.0)
+	root.add_child(sprite)
+	nodes.append(sprite)
+	var bob := _add({"target": sprite, "target_property": "position:y", "minimum": 50.0, "maximum": 40.0})
+	var fade := _add({"target": sprite, "target_property": "modulate:a", "minimum": 0.5})
+	_play()
+	for i in 40:
+		sprite.position.x += 2.0
+		sprite.modulate.r = 0.25
+		_step(735)
+	check("a part: the game moves the others while the node holds it", sprite.position.x == 180.0 and sprite.modulate.r == 0.25
+			and sprite.position.y != 0.0, "%s %s" % [sprite.position, sprite.modulate])
+	bob.free()
+	fade.free()
+	check("a part: only it is put back", sprite.position == Vector2(180.0, 50.0) and sprite.modulate == Color(0.25, 1.0, 1.0, 1.0),
+			"%s %s" % [sprite.position, sprite.modulate])
+	var first := _add({"target": sprite, "target_property": "position:y", "minimum": 10.0, "maximum": 10.0})
+	var second := _add({"target": sprite, "target_property": "position:y", "minimum": 20.0, "maximum": 20.0})
+	_step(735)
+	first.free()
+	check("the first of two lets go: the second still holds it", sprite.position.y == 20.0, str(sprite.position))
+	second.free()
+	check("then the old value", sprite.position.y == 50.0, str(sprite.position))
+
+# What was heard fades on when the music stops or starts again, with a look-ahead too.
+func _test_stop_and_restart() -> void:
+	for anticipate: float in [0.0, 80.0]:
+		for how: String in ["stop", "play"]:
+			_make("tempo 60\nstate a:\n  s(\"kick*4\")\n")
+			var node := _add({"use_velocity": false, "decay_ms": 1500.0, "anticipate_ms": anticipate})
+			_play()
+			_trace(node, roundi(1.2 * RATE), 735)
+			var before: float = node.get_value()
+			if how == "stop":
+				cp.stop()
+				_step(735)
+			else:
+				cp.play()
+				clock = 0
+				_step(0)
+			check("%s after a hit, anticipate %d: it keeps falling" % [how, anticipate],
+					node.get_value() <= before and node.get_value() > 0.8 * before, "%f %f" % [before, node.get_value()])
+
+# What comes after the first frame: a longer rise, a material, a state switch.
+func _test_late() -> void:
+	_make()
+	var near := _add({"anticipate_ms": 50.0})
+	var rect := ColorRect.new()
+	root.add_child(rect)
+	nodes.append(rect)
+	var glow := _add({"target": rect, "shader_uniform": &"glow", "minimum": 0.1})
+	_play()
+	_step(0)
+	_step(735)
+	var shared: Variant = near._lookahead
+	var version: int = shared.version
+	_add({"anticipate_ms": 300.0})
+	_step(100)
+	check("a longer anticipation is asked for at once", shared.version == version + 1, "%d %d" % [shared.version, version])
+	version = shared.version
+	cp.state_changed.emit("a", "b")
+	_step(100)
+	check("a heard state switch asks at once", shared.version == version + 1, "%d %d" % [shared.version, version])
+	var material := ShaderMaterial.new()
+	material.shader = Shader.new()
+	material.shader.code = SHADER
+	rect.material = material
+	_step(100)
+	check("a material given later is followed", material.get_shader_parameter("glow") != null, str(material.get_shader_parameter("glow")))
+	glow.free()
+	check("and let go", material.get_shader_parameter("glow") == null)
 
 class ErrorCount extends Logger:
 	var errors := 0

@@ -16,7 +16,8 @@ extends Node
 ## times that number (a color keeps its alpha): [code]scale[/code] with 1 and 1.3 grows by 30 % on a hit.
 ## [br]
 ## [br]While no note sounds, and after the music stops, the target is at [member minimum]. The value
-## it had before is put back when this node leaves the tree, is disabled
+## it had before (of a part such as [code]position:y[/code], only that part: the game may move the
+## others) is put back when this node leaves the tree, is disabled
 ## ([constant Node.PROCESS_MODE_DISABLED]) or is pointed elsewhere; what the game itself wrote to it
 ## in between is lost then (animate a parent node instead, or use [method get_value]). Nothing is
 ## written in the editor.
@@ -110,6 +111,7 @@ class Hold extends RefCounted:
 	var base: Variant              # what the outputs are applied to
 	var users: Dictionary = {}     # node id -> [parts below the property, envelope, minimum, maximum]
 
+	# Writes only what is followed: the other parts stay as the game has them.
 	func write() -> void:
 		if not is_instance_valid(owner) or users.is_empty():
 			return
@@ -120,18 +122,37 @@ class Hold extends RefCounted:
 		var parts := winners.keys()
 		# The whole property before its parts.
 		parts.sort()
-		var value: Variant = base
+		var value: Variant = base if winners.has("") else _get_value()
 		for part: String in parts:
 			var user: Array = winners[part]
 			value = _put(value, part.split(":", false), base, lerpf(user[2], user[3], user[1]))
 		_set_value(value)
 
+	# Puts the old value of this node's part back, then what the others follow.
 	func release(id: int) -> void:
+		if not users.has(id):
+			return
+		var part: String = users[id][0]
 		users.erase(id)
-		if not users.is_empty():
-			write()
-		elif is_instance_valid(owner):
+		if not is_instance_valid(owner):
+			return
+		# A uniform that had no value of its own gets none again.
+		if part == "" or (users.is_empty() and original == null):
 			_set_value(original)
+		else:
+			_set_value(_old(_get_value(), part.split(":", false), base))
+		write()
+
+	func _get_value() -> Variant:
+		var value: Variant = (owner as ShaderMaterial).get_shader_parameter(name) if uniform else owner.get(name)
+		return base if value == null else value
+
+	# `into` with the part that `parts` names taken from `from`.
+	static func _old(into: Variant, parts: PackedStringArray, from: Variant) -> Variant:
+		if parts.is_empty():
+			return from
+		into[parts[0]] = _old(into[parts[0]], parts.slice(1), from[parts[0]])
+		return into
 
 	func _set_value(value: Variant) -> void:
 		if uniform:
@@ -313,6 +334,7 @@ func _connect_player() -> void:
 	_changed_notes()
 	_position = -INF
 	music.note_played.connect(_on_note_played)
+	music.state_changed.connect(_on_state_changed)
 	_connected = music
 	# Runs after the player, so that a note is shown on the frame it is reported.
 	process_priority = maxi(process_priority, music.process_priority + 1)
@@ -321,7 +343,12 @@ func _disconnect_player() -> void:
 	_leave_lookahead()
 	if is_instance_valid(_connected) and _connected.note_played.is_connected(_on_note_played):
 		_connected.note_played.disconnect(_on_note_played)
+		_connected.state_changed.disconnect(_on_state_changed)
 	_connected = null
+
+func _on_state_changed(_from: String, _to: String) -> void:
+	if _lookahead != null:
+		_lookahead.forget()
 
 func _on_note_played(instrument: String, note: int, velocity: float) -> void:
 	if can_process() and _follows(_connected, instrument):
@@ -361,7 +388,7 @@ func _process(delta: float) -> void:
 		_follow(music, delta)
 	else:
 		# Stopped: what was heard fades out in the game's time.
-		_pending.clear()
+		_settle()
 		if _lookahead != null:
 			_lookahead.forget()
 		_position = -INF
@@ -369,6 +396,7 @@ func _process(delta: float) -> void:
 	for note: Array in heard:
 		_hear(note, delta)
 	_update_value()
+	_take_late_material()
 	for note: Array in heard:
 		# A handler may remove this node.
 		if not is_inside_tree():
@@ -380,7 +408,7 @@ func _follow(music: CuePlayer, delta: float) -> void:
 	var now := _read_position(music)
 	if now < _position - _EPS:
 		# The cue was started again.
-		_pending.clear()
+		_settle()
 		_position = -INF
 	if _position > -INF:
 		_clock += maxf(0.0, now - _position) * _cycle_sec
@@ -402,6 +430,14 @@ func _follow(music: CuePlayer, delta: float) -> void:
 		if float(note["cycle"]) > from and _follows(music, note["instrument"]):
 			_pending.append(note.duplicate())
 	_pending.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["cycle"] < b["cycle"])
+
+# The foretold notes that have been heard go on as hits of their own; the rest are dropped.
+func _settle() -> void:
+	for entry: Dictionary in _pending:
+		var since := (_position - float(entry["cycle"])) * _cycle_sec
+		if since >= 0.0:
+			_hits.append([_clock - since, _peak(entry["velocity"])])
+	_pending.clear()
 
 func _leave_lookahead() -> void:
 	if _lookahead != null:
@@ -480,6 +516,17 @@ func _write(value: float) -> void:
 			continue
 		var hold: Hold = _holds[held[0]]
 		hold.users[get_instance_id()] = [held[1], value, minimum, maximum]
+		hold.write()
+
+# A target may get its material after the first write.
+func _take_late_material() -> void:
+	if shader_uniform == &"" or _holding.is_empty() or _holding[1] != null or not is_instance_valid(target):
+		return
+	var held: Variant = _take_uniform()
+	if held != null:
+		_holding[1] = held
+		var hold: Hold = _holds[held[0]]
+		hold.users[get_instance_id()] = [held[1], _value, minimum, maximum]
 		hold.write()
 
 # [key of the hold, parts below its property] for target_property, or null.
