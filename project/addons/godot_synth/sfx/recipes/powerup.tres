@@ -180,3 +180,4 @@ variations = Array[ExtResource("2_xqvsq")]([SubResource("Resource_b0bfy"), SubRe
 layer = SubResource("Resource_xaaxt")
 max_shots = 2
 min_interval = 0.1
+metadata/synth_tags = PackedStringArray("sfx", "game", "pickup")

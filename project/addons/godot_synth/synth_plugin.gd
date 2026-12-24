@@ -18,6 +18,7 @@ var audition_inspector
 var cue_editor
 var cue_audition_player
 var instrument_rack
+var sound_browser
 var missing_library_dock: EditorDock
 var sound_thumbnails: EditorResourcePreviewGenerator
 var _baking: bool = false
@@ -76,6 +77,11 @@ func _enter_tree() -> void:
 	add_dock(instrument_rack)
 	instrument_rack.connect_editor()
 	
+	# Every sound of the project, to search, hear and drag onto a player
+	sound_browser = load("res://addons/godot_synth/browser/sound_dock.gd").new()
+	add_dock(sound_browser)
+	sound_browser.connect_editor()
+	
 	var fs := EditorInterface.get_resource_filesystem()
 	fs.filesystem_changed.connect(_check_cues)
 	# An edit to a cue that is not loaded raises only this one
@@ -101,6 +107,11 @@ func _exit_tree() -> void:
 		resource_saved.disconnect(_on_resource_saved)
 	if ProjectSettings.settings_changed.is_connected(_check_cues):
 		ProjectSettings.settings_changed.disconnect(_check_cues)
+	if sound_browser != null:
+		sound_browser.disconnect_editor()
+		remove_dock(sound_browser)
+		sound_browser.queue_free()
+		sound_browser = null
 	if instrument_rack != null:
 		instrument_rack.disconnect_editor()
 		remove_dock(instrument_rack)
@@ -153,6 +164,8 @@ func _build() -> bool:
 		cue_audition_player.stop()
 	if instrument_rack != null:
 		instrument_rack.panel.stop()
+	if sound_browser != null:
+		sound_browser.panel.stop()
 	return true
 
 
@@ -310,7 +323,9 @@ func _on_sources_changed(_exist: bool) -> void:
 
 
 # A saved patch may be one the playing cue uses.
-func _on_resource_saved(_resource: Resource) -> void:
+func _on_resource_saved(resource: Resource) -> void:
+	if sound_browser != null:
+		sound_browser.resource_saved(resource)
 	if instrument_rack != null:
 		instrument_rack.panel.sounds_changed.call_deferred()
 	if cue_editor != null:

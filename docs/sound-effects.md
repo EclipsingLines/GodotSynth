@@ -17,7 +17,7 @@ func _on_coin_taken() -> void:
     sfx.play("coin")
 ```
 
-Ready-made recipes: `coin`, `jump`, `laser`, `hit`, `explosion`, `footstep_grass`, `footstep_stone`, `footstep_wood`, `menu_move`, `menu_accept`, `menu_cancel`, `powerup` and `switch`. They are resources in `addons/godot_synth/sfx/recipes/`. The sounds have no position: there is no panning or distance fading yet. The ready-made recipes are loaded by path, so a project that exports only selected scenes or resources has to add `addons/godot_synth/sfx/recipes/*.tres` to its include filter.
+Ready-made recipes: `coin`, `jump`, `laser`, `hit`, `explosion`, `footstep_grass`, `footstep_stone`, `footstep_wood`, `menu_move`, `menu_accept`, `menu_cancel`, `powerup` and `switch`. They are resources in `addons/godot_synth/sfx/recipes/`. The sounds have no position: there is no panning or distance fading yet. The ready-made recipes are loaded by path, so a project that exports only selected scenes or resources has to add `addons/godot_synth/sfx/recipes/*.tres` to its include filter. The [Sounds dock](presets.html#the-sounds-dock) in the editor lists them with your own recipes: click one to hear a shot.
 
 Open `addons/godot_synth/sfx/demo/sfx_demo.tscn` and run it to click through all of them.
 

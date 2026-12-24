@@ -20,13 +20,26 @@ func _ready() -> void:
     note.note_off(note.get_absolute_time())
 ```
 
-Select a file to hear it: the inspector's play strip starts at the note the sound is made for. The thumbnail of every saved sound, yours too, is the waveform of one note (without the master effect chain). Sounds with noise differ a little from one thumbnail to the next.
+## The Sounds dock
+
+The **Sounds** dock lists every synth sound of the project: the built-in files, your own saved `SynthConfiguration` files and [sound effect recipes](sound-effects.html), each with its waveform and tags. It is a tab beside the FileSystem dock; if the tabs do not all fit, use the arrows next to them.
+
+- **Search** by name, tag or path; every word has to match. **Tags** shows only sounds that have all the checked ones, and **All / Built-in / Mine** divides what comes with the addon from the rest.
+- **Click** a sound, or press Enter or Space, to hear it at its `synth_note` (a recipe plays a shot at its own note). One sounds at a time, and a held one is let go by itself.
+- **Drag** it onto the **Configuration** slot of an `AudioSynthPlayer`, or anywhere else that takes a file.
+- **Edit** (double click or Shift+Enter) opens it in the inspector. For a built-in file it asks first, and offers a copy.
+- **Make a copy...** (Ctrl+D) saves your own version outside `addons/`, with the tags and note and nothing shared with the original, and opens it.
+- A right click also has **Show in FileSystem** and **Copy path**.
+
+Files are listed by what they are, so a new or moved sound appears by itself. Give yours tags and a note as in [Contribute a sound](#contribute-a-sound). Sounds saved inside a scene or inside another resource are not listed.
+
+Selecting a file in the FileSystem dock works too: the inspector's play strip starts at the note the sound is made for. The thumbnail of every saved sound, yours too, is the waveform of one note (without the master effect chain). Sounds with noise differ a little from one thumbnail to the next.
 
 To use a sound without the synth at run time, [bake it to WAV files](sound-effects.html#bake-to-files): **Bake to WAV...** is at the top of the inspector.
 
 ## Make your own copy
 
-A file is shared by everything that uses it. Change a preset in the inspector and save, or just save the scene, and the file inside `addons/` changes: every player that uses it sounds different, and updating the addon overwrites your work. So copy it first:
+The quickest way is **Make a copy...** in the Sounds dock. A file is shared by everything that uses it. Change a preset in the inspector and save, or just save the scene, and the file inside `addons/` changes: every player that uses it sounds different, and updating the addon overwrites your work. So copy it first. By hand:
 
 - in the FileSystem dock, right-click the file, choose **Duplicate**, save the copy outside `addons/` and use that; or
 - on a player that already has the preset, open the menu of the **Configuration** slot, choose **Make Unique (Recursive)**, then **Save As**. Plain *Make Unique* is not enough: the envelopes and effects would still be the preset's.
