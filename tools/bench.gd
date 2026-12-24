@@ -152,6 +152,19 @@ func _initialize() -> void:
 		low_pass.get_parameter("resonance").mod_amount = 0.3
 		case("va lfo+envelope %d voices" % voices, va_config([low_pass] as Array[SynthAudioEffect], true), voices)
 
+	# Unison: the copies in the middle and spread out, without and with a filter,
+	# which runs on both sides.
+	for count: int in [1, 3, 7]:
+		for spread: float in [0.0, 1.0]:
+			for filtered: bool in [false, true]:
+				var filters: Array[SynthAudioEffect] = []
+				if filtered:
+					filters.append(effect("LowPassFilter"))
+				var config := va_config(filters)
+				config.unison = count
+				config.unison_spread = spread
+				case("unison %d spread %d%s 16 voices" % [count, int(spread), " + lowpass" if filtered else ""], config, 16)
+
 	var resonator := ResonatorSynthConfiguration.new()
 	resonator.set_preset(NylonStringPreset.new())
 	case("resonator nylon string 16 voices", resonator, 16)
