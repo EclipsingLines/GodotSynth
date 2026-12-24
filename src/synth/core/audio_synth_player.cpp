@@ -770,8 +770,7 @@ void AudioSynthPlayer::schedule_gain_ramp(float p_gain, int64_t p_frame, int p_r
 }
 
 Ref<ModulatedParameter> AudioSynthPlayer::resolve_configuration_parameter(const String &p_name) const {
-	const Ref<ModulatedParameter> param = configuration->get_parameter(p_name);
-	return param.is_valid() ? param : AudioStreamGeneratorEngine::resolve_effect_parameter(configuration->get_effect_chain(), p_name);
+	return configuration->resolve_sound_parameter(p_name);
 }
 
 SynthTarget AudioSynthPlayer::resolve_master_target(const String &p_effect_name) const {

@@ -376,6 +376,22 @@ void SynthNoteContext::continue_from(const SynthNoteContext &p_old) {
 	restarts.fetch_add(1, std::memory_order_release);
 }
 
+void SynthNoteContext::follow(const SynthNoteContext &p_note, float p_semitones) {
+	absolute_time = p_note.absolute_time;
+	note_on_time = p_note.note_on_time;
+	note_time = p_note.note_time;
+	beat_clock = p_note.beat_clock;
+	note_on_beat = p_note.note_on_beat;
+	level_map = p_note.level_map;
+	note = p_note.note + p_semitones;
+	articulation = p_note.articulation;
+	if (p_note.note_state == NOTE_STATE_FINISHED) {
+		end_note();
+	} else if (!p_note.is_note_active && is_note_active) {
+		start_release(p_note.note_off_time);
+	}
+}
+
 void SynthNoteContext::finish_now() {
 	if (is_note_active) {
 		note_off_time = absolute_time;

@@ -97,6 +97,11 @@ Dictionary SynthConfiguration::get_parameters() const {
 	return parameters;
 }
 
+Ref<ModulatedParameter> SynthConfiguration::resolve_sound_parameter(const String &p_name) {
+	const Ref<ModulatedParameter> param = get_parameter(p_name);
+	return param.is_valid() ? param : AudioStreamGeneratorEngine::resolve_effect_parameter(effect_chain, p_name);
+}
+
 void SynthConfiguration::set_effect_chain(const Ref<EffectChain> &p_chain) {
 	effect_chain = p_chain;
 }

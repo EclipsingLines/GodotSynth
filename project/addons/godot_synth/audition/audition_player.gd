@@ -261,6 +261,15 @@ func mark_dirty() -> void:
 # How long a one-shot holds its note and how long a loop waits after it, in
 # seconds, going by the amplitude envelope.
 static func gate_times(config: SynthConfiguration) -> Vector2:
+	var layered := config as SynthLayeredConfiguration
+	if layered != null:
+		# As long as its slowest layer asks for.
+		var longest := Vector2.ZERO
+		for layer: SynthLayer in layered.layers:
+			if layer != null and layer.configuration != null:
+				longest = longest.max(gate_times(layer.configuration))
+		if longest != Vector2.ZERO:
+			return longest
 	var envelope := _envelope(config)
 	if envelope != null:
 		# 4 s is enough to hear a sound, unless its attack alone takes longer.

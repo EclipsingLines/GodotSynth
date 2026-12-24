@@ -98,6 +98,10 @@ public:
 	GlideMode get_glide_mode() const { return glide_mode; }
 
 	virtual Ref<AudioStreamGeneratorEngine> create_engine() const;
+
+	// Main thread: the parameter a name stands for in this sound: one of its own
+	// or "fx<i>.<param>" of its effect chain.
+	virtual Ref<ModulatedParameter> resolve_sound_parameter(const String &p_name);
 };
 
 } // namespace godot

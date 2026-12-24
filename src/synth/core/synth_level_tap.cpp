@@ -153,6 +153,9 @@ void synth_bind_levels(const Ref<AudioStreamGeneratorEngine> &p_engine, const st
 	}
 	bind_parameters(p_engine->get_parameters(), p_tap);
 	synth_bind_levels(p_engine->get_effect_chain(), p_tap);
+	for (int i = 0; i < p_engine->get_part_count(); i++) {
+		synth_bind_levels(p_engine->get_part(i), p_tap);
+	}
 }
 
 } // namespace godot

@@ -247,6 +247,10 @@ public:
 	float get_glide_offset() const { return glide_offset; }
 	void set_glide_offset(float p_semitones) { glide_offset = p_semitones; }
 
+	// Audio thread: a layer's note stays with the sound's note p_note: its times,
+	// beats and release, at a pitch p_semitones away. Velocity stays its own.
+	void follow(const SynthNoteContext &p_note, float p_semitones);
+
 	// Audio thread, mono and legato. This note goes on where p_old is: same
 	// times and level, so that envelopes and LFOs run on. Keeps note and velocity.
 	void continue_from(const SynthNoteContext &p_old);
