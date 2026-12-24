@@ -87,7 +87,10 @@ void SynthLayeredEngine::render_chunk(float *left, float *right, int frames, con
 		std::memset(right, 0, sizeof(float) * frames);
 	}
 
-	const double seconds_per_sample = 1.0 / (double)sample_rate;
+	// Counted as the virtual analog engine does, so that the layers' clocks and
+	// this one agree to the bit: a float's inverse.
+	const float inverse_rate = 1.0f / sample_rate;
+	const double seconds_per_sample = 1.0 * inverse_rate;
 	const double start = ctx->get_absolute_time();
 	const float smoothing = (float)(1.0 - std::exp(-seconds_per_sample / GAIN_SECONDS));
 	bool sounding = false;

@@ -178,6 +178,7 @@ func _initialize() -> void:
 	test_names()
 	test_macros_tempo_seed()
 	test_voices()
+	test_takeover()
 	test_level_source()
 	test_sound_effects()
 	test_stereo_and_blocks()
@@ -333,8 +334,8 @@ func test_names() -> void:
 
 	var live := mixer(layered([layer(va(SINE))]))
 	live.schedule_note(0, 57, 1.0, 0, -1)
-	live.schedule_parameter(0, "layer0.volume", 0.0, frame(0.1))
-	live.schedule_parameter(0, "layer0.volume", 1.0, frame(0.2))
+	live.schedule_parameter(0, "layer0.volume", 0.0, frame(0.101))
+	live.schedule_parameter(0, "layer0.volume", 1.0, frame(0.2013))
 	var turned := mono(live.render(frame(0.3)))
 	check("layer volume is linear", peak(turned, 0.15, 0.2) < 1.0e-4 and peak(turned, 0.25) > 0.15, "%f, %f" % [peak(turned, 0.15, 0.2), peak(turned, 0.25)])
 	# A sine of 220 Hz at 0.2 moves 0.0063 a sample at most.
@@ -401,6 +402,25 @@ func test_macros_tempo_seed() -> void:
 		m.schedule_tempo(73.0, frame(0.3), -1.0)
 	check("and a tempo change", difference(mono(changed.render(SR)), mono(changed_plain.render(SR))) < 1.0e-6)
 
+	var echoing := va(SINE, adsr(0.001, 0.03, 0.0, 0.03))
+	var beat_echo := delay(0.5, 0.5)
+	beat_echo.delay_beats = 0.25
+	echoing.effect_chain = chain([beat_echo])
+	var slow := SynthOfflineRenderer.render_note(layered([layer(echoing)]), 57, 1.0, 1.0, -1.0, SR, 512, 90.0)
+	var slow_plain := SynthOfflineRenderer.render_note(echoing, 57, 1.0, 1.0, -1.0, SR, 512, 90.0)
+	check("a delay in beats in a layer", difference(slow, slow_plain) < 1.0e-6 and peak(slow_plain, 0.15) > 0.01, "differs by %f" % difference(slow, slow_plain))
+	# Beats counted from the note's start, across a tempo change.
+	wobble.sync = 1 # Note
+	var from_note := mixer(layered([layer(pulsing)]))
+	var from_note_plain := mixer(pulsing)
+	for m: SynthOfflineMixer in [from_note, from_note_plain]:
+		m.schedule_note(0, 57, 1.0, frame(0.11), -1)
+		m.schedule_tempo(73.0, frame(0.4), -1.0)
+	check("an LFO from the note's start in a layer", difference(mono(from_note.render(SR)), mono(from_note_plain.render(SR))) < 1.0e-6)
+	var fast := SynthOfflineRenderer.render_note(layered([layer(va(SINE))]), 69, 1.0, 0.3, -1.0, 48000)
+	var fast_plain := SynthOfflineRenderer.render_note(va(SINE), 69, 1.0, 0.3, -1.0, 48000)
+	check("another sample rate", difference(fast, fast_plain) < 1.0e-6, "differs by %f" % difference(fast, fast_plain))
+
 	var hiss := va(NOISE)
 	hiss.effect_chain = chain([low_pass(4000.0)])
 	var twice := layered([layer(hiss), layer(hiss)])
@@ -424,7 +444,9 @@ func test_macros_tempo_seed() -> void:
 	random.amplitude_modulation = random_param(40.0)
 	var random_two := render(layered([layer(random), layer(random, {"transpose": 12})]), 0.5)
 	var together := add(render(random, 0.5), render(random, 0.5, 69.0))
-	check("random sources of two layers differ", difference(random_two, together) > 0.02, "differs by %f" % difference(random_two, together))
+	var random_one := render(layered([layer(random)]), 0.5)
+	check("a layer keeps the sound's own time", difference(random_one, render(random, 0.5)) < 1.0e-6, "differs by %f" % difference(random_one, render(random, 0.5)))
+	check("random sources of two layers differ", difference(random_two, together) > 0.08, "differs by %f" % difference(random_two, together))
 	var resonators := layered([layer(random), layer(pluck())])
 	check("a seed also repeats random sources", difference(seeded.call(resonators, {"seed": 3}), seeded.call(resonators, {"seed": 3})) == 0.0
 			and difference(seeded.call(resonators, {"seed": 3}), seeded.call(resonators, {"seed": 4})) > 0.01)
@@ -472,6 +494,17 @@ func test_voices() -> void:
 		var expected := add(results[1], results[2])
 		check(mode_name + " and glide as the two alone", difference(results[0], expected) < 1.0e-5 and peak(results[0], 0.5, 0.55) > 0.2,
 				"differs by %f" % difference(results[0], expected))
+
+func test_takeover() -> void:
+	# A legato note goes on in the sound: the first note's own controls must end.
+	var legato := layered([layer(va(SINE))])
+	legato.voice_mode = SynthConfiguration.VOICE_LEGATO
+	var m := mixer(legato)
+	m.schedule_note(0, 57, 1.0, 0, frame(0.4), {"layer0.pitch.note": 12.0})
+	m.schedule_note(0, 57, 1.0, frame(0.1), frame(0.3))
+	var out := mono(m.render(frame(0.3)))
+	check("a legato note ends the controls of the one before", absf(frequency(out, 0.02, 0.1) - 440.0) < 1.0 and absf(frequency(out, 0.15, 0.3) - 220.0) < 1.0,
+			"%f then %f Hz" % [frequency(out, 0.02, 0.1), frequency(out, 0.15, 0.3)])
 
 func test_level_source() -> void:
 	# A source that reads the voice mix, in a layer and in a layer's effect.
