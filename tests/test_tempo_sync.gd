@@ -741,6 +741,21 @@ func test_three_four() -> void:
 	cp.stop()
 	cp.free()
 
+# A cue whose tempo glides: the sounds' echoes and LFOs follow the same map live and in a render.
+const CHANGING := "tempo 90\nparam d = 1\ntransition a -> b on bar tempo 1\nstate a:\n  note(\"a4 ~ e4 ~\").s(\"wob\")\n  note(\"a5 ~ ~ ~\").s(\"echo\")\nstate b tempo 150:\n  note(\"a4 ~ e4 ~\").s(\"wob\")\n  note(\"a5 ~ ~ ~\").s(\"echo\")\nwhen d > 0.5 for 1: a -> b\n"
+
+func test_changing_tempo() -> void:
+	var rate := int(AudioServer.get_mix_rate())
+	var rendered := RendererScript.render(CHANGING, {"duration_cycles": 3, "sample_rate": rate, "tail_sec": 0.0}, catalog())
+	var cp := cue_player(CHANGING)
+	var played := play_cue(cp, 6.5)
+	var frames: int = mini(rendered.frames.size(), 6 * rate)
+	var difference := largest_difference((played.out as PackedVector2Array).slice(0, played.origin + frames),
+			rendered.frames.slice(0, frames), played.origin)
+	check("a cue with a changing tempo is cue_render", rendered.ok and difference < 0.0001 and cp.players["b/wob"].tempo == 150.0,
+			"%s %f %s" % [rendered.ok, difference, cp.players["b/wob"].tempo])
+	cp.free()
+
 func test_thousand() -> void:
 	var fast := CUE.replace("tempo 90", "tempo 1000")
 	var cat := catalog()
@@ -846,6 +861,7 @@ func _process(_delta: float) -> bool:
 		test_cue()
 		test_three_four()
 		test_thousand()
+		test_changing_tempo()
 		test_one_shot_positions()
 		test_one_shots_without_music()
 	for file: String in DirAccess.get_files_at(DIR):

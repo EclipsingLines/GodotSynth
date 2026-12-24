@@ -292,6 +292,8 @@ music.set_tempo(120.0)   # from the next bar line, until the next load; at most 
 
 Random choices in a cue (`?`, `choose` and the like) come from its `seed` line. To get another variation, set `override_seed` and `seed_override` before loading.
 
+**Tempo from the cue.** A cue can set the tempo itself: `state combat tempo 140:`, a glide with `transition explore -> combat on bar tempo 2`, or `bind tempo <- danger 90..140`, which follows `set_param`. Signals, `get_time_to_next()` and `judge()` follow the changes. See [Tempo](cue-language.md#tempo).
+
 ## 6. Bus and volume
 
 ```gdscript

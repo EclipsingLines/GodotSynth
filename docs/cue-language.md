@@ -58,33 +58,34 @@ bind pad.lpf <- danger 400..4000
 
 | Statement | Form | Meaning |
 |---|---|---|
-| `tempo` | `tempo 120` or `tempo 90 3/4` | BPM with an optional meter. One cycle is one bar, the default is `tempo 120 4/4`, and cps = bpm / 60 / beats per bar. The denominator is informational. At most one per file. |
+| `tempo` | `tempo 120` or `tempo 90 3/4` | BPM with an optional meter. One cycle is one bar, the default is `tempo 120 4/4`, and cps = bpm / 60 / beats per bar. The denominator is informational. At most one per file. States may have [tempos of their own](#tempo). |
 | `seed` | `seed 42` | Seed of every random function (default 0). At most one per file. |
 | `let` | `let name = expr` | Binds a pattern or a transform. Lets are resolved in file order, so a forward reference is an error (`E_UNKNOWN_IDENT`). |
 | `key` | `key D:minor` | The [key](#key-and-chords), written without quotes: at the start of a line for the file (at most one), or under a state's header for that state. |
 | `chords` | `chords "<0 5 3 4>"` | [Chords](#key-and-chords) as degrees of the key, for the file (at most one) or under a state's header, after its `key`. |
 | `param` | `param name lo..hi = default` or `param name = default` | A numeric game param. The range defaults to `0..1`, and the default must lie inside it (`E_RANGE`). |
-| `state` | `state name [hold B]:` then lines, named layers, an intro and an outro | Each line is exactly two spaces and then an expression. Blank and comment lines may sit between lines. The state plays the `stack` of its lines. It may also hold named layers, one intro and one outro. A file needs at least one state (`E_NO_STATE`), and the first state declared is the initial one. |
+| `state` | `state name [hold B] [tempo BPM]:` then lines, named layers, an intro and an outro | Each line is exactly two spaces and then an expression. Blank and comment lines may sit between lines. The state plays the `stack` of its lines. It may also hold named layers, one intro and one outro. A file needs at least one state (`E_NO_STATE`), and the first state declared is the initial one. |
 | `layer` | `layer name when param > number [margin M] [fade F]:` then lines | Inside a state, indented by two spaces; its lines are indented by four. Heard only while the condition holds. `<` works too. See [Layers](#layers). |
 | `intro`, `outro` | `intro N:` or `outro N:` then lines | Inside a state, indented by two spaces; its lines are indented by four. `N` is a whole number of bars, 1 or more. See [Intro and outro](#intro-and-outro). |
-| `transition` | `transition from -> to [on Q] [fade F] [sync] [skip outro] [fill expr]` | A switch rule. `from` is a state name or `*`; the clauses are optional and in that order. |
+| `transition` | `transition from -> to [on Q] [fade F] [tempo G] [sync] [skip outro] [fill expr]` | A switch rule. `from` is a state name or `*`; the clauses are optional and in that order. `tempo G` [glides](#tempo) to the new state's tempo over `G` cycles. |
 | `stinger` | `stinger name [on Q] [len L]: expr` | A one-shot quantized pattern played for `len` cycles (default 1). |
 | `when` | `when param > number [for B]: from -> to` | A [rule](#rules-when) that switches state by itself. `<` works too, `from` may be `*`, and `B` is in bars. |
 | `bind` | `bind inst.control <- param [lo..hi]` | Continuously maps a param onto an instrument control. The control range defaults to the catalog's range for that control. A change glides there over the scheduling window (see below). |
+| `bind tempo` | `bind tempo <- param lo..hi` | The [tempo](#tempo) follows a param, between two numbers of BPM. |
 
 Every keyword, with the form it is written in:
 
 <!-- BEGIN GENERATED: keywords -->
 | Keyword | Form | What it does |
 |---|---|---|
-| `tempo` | `tempo bpm [beats/unit]` | Beats per minute and meter. One cycle is one bar. |
+| `tempo` | `tempo bpm [beats/unit]` | Beats per minute and meter. One cycle is one bar. A state's header may give the state its own (tempo bpm), a transition may glide to it (tempo cycles), and bind tempo lets a param drive it. |
 | `seed` | `seed number` | Seed of every random function. |
 | `let` | `let name = expr` | Names a pattern or a transform, to use further down. |
 | `param` | `param name [lo..hi] = default` | A number the game can set. The range is 0..1 when left out. |
-| `state` | `state name [hold bars]:` | A state of the music. Its lines follow, indented two spaces, with layers, an intro and an outro among them. |
-| `transition` | `transition from -> to [on quant] [fade cycles] [sync] [skip outro] [fill expr]` | How to switch between states. from may be * for any state. |
+| `state` | `state name [hold bars] [tempo bpm]:` | A state of the music. Its lines follow, indented two spaces, with layers, an intro and an outro among them. |
+| `transition` | `transition from -> to [on quant] [fade cycles] [tempo cycles] [sync] [skip outro] [fill expr]` | How to switch between states. from may be * for any state. |
 | `stinger` | `stinger name [on quant] [len cycles]: expr` | A short phrase the game can play over the music. |
-| `bind` | `bind instrument.control <- param [lo..hi]` | Makes a param move an instrument's control. |
+| `bind` | `bind instrument.control <- param [lo..hi]  |  bind tempo <- param lo..hi` | Makes a param move an instrument's control, or the tempo (between two numbers of BPM, read on each beat). |
 | `on` | `on quant` | When a transition or stinger happens: now, beat, bar, N beats or N bars. |
 | `fade` | `fade cycles` | Crossfades a transition over this many cycles. |
 | `fill` | `fill expr` | A pattern played along with the switch. |
@@ -342,6 +343,45 @@ The game only reports numbers; the cue says when the state changes. A rule is a 
 - **At the start.** A param set before `play()` counts from cycle 0. A rule without `for` that holds there switches at once, as `set_state` right after `play()` would.
 - **Windows.** The points where rules switch depend on where the param changes took effect, not on how long the scheduler's windows are. After a long hitch, every switch that fell due in it is made, in order. A change of a param takes effect at the next window.
 
+### Tempo
+
+A cue plays at the tempo of its `tempo` line. A state may have its own, and a transition may glide to it:
+
+```cue
+tempo 100
+
+state explore:
+  n("<0 2 4>").scale("D3:minor").s("pad")
+
+state combat hold 4 tempo 140:
+  s("kick*4")
+  s("hat*8").gain(0.4)
+
+transition explore -> combat on bar fade 1 tempo 2
+transition combat -> explore on bar tempo 4
+```
+
+Or the tempo follows a game value, such as a timer that runs out:
+
+```cue
+tempo 100
+param hurry 0..1 = 0
+
+state level:
+  s("kick*4")
+  n("0 2 4 7").scale("D4:minor").s("lead")
+
+bind tempo <- hurry 100..150
+```
+
+- **State tempo.** `state name tempo BPM:`, with `hold` in either order. Everything of the state plays at it: intro, lines, layers and outro. A state without one plays at the tempo of the file's `tempo` line. The meter is that of the file for every state; a state takes a number of BPM alone.
+- **At a switch** the tempo changes where the new state comes in: at the switch point, or after the outro, which plays at the old tempo. Stingers and `play_quantized` sounds follow the tempo of the moment. During a crossfade both states play at the new tempo.
+- **Glide.** `tempo G` on a transition moves there over `G` cycles from where the new state comes in, linear in BPM, in steps of 1/16 bar (longer steps past 16 bars). A switch during a glide starts from the tempo there is. Without it the tempo steps.
+- **Bound tempo.** `bind tempo <- param lo..hi` puts the param's range on `lo` to `hi` BPM (`lo` may be the higher). It is read on each beat and glided to over that beat, so a change is heard up to a beat plus the lookahead after `set_param`. The value at the start counts at once. The bind is the only owner of the tempo: state tempos, `tempo` on a transition and `CuePlayer.set_tempo()` cannot be used with it (`E_BIND_CONFLICT`; `set_tempo` warns and returns false). The `tempo` line then gives the meter, and the tempo of sounds played while the cue is stopped is that of the param.
+- **Notes keep their length.** A note that is sounding when the tempo changes ends where it was going to when it started. `.gain()` and other values of a note are as written; delays and LFOs in beats follow the new tempo.
+- **A sound that waits.** A `play_quantized` sound that already waits for a grid point keeps the audio frame it was given: if the tempo changes before that point (a switch, a bound tempo), it lands beside the grid.
+- **From code.** `CuePlayer.set_tempo(bpm)` sets the tempo from the next bar line, also over the playing state's own, and takes the place of the file's `tempo` line for the states without one: the next switch to a state with a tempo of its own plays that. `get_tempo()` is the tempo at the end of what is scheduled, a little ahead of what is heard.
+
 ### Key and chords
 
 A cue says its key once, and both its patterns and the game's sound effects use it.
@@ -390,9 +430,9 @@ Every diagnostic is `{code, message, line, col, severity}` with 1-based line and
 | `E_KIND` | A pattern is used where a transform is required, or the other way round. |
 | `E_DUPLICATE` | A name is declared twice, or a state has two intros or two outros. |
 | `E_RESERVED` | A user name is a keyword or a library function. |
-| `E_RANGE` | A param default, tempo or range is out of bounds, the length of an intro or outro is not a whole number of bars of 1 or more, or a `for` or `hold` is not above 0. |
+| `E_RANGE` | A param default, tempo or range is out of bounds, the length of an intro or outro is not a whole number of bars of 1 or more, or a `for`, a `hold`, a state's tempo or a bound tempo is not above 0. |
 | `E_NO_STATE` | The file declares no state. |
-| `E_BIND_CONFLICT` | A bind targets a control that a pattern also sets on the same instrument. |
+| `E_BIND_CONFLICT` | A bind targets a control that a pattern also sets on the same instrument, or a `bind tempo` stands beside state tempos or a transition's `tempo`. |
 | `E_BIND_CONTROL` | A bind targets `velocity` or `legato`, which are fixed when a note starts. |
 | `E_MINI` | A mini-notation semantic error such as Euclidean `n = 0`. A mini syntax error is `E_SYNTAX` at the string's column plus the offset inside it. |
 | `E_LIMIT_SOURCE` `E_LIMIT_DEPTH` `E_LIMIT_REPEAT` `E_LIMIT_NUMBER` `E_LIMIT_DENSITY` `E_LIMIT_COMPLEXITY` `E_LIMIT_RESOLUTION` `E_LIMIT_PLAYERS` `E_LIMIT_TEMPO` `E_LIMIT_LAYERS` `E_LIMIT_RULES` | The cue is past a safety limit (section 10). |
@@ -623,7 +663,7 @@ The figures are estimated from the source, not measured. The estimate of pieces 
 - **Events** are onsets. They multiply through `fast ply segment * ! euclid`, and add up through `stack superimpose off sometimes` (and `often`, `rarely` and the like). Slowing a pattern down does not lower its bound.
 - **Pieces** are what a query returns: onsets and the fragments of longer or cut events (`segment`, `struct`, `mask`, `euclid`, patterned arguments). Whatever follows runs once for each piece, and `struct` queries its source once for each piece of the rhythm, over the whole of that piece's event.
 - **Work** is about one unit for one piece passing one step, roughly 10 to 50 microseconds in a debug build. A patterned argument of a control is charged the cost of reading it at one instant; a time argument (`iter`, `every`, `ply` and so on) is charged what it builds again at every query. A small query of a short `struct` event is charged the densest stretch of its source, so a source with its events bunched together costs more than an even one.
-- **Work per second** is the work of one cycle times the cycles per second, plus the cost of a small query times 60 scheduler windows per second. A cue slower than one cycle per second (240 bpm in 4/4) is charged as if it ran at that rate. `CuePlayer.set_tempo()` refuses a tempo at which the loaded cue would pass this limit; `transport.set_cps()` does not check it.
+- **Work per second** is the work of one cycle times the cycles per second, plus the cost of a small query times 60 scheduler windows per second. A cue slower than one cycle per second (240 bpm in 4/4) is charged as if it ran at that rate. A state is charged at its own tempo, or at a faster one it can play at: that of a state it crossfades to, or glides from. A stinger is charged at the fastest of all, a fill as its target state, and everything under a bound tempo at its upper end. `CuePlayer.set_tempo()` refuses a tempo at which the loaded cue would pass this limit; `transport.set_cps()` does not check it.
 - **Parts of a cycle**: constant grids combine by their least common multiple and constant time factors multiply. One signal or `game()` time factor is allowed; two nested ones are rejected. Layers, `cat` parts and sequence parts side by side keep their own grids, so a humanised layer does not limit the grid of another.
 - **`slow()`** of a signal or a `game()` value that can come arbitrarily close to 0 is rejected with `E_LIMIT_DENSITY`, because it is an unbounded speed-up: write `slow(sine.range(1, 4))`, or give the param a range that does not reach 0.
 

@@ -453,6 +453,9 @@ func _weighted() -> String:
 		states.append("st%d" % i)
 	for state: String in states:
 		var hold: String = "" if not _chance(0.2) else "%shold%s%d" % [_derive("sp1"), _derive("sp1"), _rng.randi_range(1, 3)]
+		if _chance(0.15):
+			var own := "%stempo%s%d" % [_derive("sp1"), _derive("sp1"), _rng.randi_range(40, 200)]
+			hold = own + hold if _chance(0.5) else hold + own
 		out += "state %s%s%s:%s\n" % [state, hold, _derive("sp"), _derive("sp")]
 		if _chance(0.2):
 			out += "  key%s%s%s\n" % [_derive("sp1"), _atom("scale"), _derive("sp")]
@@ -469,8 +472,9 @@ func _weighted() -> String:
 				out += "  %s%s%d%s:%s\n" % [kind, _derive("sp1"), _rng.randi_range(1, 2), _derive("sp"), _derive("sp")]
 				out += "    " + _weighted_expr(1) + _derive("sp") + "\n"
 	if _chance(0.3):
-		out += "transition %s%s->%s%s on %s fade %d%s\n" % [_pick(states + ["*"]), _derive("sp"), _derive("sp"),
-			_pick(states), _derive("quant"), _rng.randi_range(0, 2), _pick(["", " sync", " skip outro", " sync skip outro"])]
+		var glide: String = "" if not _chance(0.2) else " tempo %d" % _rng.randi_range(0, 2)
+		out += "transition %s%s->%s%s on %s fade %d%s%s\n" % [_pick(states + ["*"]), _derive("sp"), _derive("sp"),
+			_pick(states), _derive("quant"), _rng.randi_range(0, 2), glide, _pick(["", " sync", " skip outro", " sync skip outro"])]
 	for i: int in range(_rng.randi_range(1, 2) if params and _chance(0.3) else 0):
 		var waits: String = "" if _chance(0.5) else "%sfor%s%s" % [_derive("sp1"), _derive("sp1"), _pick(["1", "0.5", "2"])]
 		out += "when%sp0%s%s%s0.5%s%s:%s%s%s->%s%s%s\n" % [_derive("sp1"), _derive("sp"), _pick([">", "<"]),
@@ -480,6 +484,8 @@ func _weighted() -> String:
 		out += "stinger hit on %s: %s\n" % [_derive("quant"), _weighted_expr(1)]
 	if params and _chance(0.5):
 		out += "bind pad.lpf <- p0\n"
+	if params and _chance(0.2):
+		out += "bind tempo%s<-%sp0%s%d..%d\n" % [_derive("sp"), _derive("sp"), _derive("sp1"), _rng.randi_range(40, 200), _rng.randi_range(40, 200)]
 	return out
 
 
@@ -564,8 +570,13 @@ func _program() -> String:
 		lines.append_array(_let_ladder())
 	for i: int in range(_rng.randi_range(1, 3)):
 		_states.append("st%d" % i)
+	# The tempo has one owner: a program with a bound tempo mostly has no tempos on its states.
+	var bound := not _params.is_empty() and _chance(0.1)
 	for state: String in _states:
-		lines.append("state %s%s:" % [state, " hold " + _pick(["1", "2", "0.25"]) if _chance(0.15) else ""])
+		var clauses: String = " hold " + _pick(["1", "2", "0.25"]) if _chance(0.15) else ""
+		if _chance(0.02 if bound else 0.15):
+			clauses += " tempo " + (_extreme().trim_prefix("-") if _chance(0.03) else str(_rng.randi_range(40, 200)))
+		lines.append("state %s%s:" % [state, clauses])
 		if _chance(0.2):
 			lines.append("  key " + _atom("scale"))
 		if _chance(0.15 if _keyed else 0.0):
@@ -590,6 +601,8 @@ func _program() -> String:
 			line += " on " + _pick(["now", "beat", "bar", "2 bars", "3 beats"])
 		if _chance(0.6):
 			line += " fade " + _pick(["0", "0.5", "1", "2"])
+		if _chance(0.02 if bound else 0.2):
+			line += " tempo " + (_extreme().trim_prefix("-") if _chance(0.05) else _pick(["0", "0.5", "1", "4"]))
 		if _chance(0.3):
 			line += " sync"
 		if _chance(0.2):
@@ -613,6 +626,8 @@ func _program() -> String:
 		lines.append(line + ": " + _pattern(2))
 	if not _params.is_empty() and _chance(0.2):
 		lines.append("bind %s.%s <- %s" % [_pick(["pad", "bass", "kick"]), _pick(["lpf", "gain", "lpq"]), _pick(_params)])
+	if bound:
+		lines.append("bind tempo <- %s %d..%d" % [_pick(_params), _rng.randi_range(40, 200), _rng.randi_range(40, 200)])
 	return "\n".join(lines) + "\n"
 
 

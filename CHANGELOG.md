@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Tempo in cues: a state may have its own (`state combat tempo 140:`), a transition may glide to it (`transition explore -> combat on bar tempo 2`), and `bind tempo <- danger 90..140` lets a param drive it. The same live and in `cue_render`, with beat signals, `judge()` and LFOs and delays in beats following. `SynthTransport.set_cps_at()`, `get_cps_at()`, `get_segments()`, `manual_tempo_send` and `send_tempo()` are what they are built on. Cues without these play as before. See [Tempo](docs/cue-language.md#tempo) (`tests/test_cue_tempo.gd`).
 - Positional sound: `AudioSynthPlayer.host_path` (or `set_host()`) plays the synth through an `AudioStreamPlayer2D` or `AudioStreamPlayer3D`, with notes, scheduling and the frame clock unchanged. The host's `pitch_scale` and Doppler change the pitch of the voices; the host gets a mono mix. See [Positional Audio](docs/positional-audio.md) (`tests/test_positional.gd`).
 - `CuePlayer.set_track_emitter(instrument, node)` lets one instrument of a cue be heard from a 2D or 3D player, in time with the rest.
 - A demo, `positional/positional_demo.tscn`.
