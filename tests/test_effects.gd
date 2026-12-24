@@ -1239,7 +1239,7 @@ func documented_range(src: ModulationSource) -> Array[float]:
 		"LFO":
 			var amp: float = src.get("amplitude")
 			return [-amp, amp]
-		"VelocityModSource", "KeyboardTrackingModSource", "NoteDurationModSource", "ArticulationModSource", "SynthMacroModSource", "SynthRandomModSource":
+		"VelocityModSource", "KeyboardTrackingModSource", "NoteDurationModSource", "ArticulationModSource", "SynthMacroModSource", "SynthRandomModSource", "SynthLevelModSource":
 			var lo: float = src.get("min_value")
 			var hi: float = src.get("max_value")
 			# Bipolar velocity passes through 0 at velocity 0.5 by design, and bipolar articulation

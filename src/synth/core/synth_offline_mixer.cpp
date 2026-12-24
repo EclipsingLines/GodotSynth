@@ -53,9 +53,12 @@ int SynthOfflineMixer::add_track(const Ref<SynthConfiguration> &p_config, int p_
 	track.playback->set_output_stage(p_config->get_soft_clip(), p_config->get_headroom_db());
 	track.pool.instantiate();
 	track.pool->set_steal_policy(p_steal_policy);
+	track.pool->set_voice_settings(p_config->get_voice_mode(), p_config->get_glide_time(), p_config->get_glide_mode());
 	track.macros = std::make_shared<SynthMacroBlock>();
 	track.macros->declare(p_config);
 	track.playback->set_macro_block(track.macros);
+	const std::shared_ptr<SynthLevelTap> levels = std::make_shared<SynthLevelTap>();
+	track.playback->set_level_tap(levels);
 
 	for (int i = 0; i < polyphony; i++) {
 		Ref<AudioStreamGeneratorEngine> engine = EngineFactory::create_engine_from_config(p_config);
@@ -64,6 +67,7 @@ int SynthOfflineMixer::add_track(const Ref<SynthConfiguration> &p_config, int p_
 		}
 		engine->set_sample_rate((float)sample_rate);
 		synth_bind_macros(engine, track.macros);
+		synth_bind_levels(engine, levels);
 
 		Ref<SynthVoice> voice;
 		voice.instantiate();

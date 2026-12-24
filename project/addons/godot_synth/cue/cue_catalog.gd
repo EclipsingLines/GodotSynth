@@ -410,6 +410,9 @@ func _add_patch_controls(name: String, cfg: SynthConfiguration) -> void:
 		# How long the string or object rings, held and after its release.
 		found["decay"] = ["decay.note", 0.01, 30.0]
 		found["release"] = ["release.note", 0.005, 2.0]
+	# A voice that can slide: mono and legato, or one that always glides.
+	if cfg is VASynthConfiguration and (cfg.voice_mode != SynthConfiguration.VOICE_POLY or cfg.glide_mode == SynthConfiguration.GLIDE_ALWAYS):
+		found["glide"] = ["glide", 0.0, 2.0]
 	for control: String in found:
 		if not controls.has(control):
 			var spec: Array = found[control]

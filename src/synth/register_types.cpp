@@ -24,6 +24,7 @@
 
 // Include modulation sources
 #include "mod/adsr/adsr.h"
+#include "mod/level/synth_level_mod_source.h"
 #include "mod/lfo/lfo.h"
 #include "mod/macro/synth_macro_mod_source.h"
 #include "mod/curve/synth_curve_mod_source.h"
@@ -191,6 +192,7 @@ void register_modulation_sources() {
 	GDREGISTER_CLASS(SynthCurveModSource);
 	GDREGISTER_CLASS(SynthStepModSource);
 	GDREGISTER_CLASS(SynthRandomModSource);
+	GDREGISTER_CLASS(SynthLevelModSource);
 }
 
 void register_va_classes() {

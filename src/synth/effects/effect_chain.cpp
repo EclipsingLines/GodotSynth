@@ -244,6 +244,12 @@ void EffectChain::note_start() {
 	}
 }
 
+void EffectChain::note_takeover() {
+	for (SynthAudioEffect *effect : effect_ptrs) {
+		effect->note_takeover();
+	}
+}
+
 void EffectChain::reset() {
 	for (int i = 0; i < effects.size(); i++) {
 		Ref<SynthAudioEffect> effect = effects[i];

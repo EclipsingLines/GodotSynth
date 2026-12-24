@@ -168,6 +168,70 @@ music.section_changed.connect(func(state: String, section: String) -> void:
 
 The [language reference](cue-language.html#intro-and-outro) has the exact rules.
 
+## Let the cue pick its state
+
+Instead of calling `set_state` from your game logic, report what is happening as params and let the cue decide. The composer then owns the mapping from numbers to music, and no state flickers when a number hovers around a limit.
+
+```cue
+tempo 120
+key D:minor
+
+param danger 0..1 = 0
+param health 0..1 = 1
+
+state explore:
+  n("<0 2 4 2>").scale().s("pad")
+  s("hat*4").gain(0.4)
+
+state combat hold 4:
+  intro 1:
+    s("snare*16").gain(saw.range(0.1, 0.7))
+  s("kick*4")
+  s("~ snare ~ snare")
+  n("0 0 3 4").scale("D2:minor").s("bass").fast(2)
+
+state last_stand:
+  s("kick ~ ~ ~")
+  n("<0 -1>").scale("D2:minor").s("bass")
+  n("7 4 2 0").scale("D4:minor").s("lead").slow(2)
+
+transition * -> combat on bar
+transition * -> explore on bar fade 1
+transition * -> last_stand on beat
+
+when health < 0.2: * -> last_stand
+when danger > 0.6 for 1: explore -> combat
+when danger < 0.3 for 4: combat -> explore
+when health > 0.4: last_stand -> combat
+```
+
+```gdscript
+func _process(_delta: float) -> void:
+    music.set_param("danger", clampf(1.0 - nearest_enemy_distance() / 30.0, 0.0, 1.0))
+    music.set_param("health", player.health / player.max_health)
+```
+
+- `combat` comes when danger has been above 0.6 for a bar, stays at least 4 bars (`hold 4`), and ends once danger has been below 0.3 for 4 bars. Between 0.3 and 0.6 nothing changes.
+- The first rule has priority: while health is below 0.2 the music is `last_stand`, whatever the danger.
+- Every switch uses the pair's `transition`, as `set_state` would.
+- Listen to `state_changed` if the game wants to know. `set_state` still works, for a boss or a cutscene; `music.rules_enabled = false` turns the rules off altogether.
+
+This cue is `cue/demo/rules_demo.cue`: play it in the Cue dock and move the sliders. Without a game, check it with `tools/cue_render.gd` and a scenario of param changes:
+
+```json
+{"duration_cycles": 24, "events": [
+    {"at": 2, "set_param": "danger", "value": 0.9},
+    {"at": 8, "set_param": "danger", "value": 0.1},
+    {"at": 16, "set_param": "health", "value": 0.1}
+]}
+```
+
+```sh
+godot --headless --path project -s ../tools/cue_render.gd -- res://addons/godot_synth/cue/demo/rules_demo.cue --scenario /tmp/fight.json --out /tmp/fight.wav --analysis /tmp/fight_analysis.json
+```
+
+The summary of the analysis lists each switch with the line of the rule that asked for it. The [language reference](cue-language.html#rules-when) has the exact rules.
+
 ## 3. Play your own patches
 
 A cue can play any sound you have made, not only the built-in instruments.
@@ -443,3 +507,43 @@ func _process(_delta: float) -> void:
 The answer is `{"notes": [{"cycle", "note", "velocity"}], "until_cycle"}`. These are the notes that then sound, random choices included. It holds up to `until_cycle`, which stops at a state switch that is waiting (before an outro has started, where it starts; during it, where the next state enters), and it is void once `upcoming_notes_changed` is emitted (a state request or switch, a stinger, a change of a param that the pattern reads with `game()`, a tempo change, `play` or `stop`), at most once a frame: ask again. Each call queries the pattern, so ask on a signal and not every frame.
 
 A demo of all of this is in `addons/godot_synth/cue/demo/music_clock_demo.tscn`.
+
+## 11. Make things move with the music
+
+Lights, shaders and UI can pulse with the sound, at little cost and without an FFT. Switch the meter on and read it each frame. This script, on a `Node2D`, plays a cue and draws a bar for each band:
+
+```gdscript
+extends Node2D
+
+var music := CuePlayer.new()
+
+func _ready() -> void:
+    music.meter_enabled = true
+    add_child(music)
+    music.load_source("""
+tempo 110
+state loop:
+  s("kick*4")
+  s("hat*8").gain(0.5)
+  n("0 0 3 4").scale("D2:minor").s("bass")
+""")
+    music.play()
+
+func _process(_delta: float) -> void:
+    queue_redraw()
+
+func _draw() -> void:
+    var bands: Array = [AudioSynthPlayer.BAND_LOW, AudioSynthPlayer.BAND_MID, AudioSynthPlayer.BAND_HIGH]
+    for i in bands.size():
+        var height := 600.0 * music.get_band_level(bands[i])
+        draw_rect(Rect2(40 + i * 60, 300 - height, 40, height), Color.ORANGE)
+    # One instrument alone: a circle that jumps with the kick.
+    draw_circle(Vector2(300, 250), 20.0 + 100.0 * music.get_level("kick"), Color.WHITE)
+```
+
+- `get_level()` is the whole cue, `get_level("bass")` one instrument in every group. `get_band_level(band, instrument)` likewise. One synth has `meter_enabled`, `get_level()`, `get_peak()` and `get_band_level()` too.
+- Levels are linear amplitude from 0 to 1, often well under 0.5: scale them to taste, or use `linear_to_db()`.
+- A level rises at once and falls over `meter_release_ms` (150), however often you read it. It is measured over 512 frames (about 12 ms at 44.1 kHz, 5 ms at 96 kHz), so a very low bass note can read a little above its RMS.
+- It is measured before `volume_db` and the bus, so turning the music down does not stop the lights.
+- It is the sound being mixed, which is heard the output latency later (see [Calibration](#calibration)). For flashes on the beat use the signals of the previous section, which follow the heard time.
+

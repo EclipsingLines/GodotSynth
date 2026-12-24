@@ -452,7 +452,8 @@ func _weighted() -> String:
 	for i: int in range(_rng.randi_range(1, 3)):
 		states.append("st%d" % i)
 	for state: String in states:
-		out += "state %s%s:%s\n" % [state, _derive("sp"), _derive("sp")]
+		var hold: String = "" if not _chance(0.2) else "%shold%s%d" % [_derive("sp1"), _derive("sp1"), _rng.randi_range(1, 3)]
+		out += "state %s%s%s:%s\n" % [state, hold, _derive("sp"), _derive("sp")]
 		if _chance(0.2):
 			out += "  key%s%s%s\n" % [_derive("sp1"), _atom("scale"), _derive("sp")]
 		if _chance(0.15 if _keyed else 0.0):
@@ -470,6 +471,11 @@ func _weighted() -> String:
 	if _chance(0.3):
 		out += "transition %s%s->%s%s on %s fade %d%s\n" % [_pick(states + ["*"]), _derive("sp"), _derive("sp"),
 			_pick(states), _derive("quant"), _rng.randi_range(0, 2), _pick(["", " sync", " skip outro", " sync skip outro"])]
+	for i: int in range(_rng.randi_range(1, 2) if params and _chance(0.3) else 0):
+		var waits: String = "" if _chance(0.5) else "%sfor%s%s" % [_derive("sp1"), _derive("sp1"), _pick(["1", "0.5", "2"])]
+		out += "when%sp0%s%s%s0.5%s%s:%s%s%s->%s%s%s\n" % [_derive("sp1"), _derive("sp"), _pick([">", "<"]),
+			_derive("sp"), waits, _derive("sp"), _derive("sp"), _pick(states + ["*"]), _derive("sp"), _derive("sp"),
+			_pick(states), _derive("sp")]
 	if _chance(0.3):
 		out += "stinger hit on %s: %s\n" % [_derive("quant"), _weighted_expr(1)]
 	if params and _chance(0.5):
@@ -559,7 +565,7 @@ func _program() -> String:
 	for i: int in range(_rng.randi_range(1, 3)):
 		_states.append("st%d" % i)
 	for state: String in _states:
-		lines.append("state %s:" % state)
+		lines.append("state %s%s:" % [state, " hold " + _pick(["1", "2", "0.25"]) if _chance(0.15) else ""])
 		if _chance(0.2):
 			lines.append("  key " + _atom("scale"))
 		if _chance(0.15 if _keyed else 0.0):
@@ -591,6 +597,13 @@ func _program() -> String:
 		if _chance(0.4):
 			line += " fill " + _pattern(1)
 		lines.append(line)
+	if not _params.is_empty():
+		for i: int in range(_rng.randi_range(0, 3) if _chance(0.3) else 0):
+			var line := "when %s %s %s" % [_pick(_params), _pick([">", "<"]),
+				_extreme() if _chance(0.03) else _pick(["0", "0.5", "1", "-1"])]
+			if _chance(0.5):
+				line += " for " + (_extreme() if _chance(0.05) else _pick(["0.25", "1", "4"]))
+			lines.append("%s: %s -> %s" % [line, _pick(_states + ["*"]), _pick(_states)])
 	for i: int in range(_rng.randi_range(0, 2)):
 		var line := "stinger sg%d" % i
 		if _chance(0.4):

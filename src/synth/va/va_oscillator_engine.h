@@ -133,6 +133,8 @@ public:
 	virtual void reset() override;
 	virtual void reset_realtime() override;
 	virtual void note_start() override;
+	virtual bool can_take_over() const override { return true; }
+	virtual bool can_glide() const override { return true; }
 	virtual void fade_out_note() override;
 	virtual bool is_fading() const override { return fade_frames > 0; }
 	virtual void forget_output() override;

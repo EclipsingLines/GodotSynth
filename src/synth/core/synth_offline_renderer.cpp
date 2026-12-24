@@ -57,6 +57,9 @@ PackedVector2Array SynthOfflineRenderer::render_note_stereo(const Ref<SynthConfi
 	float tail_seconds = 0.0f;
 	Ref<EffectChain> chain = SynthMasterBus::prepare_chain(p_config->get_master_effect_chain(), p_sample_rate, tail_seconds);
 	synth_bind_macros(chain, synth_default_macros(p_config));
+	// The master chain follows the same voice mix, fed as the chain goes.
+	const std::shared_ptr<SynthLevelTap> levels = std::make_shared<SynthLevelTap>();
+	synth_bind_levels(chain, levels);
 	bus.swap_chain(chain, tail_seconds, p_sample_rate);
 
 	const float headroom = OutputStage::headroom_to_gain(p_config->get_headroom_db());
@@ -81,6 +84,10 @@ PackedVector2Array SynthOfflineRenderer::render_note_stereo(const Ref<SynthConfi
 		if (next_flush < master_flushes.size() && master_flushes[next_flush] == done) {
 			bus.flush();
 			next_flush++;
+		}
+		if (!levels->is_empty()) {
+			levels->feed(src + done, nullptr, nullptr, frames, done, p_sample_rate);
+			bus.get_context_ptr()->level_map = { done, (double)done * seconds_per_sample, p_sample_rate };
 		}
 		const int bad = bus.process(src + done, left.data(), right.data(), frames, (double)done * seconds_per_sample, seconds_per_sample, true);
 		if (bad > 0) {
@@ -120,6 +127,12 @@ PackedFloat32Array render_voice(const Ref<SynthConfiguration> &p_config, float p
 	ERR_FAIL_COND_V_MSG(engine.is_null(), output, "SynthOfflineRenderer: the configuration produced no engine.");
 	engine->set_sample_rate(p_sample_rate);
 	synth_bind_macros(engine, synth_default_macros(p_config));
+	const std::shared_ptr<SynthLevelTap> levels = std::make_shared<SynthLevelTap>();
+	synth_bind_levels(engine, levels);
+	if (!levels->is_empty()) {
+		// Longer blocks would read levels that are not measured yet.
+		p_block_size = MIN(p_block_size, (int)SynthAudioStreamPlayback::MIX_CHUNK);
+	}
 
 	Ref<SynthVoice> voice;
 	voice.instantiate();
@@ -130,6 +143,7 @@ PackedFloat32Array render_voice(const Ref<SynthConfiguration> &p_config, float p
 	context->set_voice_id(1); // As the first note of a player or a mixer
 	voice->start(context);
 	context->note_on(p_note, p_velocity);
+	context->level_map = { 0, context->get_absolute_time(), p_sample_rate };
 
 	const int64_t total = (int64_t)(p_duration * (double)p_sample_rate);
 	output.resize(total);
@@ -172,6 +186,9 @@ PackedFloat32Array render_voice(const Ref<SynthConfiguration> &p_config, float p
 			if (bad > 0) {
 				offline_non_finite_samples.fetch_add(bad, std::memory_order_relaxed);
 			}
+		}
+		if (!levels->is_empty()) {
+			levels->feed(dst + written, nullptr, nullptr, frames, written, p_sample_rate);
 		}
 		written += frames;
 	}

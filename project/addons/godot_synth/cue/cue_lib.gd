@@ -121,6 +121,8 @@ const FUNCTIONS: Dictionary = {
 		"help": "Seconds the note takes to fade out after it ends.", "example": "s(\"pad\").release(0.3)"},
 	"pan": {"kind": "method", "min_args": 1, "max_args": 1, "arg_kinds": ["numeric"],
 		"help": "Place from left to right: 0 left, 0.5 centre (the default), 1 right. Every instrument that makes a sound has it.", "example": "s(\"hat*4\").pan(\"0.3 0.7\")"},
+	"glide": {"kind": "method", "min_args": 1, "max_args": 1, "arg_kinds": ["numeric"],
+		"help": "Seconds a note slides to its pitch. Only on a saved patch of yours with a mono or legato voice (no built-in instrument has it).", "example": "s(\"lead*4\").note(\"c3 c4\").legato(1.1).glide(0.08)"},
 	"detune": {"kind": "method", "min_args": 1, "max_args": 1, "arg_kinds": ["numeric"],
 		"help": "Pitch offset in cents, on instruments that have it.", "example": "s(\"lead\").detune(5)"},
 }
@@ -133,7 +135,7 @@ const RANDOM_METHODS: Array[String] = [
 
 const CONTROL_METHODS: Array[String] = [
 	"gain", "velocity", "legato", "lpf", "hpf", "lpq", "attack", "decay",
-	"sustain", "release", "pan", "detune",
+	"sustain", "release", "pan", "glide", "detune",
 ]
 
 ## The margin of a layer without one, as a part of its param's range.
@@ -216,6 +218,8 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 	var transitions: Array = []
 	var params: Dictionary = {}
 	var binds: Array = []
+	var rules: Array = []   # in file order
+	var holds: Dictionary = {}   # state -> the bars it stays at least
 	var tempo := {"bpm": 120.0, "beats": 4, "unit": 4}
 
 	for item: Variant in items:
@@ -255,6 +259,8 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 				elif shared_chords != null:
 					chords[name] = shared_chords
 				states[name] = _layer_stack(node.get("layers", []), ctx)
+				if node.has("hold"):
+					holds[name] = float(node["hold"])
 				var blocks: Array = []
 				for block: Dictionary in node.get("blocks", []):
 					blocks.append({
@@ -311,6 +317,16 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 					"skip_outro": bool(node.get("skip_outro", false)),
 					"fill": fill,
 				})
+			"rule":
+				rules.append({
+					"param": String(node["param"]),
+					"above": bool(node["above"]),
+					"threshold": float(node["threshold"]),
+					"for": _num(node.get("for"), 0.0),
+					"from": String(node["from"]),
+					"to": String(node["to"]),
+					"line": int(node["line"]),
+				})
 			"bind":
 				binds.append({
 					"inst": String(node.get("inst", "")),
@@ -336,6 +352,8 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 		"transitions": transitions,
 		"params": params,
 		"binds": binds,
+		"rules": rules,
+		"holds": holds,
 		"key": file_key,
 		"keys": state_keys,
 		"chords": chords,

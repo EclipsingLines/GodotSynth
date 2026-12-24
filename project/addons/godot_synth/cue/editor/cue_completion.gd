@@ -232,8 +232,14 @@ func help(source: TextEdit, line: int, column: int) -> String:
 	if section and word in ["intro", "outro"]:
 		return section_help(word)
 	if CueReference.SETTINGS.has(word) and (first == word and index == 0 and tokens.size() > 1
-			or index == 0 and text.begins_with("  " + word + " ") and next != ""):
+			or word in ["key", "chords"] and index == 0 and text.begins_with("  " + word + " ") and next != ""):
 		return keyword_help(word)
+	if first == "when" and word == "for" or first == "state" and word == "hold" and index == 2:
+		return keyword_help(word)
+	if first == "when" and index == 1:
+		return param_help(word, declared)
+	if first == "when" and declared["states"].has(word):
+		return state_help(source, word, declared)
 	if first == "transition" and (word == "skip" and next == "outro" or word == "outro" and previous == "skip"):
 		return section_help("skip")
 	if CueReference.KEYWORDS.has(word) and (index == 0 and first == word or clause and index > 0 and word != first

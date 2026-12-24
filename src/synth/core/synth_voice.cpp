@@ -36,7 +36,7 @@ SynthVoice::SynthVoice() {
 SynthVoice::~SynthVoice() {
 }
 
-void SynthVoice::start(const Ref<SynthNoteContext> &p_context) {
+void SynthVoice::start(const Ref<SynthNoteContext> &p_context, bool p_keep_previous) {
 	// Before anything of the engine is reset: what it still plays. Not for a
 	// voice that is about to be reset for having gone bad (clear_bad_state()).
 	if (active && !muted && bad_frames == 0 && !steep && engine.is_valid()) {
@@ -44,7 +44,7 @@ void SynthVoice::start(const Ref<SynthNoteContext> &p_context) {
 	}
 	// If the voice was taken, its previous note is cut off: mark it
 	// finished so callers waiting on is_note_finished() are not stuck.
-	if (context.is_valid() && context != p_context) {
+	if (context.is_valid() && context != p_context && !p_keep_previous) {
 		context->drop();
 	}
 	context = p_context;
@@ -54,11 +54,24 @@ void SynthVoice::start(const Ref<SynthNoteContext> &p_context) {
 	rung_frames = -1;
 	level = 0.0f;
 	pitch_sounds = false;
+	glide->end_note();
 	// First drop what a runaway left in the effects (a healthy voice keeps its
 	// tails), then restart the modulation sources for the new note.
 	clear_bad_state();
 	if (engine.is_valid()) {
 		engine->note_start();
+	}
+}
+
+void SynthVoice::takeover(const Ref<SynthNoteContext> &p_context) {
+	context = p_context;
+	pan.note_start(true);
+	glide->end_note();
+	rung_frames = -1;
+	silent_frames = 0;
+	ring_limit = 0.0;
+	if (engine.is_valid()) {
+		engine->note_takeover();
 	}
 }
 
@@ -75,7 +88,23 @@ SynthTarget SynthVoice::resolve_target(const String &p_name) const {
 		return SynthTarget();
 	}
 	const SynthTarget target = engine->resolve_target(p_name);
-	return target.is_valid() || p_name != SynthPan::NAME ? target : pan.target();
+	if (target.is_valid()) {
+		return target;
+	}
+	if (p_name == SynthPan::NAME) {
+		return pan.target();
+	}
+	if (p_name == GLIDE_NAME && engine->can_glide()) {
+		SynthTarget result;
+		result.pan = std::shared_ptr<SynthNoteValue>(glide, &glide->seconds); // Keeps both alive
+		result.value = &glide->seconds;
+		result.mark = &glide->set;
+		result.lo = 0.0f;
+		result.hi = MAX_GLIDE_SECONDS;
+		result.note_scoped = true;
+		return result;
+	}
+	return target;
 }
 
 bool SynthVoice::is_active() const {

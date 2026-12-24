@@ -105,7 +105,11 @@ func scan(line: String) -> Array:
 
 
 static func _words_here(line: String) -> PackedStringArray:
-	for word: String in CueReference.SETTINGS:
+	if line.begins_with("when "):
+		return ["when", "for"]
+	if line.begins_with("state "):
+		return ["hold"] if line.strip_edges().trim_prefix("state").strip_edges().get_slice(" ", 1) == "hold" else []
+	for word: String in ["key", "chords"]:
 		var after_word := line.trim_prefix("  ").trim_prefix(word)
 		# The setting, at the top of a file or in a state, not a let of that name.
 		if (line.begins_with(word + " ") or line.begins_with("  " + word + " ")) \
