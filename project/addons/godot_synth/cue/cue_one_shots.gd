@@ -188,11 +188,12 @@ func follow_tempo(transport: SynthTransport) -> void:
 		var player: AudioSynthPlayer = players[name]
 		if not player.playing and not player.stream_paused:
 			continue # play() restarts it, and gives it the tempo then
-		_tempo[name] = transport.tempo_revision
 		# The clocks stand still under the lock, so their distance is exact.
 		AudioServer.lock()
-		transport.give_tempo(player, player.get_mixed_frames() - transport.now_frame())
+		var taken := transport.give_tempo(player, player.get_mixed_frames() - transport.now_frame())
 		AudioServer.unlock()
+		if taken:
+			_tempo[name] = transport.tempo_revision
 
 ## Queues one note on the player of [param instrument]. [param transport] is the music's clock, or
 ## null without music, which plays at once. [param steps] is [method steps_per_bar].

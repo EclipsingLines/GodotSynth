@@ -44,7 +44,7 @@ private:
 
 	// See set_tempo(). A new playback starts with it.
 	double tempo = SynthTempo::DEFAULT_BPM;
-	void send_tempo(double p_bpm, int64_t p_frame, double p_beat);
+	bool send_tempo(double p_bpm, int64_t p_frame, double p_beat);
 
 	// Voice pool management. The audio thread picks the voice of each note.
 	int polyphony = 8; // Default polyphony

@@ -260,7 +260,8 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog) ->
 
 	# As SynthTransport tells live players: beat 0 is cycle 0.
 	var beats := float(tempo["beats"])
-	mixer.schedule_tempo(cps * beats * 60.0, 0, 0.0)
+	if SynthTransport.is_player_tempo(cps * beats * 60.0):
+		mixer.schedule_tempo(cps * beats * 60.0, 0, 0.0)
 
 	var transport := SynthTransport.new()
 	transport.sample_rate = sample_rate

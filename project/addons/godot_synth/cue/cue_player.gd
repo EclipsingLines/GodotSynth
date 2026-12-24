@@ -916,6 +916,8 @@ func play_quantized(instrument: String, note: int, quant: String = "beat/4", opt
 	var snap := Callable()
 	if snaps and (chord or key == "" and conductor != null and conductor.has_keys):
 		snap = func(cycle: float) -> int: return _snapped(asked, cycle, chord)
+	if not running:
+		_follow_cue_tempo(_one_shots.players[instrument])
 	var out := _one_shots.play(transport if running else null, instrument, note, steps, opts, snap)
 	result["note"] = out["note"]
 	var reason: String = out["reason"]
@@ -943,13 +945,18 @@ func _one_shot_player(instrument: String) -> AudioSynthPlayer:
 	var known := _one_shots.players.has(instrument) and _one_shots.catalog == catalog
 	var player := _one_shots.ensure_player(self, catalog, instrument)
 	if player != null and not known:
-		if get_tempo() > 0.0: # 0 with no cue, or one whose children were cleared
-			player.tempo = get_tempo() # without music, its notes go by the cue's tempo
 		_apply_emitter(instrument, player)
 		_apply_one_shot_mix()
 		if not can_process():
 			player.stream_paused = true
 	return player
+
+# Without music a one-shot goes by the tempo of the cue as it is now: another may have been
+# loaded, or set_tempo() called, since its player was made.
+func _follow_cue_tempo(player: AudioSynthPlayer) -> void:
+	var bpm := get_tempo() # 0 with no cue
+	if SynthTransport.is_player_tempo(bpm) and not is_equal_approx(player.tempo, bpm):
+		player.tempo = bpm
 
 func _apply_one_shot_mix() -> void:
 	_one_shots.drop_freed()

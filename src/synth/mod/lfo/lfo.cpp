@@ -139,6 +139,11 @@ void LFO::set_beats(float p_beats) {
 		UtilityFunctions::push_warning("LFO: beats must be above 0, got " + String::num(p_beats));
 		return;
 	}
+	// The inspector rounds 1/3 to 0.33333, which would leave the grid in minutes.
+	const float parts = p_beats * 24.0f;
+	if (Math::abs(parts - Math::round(parts)) < 0.0005f) {
+		p_beats = Math::round(parts) / 24.0f;
+	}
 	beats = Math::clamp(p_beats, 1.0f / 32.0f, 64.0f);
 }
 

@@ -14,14 +14,16 @@ void AudioSynthPlayer::_bind_tempo_methods() {
 	ClassDB::bind_method(D_METHOD("schedule_tempo", "bpm", "frame", "beat"), &AudioSynthPlayer::schedule_tempo);
 }
 
-void AudioSynthPlayer::send_tempo(double p_bpm, int64_t p_frame, double p_beat) {
+bool AudioSynthPlayer::send_tempo(double p_bpm, int64_t p_frame, double p_beat) {
 	// Without a playback the next one gets it (acquire_playback()).
 	if (playback.is_null() || playback->is_abandoned()) {
-		return;
+		return true;
 	}
 	if (!playback->queue_tempo(p_bpm, p_frame, p_beat)) {
 		UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, tempo change dropped.");
+		return false;
 	}
+	return true;
 }
 
 void AudioSynthPlayer::set_tempo(double p_bpm) {
@@ -43,8 +45,10 @@ bool AudioSynthPlayer::schedule_tempo(double p_bpm, int64_t p_frame, double p_be
 		UtilityFunctions::push_warning("AudioSynthPlayer: cannot schedule a tempo without a playback.");
 		return false;
 	}
+	if (!send_tempo(p_bpm, p_frame, p_beat)) {
+		return false;
+	}
 	tempo = p_bpm;
-	send_tempo(p_bpm, p_frame, p_beat);
 	return true;
 }
 

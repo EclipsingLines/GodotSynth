@@ -181,7 +181,7 @@
 			<param index="1" name="frame" type="int" />
 			<param index="2" name="beat" type="float" />
 			<description>
-				From [param frame] on (a [method get_mixed_frames] value) the tempo is [param bpm], and [param beat] is the position of the music there, in beats. Applied on exactly that frame; a frame that has passed states where the music was, and counts from the next block. [member tempo] reads [param bpm] at once, and a new stream starts with it. Returns false for a tempo outside 1 to 1000, a beat that is not finite, or without a playback.
+				From [param frame] on (a [method get_mixed_frames] value) the tempo is [param bpm], and [param beat] is the position of the music there, in beats. Applied on exactly that frame; a frame that has passed states where the music was, and counts from the next block. [member tempo] reads [param bpm] at once, and a new stream starts with it. Returns false for a tempo outside 1 to 1000, a beat that is not finite, without a playback, or when the event queue is full.
 			</description>
 		</method>
 		<method name="set_host">

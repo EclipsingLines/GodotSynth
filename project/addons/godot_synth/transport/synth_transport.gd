@@ -25,6 +25,8 @@ class CycleWindow extends RefCounted:
 
 ## Beats (quarter notes) in one cycle. The players are told the tempo and the position in these
 ## (AudioSynthPlayer.schedule_tempo()), for LFOs and delays in beats; 0 leaves their tempo alone.
+## A tempo outside the 1 to 1000 BPM a player takes is not passed on: the players keep theirs.
+## A stopped player is not started for it, and only takes over the [code]tempo[/code].
 @export var beats_per_cycle: float = 4.0
 
 ## Players started together by [method start] and scheduled on the same clock.
@@ -52,6 +54,10 @@ var tempo_revision: int = 0
 
 func _init() -> void:
 	reset_tempo(0.5)
+
+## True for a tempo in BPM that a player takes.
+static func is_player_tempo(bpm: float) -> bool:
+	return bpm >= 1.0 and bpm <= 1000.0
 
 ## Replaces the tempo map with a single segment at [param p_cps] and rewinds the window cursor to cycle 0.
 func reset_tempo(p_cps: float) -> void:
@@ -120,24 +126,35 @@ func _send_tempo() -> void:
 	for s: Dictionary in _segments:
 		if s.get("sent", false) or float(s["start_cycle"]) >= _scheduled_to:
 			continue
-		s["sent"] = true
-		tempo_revision += 1
 		_drop_freed_players()
+		var taken := true
 		for p in players:
-			_schedule_tempo(p, s, 0)
+			taken = _schedule_tempo(p, s, 0) and taken
+		# A full queue: the next poll tries again.
+		if taken:
+			s["sent"] = true
+			tempo_revision += 1
 
 ## Tells [param player], whose clock is [param offset] frames ahead of this one, the tempo of every
-## segment its players have been told. For a player outside [member players].
-func give_tempo(player: AudioSynthPlayer, offset: int) -> void:
+## segment its players have been told. For a player outside [member players]. False if its queue is
+## full.
+func give_tempo(player: AudioSynthPlayer, offset: int) -> bool:
+	var taken := true
 	for s: Dictionary in _segments:
 		if s.get("sent", false):
-			_schedule_tempo(player, s, offset)
+			taken = _schedule_tempo(player, s, offset) and taken
+	return taken
 
-func _schedule_tempo(player: AudioSynthPlayer, s: Dictionary, offset: int) -> void:
-	player.schedule_tempo(float(s["cps"]) * beats_per_cycle * 60.0,
-			origin_frame + int(s["start_frame"]) + offset, float(s["start_cycle"]) * beats_per_cycle)
+func _schedule_tempo(player: AudioSynthPlayer, s: Dictionary, offset: int) -> bool:
+	var bpm := float(s["cps"]) * beats_per_cycle * 60.0
+	if not is_player_tempo(bpm):
+		return true
+	if not player.playing and not player.stream_paused:
+		player.tempo = bpm # scheduling would start it again
+		return true
+	return player.schedule_tempo(bpm, origin_frame + int(s["start_frame"]) + offset,
+			float(s["start_cycle"]) * beats_per_cycle)
 
-## The audio clock in frames: [member frame_source], or the first player's mixed frames.
 func now_frame() -> int:
 	return _now_frame()
 

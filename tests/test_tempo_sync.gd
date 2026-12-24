@@ -187,20 +187,39 @@ func test_limits() -> void:
 				str(peak(slow, n * 3 * SR - 100, n * 3 * SR + 400)))
 	var master := click([])
 	master.master_effect_chain = chain([echo(2.0, 0.5)])
-	var tail := render(master, [[0, 200]], [[40.0, 0, 0.0]], 10 * SR)
+	var tail := render(master, [[0, 200]], [[40.0, 0, 0.0]], 13 * SR)
 	check("master echo of a slow delay is heard", peak(tail, 3 * SR - 100, 3 * SR + 400) > 0.05
 			and peak(tail, 6 * SR - 100, 6 * SR + 400) > 0.02, str(peak(tail, 6 * SR - 100, 6 * SR + 400)))
 
+	# Past the tail as it was at 120 BPM.
+	check("the master tail is measured again after a tempo change", peak(tail, 12 * SR - 100, 12 * SR + 400) > 0.01,
+			str(peak(tail, 12 * SR - 100, 12 * SR + 400)))
+	# The master chain's right channel is a copy of the effect: it has the tempo too.
+	var right := 0.0
+	for i in range(3 * SR - 100, 3 * SR + 400):
+		right = maxf(right, absf(tail[i].y))
+	check("the right channel echoes at the same time", right > 0.05, str(right))
+
 func test_modulated_delay_time() -> void:
-	var dry := render(click([]), [[1000, 1200]], [], SR)
-	var e := echo(0.5)
-	var p: ModulatedParameter = e.get_parameter("delay_time")
-	p.source = lfo(LFO.SYNC_OFF, 1.0, 1) # A square of slow rate: +1 for the whole click
-	p.mod_amount = 0.01
-	var out := render(click([e]), [[1000, 1200]], [], SR)
-	var found := echo_delay(out, dry, 1000)
-	check("modulation of delay_time adds to the synced time",
-			absi(found - roundi(0.26 * SR)) <= 2 or absi(found - roundi(0.24 * SR)) <= 2, str(found))
+	var dry := render(click([]), [[1000, 1200]], [], 3 * SR)
+	for kind: String in ["DelayEffect", "TapeDelay", "PingPongDelay"]:
+		var e := echo(0.5, 0.0, kind)
+		var p: ModulatedParameter = e.get_parameter("delay_time")
+		p.source = lfo(LFO.SYNC_OFF, 1.0, 1) # A square of slow rate: +1 for the whole click
+		p.mod_amount = 0.01
+		var found := echo_delay(render(click([e]), [[1000, 1200]], [], SR), dry, 1000)
+		check("modulation of delay_time adds to the synced time: " + kind,
+				absi(found - roundi(0.26 * SR)) <= 6, str(found))
+	# A voice waits for an echo that modulation has made long.
+	var long := echo(0.5)
+	var time: ModulatedParameter = long.get_parameter("delay_time")
+	var slow := lfo(LFO.SYNC_OFF, 1.0, 1)
+	slow.rate = 0.01
+	time.source = slow
+	time.mod_amount = 1.5
+	var out := render(click([long]), [[1000, 1200]], [], 3 * SR)
+	var late := echo_delay(out, dry, 1000)
+	check("the voice waits for a modulated echo", absi(late - roundi(1.75 * SR)) <= 6, str(late))
 
 func tremolo(sync: int, beats: float) -> VASynthConfiguration:
 	return sine([], param(0.5, lfo(sync, beats, 1), 0.4))
@@ -254,6 +273,12 @@ func test_tempo_change() -> void:
 	var steady := largest_step(out, 1000, at - 100)
 	check("tempo change: no click in the tremolo", largest_step(out, at - 100, at + 2000) < steady * 1.15,
 			"%f against %f" % [largest_step(out, at - 100, at + 2000), steady])
+
+	# A jump of the position does not move a tremolo that counts from its note.
+	var jumped := render(tremolo(LFO.SYNC_NOTE, 0.5), [[5000, 2 * SR]], [[120.0, at, 17.3]], 2 * SR, 4096, 93.0)
+	var half := 0.25 * 0.5 * SR
+	var kept := edges(jumped, 5200, 2 * SR - 200)
+	check("a new position: SYNC_NOTE goes on as it was", near(kept, grid(5200, 2 * SR - 200, 5000, half)), str(kept))
 
 	# Echoes of a held note: the read position crossfades to its new place.
 	for kind: String in ["DelayEffect", "TapeDelay", "PingPongDelay"]:
@@ -328,6 +353,10 @@ func test_bad_values() -> void:
 		other.set("delay_beats", 1.0)
 		var listed := other.get_property_list().any(func(p: Dictionary) -> bool: return p.name == "delay_beats" and p.usage != 0)
 		check(kind + " has no delay_beats", other.get("delay_beats") == 0.0 and not listed, str(other.get("delay_beats")))
+	var third := lfo(LFO.SYNC_SONG, 0.33333)
+	check("a third typed as 0.33333 is a third", absf(third.beats - 1.0 / 3.0) < 1e-6, str(third.beats))
+	third.beats = 0.3
+	check("other beats are kept", absf(third.beats - 0.3) < 1e-6, str(third.beats))
 	var player := AudioSynthPlayer.new()
 	check("tempo defaults to 120", player.tempo == 120.0, str(player.tempo))
 	for bad: float in [0.0, 0.5, 1001.0, -90.0, NAN, INF]:
@@ -390,6 +419,92 @@ func test_player() -> void:
 		check("after %s() the tempo stays and beat 0 is frame 0" % how, after == expected,
 				str(largest_difference(after, expected)))
 	player.stop()
+	player.free()
+
+# The position of a held note on the player, after mixing `frames` more. Call with the server locked.
+func position(player: AudioSynthPlayer, note: SynthNoteContext, frames: int) -> float:
+	mix(player, frames)
+	return note.get_beat_position()
+
+func held(player: AudioSynthPlayer) -> SynthNoteContext:
+	var note := player.get_context()
+	player.play_note_on_context(note, 69.0, 1.0)
+	return note
+
+func test_position() -> void:
+	var rate := AudioServer.get_mix_rate()
+	var player := AudioSynthPlayer.new()
+	player.configuration = sine()
+	root.add_child(player)
+	AudioServer.lock()
+	player.restart_stream()
+	var note := held(player)
+	var at := position(player, note, 20000)
+	check("120 BPM from frame 0", absf(at - 20000 * 2.0 / rate) < 1e-6, str(at))
+	player.tempo = 150.0
+	at = position(player, note, 10000)
+	var wanted := (20000 * 2.0 + 10000 * 2.5) / rate
+	check("player.tempo while playing keeps the position", absf(at - wanted) < 1e-6, "%f, wanted %f" % [at, wanted])
+	# A position given for a frame that has passed counts from that frame.
+	check("schedule_tempo for a past frame", player.schedule_tempo(90.0, 1000, 4.0), "")
+	at = position(player, note, 10000)
+	wanted = 4.0 + 39000 * 1.5 / rate
+	check("a late anchor stays on its frame", absf(at - wanted) < 1e-6, "%f, wanted %f" % [at, wanted])
+	var refused := 0
+	for i in 1500:
+		if not player.schedule_tempo(100.0 + i % 2, 1 << 40, 0.0):
+			refused += 1
+	check("schedule_tempo says when the queue is full", refused > 0 and refused < 1500, str(refused))
+	AudioServer.unlock()
+	player.stop()
+	player.free()
+
+	# The resonator engine times its samples itself: the position is that of the last one.
+	var string := AudioSynthPlayer.new()
+	string.configuration = ResonatorSynthConfiguration.new()
+	root.add_child(string)
+	AudioServer.lock()
+	string.restart_stream()
+	var plucked := held(string)
+	var at_string := position(string, plucked, 4096)
+	AudioServer.unlock()
+	check("resonator: the position is its own sample's", absf(at_string - 4095 * 2.0 / rate) < 1e-7,
+			"%.8f, wanted %.8f" % [at_string, 4095 * 2.0 / rate])
+	string.stop()
+	string.free()
+
+# A transport of one's own, on a clock the test moves.
+func test_transport() -> void:
+	var player := AudioSynthPlayer.new()
+	player.configuration = sine()
+	root.add_child(player)
+	var transport := SynthTransport.new()
+	root.add_child(transport)
+	transport.players.append(player)
+	var clock := [0]
+	transport.frame_source = func() -> int: return clock[0]
+	var run := func(beats: float, cps: float) -> void:
+		transport.beats_per_cycle = beats
+		transport.reset_tempo(cps)
+		transport.start()
+		player.tempo = 77.0
+		clock[0] += 20000
+		transport.poll_window()
+	run.call(4.0, 0.5)
+	check("a transport gives its tempo", player.tempo == 120.0, str(player.tempo))
+	run.call(0.0, 0.5)
+	check("beats_per_cycle 0 leaves the tempo alone", player.tempo == 77.0, str(player.tempo))
+	run.call(4.0, 8.0) # 1920 BPM
+	check("a tempo above 1000 BPM is not passed on", player.tempo == 77.0, str(player.tempo))
+	run.call(4.0, 0.5)
+	player.stop()
+	transport.set_cps(0.75)
+	clock[0] += 200000
+	transport.poll_window()
+	check("a stopped player is not started for a tempo", not player.playing and player.tempo == 180.0,
+			"%s %s" % [player.playing, player.tempo])
+	transport.stop()
+	transport.free()
 	player.free()
 
 # --- cues ---------------------------------------------------------------------------------------
@@ -501,6 +616,116 @@ func test_cue() -> void:
 			"%d, wanted %d" % [second - first, roundi(0.75 * beat)])
 	cp.queue_free()
 
+# A cue in 3/4: a cycle is three beats.
+const WALTZ := "tempo 90 3/4\nstate a:\n  note(\"a4 ~ e4\").s(\"wob\")\n  note(\"a5 ~ ~\").s(\"echo\")\n"
+
+func cue_player(source: String) -> CuePlayer:
+	var cp := CuePlayer.new()
+	cp.catalog = catalog()
+	cp.lookahead = 0.2
+	root.add_child(cp)
+	cp.load_source(source)
+	return cp
+
+# Mixes the cue's players by one block. Call with the AudioServer locked.
+func advance(cp: CuePlayer, extra: Array = []) -> void:
+	cp._pump()
+	for key: String in cp.players:
+		mix(cp.players[key], 512)
+	for other: AudioSynthPlayer in extra:
+		mix(other, 512)
+
+# The beat position of the music at the transport's clock.
+func music_beat(cp: CuePlayer) -> float:
+	var t := cp.transport
+	return t.frame_to_cycle(t.now_frame() - t.origin_frame) * t.beats_per_cycle
+
+func test_three_four() -> void:
+	var rate := int(AudioServer.get_mix_rate())
+	var rendered := RendererScript.render(WALTZ, {"duration_cycles": 2, "sample_rate": rate, "tail_sec": 0.0}, catalog())
+	var cp := cue_player(WALTZ)
+	var played := play_cue(cp, 4.3)
+	var difference := largest_difference((played.out as PackedVector2Array).slice(0, played.origin + 4 * rate),
+			rendered.frames, played.origin)
+	check("3/4 cue live is cue_render", rendered.ok and difference < 0.0001, str(difference))
+	cp.load_source(WALTZ)
+	AudioServer.lock()
+	cp.play()
+	var note := held(cp.players["a/wob"])
+	for i in 100:
+		advance(cp)
+	var at := note.get_beat_position()
+	var wanted := float(100 * 512 - cp.transport.origin_frame) * 1.5 / rate
+	check("3/4: three beats to a bar at 90 BPM", absf(at - wanted) < 1e-4, "%f, wanted %f" % [at, wanted])
+	AudioServer.unlock()
+	cp.stop()
+	cp.free()
+
+func test_one_shot_positions() -> void:
+	var cp := cue_player(CUE)
+	AudioServer.lock()
+	cp.play()
+	for i in 100:
+		advance(cp)
+	# Made well after the music started: its clock is far from the music's.
+	cp.play_quantized("echo", 81, "beat")
+	var one: AudioSynthPlayer = cp._one_shots.players["echo"]
+	var note := held(one)
+	for i in 50:
+		advance(cp, [one])
+	var at := note.get_beat_position()
+	check("a one-shot's player is at the music's position", absf(at - music_beat(cp)) < 1e-4,
+			"%f, music %f" % [at, music_beat(cp)])
+	# A tempo set and taken back before its bar is scheduled must not reach anyone.
+	cp.set_tempo(200.0)
+	advance(cp, [one])
+	cp.set_tempo(90.0)
+	for i in 300:
+		advance(cp, [one])
+	check("a tempo taken back never reaches the players", cp.players["a/wob"].tempo == 90.0 and one.tempo == 90.0,
+			"%s %s" % [cp.players["a/wob"].tempo, one.tempo])
+	cp.set_tempo(135.0)
+	for i in 400:
+		advance(cp, [one])
+	note = held(one)
+	for i in 20:
+		advance(cp, [one])
+	at = note.get_beat_position()
+	check("after set_tempo() a one-shot is still in step", one.tempo == 135.0 and absf(at - music_beat(cp)) < 1e-4,
+			"%s: %f, music %f" % [one.tempo, at, music_beat(cp)])
+	AudioServer.unlock()
+	cp.stop()
+	cp.free()
+
+# Frames between the first two echoes of a one-shot played without music.
+func shot_echo(cp: CuePlayer) -> int:
+	AudioServer.lock()
+	var one: AudioSynthPlayer = cp._one_shots.players["echo"]
+	one.stop() # play_quantized() starts it again, with an empty queue
+	cp.play_quantized("echo", 81, "now")
+	var out := mix(one, int(2.5 * AudioServer.get_mix_rate()))
+	AudioServer.unlock()
+	var first := first_over(out, 0, 0.02)
+	return first_over(out, first + 4000, 0.02) - first
+
+func test_one_shots_without_music() -> void:
+	var rate := AudioServer.get_mix_rate()
+	var cp := CuePlayer.new()
+	cp.catalog = catalog()
+	root.add_child(cp)
+	cp.prepare_one_shots(["echo"])
+	for case: Array in [["its cue", 90.0], ["another cue", 60.0], ["set_tempo() while stopped", 150.0]]:
+		if case[0] == "set_tempo() while stopped":
+			cp.set_tempo(case[1])
+		else:
+			cp.load_source(CUE.replace("tempo 90", "tempo %d" % int(case[1])))
+		var wanted := roundi(0.75 * 60.0 / case[1] * rate)
+		var found := shot_echo(cp)
+		check("one-shot without music has the tempo of " + case[0], absi(found - wanted) <= 3,
+				"%d, wanted %d" % [found, wanted])
+	cp.stop()
+	cp.free()
+
 func _initialize() -> void:
 	DirAccess.make_dir_recursive_absolute(DIR)
 	test_echo_times()
@@ -521,7 +746,12 @@ func _process(_delta: float) -> bool:
 		return false
 	if _frames == 3:
 		test_player()
+		test_position()
+		test_transport()
 		test_cue()
+		test_three_four()
+		test_one_shot_positions()
+		test_one_shots_without_music()
 	for file: String in DirAccess.get_files_at(DIR):
 		DirAccess.remove_absolute(DIR + "/" + file)
 	DirAccess.remove_absolute(DIR)

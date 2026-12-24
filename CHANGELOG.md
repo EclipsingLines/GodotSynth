@@ -58,6 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SynthTransport` now sets `tempo` on its players, at the start and at each tempo change, with `beats_per_cycle` (4) beats to a cycle. Only LFOs and delays in beats can hear it; `beats_per_cycle = 0` turns it off.
 - `pitch_scale` on `AudioSynthPlayer` (including a `CuePlayer`'s players) now changes the pitch of the voices; before, it was ignored.
 - A cue with `bind x.gain <- p`, which loaded but did nothing, now changes that instrument's volume.
 - `bind` on `velocity` or `legato`, which did nothing, is refused (`E_BIND_CONTROL`).
