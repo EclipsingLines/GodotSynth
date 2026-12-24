@@ -5,7 +5,7 @@
 	</brief_description>
 	<description>
 		Pick a [member model], turn the parameters and assign it to an [AudioSynthPlayer], or use it as a layer of a [SynthLayeredConfiguration]. Every parameter has a base value ([member decay]) and a [ModulatedParameter] ([member decay_modulation]), and its name works with [method AudioSynthPlayer.set_parameter], [method AudioSynthPlayer.schedule_parameter] and note controls.
-		A hit is a one-shot: it needs no note-off and a note-off does not shorten it. It ends by itself after 1.5 times [member decay]. A velocity of 0 ends at once.
+		A hit is a one-shot: it needs no note-off and a note-off does not shorten it. It ends by itself after 1.5 times [member decay] (a very short one takes about 0.1 s), or once an [ADSR] on [member amplitude] has released to 0. A velocity of 0 ends at once.
 		The note sets the pitch. Each model has a natural note: kick 36, snare 48, tom 45, all others 60.
 	</description>
 	<tutorials>

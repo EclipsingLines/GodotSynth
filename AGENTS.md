@@ -45,6 +45,7 @@ This builds the debug DLL with SCons, imports the project headlessly, and runs `
   - `synth_speaker` and `audio_synth_player_host.cpp`: a synth heard through a 2D or 3D player (its host). The playback stays on the synth's node, which keeps the clock; the host only copies the rendered block, so the node has to be mixed first.
   - The stream and playback classes (`SynthAudioStream`, `SynthAudioStreamPlayback`). The playback mixes on the audio thread.
 - `src/synth/va/` is the virtual analog engine (the shipped one). `src/synth/chord/` is the chord engine (work in progress).
+- `src/synth/drum/` is the drum engine: nine models in `SynthDrumEngine`, `SynthDrumConfiguration` and its presets. Hits are one-shots that ignore note-off.
 - `src/synth/mod/`: modulation sources (adsr, lfo, velocity, keyboard tracking, note duration, articulation).
 - `src/synth/effects/`: the `SynthAudioEffect` base, `EffectChain`, and the `filter/`, `delay/`, `distortion/` and `spatial/` effects.
 - `src/synth/time/`: `BpmManager` (runs on `_process`, so it's frame-jittered) and an empty `Sequencer` placeholder.

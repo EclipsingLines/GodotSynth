@@ -203,6 +203,7 @@ void SynthDrumEngine::strike(const Ref<SynthNoteContext> &p_context) {
 	started = true;
 	cleared = false;
 	samples = 0;
+	gate_closed = false;
 	time_origin = ctx->get_note_on_time();
 	declick_coefficient = std::exp(-1.0f / (DECLICK_SECONDS * sample_rate));
 	level_smoothing = 1.0f - std::exp(-(float)mod_update_rate / (DECLICK_SECONDS * sample_rate));
@@ -230,33 +231,49 @@ void SynthDrumEngine::update_controls(const Ref<SynthNoteContext> &p_context, fl
 	const ModelInfo &info = MODELS[model];
 	const float decay = read_parameter(DRUM_DECAY, p_context);
 	// A soft hit is a little darker.
-	tone = CLAMP(read_parameter(DRUM_TONE, p_context) - 0.25f * (1.0f - velocity), 0.0f, 1.0f);
-	snap = read_parameter(DRUM_SNAP, p_context);
+	const float tone_target = CLAMP(read_parameter(DRUM_TONE, p_context) - 0.25f * (1.0f - velocity), 0.0f, 1.0f);
+	const float snap_target = read_parameter(DRUM_SNAP, p_context);
+	const float drive_target = read_parameter(DRUM_DRIVE, p_context);
 	const float sweep_amount = read_parameter(DRUM_SWEEP, p_context);
-	const float drive = read_parameter(DRUM_DRIVE, p_context);
-	drive_gain = drive > 0.001f ? 6.0f * drive : 0.0f;
-	// Full scale stays full scale.
-	drive_scale = drive_gain > 0.0f ? 1.0f / fast_tanh(drive_gain) : 1.0f;
+	const float amplitude = read_parameter(DRUM_AMPLITUDE, p_context);
+	const float level_target = amplitude * velocity * info.gain;
+	// What would step the sound moves over about 2 ms; a new hit is there at once.
+	if (p_first) {
+		level.snap(level_target);
+		tone.snap(tone_target);
+		snap.snap(snap_target);
+		drive.snap(drive_target);
+		apply_drive();
+	} else {
+		const float inv = 1.0f / (float)mod_update_rate;
+		level.aim(level_target, level_smoothing, inv);
+		tone.aim(tone_target, level_smoothing, inv);
+		snap.aim(snap_target, level_smoothing, inv);
+		drive.aim(drive_target, level_smoothing, inv);
+	}
+
+	// An envelope on the amplitude that has released to nothing stays there.
+	const ModulatedParameter *gain = params[DRUM_AMPLITUDE];
+	if (gain != nullptr && p_context->is_note_off() && amplitude < 0.001f) {
+		const ADSR *envelope_source = Object::cast_to<ADSR>(gain->get_mod_source().ptr());
+		gate_closed = envelope_source != nullptr && gain->get_mod_type() == MODULATION_ABSOLUTE &&
+				!gain->get_invert_mod() && gain->get_mod_min() <= 0.0f && envelope_source->is_release_finished();
+	}
 
 	const float semitones = p_note - info.note + pitch_offset + read_parameter(DRUM_PITCH, p_context);
 
 	// Nothing to recompute for a hit that is not being modulated.
-	const float key[4] = { semitones, decay, tone, sweep_amount };
+	const float key[4] = { semitones, decay, tone.value, sweep_amount };
 	if (p_first || !std::equal(key, key + 4, coefficient_key)) {
 		std::copy(key, key + 4, coefficient_key);
 		compute_coefficients(semitones, decay, sweep_amount, p_fast_pitch);
 	}
+}
 
-	const float target = read_parameter(DRUM_AMPLITUDE, p_context) * velocity * info.gain;
-	if (p_first) {
-		level = level_goal = target;
-		level_step = 0.0f;
-	} else {
-		// Over about 2 ms, against clicks.
-		level = level_goal;
-		level_goal += level_smoothing * (target - level_goal);
-		level_step = (level_goal - level) / (float)mod_update_rate;
-	}
+void SynthDrumEngine::apply_drive() {
+	drive_gain = drive.value > 0.001f ? 6.0f * drive.value : 0.0f;
+	// Full scale stays full scale.
+	drive_scale = drive_gain > 0.0f ? 1.0f / fast_tanh(drive_gain) : 1.0f;
 }
 
 void SynthDrumEngine::compute_coefficients(float p_semitones, float p_decay, float p_sweep, bool p_fast_pitch) {
@@ -273,7 +290,7 @@ void SynthDrumEngine::compute_coefficients(float p_semitones, float p_decay, flo
 	body_factor = envelope_factor;
 	click_factor = factor(0.008f);
 	sweep_factor = factor(0.1f);
-	float click_hertz = 800.0f * std::pow(2.0f, 4.0f * tone);
+	float click_hertz = 800.0f * std::pow(2.0f, 4.0f * tone.value);
 	sweep_depth = 0.0f;
 
 	switch (model) {
@@ -289,27 +306,27 @@ void SynthDrumEngine::compute_coefficients(float p_semitones, float p_decay, flo
 			sweep_depth = 0.8f * p_sweep;
 			sweep_factor = factor(0.05f);
 			body_factor = factor(0.6f * p_decay);
-			band_filter.set(1800.0f * std::pow(2.0f, 2.0f * tone), 0.6f, sample_rate);
+			band_filter.set(1800.0f * std::pow(2.0f, 2.0f * tone.value), 0.6f, sample_rate);
 			high_filter.set(900.0f, 0.7f, sample_rate);
 			break;
 		case MODEL_CLOSED_HAT:
 		case MODEL_OPEN_HAT: {
-			const float centre = 6000.0f * std::pow(2.0f, 1.2f * tone);
+			const float centre = 6000.0f * std::pow(2.0f, 1.2f * tone.value);
 			band_filter.set(centre, 0.9f, sample_rate);
 			high_filter.set(0.75f * centre, 0.7f, sample_rate);
 		} break;
 		case MODEL_CYMBAL:
 			body_factor = factor(0.35f * p_decay);
-			band_filter.set(3000.0f * std::pow(2.0f, 1.2f * tone), 0.8f, sample_rate);
+			band_filter.set(3000.0f * std::pow(2.0f, 1.2f * tone.value), 0.8f, sample_rate);
 			high_filter.set(2500.0f, 0.7f, sample_rate);
-			air_filter.set(7000.0f * std::pow(2.0f, tone), 0.7f, sample_rate);
+			air_filter.set(7000.0f * std::pow(2.0f, tone.value), 0.7f, sample_rate);
 			break;
 		case MODEL_CLAP:
-			band_filter.set(900.0f * std::pow(2.0f, 1.6f * tone), 1.6f, sample_rate);
+			band_filter.set(900.0f * std::pow(2.0f, 1.6f * tone.value), 1.6f, sample_rate);
 			click_factor = factor(0.015f);
 			break;
 		case MODEL_COWBELL:
-			band_filter.set(700.0f * std::pow(2.0f, 2.0f * tone), 1.2f, sample_rate);
+			band_filter.set(700.0f * std::pow(2.0f, 2.0f * tone.value), 1.2f, sample_rate);
 			click_factor = factor(0.04f);
 			break;
 		case MODEL_RIMSHOT:
@@ -358,22 +375,27 @@ float SynthDrumEngine::driven(float p_value) const {
 float SynthDrumEngine::next_sample() {
 	float out = 0.0f;
 	const float bend = 1.0f + sweep_depth * sweep;
+	const float share = snap.value;
+	const float colour = tone.value;
+	if (drive.step != 0.0f) {
+		apply_drive();
+	}
 
 	switch (model) {
 		case MODEL_KICK:
 		case MODEL_TOM: {
 			const float fundamental = sine(0, bend);
 			const float second = sine(1, bend);
-			const float overtone = model == MODEL_KICK ? 0.2f * tone : 0.35f * tone;
+			const float overtone = model == MODEL_KICK ? 0.2f * colour : 0.35f * colour;
 			click_state += click_coefficient * (next_noise() - click_state);
 			out = driven((fundamental + overtone * second) / (1.0f + 0.5f * overtone)) * envelope +
-					0.7f * snap * click_state * click;
+					0.7f * share * click_state * click;
 		} break;
 		case MODEL_SNARE: {
 			const float modes = 0.65f * sine(0, bend) + 0.35f * sine(1, bend);
 			band_filter.process(next_noise());
 			high_filter.process(band_filter.band);
-			out = (1.0f - 0.8f * snap) * driven(modes) * body + (0.2f + 0.8f * snap) * driven(0.9f * high_filter.high) * envelope;
+			out = (1.0f - 0.8f * share) * driven(modes) * body + (0.2f + 0.8f * share) * driven(0.9f * high_filter.high) * envelope;
 		} break;
 		case MODEL_CLOSED_HAT:
 		case MODEL_OPEN_HAT: {
@@ -381,7 +403,7 @@ float SynthDrumEngine::next_sample() {
 			for (int i = 0; i < OSCILLATORS; i++) {
 				metal += square(i);
 			}
-			band_filter.process((1.0f - snap) * metal * 0.4f + snap * 0.8f * next_noise());
+			band_filter.process((1.0f - share) * metal * 0.4f + share * 0.8f * next_noise());
 			high_filter.process(band_filter.band);
 			out = driven(high_filter.high) * envelope;
 		} break;
@@ -390,7 +412,7 @@ float SynthDrumEngine::next_sample() {
 			for (int i = 0; i < OSCILLATORS; i++) {
 				metal += square(i);
 			}
-			const float source = (1.0f - snap) * metal * 0.3f + snap * 0.6f * next_noise();
+			const float source = (1.0f - share) * metal * 0.3f + share * 0.6f * next_noise();
 			band_filter.process(source);
 			high_filter.process(band_filter.band);
 			air_filter.process(source);
@@ -404,21 +426,21 @@ float SynthDrumEngine::next_sample() {
 			}
 			band_filter.process(next_noise());
 			const int64_t tail_start = CLAP_BURSTS * gap;
-			float gain = click * (0.4f + 0.6f * snap);
+			float gain = click * (0.4f + 0.6f * share);
 			if (samples >= tail_start) {
 				const float rise = MIN((float)(samples - tail_start) / (0.001f * sample_rate), 1.0f);
-				gain += rise * (1.0f - 0.6f * snap) * envelope;
+				gain += rise * (1.0f - 0.6f * share) * envelope;
 			}
 			out = driven(1.1f * band_filter.band) * gain;
 		} break;
 		case MODEL_RIMSHOT: {
-			const float modes = (1.0f - 0.6f * tone) * sine(0, 1.0f) + (0.4f + 0.6f * tone) * sine(1, 1.0f);
+			const float modes = (1.0f - 0.6f * tone.value) * sine(0, 1.0f) + (0.4f + 0.6f * tone.value) * sine(1, 1.0f);
 			click_state += click_coefficient * (next_noise() - click_state);
-			out = driven(0.7f * modes) * envelope + 0.8f * snap * click_state * click;
+			out = driven(0.7f * modes) * envelope + 0.8f * share * click_state * click;
 		} break;
 		case MODEL_COWBELL: {
 			band_filter.process(0.5f * (square(0) + square(1)));
-			out = driven(1.2f * band_filter.band) * envelope * (1.0f + 1.5f * snap * click) / (1.0f + 1.5f * snap);
+			out = driven(1.2f * band_filter.band) * envelope * (1.0f + 1.5f * share * click) / (1.0f + 1.5f * share);
 		} break;
 		default:
 			break;
@@ -428,8 +450,11 @@ float SynthDrumEngine::next_sample() {
 	if ((float)samples < attack) {
 		out *= (float)samples / attack;
 	}
-	out *= level;
-	level += level_step;
+	out *= level.value;
+	level.advance();
+	tone.advance();
+	snap.advance();
+	drive.advance();
 	// No DC is left.
 	dc_state += dc_coefficient * (out - dc_state);
 	out = limit(out - dc_state);
@@ -447,7 +472,8 @@ float SynthDrumEngine::next_sample() {
 	click = click < 1.0e-9f ? 0.0f : click;
 	sweep = sweep < 1.0e-9f ? 0.0f : sweep;
 
-	if (!waiting && envelope < SILENCE && std::fabs(dc_state) < SILENCE) {
+	const bool shut = gate_closed && std::fabs(level.value) < SILENCE;
+	if (((!waiting && envelope < SILENCE) || shut) && std::fabs(dc_state) < SILENCE) {
 		sounding = false;
 	}
 	return out;

@@ -4,13 +4,16 @@
 #include "../core/audio_stream_generator_engine.h"
 #include "../core/modulated_parameter.h"
 #include "../core/synth_note_context.h"
+#include "../mod/adsr/adsr.h"
 #include "drum_params.h"
+#include <cmath>
 #include <cstdint>
 
 namespace godot {
 
 // One drum voice. A hit is a one-shot: it rings for its own decay, ignores
-// note-off and then ends the note, after 1.5 times `decay` (-90 dB).
+// note-off and then ends the note, after 1.5 times `decay` (-90 dB; very short
+// hits wait for the DC filter), or when an envelope on `amplitude` has closed.
 //
 // Coefficients are updated every mod_update_rate samples, counted from the start
 // of the hit, so the output does not depend on the block size.
@@ -34,6 +37,27 @@ public:
 	static constexpr int OSCILLATORS = 6;
 
 private:
+	// A value that moves to its target over a few milliseconds, linearly inside a
+	// control period, so that a change on a sounding hit makes no step.
+	struct Glide {
+		float value = 0.0f;
+		float goal = 0.0f;
+		float step = 0.0f;
+		void snap(float p_value) {
+			value = goal = p_value;
+			step = 0.0f;
+		}
+		void aim(float p_target, float p_coefficient, float p_inv_period) {
+			value = goal;
+			goal += p_coefficient * (p_target - goal);
+			if (std::fabs(p_target - goal) < 1.0e-5f) {
+				goal = p_target;
+			}
+			step = (goal - value) * p_inv_period;
+		}
+		void advance() { value += step; }
+	};
+
 	// A state variable filter (trapezoidal), stable while its cutoff moves.
 	struct Filter {
 		float a1 = 0.0f, a2 = 0.0f, a3 = 0.0f, k = 1.0f;
@@ -83,12 +107,11 @@ private:
 	float noise_scale = 1.0f; // The same noise per Hz at every sample rate.
 
 	// Read every control period.
-	float level = 0.0f, level_step = 0.0f, level_goal = 0.0f;
-	float tone = 0.5f;
-	float snap = 0.5f;
+	Glide level, tone, snap, drive;
 	float sweep_depth = 0.0f;
 	float drive_gain = 0.0f; // 0: off.
 	float drive_scale = 1.0f;
+	bool gate_closed = false; // An envelope on amplitude is over, for good.
 	float level_smoothing = 1.0f;
 	// What the coefficients were last computed from: pitch, decay, tone, sweep.
 	float coefficient_key[4] = {};
@@ -97,6 +120,7 @@ private:
 	float declick = 0.0f; // Fades out what a restarted voice was still playing.
 	float declick_coefficient = 0.0f;
 
+	void apply_drive();
 	float read_parameter(DrumParam p_index, const Ref<SynthNoteContext> &p_context) const;
 	void clear_state();
 	void strike(const Ref<SynthNoteContext> &p_context);

@@ -255,7 +255,7 @@ All models have the same names, each with a base value (`decay`) and a `Modulate
 | Parameter | Range | Meaning |
 |---|---|---|
 | `amplitude` | 0..1 | Output level. |
-| `decay` | 0.005..6 s | Time to fall by 60 dB. The hit ends at 1.5 times this. |
+| `decay` | 0.005..6 s | Time to fall by 60 dB. The hit ends at 1.5 times this, very short ones later (see below). |
 | `tone` | 0..1 | Darker to brighter. A soft hit is a little darker. |
 | `snap` | 0..1 | Share of click or noise. |
 | `sweep` | 0..1 | How far above its pitch a hit starts (kick, tom, snare). |
@@ -273,14 +273,18 @@ All models have the same names, each with a base value (`decay`) and a `Modulate
 | Cowbell | 60 (540, 800 Hz) | ring | band | attack accent | - | oscillators |
 | Cymbal | 60 | low band; the high band is 0.35 times | filters | noise against metal | - | metal |
 
+The kick follows the note from 50 Hz at 36, which is 4.7 semitones under the same note on a bass (65.4 Hz): to put a kick in the bass's tuning, set `pitch` to 4.65. The tom is at concert pitch.
+
 Changing `model` keeps the values; the presets hold values that suit each.
 
 ### Behaviour
 
-- **One-shot.** A hit rings to its own end. Note-off does not cut it, so a short sequencer step cannot shorten a kick. The voice is free after 1.5 times `decay`, where the sound is 90 dB down; `SynthOfflineRenderer` and baking hear the whole of it.
+- **One-shot.** A hit rings to its own end. Note-off does not cut it, so a short sequencer step cannot shorten a kick. The voice is free after 1.5 times `decay`, where the sound is 90 dB down. A very short hit takes about 0.1 s, however short its `decay`, while the filter that removes DC settles; `SynthOfflineRenderer` and baking hear the whole of it.
 - The note sets the pitch: an octave up from the natural note doubles it.
 - Kick and tom start at the same phase every time. Noise differs from hit to hit on one voice, and an offline render of the same sound is the same every time.
 - A stolen voice fades what it played over a few milliseconds.
+- `amplitude`, `tone`, `snap` and `drive` can change while a hit rings: they move to the new value over a few milliseconds, without a click. A new hit starts at its values at once.
+- An `ADSR` on `amplitude` can gate a hit. Once it has released to 0 the hit ends and the voice is free (with `mod_type` Absolute, `mod_min` 0 and not inverted).
 - Hats, cymbal and cowbell use band-limited (polyBLEP) squares. At 44.1 kHz the aliases of the closed hat are 37 dB or more under its strongest harmonic, those of the cowbell 66 dB.
 - There are no choke groups yet: a closed hat does not stop an open one.
 

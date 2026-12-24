@@ -378,7 +378,206 @@ func test_layers_and_bake() -> void:
 		DirAccess.remove_absolute(folder.path_join(file))
 	DirAccess.remove_absolute(folder)
 
+# Share of the energy in the sample-to-sample difference: rises with brightness.
+func brightness(s: PackedFloat32Array, from := 0.0, to := 0.3) -> float:
+	var all := 0.0
+	var high := 0.0
+	for i in range(int(from * SR) + 1, mini(int(to * SR), s.size())):
+		all += s[i] * s[i]
+		high += (s[i] - s[i - 1]) * (s[i] - s[i - 1])
+	return high / maxf(all, 1.0e-12)
+
+func rms(s: PackedFloat32Array, from: float, to: float) -> float:
+	var sum := 0.0
+	for i in range(int(from * SR), mini(int(to * SR), s.size())):
+		sum += s[i] * s[i]
+	return sqrt(sum / ((to - from) * SR))
+
+func minus(a: PackedFloat32Array, b: PackedFloat32Array) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	for i in a.size():
+		out.append(a[i] - b[i])
+	return out
+
+# A render of `model` with a long ring and no click, sweep or drive unless asked for.
+func knob(model: int, values: Dictionary) -> PackedFloat32Array:
+	var all := {"decay": 1.0, "tone": 0.5, "snap": 0.0, "sweep": 0.0, "drive": 0.0}
+	all.merge(values, true)
+	return render(make(model, all), NOTES[model], 0.4)
+
+func lowpass(s: PackedFloat32Array) -> PackedFloat32Array:
+	var out := s.duplicate()
+	for pass_number in 3:
+		var held := 0.0
+		for i in out.size():
+			held += (1.0 - exp(-TAU * 400.0 / SR)) * (out[i] - held)
+			out[i] = held
+	return out
+
+# What the table in docs/engines.md says each knob does.
+func test_knobs() -> void:
+	# A frequency of each model's oscillators; 0: it has none.
+	var tuned: Array[float] = [50.0, 180.0, 5600.0, 5600.0, 0.0, 110.0, 470.0, 800.0, 6041.0]
+	var fifth := pow(2.0, 7.0 / 12.0)
+	for model in MODELS.size():
+		var name := MODELS[model]
+		var plain := knob(model, {})
+		var half := db(rms(knob(model, {"amplitude": 0.5}), 0.0, 0.3)) - db(rms(plain, 0.0, 0.3))
+		check(name + " amplitude", absf(half + 6.02) < 0.2, "%.2f dB at a half" % half)
+
+		var up := knob(model, {"pitch": 7.0})
+		if tuned[model] == 0.0:
+			check(name + " has no pitch", up == plain, "the same samples")
+		else:
+			var f := tuned[model]
+			var there := partial(up, f * fifth, SR, 200, 13000) / partial(plain, f * fifth, SR, 200, 13000)
+			var here := partial(plain, f, SR, 200, 13000) / partial(up, f, SR, 200, 13000)
+			check(name + " pitch", there > 4.0 and here > 4.0, "x%.0f at the new frequency, x%.0f at the old" % [there, here])
+
+		var dark := brightness(knob(model, {"tone": 0.0, "snap": 0.5}))
+		var bright := brightness(knob(model, {"tone": 1.0, "snap": 0.5}))
+		check(name + " tone", bright > dark * 1.1, "brightness %.5f to %.5f" % [dark, bright])
+
+		# Full scale stays full scale and what is under it comes up.
+		var clean := rms(plain, 0.0, 0.3)
+		var fuller := rms(knob(model, {"drive": 1.0}), 0.0, 0.3)
+		check(name + " drive", fuller > clean * 1.15, "rms %.4f to %.4f" % [clean, fuller])
+
+		var swept := knob(model, {"sweep": 1.0})
+		if name in ["kick", "snare", "tom"]:
+			# Without the noise above it, the drum starts higher.
+			var window := 0.025 if name == "snare" else 0.05 # The snare's drop is short.
+			var before := pitch(lowpass(plain), 0.0, window)
+			var after := pitch(lowpass(swept), 0.0, window)
+			check(name + " sweep", after > before * 1.15, "%.0f to %.0f Hz at the start" % [before, after])
+		else:
+			check(name + " has no sweep", swept == plain, "the same samples")
+
+		test_snap(model, plain, knob(model, {"snap": 1.0}))
+
+func test_snap(model: int, plain: PackedFloat32Array, snapped: PackedFloat32Array) -> void:
+	var name := MODELS[model]
+	if name in ["kick", "tom", "rimshot"]:
+		var click := minus(snapped, plain)
+		var early := rms(click, 0.0, 0.01)
+		var late := rms(click, 0.15, 0.2)
+		check(name + " snap is a click", early > 0.01 and late < early * 0.05, "%.4f at the start, %.5f later" % [early, late])
+	elif name in ["snare", "closed_hat", "open_hat", "cymbal"]:
+		var f := 180.0 if name == "snare" else (6041.0 if name == "cymbal" else 7200.0)
+		var before := partial(plain, f, SR, 200, 13000) / rms(plain, 0.0, 0.3)
+		var after := partial(snapped, f, SR, 200, 13000) / rms(snapped, 0.0, 0.3)
+		check(name + " snap is noise", after < before * 0.6, "share of the tone %.3f to %.3f" % [before, after])
+	else:
+		# The attack against what follows it.
+		var before := rms(plain, 0.0, 0.025) / rms(plain, 0.15, 0.25)
+		var after := rms(snapped, 0.0, 0.025) / rms(snapped, 0.15, 0.25)
+		check(name + " snap is the attack", after > before * 1.3, "attack against ring %.2f to %.2f" % [before, after])
+
+func test_start() -> void:
+	for model in MODELS.size():
+		var out := render(make(model, {"snap": 0.5}), NOTES[model], 0.05)
+		check(MODELS[model] + " starts from zero", out[0] == 0.0 and peak(out, 0, 3) < 0.05,
+				"%.4f, %.4f within 3 samples" % [out[0], peak(out, 0, 3)])
+
+# The largest step within 300 samples of a change of one parameter on a ringing hit.
+func step_at_change(model: int, parameter: String, from: float, to: float) -> Array[float]:
+	var values := {"decay": 3.0, "tone": 0.3, "snap": 0.3, "sweep": 0.3, "drive": 0.0}
+	var changed := 0.0
+	var usual := 0.0
+	for at: int in [4405, 4505, 4605, 4705, 4805]:
+		var renders: Array[PackedFloat32Array] = []
+		# Changed on the way, held at the old value, held at the new one.
+		for held: Array in [[from, true], [from, false], [to, false]]:
+			values[parameter] = held[0]
+			var mixer := make_mixer(make(model, values))
+			mixer.schedule_note(0, NOTES[model], 1.0, 0, 100)
+			if held[1]:
+				mixer.schedule_parameter(0, parameter, to, at)
+			var mono := PackedFloat32Array()
+			for v in mixer.render(at + 300):
+				mono.append(v.x)
+			renders.append(mono)
+		changed = maxf(changed, largest_step(renders[0], at, at + 300))
+		usual = maxf(usual, maxf(largest_step(renders[1], at, at + 300), largest_step(renders[2], at, at + 300)))
+	return [changed, usual]
+
+func test_changes() -> void:
+	var changes := {"drive": [0.0, 1.0], "tone": [0.0, 1.0], "snap": [0.0, 1.0], "sweep": [0.0, 1.0],
+			"pitch": [0.0, 12.0], "decay": [3.0, 0.5], "amplitude": [1.0, 0.0]}
+	for model in MODELS.size():
+		for parameter: String in changes:
+			for way: Array in [changes[parameter], [changes[parameter][1], changes[parameter][0]]]:
+				var steps := step_at_change(model, parameter, way[0], way[1])
+				check("%s %s %s to %s without a click" % [MODELS[model], parameter, way[0], way[1]],
+						steps[0] < steps[1] * 1.6 + 0.01, "step %.4f, usual %.4f" % steps)
+
+func test_player_side() -> void:
+	# A layered sound's "pitch" moves its layers as a player's pitch_scale does.
+	var layer := SynthLayer.new()
+	layer.configuration = make(5, {"decay": 2.0, "tone": 0.0, "snap": 0.0, "sweep": 0.0})
+	var layered := SynthLayeredConfiguration.new()
+	layered.layers = [layer]
+	var mixer := make_mixer(layered)
+	mixer.schedule_parameter(0, "pitch", 12.0, 0)
+	mixer.schedule_note(0, 45, 1.0, 0, 100)
+	var mono := PackedFloat32Array()
+	for v in mixer.render(int(1.6 * SR)):
+		mono.append(v.x)
+	var f := pitch(mono, 1.0, 1.5)
+	check("the engine's pitch offset", absf(f / 220.0 - 1.0) < 0.01, "%.2f Hz an octave up" % f)
+
+	# Two hits of one voice, the second after the first is over.
+	mixer = make_mixer(make(4, {"decay": 0.1}), 1)
+	mixer.schedule_note(0, 60, 1.0, 0, 100)
+	mixer.schedule_note(0, 60, 1.0, int(SR), int(SR) + 100)
+	var out := mixer.render(int(1.3 * SR))
+	var difference := 0.0
+	for i in 4410:
+		difference = maxf(difference, absf(out[i].x - out[i + int(SR)].x))
+	check("noise differs from hit to hit", difference > 0.05, "largest difference %.3f" % difference)
+
+	var sound := make(2)
+	var without := brightness(render(sound, 60, 0.3))
+	var low := LowPassFilter.new()
+	var cutoff := ModulatedParameter.new()
+	cutoff.mod_min = 20.0
+	cutoff.mod_max = 20000.0
+	cutoff.base_value = 800.0
+	low.cutoff_parameter = cutoff
+	var chain := EffectChain.new()
+	chain.add_effect(low)
+	sound.effect_chain = chain
+	var with := brightness(render(sound, 60, 0.3))
+	check("voice effects are heard", with < without * 0.5, "brightness %.4f to %.4f" % [without, with])
+
+# An envelope on amplitude used as a gate: once it has closed, the voice is free.
+func test_gate() -> void:
+	var sound := make(5, {"decay": 6.0, "snap": 0.0, "sweep": 0.0})
+	var envelope := ADSR.new()
+	envelope.attack = 0.001
+	envelope.decay = 0.01
+	envelope.sustain_level = 1.0
+	envelope.release = 0.05
+	var amplitude: ModulatedParameter = sound.amplitude_modulation
+	amplitude.source = envelope
+	amplitude.mod_amount = 1.0
+	amplitude.mod_type = 2 # Absolute
+	var mixer := make_mixer(sound, 1)
+	mixer.schedule_note(0, 45, 1.0, 0, 4410)
+	mixer.schedule_note(0, 45, 1.0, int(SR), int(SR) + 4410)
+	var out := mixer.render(int(1.2 * SR))
+	var again := 0.0
+	for i in range(int(SR), int(SR) + 4000):
+		again = maxf(again, absf(out[i].x))
+	check("a closed gate frees the voice", mixer.get_stolen_note_count() == 0 and again > 0.1,
+			"%d stolen, the next hit %.3f" % [mixer.get_stolen_note_count(), again])
+
 func _initialize() -> void:
+	test_knobs()
+	test_start()
+	test_changes()
+	test_player_side()
+	test_gate()
 	test_pitch()
 	test_decay()
 	test_levels()
