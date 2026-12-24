@@ -286,6 +286,13 @@ func _read_place(source: TextEdit, line: int, column: int) -> Dictionary:
 				if string.is_empty():
 					_bind(out, tokens)
 				return out
+			"when":
+				_rule(out, tokens)
+				return out
+			"state":
+				if tokens.size() == 2:
+					_words(out, ["hold"])
+				return out
 			_:
 				return out
 		if expression_at == 0:
@@ -357,6 +364,20 @@ static func _transition(out: Dictionary, tokens: Array) -> void:
 			_words(out, ["outro"])
 		else:
 			_clauses(out, tokens, arrow + 2, ["on", "fade", "sync", "skip", "fill"])
+
+
+static func _rule(out: Dictionary, tokens: Array) -> void:
+	var size := tokens.size()
+	var last: String = tokens[size - 1][1]
+	if size == 1:
+		out["place"] = "param"
+	elif size == 4 and tokens[3][0] == Tok.NUMBER:
+		_words(out, ["for"])
+	elif last == ":":
+		out["place"] = "state"
+		out["words"] = PackedStringArray(["*"])
+	elif last == "->":
+		out["place"] = "state"
 
 
 static func _bind(out: Dictionary, tokens: Array) -> void:

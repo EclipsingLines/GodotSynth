@@ -27,6 +27,7 @@ A state contains lines of exactly two spaces and then an expression, all playing
 | `state` | `state name:` then lines | A named section. Each line is exactly two spaces and an expression. The state plays the stack of its lines. |
 | `layer` | `layer name when param > number [margin M] [fade F]:` then lines | Inside a state, after two spaces; the lines of the layer start with four spaces. Heard only while the condition holds. `<` works too. |
 | `transition` | `transition from -> to [on Q] [fade F] [sync] [skip outro] [fill expr]` | A switch rule. `from` is a state name or `*`. The optional clauses appear in the order `on`, `fade`, `sync`, `skip outro`, `fill`. With `sync` the new state enters in phase instead of starting over. |
+| `when` | `when param > number [for B]: from -> to` | Switches state by itself. `<` works too; `from` may be `*`; `B` is in bars. |
 | `stinger` | `stinger name [on Q] [len L]: expr` | A one-shot pattern played for `L` cycles (default 1). |
 | `bind` | `bind inst.control <- param [lo..hi]` | Maps a game param continuously onto an instrument control. The range defaults to the catalog range. |
 
@@ -101,6 +102,23 @@ transition combat -> explore on beat fade 1
 ```
 
 A `sync` entry skips the intro. An outro makes the switch later by its length; `skip outro` on a transition leaves at once (`transition combat -> menu on beat skip outro`).
+
+## Rules
+
+When the game only reports numbers, let the cue switch states itself. Write rules at column 0. Leave a gap between the limit that goes in and the one that goes out, and add `for` (how long the condition must hold) or `hold` on a state (`state combat hold 4:`, how long it stays at least). The first rule that applies wins, so put urgent ones on top.
+
+```cue
+param danger 0..1 = 0
+
+state explore:
+  n("<0 2 4>").scale("D3:minor").s("pad")
+
+state combat hold 4:
+  s("kick*4")
+
+when danger > 0.6 for 1: explore -> combat
+when danger < 0.3 for 4: combat -> explore
+```
 
 ## Mini-notation
 

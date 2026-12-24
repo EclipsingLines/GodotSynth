@@ -195,6 +195,7 @@ static func onset_density(events: Array, sections: Array) -> Array:
 ## Transition timings from the conductor log. Returns Array of
 ## {from: String, to: String, requested_cycle: float, quant: String, switch_cycle: float,
 ##  switch_frame: int, fade_end_cycle: float}, one per "switch" entry, in log order.
+## A switch a "when" rule asked for also has "when_line": int, the line of the rule.
 ## Pairing: walk the log in order keeping `pending` = the most recent "request" entry (a later request replaces an
 ## earlier one: last request wins). On a "switch" entry: if pending exists and pending.get("to") == entry.get("to"),
 ## requested_cycle = float(pending.cycle) and quant = _quant_text(pending.get("quant")), else requested_cycle = the
@@ -217,9 +218,11 @@ static func transitions(log: Array, cps: float, sample_rate: int) -> Array:
 		var switch_cycle := float(item.get("cycle", 0.0))
 		var requested_cycle := switch_cycle
 		var quant := ""
+		var when_line := 0
 		if not pending.is_empty() and pending.get("to") == item.get("to"):
 			requested_cycle = float(pending.get("cycle", switch_cycle))
 			quant = _quant_text(pending.get("quant"))
+			when_line = int(pending.get("when_line", 0))
 		pending = {}
 		var switch_frame := 0
 		if cps > 0.0 and sample_rate > 0:
@@ -233,6 +236,8 @@ static func transitions(log: Array, cps: float, sample_rate: int) -> Array:
 			"switch_frame": switch_frame,
 			"fade_end_cycle": switch_cycle + float(item.get("fade", 0.0)),
 		})
+		if when_line > 0:
+			result.back()["when_line"] = when_line
 	return result
 
 ## quant text: kind "now"/"beat"/"bar" -> the kind; "bars"/"beats" -> "<count> <kind>" (for example "2 bars");
