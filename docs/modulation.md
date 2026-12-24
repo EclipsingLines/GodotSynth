@@ -112,7 +112,9 @@ It gives `min_value + (max_value - min_value) * clamp(level * sensitivity, 0, 1)
 
 - The level is that of all the voices of this player together, before the master chain and the output stage. Gain ramps, such as a cue's fades, do not change the timbre, and another player is never heard.
 - A voice effect that raises the level it follows is a feedback loop; `max_value` bounds it.
-- It reads the level of about 12 ms ago. That is what makes it sound the same live, in `SynthOfflineMixer` and for every block size. In an inspector preview it reads `min_value`.
+- It reads the level of 512 to 543 frames ago: about 12 ms at 44.1 kHz, 5 ms at 96 kHz, 23 ms at 22.05 kHz. That is what makes it sound the same live, in `SynthOfflineMixer` and for every block size. In an inspector preview it reads `min_value`.
+- A low note can read above its RMS: the level is averaged over about 10 ms and rises at once, so a 30 Hz sine reads up to a third higher. From 200 Hz up it is close.
+- A synth holds 32 different settings of `follow`, `attack_ms` and `release_ms` since its stream started; `play()`, `restart_stream()` or a `configuration` assigned while stopped start over.
 - For a reverb that ducks, set `min_value = 1.0` and `max_value = 0.0` on the source of its mix.
 
 ## Macros

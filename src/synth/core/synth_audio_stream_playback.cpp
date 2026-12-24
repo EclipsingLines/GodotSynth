@@ -166,6 +166,10 @@ void SynthAudioStreamPlayback::set_level_tap(const std::shared_ptr<SynthLevelTap
 	levels.store(p_tap.get(), std::memory_order_release);
 }
 
+bool SynthAudioStreamPlayback::is_level_tap_full() const {
+	return level_owner && level_owner->has_refused();
+}
+
 float SynthAudioStreamPlayback::get_band_level(int p_band) const {
 	ERR_FAIL_INDEX_V_MSG(p_band, 3, 0.0f, "SynthAudioStreamPlayback: unknown band.");
 	return meter.get((SynthMeter::Value)(SynthMeter::LOW + p_band));
@@ -943,8 +947,12 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames, int
 			voice->follow_pitch(pitch_target, pitch_step);
 			if (tap != nullptr) {
 				SynthNoteContext *note = voice->get_context_ptr();
-				if (note != nullptr && note->level_map.frame < 0) {
-					note->level_map = { p_position, note->get_absolute_time(), sample_rate };
+				if (note != nullptr) {
+					// Also after a note_on() that started its time over.
+					const uint32_t restart = note->restarts.load(std::memory_order_acquire);
+					if (note->level_map.frame < 0 || note->level_map.restart != restart) {
+						note->level_map = { p_position, note->get_absolute_time(), sample_rate, restart };
+					}
 				}
 			}
 			voice->render(voice_buffer, p_frames, now);

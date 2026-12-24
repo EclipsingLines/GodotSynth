@@ -23,7 +23,8 @@ class EffectChain;
  * blocks, because no block is longer than DELAY.
  *
  * A slot is one setting (what, attack, release). Slots are only added, on the
- * main thread. Nothing here allocates, locks or frees on the audio thread.
+ * main thread, and never given back: a player takes a new tap when its stream
+ * starts over. Nothing here allocates, locks or frees on the audio thread.
  */
 class SynthLevelTap {
 public:
@@ -34,6 +35,8 @@ public:
 
 	// Main thread: the slot with these settings (SynthMeter::Value), or -1 when full.
 	int add(int p_what, float p_attack_ms, float p_release_ms);
+	// Main thread: add() has returned -1.
+	bool has_refused() const { return refused; }
 
 	// Audio thread (or a render that nothing else reads).
 	bool is_empty() const { return count.load(std::memory_order_acquire) == 0; }
@@ -58,6 +61,7 @@ private:
 
 	Slot slots[CAPACITY];
 	std::atomic<int> count{ 0 };
+	bool refused = false; // Main thread
 
 	// Audio thread
 	SynthBandSplit bands;

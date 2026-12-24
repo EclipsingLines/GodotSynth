@@ -60,6 +60,11 @@ float SynthLevelModSource::get_value(const Ref<SynthNoteContext> &context) const
 	return min_value + (max_value - min_value) * amount;
 }
 
+bool SynthLevelModSource::get_held_value(float &r_value) const {
+	r_value = min_value;
+	return true;
+}
+
 Ref<ModulationSource> SynthLevelModSource::duplicate() const {
 	Ref<SynthLevelModSource> copy;
 	copy.instantiate();

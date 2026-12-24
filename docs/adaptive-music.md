@@ -479,7 +479,7 @@ func _draw() -> void:
 
 - `get_level()` is the whole cue, `get_level("bass")` one instrument in every group. `get_band_level(band, instrument)` likewise. One synth has `meter_enabled`, `get_level()`, `get_peak()` and `get_band_level()` too.
 - Levels are linear amplitude from 0 to 1, often well under 0.5: scale them to taste, or use `linear_to_db()`.
-- A level rises at once and falls over `meter_release_ms` (150), however often you read it.
+- A level rises at once and falls over `meter_release_ms` (150), however often you read it. It is measured over 512 frames (about 12 ms at 44.1 kHz, 5 ms at 96 kHz), so a very low bass note can read a little above its RMS.
 - It is measured before `volume_db` and the bus, so turning the music down does not stop the lights.
 - It is the sound being mixed, which is heard the output latency later (see [Calibration](#calibration)). For flashes on the beat use the signals of the previous section, which follow the heard time.
 

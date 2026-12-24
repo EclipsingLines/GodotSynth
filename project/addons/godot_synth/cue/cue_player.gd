@@ -141,7 +141,8 @@ signal upcoming_notes_changed
 ## How fast the levels fall. See [member AudioSynthPlayer.meter_release_ms].
 @export_range(0.0, 1000.0, 1.0, "or_greater", "suffix:ms") var meter_release_ms: float = 150.0:
 	set(value):
-		meter_release_ms = value
+		# As the players take it: NaN is 0.
+		meter_release_ms = minf(value, 60000.0) if value > 0.0 else 0.0
 		_apply_meters()
 ## Audio bus of the one-shots of [method play_quantized]. Empty: they follow [member bus].
 @export var one_shot_bus: StringName = &"":

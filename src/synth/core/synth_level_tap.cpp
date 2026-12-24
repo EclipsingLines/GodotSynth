@@ -37,6 +37,7 @@ int SynthLevelTap::add(int p_what, float p_attack_ms, float p_release_ms) {
 		}
 	}
 	if (size >= CAPACITY) {
+		refused = true;
 		return -1;
 	}
 	slots[size].what = p_what;

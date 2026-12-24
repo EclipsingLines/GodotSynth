@@ -179,13 +179,39 @@ void AudioSynthPlayer::abandon_replaced() {
 	}
 }
 
+const SynthAudioStreamPlayback *AudioSynthPlayer::stream_synth() const {
+	AudioSynthPlayer *self = const_cast<AudioSynthPlayer *>(this); // Both only read
+	if (!self->has_stream_playback()) {
+		return nullptr;
+	}
+	const Ref<AudioStreamPlayback> current = self->get_stream_playback();
+	const SynthDriverPlayback *driver = Object::cast_to<SynthDriverPlayback>(current.ptr());
+	return driver != nullptr ? driver->source.ptr() : Object::cast_to<SynthAudioStreamPlayback>(current.ptr());
+}
+
+void AudioSynthPlayer::renew_level_tap() {
+	level_tap = std::make_shared<SynthLevelTap>();
+	for (int i = 0; voice_pool.is_valid() && i < voice_pool->get_voice_count(); i++) {
+		synth_bind_levels(voice_pool->get_voice(i)->get_engine(), level_tap);
+	}
+	warn_if_level_tap_full();
+}
+
+void AudioSynthPlayer::warn_if_level_tap_full() {
+	// A stopped playback's tap is about to be replaced.
+	const bool full = level_tap->has_refused() ||
+			(playback.is_valid() && (is_playing() || get_stream_paused()) && playback->is_level_tap_full());
+	if (full && !warned_level_tap_full) {
+		warned_level_tap_full = true;
+		UtilityFunctions::push_warning("AudioSynthPlayer: more than 32 different SynthLevelModSource settings (follow, attack_ms, release_ms) since the stream started; further ones read min_value. restart_stream() starts over.");
+	}
+}
+
 void AudioSynthPlayer::follow_play() {
-	if (playback.is_null() || !has_stream_playback()) {
+	if (playback.is_null()) {
 		return;
 	}
-	const Ref<AudioStreamPlayback> current = get_stream_playback();
-	const SynthDriverPlayback *driver = Object::cast_to<SynthDriverPlayback>(current.ptr());
-	const SynthAudioStreamPlayback *synth = driver != nullptr ? driver->source.ptr() : Object::cast_to<SynthAudioStreamPlayback>(current.ptr());
+	const SynthAudioStreamPlayback *synth = stream_synth();
 	if (synth == nullptr || synth == playback.ptr()) {
 		return;
 	}
@@ -240,7 +266,8 @@ void AudioSynthPlayer::set_meter_release_ms(float p_ms) {
 }
 
 float AudioSynthPlayer::read_meter(int p_value) const {
-	if (playback.is_null() || playback->is_abandoned() || !is_playing() || get_stream_paused()) {
+	if (playback.is_null() || playback->is_abandoned() || !is_playing() || get_stream_paused() ||
+			stream_synth() != playback.ptr()) { // play() in this frame: not the old sound
 		return 0.0f;
 	}
 	switch (p_value) {
@@ -269,6 +296,7 @@ void AudioSynthPlayer::sync_master_chain() {
 	if (!playback->set_master_effect_chain(chain)) {
 		UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, master effect chain not updated.");
 	}
+	warn_if_level_tap_full();
 }
 
 void AudioSynthPlayer::sync_output_stage() {
@@ -314,6 +342,11 @@ void AudioSynthPlayer::set_configuration(const Ref<SynthConfiguration> &p_config
 
 	// Stop all current voices when configuration changes
 	stop_all_notes();
+
+	// Slots are never given back, and a stopped player needs none of the old ones.
+	if (!is_playing() && !get_stream_paused()) {
+		level_tap = std::make_shared<SynthLevelTap>();
+	}
 
 	// Before any voice or chain is connected to the values.
 	macro_block->declare(configuration);
@@ -400,6 +433,7 @@ void AudioSynthPlayer::initialize_voice_pool(bool p_read_macros) {
 
 		voice_pool->add_voice(voice);
 	}
+	warn_if_level_tap_full();
 }
 
 bool AudioSynthPlayer::ensure_voice_pool() {
@@ -797,6 +831,7 @@ void AudioSynthPlayer::restart_stream() {
 		stop();
 	}
 	release_playback();
+	renew_level_tap(); // The pool stays, so its values do
 	play();
 	playback.unref();
 	acquire_playback(); // also re-sends the master chain

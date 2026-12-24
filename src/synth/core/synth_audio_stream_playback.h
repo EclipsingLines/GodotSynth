@@ -404,6 +404,8 @@ public:
 	// Main thread: the voice mix level its level sources read. Set before the
 	// master chain, and only once per playback.
 	void set_level_tap(const std::shared_ptr<SynthLevelTap> &p_tap);
+	// Main thread: whether a level source found no free setting in the tap.
+	bool is_level_tap_full() const;
 
 	// Main thread: the output level (see SynthMeter); p_band is 0, 1 or 2.
 	void set_meter_enabled(bool p_enabled) { meter.set_enabled(p_enabled); }

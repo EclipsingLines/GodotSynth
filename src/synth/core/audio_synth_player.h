@@ -47,6 +47,13 @@ private:
 	// The voice mix level SynthLevelModSources read: one per playback, with the
 	// pools made for it, as two playbacks cannot share a clock.
 	std::shared_ptr<SynthLevelTap> level_tap = std::make_shared<SynthLevelTap>();
+	bool warned_level_tap_full = false;
+	// A tap with no slot taken, for the voices of the pool and those to come.
+	// Only while no playback holds a voice of the pool.
+	void renew_level_tap();
+	void warn_if_level_tap_full();
+	// The synth of the node's newest stream playback, or null.
+	const SynthAudioStreamPlayback *stream_synth() const;
 	bool meter_enabled = false;
 	float meter_release_ms = SynthMeter::DEFAULT_RELEASE_MS;
 	void sync_meter();

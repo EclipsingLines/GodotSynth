@@ -296,6 +296,188 @@ func test_blocks() -> void:
 	still.top_waveform = 3
 	check("blocks: the source does change the render", moved.to_byte_array() != SynthOfflineRenderer.render_note(still, 45.0, 1.0, 0.4).to_byte_array(), "")
 
+# --- A note_on on a context that was mixed before -------------------------------
+
+# A voice whose gain is 0.1 unless its level source hears it.
+func own_gain(release := 150.0, what := SynthLevelModSource.FOLLOW_LEVEL) -> SynthLevelModSource:
+	var source := follow(0.1, 1.0, 50.0, what)
+	source.release_ms = release
+	return source
+
+func test_note_on_again() -> void:
+	for resonator: bool in [false, true]:
+		var label := "resonator" if resonator else "va"
+		var sound: SynthConfiguration = patch([gain_effect(1.0, own_gain())])
+		if resonator:
+			sound = ResonatorSynthConfiguration.new()
+			sound.effect_chain = chain_of([gain_effect(1.0, own_gain())])
+		var player := make_player(sound)
+		player.meter_enabled = true
+		await wait_frames(player, 4096)
+		var levels: Array[float] = []
+		# At once, then 100 ms after get_context(), then again on the same context.
+		var note := player.get_context()
+		player.play_note_on_context(note, 57, 1.0)
+		await wait_frames(player, 8192)
+		levels.append(player.get_level())
+		player.play_note_off_context(note)
+		await wait_frames(player, SR)
+		note = player.get_context()
+		await wait_frames(player, 4410)
+		for i in 2:
+			if i == 1:
+				await wait_frames(player, SR)
+			player.play_note_on_context(note, 57, 1.0)
+			await wait_frames(player, 8192)
+			levels.append(player.get_level())
+		check("source: %s note_on after the first block, and again" % label,
+				levels[0] > 0.05 and levels[1] > 0.5 * levels[0] and levels[2] > 0.5 * levels[0], str(levels))
+		player.queue_free()
+
+	var again := {}
+	for resonator: bool in [false, true]:
+		var renders := {}
+		for block: int in [64, 333, 1000]:
+			var p := playback(false)
+			var note := p.queue_note(wah(resonator), 45.0, 1.0)
+			var out := run(p, 12000, block)
+			note.note_on(52.0, 1.0)
+			out.append_array(run(p, 24000, block))
+			renders[out.to_byte_array()] = block
+		again[resonator] = renders.size()
+	check("blocks: a note_on again is bit-identical for every block size", again.values() == [1, 1], str(again))
+
+# --- Settings and taps -----------------------------------------------------------
+
+class Warnings extends Logger:
+	var count := 0
+	func _log_error(_function: String, _file: String, _line: int, code: String, rationale: String,
+			_editor_notify: bool, _error_type: int, _backtraces: Array[ScriptBacktrace]) -> void:
+		if (code + rationale).contains("SynthLevelModSource settings"):
+			count += 1
+
+func setting(i: int) -> VASynthConfiguration:
+	return patch([gain_effect(1.0, own_gain(100.0 + i))])
+
+# The level a new note has.
+func level_of(player: AudioSynthPlayer) -> float:
+	await wait_frames(player, 4096)
+	var note := player.get_context()
+	note.note_on(69.0, 1.0)
+	await wait_frames(player, 8192)
+	var level := player.get_level()
+	note.note_off_deferred()
+	await wait_frames(player, 4096)
+	return level
+
+func test_settings() -> void:
+	var warnings := Warnings.new()
+	OS.add_logger(warnings)
+	var player := make_player(setting(0))
+	player.meter_enabled = true
+
+	# As the audition strip does it, and a game that restarts after each change.
+	for i in range(1, 40):
+		player.stop()
+		player.configuration = setting(i)
+		player.restart_stream()
+	check("settings: 39 changes of a stopped player", await level_of(player) > 0.4 and warnings.count == 0, str(warnings.count))
+	for i in range(40, 80):
+		player.configuration = setting(i)
+		player.restart_stream()
+	check("settings: 40 changes, each with restart_stream()", await level_of(player) > 0.4 and warnings.count == 0, str(warnings.count))
+	player.stop()
+	for i in range(80, 120):
+		player.configuration = setting(i)
+	check("settings: 40 changes, then a note starts the player", await level_of(player) > 0.4 and warnings.count == 0, str(warnings.count))
+
+	# A playing player that is never started again: 32 settings, then silence.
+	player.restart_stream()
+	for i in range(200, 231):
+		player.configuration = setting(i)
+	check("settings: the 32nd still works", await level_of(player) > 0.4 and warnings.count == 0, str(warnings.count))
+	player.configuration = setting(231)
+	var full := await level_of(player)
+	player.configuration = setting(232)
+	check("settings: the 33rd reads min_value", full < 0.12 and full > 0.0, "%f" % full)
+	check("settings: a full tap warns once", warnings.count == 1, str(warnings.count))
+	player.play()
+	await process_frame
+	check("settings: play() starts over", await level_of(player) > 0.4, "")
+	OS.remove_logger(warnings)
+	player.queue_free()
+
+# --- Panned, silent and bad input ------------------------------------------------
+
+# The peaks of both sides of a panned note.
+func panned(voice: Array, master: Array) -> Vector2:
+	var m := SynthOfflineMixer.new()
+	m.init(SR)
+	m.add_track(patch(voice, master))
+	m.schedule_note(0, 69.0, 1.0, 0, -1, {"pan": 0.75})
+	var peak := Vector2.ZERO
+	var out := m.render(22050)
+	for i in range(11025, 22050):
+		peak = peak.max(out[i].abs())
+	return peak
+
+func test_sides() -> void:
+	var fixed := panned([gain_effect(1.0)], [])
+	var voice := panned([gain_effect(1.0, follow(0.25, 1.0, 1000.0))], [])
+	check("source: hears a panned voice", fixed.x > 0.05 and voice.is_equal_approx(fixed), "%s, fixed gain %s" % [voice, fixed])
+	fixed = panned([], [gain_effect(1.0)])
+	var master := panned([], [gain_effect(1.0, follow(0.25, 1.0, 1000.0))])
+	check("source: moves both sides of a master effect", master.is_equal_approx(fixed), "%s, fixed gain %s" % [master, fixed])
+
+	# A long release: the level of a loud note is still there after a gap.
+	var slow := follow(0.0, 1.0, 1.0)
+	slow.release_ms = 2000.0
+	var peaks: Array[float] = []
+	for effect: ClipDistortion in [gain_effect(1.0), gain_effect(1.0, slow)]:
+		var m := SynthOfflineMixer.new()
+		m.init(SR)
+		m.add_track(patch([], [effect]))
+		m.schedule_note(0, 69.0, 1.0, 0, 11025)
+		m.schedule_note(0, 69.0, 0.1, 44100, -1)
+		peaks.append(top(m.render(55125), 46000, 55125))
+	# The quiet note alone would give a gain of 0.03.
+	var held := peaks[1] / peaks[0]
+	check("source: falls through silence, not to nothing", held > 0.1 and held < 0.8, "gain %f" % held)
+
+	# NaN in the first samples of a voice that SynthOfflineRenderer does not screen.
+	var broken := patch([gain_effect(1.0, follow(0.1, 1.0, 50.0))])
+	broken.pulse_width_modulation.mod_amount = INF
+	broken.pulse_width_modulation.source = broken.amplitude_modulation.source.duplicate()
+	var out := SynthOfflineRenderer.render_note(broken, 69.0, 1.0, 0.5)
+	var bad := 0
+	var late := 0.0
+	for i in out.size():
+		if not is_finite(out[i]):
+			bad += 1
+		elif i > 11025:
+			late = maxf(late, absf(out[i]))
+	check("source: hears on after NaN", bad > 0 and bad < 4410 and late > 0.2, "%d bad samples, then up to %f" % [bad, late])
+
+# A ducking reverb is measured with the room it has in silence.
+func test_held_tail() -> void:
+	var ends: Array[int] = []
+	for ducking: bool in [false, true]:
+		var reverb := Reverb.new()
+		var room: ModulatedParameter = reverb.get_parameter("room_size")
+		room.base_value = 1.0
+		if ducking:
+			drive(room, follow(1.0, 0.0, 4.0))
+		var m := SynthOfflineMixer.new()
+		m.init(SR)
+		m.add_track(patch([], [reverb]))
+		m.schedule_note(0, 69.0, 1.0, 0, 4410)
+		var out := m.render(SR * 8)
+		var last := out.size() - 1
+		while last > 0 and out[last] == Vector2.ZERO:
+			last -= 1
+		ends.append(last)
+	check("source: the tail of a ducking reverb is not cut early", ends[1] > 0.8 * ends[0], "ends at %s frames, fixed room first" % str(ends))
+
 # --- Live -----------------------------------------------------------------------
 
 func wait_frames(player: AudioSynthPlayer, frames: int) -> void:
@@ -329,6 +511,15 @@ func test_player() -> void:
 	player.stop()
 	check("player: 0 after stop()", player.get_level() == 0.0 and player.get_peak() == 0.0, "%f" % player.get_level())
 	player.play()
+	await process_frame
+	await wait_frames(player, 4096)
+	note = player.get_context()
+	note.note_on(69.0, 1.0)
+	await wait_frames(player, 8192)
+	var before := player.get_level()
+	player.stop()
+	player.play()
+	check("player: stop() and play() in one frame read 0", before > 0.1 and player.get_level() == 0.0, "%f, then %f" % [before, player.get_level()])
 	await process_frame
 	await wait_frames(player, 4096)
 	note = player.get_context()
@@ -414,6 +605,14 @@ func test_cue() -> void:
 	for player: AudioSynthPlayer in cue.players.values():
 		all_on = all_on and player.meter_enabled
 	check("cue: meter_enabled reaches the players", all_on and cue.players.size() == 3, str(cue.players.keys()))
+	var releases: Array[float] = []
+	for ms: float in [500.0, NAN]:
+		cue.meter_release_ms = ms
+		releases.append(cue.meter_release_ms)
+		for player: AudioSynthPlayer in cue.players.values():
+			releases.append(player.meter_release_ms)
+	check("cue: meter_release_ms reaches the players, NaN as 0", releases == [500.0, 500.0, 500.0, 500.0, 0.0, 0.0, 0.0, 0.0], str(releases))
+	cue.meter_release_ms = 150.0
 	check("cue: 0 before play", cue.get_level() == 0.0, "")
 	cue.play()
 	var clock: AudioSynthPlayer = cue.players.values()[0]
@@ -446,11 +645,15 @@ func _initialize() -> void:
 	test_meter()
 	test_source()
 	test_blocks()
+	test_sides()
+	test_held_tail()
 	_live()
 
 func _live() -> void:
 	await process_frame
 	await test_player()
+	await test_note_on_again()
+	await test_settings()
 	await test_live_is_offline()
 	await test_cue()
 	await process_frame
