@@ -98,3 +98,4 @@ length = 0.5
 volume_db = -15.5
 variations = Array[ExtResource("2_57t48")]([SubResource("Resource_jwnlj"), SubResource("Resource_oqtlv"), SubResource("Resource_rds1i")])
 min_interval = 0.04
+metadata/synth_tags = PackedStringArray("sfx", "game", "pickup")

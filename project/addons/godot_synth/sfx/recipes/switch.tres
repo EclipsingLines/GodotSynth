@@ -156,3 +156,4 @@ variations = Array[ExtResource("2_egtm8")]([SubResource("Resource_i87ry"), SubRe
 layer = SubResource("Resource_uhxix")
 max_shots = 2
 min_interval = 0.1
+metadata/synth_tags = PackedStringArray("sfx", "ui", "switch")

@@ -32,7 +32,7 @@ A powerful and flexible synthesizer engine for Godot 4, providing virtual analog
 - **Rich Effects Processing**: Filters, delays, distortion, reverb and more
 - **Fully Scriptable**: Complete control from GDScript
 - **Polyphonic Playback**: Support for multiple simultaneous voices
-- **Preset System**: Create and save your own sound presets; the built-in ones are [files](presets.html) you can drag onto a player
+- **Preset System**: Create and save your own sound presets; the built-in ones are [files](presets.html) you can find, hear and drag onto a player from the [Sounds dock](presets.html#the-sounds-dock)
 
 ## Basic Usage
 

@@ -145,3 +145,4 @@ length = 0.12
 volume_db = -10.0
 variations = Array[ExtResource("2_vuwv3")]([SubResource("Resource_65o3h"), SubResource("Resource_38737")])
 layer = SubResource("Resource_apkhc")
+metadata/synth_tags = PackedStringArray("sfx", "game", "impact")

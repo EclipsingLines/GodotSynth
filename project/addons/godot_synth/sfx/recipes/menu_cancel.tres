@@ -92,3 +92,4 @@ volume_db = -14.5
 variations = Array[ExtResource("2_h2r1u")]([SubResource("Resource_3o7pj"), SubResource("Resource_ma22j")])
 max_shots = 2
 min_interval = 0.05
+metadata/synth_tags = PackedStringArray("sfx", "ui", "menu")

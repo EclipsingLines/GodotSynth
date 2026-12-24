@@ -97,3 +97,4 @@ volume_db = -11.0
 variations = Array[ExtResource("2_y5mbq")]([SubResource("Resource_y3qns"), SubResource("Resource_igt45"), SubResource("Resource_o6ssy")])
 max_shots = 6
 min_interval = 0.04
+metadata/synth_tags = PackedStringArray("sfx", "game", "laser")
