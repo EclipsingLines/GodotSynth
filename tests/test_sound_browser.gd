@@ -5,6 +5,7 @@ extends SceneTree
 
 const Index = preload("res://addons/godot_synth/browser/sound_index.gd")
 const PanelScript = preload("res://addons/godot_synth/browser/sound_panel.gd")
+const PlayerScript = preload("res://addons/godot_synth/browser/sound_player.gd")
 
 const ADDON := "res://addons/godot_synth"
 const DIR := "res://_tmp_sound_browser"
@@ -132,6 +133,13 @@ func test_index() -> void:
 	check("tags and note are read", pad.state == Index.State.OK and pad.tags == PackedStringArray(["pad", "Warm"])
 			and pad.note == 48 and index.entries[MINE].note == 60, "%s %d" % [pad.tags, pad.note])
 	check("a broken file is marked", index.entries[BROKEN].state == Index.State.BROKEN, "")
+	var held := load(PAD) as VASynthConfiguration
+	held.set_meta("synth_tags", PackedStringArray(["unsaved"]))
+	index.invalidate(PAD)
+	read_all(index)
+	check("reading leaves the unsaved edits of a sound in use", held.get_meta("synth_tags") == PackedStringArray(["unsaved"])
+			and load(PAD) == held, str(held.get_meta("synth_tags")))
+	held = null
 	check("reading gives the engine its error printing back", Engine.print_error_messages, "")
 
 	reads.clear()
@@ -359,6 +367,15 @@ func key(code: int) -> void:
 		root.push_input(event, true)
 
 
+# Until no note waits for a player to fade out.
+func started(panel: PanelScript) -> void:
+	await frames(1)
+	var until := Time.get_ticks_msec() + 3000
+	while panel.get_player().is_waiting() and Time.get_ticks_msec() < until:
+		await process_frame
+	await frames(1)
+
+
 # The configuration the panel plays now, or null.
 func sounding(panel: PanelScript) -> SynthConfiguration:
 	var audition := panel.get_player().get_audition()
@@ -435,12 +452,14 @@ func test_panel() -> void:
 	await frames(1)
 	check("pressing does not play yet", sounding(panel) == null, "")
 	mouse(item_point(panel, BASS), false)
-	await frames()
+	await started(panel)
+	audition = panel.get_player().get_audition()
 	check("a click plays the sound at its note", sounding(panel) == load(BASS) and audition.last_note == 36
 			and audition.lit_notes() == [36], str(audition.lit_notes()))
 	mouse(item_point(panel, BELL), true)
 	mouse(item_point(panel, BELL), false)
-	await frames()
+	await started(panel)
+	audition = panel.get_player().get_audition()
 	check("the next click ends the one before", sounding(panel) == load(BELL) and audition.lit_notes() == [72], str(audition.lit_notes()))
 	mouse(item_point(panel, COIN), true)
 	mouse(item_point(panel, COIN), false)
@@ -450,10 +469,13 @@ func test_panel() -> void:
 	panel.list.grab_focus()
 	panel.select(BASS)
 	key(KEY_SPACE)
+	await started(panel)
+	audition = panel.get_player().get_audition()
 	check("Space plays, and ends the shot", sounding(panel) == load(BASS) and not shot.playing, "")
 	panel.stop()
 	check("Stop silences", sounding(panel) == null and audition.get_configuration() == null, "")
 	key(KEY_ENTER)
+	await started(panel)
 	check("Enter plays", sounding(panel) == load(BASS) and edited.is_empty(), str(edited))
 	key(KEY_ESCAPE)
 	check("Escape stops", sounding(panel) == null, "")
@@ -462,11 +484,13 @@ func test_panel() -> void:
 
 	panel.select(BASS)
 	panel.play_selected()
+	await started(panel)
 	panel.get_player()._process(5.0)
 	check("a sound is not cut while it may still ring", sounding(panel) != null, "")
 	panel.get_player()._process(60.0)
 	check("one that never ends is cut in the end", sounding(panel) == null, "")
 	panel.play_selected()
+	await started(panel)
 	panel.visible = false
 	check("hiding the dock stops the sound", sounding(panel) == null, "")
 	panel.visible = true
@@ -543,6 +567,9 @@ func test_panel() -> void:
 	await frames()
 	check("a drag plays nothing", sounding(panel) == null, "")
 
+	await test_rebuild(panel)
+	await test_narrow(panel)
+
 	# Keyboard from the search field.
 	panel.search.grab_focus()
 	panel.list.deselect_all()
@@ -584,6 +611,153 @@ func test_panel() -> void:
 	check("the panel is freed with all its nodes", int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)) == nodes
 			and int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)) == 0,
 			"%d %d" % [Performance.get_monitor(Performance.OBJECT_NODE_COUNT), Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)])
+
+
+# The list is rebuilt while files are read: a click and the view survive it.
+func test_rebuild(panel: PanelScript) -> void:
+	panel.stop()
+	await frames()
+	panel.size = Vector2(400, 260)
+	await frames()
+	panel.select(BELL)
+	panel.list.grab_focus()
+	panel.list.force_update_list_size()
+	var bar := panel.list.get_v_scroll_bar()
+	bar.value = bar.max_value
+	var scroll := bar.value
+	var shot := panel.get_player().get_shot_player()
+	var at := item_point(panel, BASS)
+	mouse(at, true)
+	panel.refresh()
+	mouse(at, false)
+	await started(panel)
+	check("a click survives a rebuild of the list", sounding(panel) == load(BASS), str(sounding(panel)))
+	panel.refresh()
+	check("so do selection, scroll position and focus", scroll > 0 and is_equal_approx(bar.value, scroll)
+			and panel.selected_path() == BASS and root.gui_get_focus_owner() == panel.list,
+			str(scroll, " ", bar.value, " ", panel.selected_path()))
+	key(KEY_DOWN)
+	check("and the arrows go on from there", panel.selected_path() == COIN, panel.selected_path())
+	panel.stop()
+	shot.stop()
+	panel.size = Vector2(400, 600)
+	await frames()
+
+
+func test_narrow(panel: PanelScript) -> void:
+	var theme := Theme.new()
+	var icon := ImageTexture.create_from_image(Image.create_empty(16, 16, false, Image.FORMAT_RGBA8))
+	for name: String in ["Edit", "Duplicate", "Stop"]:
+		theme.set_icon(name, "EditorIcons", icon)
+	panel.theme = theme
+	panel.size = Vector2(180, 600)
+	await frames()
+	var buttons: Array[Button] = [panel.edit_button, panel.copy_button, panel.stop_button]
+	check("a narrow dock keeps the buttons in one row", buttons.all(func(b: Button) -> bool:
+		return b.text.is_empty() and b.position.y == buttons[0].position.y and not b.tooltip_text.is_empty()),
+			str(buttons.map(func(b: Button) -> Array: return [b.text, b.position])))
+	panel.size = Vector2(400, 600)
+	await frames()
+	check("a wide one has their texts", panel.copy_button.text == "Make a copy..." and panel.edit_button.text == "Edit",
+			panel.copy_button.text)
+	panel.theme = null
+
+
+# ---- what is heard ----
+
+var capture := AudioEffectCapture.new()
+
+
+func wait(seconds: float) -> void:
+	var until := Time.get_ticks_msec() + int(seconds * 1000)
+	while Time.get_ticks_msec() < until:
+		await process_frame
+
+
+# The largest step between neighbouring samples of what was heard since the last
+# clear_buffer(), and the loudest sample.
+func heard() -> Vector2:
+	var samples := capture.get_buffer(capture.get_frames_available())
+	var out := Vector2.ZERO
+	for i in range(1, samples.size()):
+		out.x = maxf(out.x, absf(samples[i].x - samples[i - 1].x))
+		out.y = maxf(out.y, absf(samples[i].x))
+	return out
+
+
+func sine(attack: float) -> VASynthConfiguration:
+	var envelope := ADSR.new()
+	envelope.attack = attack
+	envelope.decay = 2.0
+	envelope.sustain_level = 0.9
+	envelope.release = 0.3
+	var config := VASynthConfiguration.new()
+	config.bottom_waveform = 0
+	config.middle_waveform = 0
+	config.top_waveform = 0
+	config.amplitude_modulation.source = envelope
+	config.amplitude_modulation.mod_type = 2
+	config.amplitude_modulation.mod_amount = 1.0
+	config.set_meta("synth_note", 45)
+	return config
+
+
+func test_switching() -> void:
+	capture.buffer_length = 2.0
+	AudioServer.add_bus_effect(0, capture)
+	var player: PlayerScript = PlayerScript.new()
+	root.add_child(player)
+	var first := sine(0.02)
+	var second := sine(0.03)
+	await wait(0.2)
+
+	capture.clear_buffer()
+	player.play(first)
+	await wait(0.4)
+	capture.clear_buffer()
+	await wait(0.2)
+	var plain := heard()
+	var limit := plain.x * 3.0
+	check("the capture hears the sound", plain.y > 0.05 and plain.x < 0.03, str(plain))
+	player.play(second)
+	check("the next sound does not wait for the one before to fade", not player.is_waiting()
+			and player.get_audition().get_configuration() == second, "")
+	await wait(0.3)
+
+	for switch: Array in [["another sound", second], ["the same sound again", second]]:
+		var worst := 0.0
+		for i in 4:
+			capture.clear_buffer()
+			await wait(0.05)
+			player.play(switch[1])
+			await wait(0.25)
+			worst = maxf(worst, heard().x)
+		check("no click going to " + switch[0], worst < limit, "%f against %f" % [worst, plain.x])
+
+	# Clicks faster than the players can fade.
+	var worst_quick := 0.0
+	for gap: float in [0.0, 0.004, 0.012, 0.03]:
+		capture.clear_buffer()
+		await wait(0.05)
+		for sound: VASynthConfiguration in [first, second, first, second, first]:
+			player.play(sound)
+			await wait(gap)
+		await wait(0.3)
+		worst_quick = maxf(worst_quick, heard().x)
+	check("no click from quick clicks", worst_quick < limit, "%f against %f" % [worst_quick, plain.x])
+	var playing := player.get_auditions().filter(func(a: Object) -> bool: return a.get_configuration() != null)
+	check("the last of them is what sounds, alone", not player.is_waiting() and playing.size() == 1
+			and player.get_audition().get_configuration() == first, str(playing.size()))
+
+	player.play(second)
+	player.play(first)
+	player.stop()
+	await wait(0.2)
+	capture.clear_buffer()
+	await wait(0.3)
+	check("stop leaves nothing waiting or hanging", not player.is_waiting() and heard().y < 0.001, "")
+	player.free()
+	AudioServer.remove_bus_effect(0, AudioServer.get_bus_effect_count(0) - 1)
 
 
 # ---- in the editor ----
@@ -660,6 +834,37 @@ func _run() -> void:
 
 	# The FileSystem dock shares the tabs: come back.
 	dock.make_visible()
+	# The other ways a change is told: each has to lead to another read.
+	var entry = panel.index.entries[bass]
+	entry.tags = PackedStringArray(["stale"])
+	files.resources_reload.emit(PackedStringArray([bass]))
+	_say("a reloaded resource is read again", await _wait(func() -> bool: return "bass" in entry.tags))
+	for told: Signal in [files.sources_changed, files.filesystem_changed]:
+		entry.tags = PackedStringArray(["stale"])
+		entry.modified -= 10
+		if told == files.sources_changed:
+			told.emit(false)
+		else:
+			told.emit()
+		_say("a change told by %s is looked for" % told.get_name(), await _wait(func() -> bool: return "bass" in entry.tags))
+
+	var recipe := (load(coin) as SynthSfxRecipe).duplicate(true) as SynthSfxRecipe
+	dock._request_thumbnail(panel.index.entries[coin], recipe)
+	_say("a recipe's thumbnail leaves its sound alone", not recipe.configuration.has_meta("synth_note"))
+	var picture := ImageTexture.create_from_image(Image.create_empty(8, 8, false, Image.FORMAT_RGBA8))
+	dock._on_preview("", picture, picture, bass)
+	_say("a thumbnail reaches the list", panel.list.get_item_icon(panel.shown_paths().find(bass)) == picture)
+
+	dock._copy_source = bass
+	dock._on_copy_chosen("res://curve.tres")
+	await get_tree().process_frame
+	var alerts := get_tree().root.find_children("*", "AcceptDialog", true, false).filter(
+			func(node: Node) -> bool: return node.title == "No copy made")
+	_say("a refused copy says so in a dialog", alerts.size() == 1 and alerts[0].visible and "exists" in alerts[0].dialog_text,
+			str(alerts.size()))
+	for alert: Node in alerts:
+		alert.free()
+
 	var target := "res://own/my_bass.tres"
 	dock._copy_source = bass
 	dock._on_copy_chosen(target)
@@ -737,6 +942,7 @@ func _initialize() -> void:
 	test_listing_and_names()
 	test_copy()
 	await test_panel()
+	await test_switching()
 	test_editor()
 	remove_tree(DIR)
 	print("%d failures" % failures.size())

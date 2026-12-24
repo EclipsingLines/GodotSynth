@@ -47,10 +47,13 @@ var _tags := PackedStringArray()
 var _selected := ""
 var _scroll_to_selected := false
 var _thumbnails := {} # path -> Texture2D
+var _button_texts := {} # Button -> its text, left out where the row does not fit
 var _stale := true
 var _dirty := true
 var _since_refresh := 0.0
-var _press := -1 # The item a left click started on; the release plays it.
+# The sound a left click started on; the release plays it. A path, because the list
+# may be rebuilt in between.
+var _press := ""
 
 
 func _init(p_scale: float = 1.0) -> void:
@@ -149,6 +152,8 @@ func _ready() -> void:
 
 func _notification(what: int) -> void:
 	match what:
+		NOTIFICATION_RESIZED:
+			_fit_buttons.call_deferred()
 		NOTIFICATION_THEME_CHANGED:
 			_apply_theme()
 		NOTIFICATION_VISIBILITY_CHANGED:
@@ -200,9 +205,7 @@ func refresh() -> void:
 	_dirty = false
 	_since_refresh = 0.0
 	var found := index.search(search.text, _tags, scope_button.selected as Index.Scope)
-	var scroll := list.get_v_scroll_bar().value
 	list.clear()
-	_press = -1
 	for entry: Index.Entry in found:
 		var broken := entry.state == Index.State.BROKEN
 		var i := list.add_item("%s  —  %s" % [entry.name, _detail(entry)], _icon_of(entry))
@@ -212,7 +215,8 @@ func refresh() -> void:
 			list.set_item_custom_fg_color(i, get_theme_color("error_color", "Editor"))
 		if entry.path == _selected:
 			list.select(i)
-	list.get_v_scroll_bar().value = scroll
+	# Rows are laid out at the next draw: a release may come before it.
+	list.force_update_list_size()
 	if _scroll_to_selected and list.is_anything_selected():
 		_scroll_to_selected = false
 		list.ensure_current_is_visible.call_deferred()
@@ -382,7 +386,7 @@ func _on_item_selected(i: int) -> void:
 
 func _on_item_clicked(i: int, _at: Vector2, button: int) -> void:
 	if button == MOUSE_BUTTON_LEFT:
-		_press = i
+		_press = list.get_item_metadata(i)
 	elif button == MOUSE_BUTTON_RIGHT:
 		_on_item_selected(i)
 		_open_menu(list.get_screen_position() + list.get_local_mouse_position())
@@ -392,13 +396,14 @@ func _on_list_input(event: InputEvent) -> void:
 	var mouse := event as InputEventMouseButton
 	if mouse != null and mouse.button_index == MOUSE_BUTTON_LEFT and not mouse.pressed:
 		# A click plays on release, so that dragging a sound away stays silent.
-		if _press >= 0 and list.get_item_at_position(mouse.position, true) == _press:
+		var at := list.get_item_at_position(mouse.position, true)
+		if at >= 0 and list.get_item_metadata(at) == _press:
 			play_selected()
-		_press = -1
+		_press = ""
 		return
 	# The second press of a double click opens the sound, which already plays.
 	if mouse != null and mouse.double_click:
-		_press = -1
+		_press = ""
 		return
 	var key := event as InputEventKey
 	if key == null or not key.pressed or key.echo:
@@ -543,9 +548,24 @@ func _apply_theme() -> void:
 	edit_button.icon = _theme_icon("Edit")
 	copy_button.icon = _theme_icon("Duplicate")
 	stop_button.icon = _theme_icon("Stop")
+	_fit_buttons.call_deferred()
 	_dirty = true
 	if is_inside_tree() and not is_processing():
 		refresh()
+
+
+# Icons alone, with their tooltips, when the texts would take more than one row.
+func _fit_buttons() -> void:
+	var needed := 0.0
+	for button: Button in _button_texts:
+		button.text = _button_texts[button]
+		needed += button.get_combined_minimum_size().x
+	needed += edit_button.get_parent().get_theme_constant("h_separation") * (_button_texts.size() - 1)
+	if needed <= size.x:
+		return
+	for button: Button in _button_texts:
+		if button.icon != null:
+			button.text = ""
 
 
 func _button(parent: Control, text: String, tooltip: String, pressed: Callable) -> Button:
@@ -554,4 +574,5 @@ func _button(parent: Control, text: String, tooltip: String, pressed: Callable) 
 	button.tooltip_text = tooltip
 	button.pressed.connect(pressed)
 	parent.add_child(button)
+	_button_texts[button] = text
 	return button

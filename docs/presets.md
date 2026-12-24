@@ -31,6 +31,8 @@ The **Sounds** dock lists every synth sound of the project: the built-in files, 
 - **Make a copy...** (Ctrl+D) saves your own version outside `addons/`, with the tags and note and nothing shared with the original, and opens it.
 - A right click also has **Show in FileSystem** and **Copy path**.
 
+A file changed outside the editor while the sound is in use (open in the inspector, or in the open scene) shows its new tags, but plays as the editor holds it until the editor reloads it.
+
 Files are listed by what they are, so a new or moved sound appears by itself. Give yours tags and a note as in [Contribute a sound](#contribute-a-sound). Sounds saved inside a scene or inside another resource are not listed.
 
 Selecting a file in the FileSystem dock works too: the inspector's play strip starts at the note the sound is made for. The thumbnail of every saved sound, yours too, is the waveform of one note (without the master effect chain). Sounds with noise differ a little from one thumbnail to the next.
