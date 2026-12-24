@@ -6,6 +6,7 @@ extends SceneTree
 const ParserScript = preload("res://addons/godot_synth/cue/cue_parser.gd")
 const ValidatorScript = preload("res://addons/godot_synth/cue/cue_validator.gd")
 const LibScript = preload("res://addons/godot_synth/cue/cue_lib.gd")
+const CostScript = preload("res://addons/godot_synth/cue/cue_cost.gd")
 const ScanScript = preload("res://addons/godot_synth/cue/cue_scan.gd")
 const GbnfScript = preload("res://addons/godot_synth/cue/cue_gbnf.gd")
 const CatalogScript = preload("res://addons/godot_synth/cue/cue_catalog.gd")
@@ -62,6 +63,9 @@ func _initialize() -> void:
 	catalog = CatalogScript.load_default()
 	test_language()
 	test_work_limit()
+	test_charged_tempo()
+	test_meters()
+	test_declick()
 	test_editor()
 	test_docs()
 	test_step()
@@ -82,6 +86,7 @@ class InTree extends Node:
 	func _ready() -> void:
 		test.test_player(self)
 		test.test_set_tempo(self)
+		test.test_player_across_runs(self)
 		test.test_music_clock(self)
 		test.finish()
 
@@ -264,6 +269,108 @@ func test_docs() -> void:
 				bad.append(messages(source))
 		check("the examples of %s load" % page[0].get_file(), blocks.size() > 1 and bad.is_empty(), str(bad))
 
+# No note starts at a faster tempo than the work limit was applied at: random cues, random
+# switches, and the tempo there is at each onset against the figure of what plays it.
+func test_charged_tempo() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var wrong: Array[String] = []
+	var seen := [0, 0]   # onsets, and those faster than the least tempo charged for
+	for run in 300:
+		var names := ["a", "b", "c", "d"].slice(0, rng.randi_range(2, 4))
+		var source := "tempo %d\n" % rng.randi_range(60, 900)
+		for name: String in names:
+			source += "state %s%s:\n  s(\"kick*16\")\n" % [name, " tempo %d" % rng.randi_range(60, 1000) if rng.randf() < 0.6 else ""]
+		for i in rng.randi_range(0, 5):
+			var from: String = "*" if rng.randf() < 0.25 else names[rng.randi() % names.size()]
+			source += "transition %s -> %s on %s%s%s%s\n" % [from, names[rng.randi() % names.size()], ["beat", "bar", "now"][rng.randi() % 3],
+					" fade %d" % rng.randi_range(1, 6) if rng.randf() < 0.4 else "", " tempo %d" % rng.randi_range(1, 4) if rng.randf() < 0.3 else "",
+					" fill s(\"hat*16\")" if rng.randf() < 0.3 else ""]
+		source += "stinger x on beat len 3: s(\"snare*16\")\n"
+		var parsed: Dictionary = ParserScript.parse(source)
+		var figures: Dictionary = CostScript.measure(parsed["ast"])["patterns"]
+		var charged := func(id: String) -> float:
+			var kind := id.get_slice(":", 0)
+			if kind == "fill":
+				var least := INF
+				for label: String in figures:
+					if label.begins_with("fill "):
+						least = minf(least, figures[label]["cps"])
+				return least
+			return figures[("state " if kind in ["state", "layer"] else kind + " ") + id.get_slice(":", 1).get_slice("#", 0)]["cps"]
+		var transport := SynthTransport.new()
+		transport.reset_tempo(0.5)
+		var conductor := ConductorScript.new(LibScript.compile(parsed["ast"], 0), catalog, SinkScript.new(), transport.cycle_to_frame, ScanScript.instruments(parsed["ast"]))
+		conductor.set_cps_at = transport.set_cps_at
+		conductor.cps_at = transport.get_cps_at
+		conductor.start()
+		conductor.scheduler.on_window = func(entries: Array[Dictionary], _to: float) -> void:
+			for entry: Dictionary in entries:
+				var id: String = entry["src"]["id"]
+				var cps := transport.get_cps_at(entry["on"])
+				seen[0] += 1
+				if cps > 1.0:
+					seen[1] += 1
+				if cps > charged.call(id) * (1.0 + 1.0e-6) and wrong.size() < 3:
+					wrong.append("%s at %f cps, charged %f\n%s" % [id, cps, charged.call(id), source])
+		var at := 0.0
+		while at < 16.0:
+			if rng.randf() < 0.12:
+				conductor.set_state(names[rng.randi() % names.size()])
+			if rng.randf() < 0.03:
+				conductor.stinger("x")
+			conductor.process_window(at, at + 0.2)
+			at += 0.2
+		transport.free()
+	check("no onset is faster than its charge", wrong.is_empty() and seen[0] > 10000 and seen[1] > 1000, "%s %s" % [seen, "\n".join(wrong)])
+	var heavy := "  s(\"hat*64\").gain(sine.range(0.2, 1)).off(0.25, add(n(7))).off(0.125, add(n(12)))\n  s(\"kick*32\").gain(sine.range(0.2, 1)).off(0.25, add(n(7))).off(0.125, add(n(12)))\n"
+	var tail := "state b:\n  s(\"kick\")\nstate c tempo 1000:\n  s(\"kick\")\n"
+	var chain := "tempo 120\nstate a:\n" + heavy + tail + "transition a -> b on bar fade 8\ntransition b -> c on bar\n"
+	check("a state still fading is charged at the tempo of a later switch", codes(chain) == ["E_LIMIT_COMPLEXITY"], messages(chain))
+	check("and without the fade it is not", codes(chain.replace(" fade 8", "")) == [], messages(chain.replace(" fade 8", "")))
+	var line := heavy.get_slice("\n", 0).strip_edges()
+	var fill := "tempo 120\nstate a:\n  s(\"kick\")\n" + tail + "transition a -> b on bar fill " + line + "\n"
+	var stinger := "tempo 120\nstate a:\n  s(\"kick\")\n" + tail + "stinger x: " + line.replace("hat*64", "hat*96") + "\n"
+	check("a fill is charged at the fastest tempo", codes(fill) == ["E_LIMIT_COMPLEXITY"] and codes(fill.replace("tempo 1000", "tempo 200")) == [], messages(fill))
+	check("and so is a stinger", codes(stinger) == ["E_LIMIT_COMPLEXITY"] and codes(stinger.replace("tempo 1000", "tempo 200")) == [], messages(stinger))
+	var ordinary := chain.replace("tempo 1000", "tempo 200").replace("tempo 120", "tempo 60")
+	check("tempos of 60 to 200 change no charge", codes(ordinary) == [], messages(ordinary))
+
+# A bound tempo in every meter, against the time each beat takes: one glided over where the param
+# was moved, a constant one everywhere else.
+func test_meters() -> void:
+	for beats in range(2, 14):
+		var source := "tempo 100 %d/4\nparam d = 0\nbind tempo <- d 120..180\nstate a:\n  s(\"kick*%d\")\n" % [beats, beats]
+		var events: Array = []
+		var count := beats * 14
+		for k in range(1, int(count / 3)):
+			# Set just after a beat, so read at the next: every third beat glides.
+			events.append({"at": (3.0 * k - 0.5) / beats, "set_param": "d", "value": float(k % 2)})
+		var res := render(source, 14.0, events)
+		var got := onsets(res["events"])
+		var bad: Array = []
+		var bpm := 120.0
+		for i in got.size() - 1:
+			var target := bpm
+			if i % 3 == 0 and i > 0 and i / 3 < int(count / 3):
+				target = 180.0 if (i / 3) % 2 == 1 else 120.0
+			var want := glide_frames(0.25, bpm, target) # a beat is a quarter of 4/4
+			if absf(float(got[i + 1] - got[i]) - want) > RATE / 1000.0:
+				bad.append([i, got[i + 1] - got[i], want])
+			bpm = target
+		check("a bound tempo lands on the beat in %d/4" % beats, got.size() == count and bad.is_empty(), "%d %s" % [got.size(), bad.slice(0, 4)])
+
+# A switch back into a fading state has its 256 frames at whatever tempo plays them.
+func test_declick() -> void:
+	for tempo: int in [60, 150, 300, 1000]:
+		for glide: String in ["", " tempo 1"]:
+			var source := "tempo 60\ntransition a -> b on beat fade 4\ntransition b -> a on beat%s\nstate a tempo %d:\n  s(\"kick\")\nstate b:\n  s(\"hat\")\n" % [glide, tempo]
+			var res := render(source, 6.0, [{"at": 0.1, "set_state": "b"}, {"at": 0.6, "set_state": "a"}])
+			var back: Array = res["log"].filter(func(e: Dictionary) -> bool: return e["type"] == "switch" and e["to"] == "a")
+			var ramps: Array = res["events"].filter(func(e: Dictionary) -> bool: return e["type"] == "gain_ramp" and e["group"] == "a" and e["frame"] == back[0]["frame"])
+			check("the ramp back to a state at %d bpm is 256 frames%s" % [tempo, glide], ramps.size() == 1 and ramps[0]["ramp_frames"] >= 256
+					and ramps[0]["ramp_frames"] <= 300, str(ramps))
+
 # --- frames ---------------------------------------------------------------------------------
 
 func test_step() -> void:
@@ -365,6 +472,13 @@ func test_windows() -> void:
 	for window: float in [0.013, 0.11, 0.8, 5.0]:
 		same = same and run_conductor(source, 5.0, window, actions) == whole
 	check("nor does a bound tempo", same and whole.size() > 30, str(whole.size()))
+	source = "tempo 120\ntransition a -> b on beat\nstate a:\n  outro 1:\n    s(\"snare*7\").legato(3)\n  s(\"kick*7\")\nstate b tempo 211:\n  s(\"hat*5\")\n"
+	actions = [[0.3, "state", "b"]]
+	whole = run_conductor(source, 3.0, 0.29, actions)
+	same = true
+	for window: float in [0.013, 0.11, 0.8, 3.0]:
+		same = same and run_conductor(source, 3.0, window, actions) == whole
+	check("nor the tempo change at the end of an outro", same and whole.size() > 10, str(whole.size()))
 
 func test_long_run() -> void:
 	var transport := SynthTransport.new()
@@ -443,6 +557,44 @@ func test_player(at: Node) -> void:
 	cp.play()
 	run_to(cp, 0.5)
 	check("a param set before play() gives the first tempo", is_equal_approx(cp.get_tempo(), 150.0), str(cp.get_tempo()))
+	cp.stop()
+	cp.free()
+
+# What a run leaves behind must not reach into the next, and what only shows while a run goes on.
+func test_player_across_runs(at: Node) -> void:
+	var cp := player(at, BOUND)
+	for run in 2:
+		clock = 0
+		cp.play()
+		run_to(cp, 6.0 if run == 0 else 0.3)
+		cp.set_param("danger", 1.0)
+		run_to(cp, 10.0 if run == 0 else 1.5)
+		check("a bound param is followed in run %d" % (run + 1), is_equal_approx(cp.get_tempo(), 180.0), str(cp.get_tempo()))
+		cp.stop()
+	cp.free()
+	cp = player(at, GLIDE)
+	cp.play()
+	run_to(cp, 4.5)
+	cp.set_tempo(120.0)
+	cp.stop()
+	clock = 0
+	cp.play()
+	cp.set_state("b")
+	run_to(cp, 1.5)
+	check("get_tempo() in a glide is where the glide is", cp.get_tempo() > 125.0 and cp.get_tempo() < 170.0, str(cp.get_tempo()))
+	cp.stop()
+	cp.free()
+	# From 60 to 1000 bpm: a window that was long enough is now far too short.
+	cp = player(at, "tempo 60\ntransition a -> b on now\nstate a:\n  s(\"kick*4\")\nstate b tempo 1000:\n  s(\"hat*4\")\n")
+	cp.play()
+	run_to(cp, 0.1)
+	cp.set_state("b")
+	var least := INF
+	while cp.transport.get_current_cycle() < 1.0:
+		clock += 4410   # a long frame: all it scheduled turns out to be at the new tempo
+		cp._process(0.0)
+		least = minf(least, cp.get_scheduled_ahead())
+	check("the lookahead stays filled through a jump in tempo", least > cp.lookahead - 0.01, str(least))
 	cp.stop()
 	cp.free()
 

@@ -76,7 +76,7 @@ static func check(ast: Dictionary) -> Array[Dictionary]:
 ## program of {events, pieces, work, window_work, load, size, resolution,
 ## depth, players, max_cps (the fastest tempo, in cycles per second, at which
 ## the work per second stays inside its limit)}, and under "patterns" {events, pieces, work, window_work}
-## of each "state x", "stinger y" and "fill i".
+## of each "state x", "stinger y" and "fill i", and the "cps" it is costed at.
 static func measure(ast: Dictionary) -> Dictionary:
 	var run := CueCost.new()
 	return run._run(ast)
@@ -180,7 +180,7 @@ func _run(ast: Dictionary) -> Dictionary:
 			"transition":
 				if item["fill"] != null:
 					var sum := _pattern(_eval(item["fill"]))
-					_cps = _state_cps.get(item["to"], file_cps)
+					_cps = _top_cps
 					_playing("fill %d" % fills, sum, [sum], [item["fill"]], peak)
 				fills += 1
 	if not _failed:
@@ -195,8 +195,11 @@ func _check_bpm(bpm: float) -> void:
 		_report("E_LIMIT_TEMPO", "tempo is above %d bpm" % CueValidator.MAX_BPM)
 
 
-# What each state can play at: its own tempo or the file's, and that of a state it shares a
-# crossfade with or glides from. Nothing to work out where no state has a tempo of its own.
+# What each state can play at. One that can be left with a fade plays on under whatever comes
+# after, and after that: set_state() reaches every state, so that is the fastest of the cue. Any
+# other plays at its own tempo (or the file's), or one it can glide from, through other states too.
+# Fills and stingers outlast switches, and are costed at the fastest. Nothing to work out where no
+# state has a tempo of its own.
 func _tempos_of_states(items: Array, file_bpm: float, beats: float) -> void:
 	var names: Array = []
 	var rules: Array = []
@@ -214,9 +217,9 @@ func _tempos_of_states(items: Array, file_bpm: float, beats: float) -> void:
 		_state_cps.clear()
 		_top_cps = _cps
 		return
-	# state -> the states that can play as fast as it does. Read off the rules and not off every
-	# pair of states, of which a hostile file has millions.
-	var faster: Dictionary = {}
+	# Read off the rules and not off every pair of states, of which a hostile file has millions.
+	var glides: Dictionary = {}   # state -> those that can start at its tempo
+	var fades: Dictionary = {}   # state -> true: it can be left with a fade
 	var written: Dictionary = {}   # "from to" -> a rule names the pair itself
 	var any: Dictionary = {}   # to -> the first rule from "*"
 	for rule: Dictionary in rules:
@@ -224,11 +227,11 @@ func _tempos_of_states(items: Array, file_bpm: float, beats: float) -> void:
 			any.get_or_add(rule["to"], rule)
 		elif not written.has(rule["from"] + " " + rule["to"]):
 			written[rule["from"] + " " + rule["to"]] = true
-			_link(faster, rule["from"], rule["to"], rule)
+			_link(glides, fades, rule["from"], rule["to"], rule)
 	for to: String in any:
 		for from: String in names:
 			if not written.has(from + " " + to):
-				_link(faster, from, to, any[to])
+				_link(glides, fades, from, to, any[to])
 	# From the fastest down, so that each state is raised once.
 	var order := names.duplicate()
 	order.sort_custom(func(a: String, b: String) -> bool: return _state_cps[a] > _state_cps[b])
@@ -239,21 +242,24 @@ func _tempos_of_states(items: Array, file_bpm: float, beats: float) -> void:
 		var waiting: Array = [first]
 		seen[first] = true
 		while not waiting.is_empty():
-			for other: String in faster.get(waiting.pop_back(), []):
+			for other: String in glides.get(waiting.pop_back(), []):
 				if not seen.has(other) and _state_cps.has(other):
 					seen[other] = true
 					_state_cps[other] = maxf(_state_cps[other], _state_cps[first])
 					waiting.append(other)
+	for name: String in fades:
+		if _state_cps.has(name):
+			_state_cps[name] = _top_cps
 
 
-# A rule for `from` -> `to`: which of the two can play as fast as the other through it.
-static func _link(faster: Dictionary, from: String, to: String, rule: Dictionary) -> void:
+# What the rule for `from` -> `to` lets happen to the tempo of the two.
+static func _link(glides: Dictionary, fades: Dictionary, from: String, to: String, rule: Dictionary) -> void:
 	if from == to:
 		return
 	if _num_or(rule.get("fade")) > 0.0:
-		faster.get_or_add(to, []).append(from)   # the old state goes on under the new tempo
+		fades[from] = true
 	if _num_or(rule.get("glide")) > 0.0:
-		faster.get_or_add(from, []).append(to)   # the new state starts at the old one's
+		glides.get_or_add(from, []).append(to)
 
 
 static func _num_or(value: Variant) -> float:
@@ -319,7 +325,7 @@ func _playing(label: String, sum: Dictionary, layers: Array, nodes: Array, peak:
 	# The scheduler also handles every onset.
 	var work: float = sum["w"] + sum["e"]
 	var load: float = work * _cps + sum["pw"] * CueValidator.WINDOWS_PER_SECOND
-	_playing_figures[label] = {"events": sum["e"], "pieces": sum["h"], "work": work, "window_work": sum["pw"]}
+	_playing_figures[label] = {"events": sum["e"], "pieces": sum["h"], "work": work, "window_work": sum["pw"], "cps": _cps}
 	peak["events"] = maxf(peak["events"], sum["e"])
 	peak["pieces"] = maxf(peak["pieces"], sum["h"])
 	peak["work"] = maxf(peak["work"], work)

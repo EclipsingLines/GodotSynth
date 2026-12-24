@@ -12,8 +12,10 @@ const FADE_SEGMENTS := 16
 ## can be sounding: a layer with no fade time, or a switch without fade back to a state that is
 ## fading.
 const DECLICK_FRAMES := 256
-## A tempo glide is steps of constant tempo, this many to a bar, up to MAX_GLIDE_STEPS in all.
+## A tempo glide is steps of constant tempo, this many to a bar, but at least MIN_GLIDE_STEPS and
+## at most MAX_GLIDE_STEPS in all.
 const GLIDE_STEPS_PER_BAR := 16
+const MIN_GLIDE_STEPS := 4
 const MAX_GLIDE_STEPS := 256
 
 var scheduler: CueScheduler            # public: params and controls live here (GS-028)
@@ -342,11 +344,12 @@ func _glide(from_c: float, length: float, target: float) -> void:
 	if length <= 0.0 or is_equal_approx(from, target):
 		set_cps_at.call(from_c, target)
 		return
-	var steps := clampi(ceili(length * GLIDE_STEPS_PER_BAR - ON_BEAT), 1, MAX_GLIDE_STEPS)
+	var steps := clampi(ceili(length * GLIDE_STEPS_PER_BAR - ON_BEAT), MIN_GLIDE_STEPS, MAX_GLIDE_STEPS)
 	for i in steps:
 		# The tempo in the middle of the step, so that the glide takes as long as a smooth one.
 		set_cps_at.call(from_c + length * float(i) / float(steps), lerpf(from, target, (float(i) + 0.5) / float(steps)))
-	set_cps_at.call(from_c + length, target)
+	# On the beat where it ends on one: a rounding step past it, that beat would read the last step.
+	set_cps_at.call(_on_beat(from_c + length), target)
 
 # Looks at the rules at cycle `at` and returns the next cycle at which to look again, INF if
 # nothing is coming.
@@ -703,14 +706,29 @@ func _set_layer(layer: Dictionary, at: float) -> void:
 	_moving[group] = true
 	scheduler.audible_until[group] = INF if target > 0.0 else at
 
+# Where a ramp from `at` has had the DECLICK_FRAMES that keep it from clicking.
+func _declick_end(at: float) -> float:
+	var f0 := int(cycle_to_frame.call(at))
+	# The frames a cycle takes, from a whole one, or where the tempo changes from the start of it.
+	var span := 1.0 / 64.0 if has_tempo_changes() else 1.0
+	var per_cycle := maxi(1, roundi(float(int(cycle_to_frame.call(at + span)) - f0) / span))
+	var length := float(DECLICK_FRAMES) / float(per_cycle)
+	if has_tempo_changes():
+		# The tempo can change within that cycle, as in a glide: count the frames there are.
+		for i in 8:
+			var got := int(cycle_to_frame.call(at + length)) - f0
+			if got >= DECLICK_FRAMES:
+				break
+			length *= float(DECLICK_FRAMES + 1) / float(maxi(1, got))
+	return at + length
+
 # Towards on or off at `rate` cycles from silent to full, from the gain it has: a fade that turns
 # around half way takes half as long back.
 func _fade_layer(layer: Dictionary, at: float, rate: float) -> void:
 	var group: String = layer["group"]
 	var target := 1.0 if _latch[group] else 0.0
 	var gain := _gain_of(_layer_env.get(group, {}), at)
-	var per_cycle := maxi(1, int(cycle_to_frame.call(at + 1.0)) - int(cycle_to_frame.call(at)))
-	var end := at + maxf(absf(target - gain) * rate, float(DECLICK_FRAMES) / float(per_cycle))
+	var end := maxf(at + absf(target - gain) * rate, _declick_end(at))
 	_layer_env[group] = {"start": at, "end": end, "from": gain, "to": target}
 	_moving[group] = true
 	# It is still heard while it fades, unless it has no fade.
@@ -779,6 +797,10 @@ func _apply_switch() -> void:
 	var left_at := _outro_from if _outro else t
 	var count := _origin if left_at > _origin else _intro_from
 	_outro = false
+	# First: what follows is turned into frames at the tempo that plays it. The tempo takes a fade
+	# with it, so the old state goes on under the new one.
+	if _tempo_bind == null and not _tempos.is_empty() and set_cps_at.is_valid():
+		_glide(t, float(rule.get("glide", 0.0)), _cps(float(_tempos.get(to, file_bpm))))
 	for id: String in _current_srcs:
 		scheduler.limit_source(id, old_end)
 		_live.append({"id": id, "state": old})
@@ -792,10 +814,6 @@ func _apply_switch() -> void:
 	# crossfade.
 	if to != old:
 		_crossfade(old, to, t, fade, to_sounding)
-	# Before anything of the new state is turned into frames. It also takes the fade with it: the
-	# old state goes on under the new tempo.
-	if _tempo_bind == null and not _tempos.is_empty() and set_cps_at.is_valid():
-		_glide(t, float(rule.get("glide", 0.0)), _cps(float(_tempos.get(to, file_bpm))))
 	_current = to
 	_entry = t
 	_switched_in = true
@@ -852,9 +870,7 @@ func _crossfade(old: String, to: String, t: float, fade: float, to_sounding: boo
 			up_before = up
 			down_before = down
 	elif in_partial:
-		var f0 := int(cycle_to_frame.call(t))
-		var per_cycle := maxi(1, int(cycle_to_frame.call(t + 1.0)) - f0)
-		_ramp(to, in_gain, 1.0, t, t + float(DECLICK_FRAMES) / float(per_cycle))
+		_ramp(to, in_gain, 1.0, t, _declick_end(t))
 	else:
 		_ramp(to, 1.0, 1.0, t, t)
 
