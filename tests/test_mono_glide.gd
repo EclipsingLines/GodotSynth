@@ -446,8 +446,9 @@ func test_live_states() -> void:
 		await until(player, player.get_mixed_frames() + 2 * tick)
 		check(tag + "note_off() on the context goes back", e.is_note_finished() and held(d), state(e) + state(d))
 
-		var silent := player.schedule_note(57, 0.0, soon(player), -1)
-		await until(player, player.get_mixed_frames() + 2 * tick)
+		var silent_at := soon(player)
+		var silent := player.schedule_note(57, 0.0, silent_at, -1)
+		await until(player, silent_at + 2 * tick)
 		check(tag + "a silent note is finished at once", silent.is_note_finished() and held(d), state(silent))
 
 		player.stop_all_notes()
