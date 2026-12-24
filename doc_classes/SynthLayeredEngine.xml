@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthLayeredEngine" inherits="AudioStreamGeneratorEngine" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		The voice engine of a [SynthLayeredConfiguration].
+	</brief_description>
+	<description>
+		Made by [code]create_engine()[/code] on a [SynthLayeredConfiguration], with one engine per layer. There is no need to use it directly.
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

@@ -100,6 +100,68 @@ The preset files `synth/wide_pad` and `synth/unison_lead` use it.
 - Additive
 - Sync Saw
 
+## Layered Sounds
+
+`SynthLayeredConfiguration` is one instrument made of up to four sounds: a kick from a sine body and a noise click, strings with a sub under them, a bell over a plucked string. Each `SynthLayer` holds a virtual analog or resonator sound and says which notes it plays. Use it like any other sound: on an `AudioSynthPlayer`, in the inspector's play strip, in a cue catalog, a `SynthBake`.
+
+This script is a split keyboard with a layer that only hard hits add:
+
+```gdscript
+extends Node
+
+func _ready() -> void:
+	var bass := SynthLayer.new()
+	bass.configuration = load("res://addons/godot_synth/presets/synth/bass.tres")
+	bass.key_high = 59
+
+	var lead := SynthLayer.new()
+	lead.configuration = load("res://addons/godot_synth/presets/synth/unison_lead.tres")
+	lead.key_low = 60
+	lead.volume_db = -3.0
+
+	var string := ResonatorSynthConfiguration.new()
+	string.preset = NylonStringPreset.new()
+	var accent := SynthLayer.new()
+	accent.configuration = string
+	accent.velocity_low = 0.9
+	accent.transpose = 12.0
+
+	var sound := SynthLayeredConfiguration.new()
+	sound.layers = [bass, lead, accent]
+	sound.headroom_db = 6.0
+
+	var player := AudioSynthPlayer.new()
+	player.configuration = sound
+	add_child(player)
+	for note: Array in [[36, 0.7], [72, 0.7], [72, 1.0]]:
+		var context := player.get_context()
+		context.note_on(note[0], note[1])
+		await get_tree().create_timer(0.6).timeout
+		context.note_off(context.get_absolute_time())
+		await get_tree().create_timer(0.4).timeout
+
+	# A layer's parameters, by name, while notes sound or for the next ones.
+	player.set_parameter("layer1.volume", 0.5) # Linear: 1 is 0 dB
+```
+
+| `SynthLayer` | Default | |
+|---|---|---|
+| `configuration` | none | The sound. A layered sound is refused here. |
+| `key_low`, `key_high` | 0, 127 | Notes it plays, borders included. |
+| `velocity_low`, `velocity_high` | 0, 1 | Velocities it plays, borders included. |
+| `transpose`, `detune` | 0, 0 | Semitones and cents added to the note. |
+| `volume_db` | 0 | Level of the layer. |
+| `enabled` | true | Off: plays nothing. |
+
+- **Ranges** are looked at when a note starts. A note that no layer plays is over at once and holds no voice. A layer that does not play costs nothing. In legato, a note that takes over keeps the layers of the note before, also across a split.
+- **What counts from where.** Each layer's own `effect_chain` runs on its voices, then the layered sound's `effect_chain` on their sum. `master_effect_chain`, `headroom_db`, `soft_clip`, `voice_mode`, `glide_time`, `glide_mode` and `output_bus` are read from the layered sound only: those of the layers' sounds are **ignored**. `mod_update_rate` and `reset_phase_on_note` are each layer's own.
+- **Names.** `layer0.pitch`, `layer1.fx0.cutoff`, `layer0.amplitude.source.release`, `layer1.decay.note` and so on; `layer<i>.volume` is a linear gain. `fx0.cutoff` is the outer chain. `seed` repeats the whole note, each layer with its own noise. `pan`, `glide`, `macro.<name>` and tempo work as for a plain sound. `set_parameter()` writes into the layer's resource, which a preset file shares with everyone who loads it.
+- **Voices.** A voice holds all layers: polyphony counts notes, not layers, and CPU grows with the layers that play. A stolen voice fades every layer. A voice with a unison layer is stereo.
+- **Limits.** Glide needs every layer to be virtual analog, and with a resonator layer `VOICE_LEGATO` starts a new attack. Changes to a layer (ranges, transpose, `volume_db`, its sound) reach voices made afterwards: assign the configuration again. The inspector's play strip does that by itself.
+- **Cues.** A catalog `config` entry may be a layered sound. Name the targets yourself (`"target": "layer0.fx0.cutoff"`): the envelope controls that a plain patch gets on its own (`attack`, `release`, ...) are not added.
+
+The preset files `drums/click_kick`, `synth/sub_pad` and `struck/bell_string` are layered sounds.
+
 ## Physical Modelling: Strings and Struck Objects
 
 `ResonatorSynthConfiguration` models something that is plucked or hit and then rings. Give it to an `AudioSynthPlayer` like any other configuration.

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthLayeredConfiguration" inherits="SynthConfiguration" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		One instrument made of up to four sounds that play each note together.
+	</brief_description>
+	<description>
+		Each note starts the layers whose ranges it falls in and releases them together; it is over when the last layer has rung out. Give it to an [AudioSynthPlayer] like any other sound. See the [i]Layered Sounds[/i] section of the engines page.
+
+		Names of parameters: [code]layer&lt;i&gt;.&lt;name&gt;[/code] is [code]&lt;name&gt;[/code] of layer [code]i[/code] (counted from 0, as in [member layers]), with every form behind it ([code].note[/code], [code].amount[/code], [code].source.&lt;field&gt;[/code], [code]fx&lt;j&gt;.&lt;name&gt;[/code]), and [code]layer&lt;i&gt;.volume[/code]. [code]fx&lt;j&gt;.&lt;name&gt;[/code] is the outer chain. [code]seed[/code], [code]pan[/code], [code]glide[/code] and [code]macro.&lt;name&gt;[/code] work as for a plain sound. Macros declared on a layer's sound count if this sound declares none of that name.
+
+		The [code]master_effect_chain[/code], [code]headroom_db[/code], [code]soft_clip[/code], [code]voice_mode[/code], glide settings and [code]output_bus[/code] of this resource count; the layers' own are not used. [code]mod_update_rate[/code] and [code]reset_phase_on_note[/code] are each layer's own, and this resource's are not used. Glide needs every layer to be virtual analog, and legato a new attack otherwise.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="effect_chain" type="EffectChain" setter="set_effect_chain" getter="get_effect_chain">
+			Effects on the sum of a voice's layers, after each layer's own.
+		</member>
+		<member name="layers" type="SynthLayer[]" setter="set_layers" getter="get_layers" default="[]">
+			The layers. The first four count; more are ignored with a warning. Empty entries are skipped and keep their index.
+		</member>
+		<member name="parameters" type="Dictionary" setter="" getter="get_parameters" overrides="SynthConfiguration" default="{}" />
+	</members>
+</class>
