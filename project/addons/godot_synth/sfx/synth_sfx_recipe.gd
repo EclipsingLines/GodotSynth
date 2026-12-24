@@ -7,7 +7,11 @@ extends Resource
 ## shot has a seed, and the same recipe, seed and options give the same samples.
 ## That holds for a [VASynthConfiguration] (noise oscillators included), and for
 ## other configurations that have no voice effects. A random modulation source,
-## an [LFO] with the noise wave, never repeats on any configuration.
+## an [LFO] with the noise wave, never repeats on any configuration. A
+## [SynthRandomModSource] can: on a [VASynthConfiguration] its [code]seed[/code] 0
+## follows the shot's seed. Other configurations take no seed from a shot, so
+## give the source a [code]seed[/code] of 1 or more there; it is then the same in
+## every shot.
 ## A [code]master_effect_chain[/code] is shared by all shots and keeps what it
 ## heard, so put a recipe's effects in the voice [code]effect_chain[/code].
 
@@ -95,7 +99,11 @@ func get_problems() -> PackedStringArray:
 			continue
 		var engine: Object = part.configuration.create_engine()
 		if _has_random_source(engine):
-			out.append(who + "An LFO with the noise wave never repeats, so the same seed does not give the same sound.")
+			out.append(who + "An LFO with the noise wave never repeats, so the same seed does not give the same sound. A SynthRandomModSource can be repeated.")
+		if _find_parameter(engine, "seed") == null and _has_unseeded_random(engine):
+			out.append(who + ("The configuration (%s) takes no seed from a shot, so a SynthRandomModSource with seed 0 "
+					+ "does not follow it: baked shots do not vary and a played one is not the baked one. "
+					+ "Give the source a seed of 1 or more.") % part.configuration.get_class())
 		for variation: SynthSfxVariation in part.variations:
 			if variation == null:
 				continue
@@ -253,8 +261,19 @@ static func read_options(options: Dictionary) -> Dictionary:
 
 # Whether a modulation source of the engine or its effects draws from rand().
 static func _has_random_source(engine: Object) -> bool:
+	# 7 is WaveHelper's noise wave, which scripts cannot name.
+	return _sources(engine).any(func(source: ModulationSource) -> bool: return source is LFO and source.wave_type == 7)
+
+
+static func _has_unseeded_random(engine: Object) -> bool:
+	return _sources(engine).any(func(source: ModulationSource) -> bool: return source is SynthRandomModSource and source.seed == 0)
+
+
+# The modulation sources of an engine and its voice effects.
+static func _sources(engine: Object) -> Array[ModulationSource]:
+	var out: Array[ModulationSource] = []
 	if engine == null:
-		return false
+		return out
 	var holders: Array = [engine]
 	var chain: EffectChain = engine.effect_chain
 	if chain != null:
@@ -263,10 +282,9 @@ static func _has_random_source(engine: Object) -> bool:
 		if holder == null or not holder.has_method("get_parameters"):
 			continue
 		for parameter: Variant in holder.get_parameters().values():
-			# 7 is WaveHelper's noise wave, which scripts cannot name.
-			if parameter is ModulatedParameter and parameter.source is LFO and parameter.source.wave_type == 7:
-				return true
-	return false
+			if parameter is ModulatedParameter and parameter.source != null:
+				out.append(parameter.source)
+	return out
 
 
 static func _finite(value: float) -> float:

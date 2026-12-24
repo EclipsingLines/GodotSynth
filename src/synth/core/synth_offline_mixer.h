@@ -34,12 +34,12 @@ private:
 		Ref<SynthVoicePool> pool;
 		std::vector<SynthNoteEvent> queue; // events not yet handed to the playback
 		std::shared_ptr<SynthMacroBlock> macros;
+		int64_t next_voice_id = 1; // Per track, as every player counts its own
 		size_t queue_head = 0; // queue[0..queue_head) were already pushed
 	};
 
 	int sample_rate = 0;
 	int64_t mixed_frames = 0;
-	int64_t next_voice_id = 1;
 	std::vector<Track> tracks;
 
 	// The slot of a macro the track's configuration has, or -1 with a warning.

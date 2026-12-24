@@ -267,7 +267,25 @@ static func gate_times(config: SynthConfiguration) -> Vector2:
 		var longest := clampf(envelope.attack + 0.25, 4.0, MAX_GATE)
 		return Vector2(clampf(envelope.attack + envelope.decay + 0.25, 0.25, longest),
 				clampf(envelope.release + 0.1, 0.2, 1.5))
+	var drawn := _drawn_seconds(config)
+	if drawn > 0.0:
+		return Vector2(clampf(drawn + 0.1, 0.25, MAX_GATE), 0.4)
 	return Vector2(0.6, 0.4)
+
+
+# How long one pass of a drawn or stepped amplitude takes, or 0.
+static func _drawn_seconds(config: SynthConfiguration) -> float:
+	var amplitude: ModulatedParameter = null
+	if config != null:
+		amplitude = config.get_parameter("amplitude")
+	if amplitude == null:
+		return 0.0
+	if amplitude.source is SynthCurveModSource:
+		return (amplitude.source as SynthCurveModSource).duration
+	if amplitude.source is SynthStepModSource:
+		var steps := amplitude.source as SynthStepModSource
+		return steps.steps.size() / steps.rate
+	return 0.0
 
 
 # The amplitude envelope, or null.

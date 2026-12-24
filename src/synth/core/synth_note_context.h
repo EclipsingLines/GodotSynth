@@ -1,4 +1,6 @@
 #pragma once
+#include <atomic>
+#include <cstdint>
 #include <godot_cpp/classes/resource.hpp>
 
 namespace godot {
@@ -58,11 +60,38 @@ private:
 	bool started_silent = false; ///< note_on() was called with velocity 0 or a negative note
 	bool dropped = false; ///< See drop()
 	double end_time = 0.0; ///< Absolute time at which the note entered RELEASED or FINISHED
+	bool ended_held = false; ///< See was_ended_while_held()
+	float glide_offset = 0.0f; ///< Semitones from the note to the pitch heard during a glide
+
+	// note_off() on a mono or legato note does not release it at once: see
+	// set_releases_wait(). `asked_release` numbers the call that waits, 0 none.
+	bool releases_wait = false;
+	std::atomic<uint32_t> asked_release{ 0 };
+	std::atomic<float> asked_time{ 0.0f };
+	uint32_t releases_asked = 0; // Of the thread that calls note_off()
+
+	bool is_release_asked() const { return asked_release.load(std::memory_order_acquire) != 0; }
+	// note_on() without withdrawing a waiting note_off().
+	void start_again(float p_note, float p_velocity);
 
 protected:
 	static void _bind_methods();
 
 public:
+	// Audio thread: where this context's time stands on the playback's frame
+	// clock, for sources that read what happened at a frame. Set by whatever
+	// renders it, the only writer; frame -1: nothing has.
+	struct FrameMap {
+		int64_t frame = -1;
+		double time = 0.0; // get_absolute_time() at `frame`
+		float rate = 44100.0f;
+		uint32_t restart = 0; // `restarts` when the map was made
+	};
+	FrameMap level_map;
+	// Counts reset(), after which the time starts over and level_map is out of
+	// date. note_on() may run on the main thread: it only bumps this.
+	std::atomic<uint32_t> restarts{ 0 };
+
 	/**
 	 * @brief Constructor for SynthNoteContext.
 	 *
@@ -209,8 +238,45 @@ public:
 	void drop();
 
 	bool was_started_silent() const { return started_silent; }
+	// True when the note's sound ended by itself while its key was still down.
+	bool was_ended_while_held() const { return ended_held; }
+
+	float get_glide_offset() const { return glide_offset; }
+	void set_glide_offset(float p_semitones) { glide_offset = p_semitones; }
+
+	// Audio thread, mono and legato. This note goes on where p_old is: same
+	// times and level, so that envelopes and LFOs run on. Keeps note and velocity.
+	void continue_from(const SynthNoteContext &p_old);
+	// The note is over at once and no voice plays it (again).
+	void finish_now();
+
+	// Main thread, before the audio thread gets the context. For a note of a mono
+	// or legato voice: note_off() leaves the note as it is and only asks for the
+	// release, which the audio thread does at the start of its next block. A
+	// release in the middle of a block would reach the envelope before the hand-over
+	// to a held note: a new attack, or the note-off fade taking that one along.
+	void set_releases_wait(bool p_wait) { releases_wait = p_wait; }
+	// Audio thread, between blocks: releases the note if a note_off() waits.
+	void apply_asked_release();
+	// Audio thread: note_off() that does not wait.
+	void release_now(double p_time);
+	// Audio thread: the note starts over, on the way back to it in mono.
+	void restart() { start_again(note, velocity); }
+
+	// What scripts read: a note_off() that waits counts as done. The C++ getters
+	// of the same names say what is being rendered.
+	bool get_is_key_down() const { return is_note_active && !is_release_asked(); }
+	NoteState get_reported_state() const;
+	double get_reported_note_off_time() const;
+	bool get_reported_releasing() const { return _is_releasing || is_release_asked(); }
 	/** @brief Absolute time at which the note's amplitude ended (RELEASED or FINISHED). */
 	double get_end_time() const { return end_time; }
+
+	// The "seed" control a note was sent with, 0 for none. Set by the engine.
+	uint32_t note_seed = 0;
+	// The id random values come from when it is not this note's own: a legato
+	// note goes on with those of the note it took over from.
+	int64_t value_id = 0;
 
 	// Main thread: the playback that keeps a reference to this context, so that
 	// the audio thread never holds the last one.

@@ -39,14 +39,14 @@ void SynthNoteContext::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_articulation"), &SynthNoteContext::get_articulation);
 
 	ClassDB::bind_method(D_METHOD("set_note_active", "on"), &SynthNoteContext::set_note_active);
-	ClassDB::bind_method(D_METHOD("is_note_on"), &SynthNoteContext::get_is_note_on);
+	ClassDB::bind_method(D_METHOD("is_note_on"), &SynthNoteContext::get_is_key_down);
 	ClassDB::bind_method(D_METHOD("is_note_triggered"), &SynthNoteContext::get_is_note_triggered);
 
 	ClassDB::bind_method(D_METHOD("set_note_on_time", "time"), &SynthNoteContext::set_note_on_time);
 	ClassDB::bind_method(D_METHOD("get_note_on_time"), &SynthNoteContext::get_note_on_time);
 
 	ClassDB::bind_method(D_METHOD("set_note_off_time", "time"), &SynthNoteContext::set_note_off_time);
-	ClassDB::bind_method(D_METHOD("get_note_off_time"), &SynthNoteContext::get_note_off_time);
+	ClassDB::bind_method(D_METHOD("get_note_off_time"), &SynthNoteContext::get_reported_note_off_time);
 
 	ClassDB::bind_method(D_METHOD("note_on", "note", "velocity"), &SynthNoteContext::note_on);
 	ClassDB::bind_method(D_METHOD("note_off", "note_off_time"), &SynthNoteContext::note_off);
@@ -57,13 +57,13 @@ void SynthNoteContext::_bind_methods() {
 	// New release state methods
 	ClassDB::bind_method(D_METHOD("start_release", "time"), &SynthNoteContext::start_release);
 	ClassDB::bind_method(D_METHOD("update_amplitude", "amplitude"), &SynthNoteContext::update_amplitude);
-	ClassDB::bind_method(D_METHOD("is_releasing"), &SynthNoteContext::is_releasing);
+	ClassDB::bind_method(D_METHOD("is_releasing"), &SynthNoteContext::get_reported_releasing);
 	ClassDB::bind_method(D_METHOD("is_fully_released"), &SynthNoteContext::is_fully_released);
 	ClassDB::bind_method(D_METHOD("reset_release_state"), &SynthNoteContext::reset_release_state);
 
 	// State management methods
 	ClassDB::bind_method(D_METHOD("set_note_state", "state"), &SynthNoteContext::set_note_state);
-	ClassDB::bind_method(D_METHOD("get_note_state"), &SynthNoteContext::get_note_state);
+	ClassDB::bind_method(D_METHOD("get_note_state"), &SynthNoteContext::get_reported_state);
 	ClassDB::bind_method(D_METHOD("get_note_state_name"), &SynthNoteContext::get_note_state_name);
 	ClassDB::bind_method(D_METHOD("is_note_ready"), &SynthNoteContext::is_note_ready);
 	ClassDB::bind_method(D_METHOD("is_note_active_state"), &SynthNoteContext::is_note_active_state);
@@ -145,6 +145,7 @@ float SynthNoteContext::get_articulation() const {
 }
 
 void SynthNoteContext::set_note_active(bool p_on) {
+	asked_release.store(0, std::memory_order_release);
 	is_note_active = p_on;
 }
 
@@ -173,6 +174,11 @@ double SynthNoteContext::get_note_off_time() const {
 }
 
 void SynthNoteContext::note_on(float p_note, float p_velocity) {
+	asked_release.store(0, std::memory_order_release); // Withdraws a note_off() that waits
+	start_again(p_note, p_velocity);
+}
+
+void SynthNoteContext::start_again(float p_note, float p_velocity) {
 	if (dropped) {
 		return;
 	}
@@ -216,8 +222,42 @@ void SynthNoteContext::note_off(float p_time) {
 		// Already off, nothing to do
 		return;
 	}
+	if (!releases_wait) {
+		start_release(p_time);
+		return;
+	}
+	if (is_release_asked()) {
+		return; // As a second note_off() that does not wait
+	}
+	releases_asked = releases_asked + 1 != 0 ? releases_asked + 1 : 1;
+	asked_time.store(p_time, std::memory_order_relaxed);
+	asked_release.store(releases_asked, std::memory_order_release);
+}
 
-	start_release(p_time);
+void SynthNoteContext::release_now(double p_time) {
+	if (is_note_active) {
+		start_release(p_time);
+	}
+}
+
+void SynthNoteContext::apply_asked_release() {
+	uint32_t asked = asked_release.load(std::memory_order_acquire);
+	if (asked == 0) {
+		return;
+	}
+	release_now(asked_time.load(std::memory_order_relaxed));
+	// After the release, so that the note does not read as on in between. A newer
+	// call keeps its own number and stays.
+	asked_release.compare_exchange_strong(asked, 0, std::memory_order_acq_rel);
+}
+
+SynthNoteContext::NoteState SynthNoteContext::get_reported_state() const {
+	const bool waiting = is_release_asked() && note_state < NOTE_STATE_RELEASING;
+	return waiting ? NOTE_STATE_RELEASING : note_state;
+}
+
+double SynthNoteContext::get_reported_note_off_time() const {
+	return is_release_asked() ? (double)asked_time.load(std::memory_order_relaxed) : note_off_time;
 }
 
 void SynthNoteContext::update_time(double p_absolute_time) {
@@ -280,6 +320,7 @@ void SynthNoteContext::end_note() {
 	if (is_note_active) {
 		note_off_time = absolute_time;
 		is_note_active = false;
+		ended_held = true;
 	}
 	_is_releasing = true;
 	_is_fully_released = true;
@@ -293,6 +334,35 @@ void SynthNoteContext::drop() {
 	has_active_tail = false;
 	set_note_state(NOTE_STATE_FINISHED);
 	dropped = true;
+}
+
+void SynthNoteContext::continue_from(const SynthNoteContext &p_old) {
+	absolute_time = p_old.absolute_time;
+	note_on_time = p_old.note_on_time;
+	note_time = p_old.note_time;
+	// Set if p_old was never rendered: the engine has yet to start the note.
+	is_note_triggered = p_old.is_note_triggered;
+	current_amplitude = p_old.current_amplitude;
+	release_level = 0.0f;
+	_is_releasing = false;
+	_is_fully_released = false;
+	is_note_active = true;
+	note_off_time = 0.0;
+	ended_held = false;
+	has_active_tail = p_old.has_active_tail;
+	value_id = p_old.value_id != 0 ? p_old.value_id : p_old.voice_id;
+	note_seed = p_old.note_seed;
+	note_state = NOTE_STATE_ACTIVE;
+}
+
+void SynthNoteContext::finish_now() {
+	if (is_note_active) {
+		note_off_time = absolute_time;
+		is_note_active = false;
+	}
+	is_note_triggered = false;
+	has_active_tail = false;
+	set_note_state(NOTE_STATE_FINISHED);
 }
 
 // New release state methods
@@ -350,7 +420,7 @@ SynthNoteContext::NoteState SynthNoteContext::get_note_state() const {
 }
 
 String SynthNoteContext::get_note_state_name() const {
-	switch (note_state) {
+	switch (get_reported_state()) {
 		case NOTE_STATE_READY:
 			return "READY";
 		case NOTE_STATE_ACTIVE:
@@ -371,11 +441,11 @@ bool SynthNoteContext::is_note_ready() const {
 }
 
 bool SynthNoteContext::is_note_active_state() const {
-	return note_state == NOTE_STATE_ACTIVE;
+	return get_reported_state() == NOTE_STATE_ACTIVE;
 }
 
 bool SynthNoteContext::is_note_releasing() const {
-	return note_state == NOTE_STATE_RELEASING;
+	return get_reported_state() == NOTE_STATE_RELEASING;
 }
 
 bool SynthNoteContext::is_note_released() const {
@@ -400,6 +470,9 @@ void SynthNoteContext::reset() {
 	note_time = 0.0;
 	has_active_tail = false;
 	is_note_triggered = false;
+	ended_held = false;
+	glide_offset = 0.0f;
+	value_id = 0;
 
 	// Reset to READY state
 	set_note_state(NOTE_STATE_READY);
@@ -407,6 +480,8 @@ void SynthNoteContext::reset() {
 	// Reset amplitude tracking
 	current_amplitude = 1.0f;
 	release_level = 0.0f;
+
+	restarts.fetch_add(1, std::memory_order_release); // After the time is back at 0
 }
 
 } // namespace godot
