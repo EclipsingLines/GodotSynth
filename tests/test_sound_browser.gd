@@ -196,7 +196,8 @@ func test_shipped() -> void:
 	check("search finds by name", BASS in paths(index.search("bass")), "")
 	check("search needs every word, in any case", paths(index.search("STRUCK plucked harp")) == [ADDON + "/presets/struck/harp.tres"],
 			str(paths(index.search("STRUCK plucked harp"))))
-	check("search finds by tag", paths(index.search("mallet")) == [ADDON + "/presets/struck/marimba.tres"], "")
+	# marimba has the tag only; the string preset has it as its name too.
+	check("search finds by tag", ADDON + "/presets/struck/marimba.tres" in paths(index.search("mallet")), str(paths(index.search("mallet"))))
 	check("search finds by path", paths(index.search("sfx/recipes/menu_")).size() == 3, str(paths(index.search("sfx/recipes/menu_"))))
 	check("no match is empty", index.search("bass zzz").is_empty(), "")
 	var pads := paths(index.search("", PackedStringArray(["synth", "pad"])))
