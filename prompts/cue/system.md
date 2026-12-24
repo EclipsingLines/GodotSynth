@@ -24,12 +24,13 @@ A state contains lines of exactly two spaces and then an expression, all playing
 | `key` | `key D:minor` | The key, without quotes, once per file. A state may have its own, indented two spaces directly under its header. `.scale()` with no argument then uses it, and so do the game's sound effects. |
 | `chords` | `chords "<0 5 3 4>"` | Optional chords the sound effects follow, as degrees of the key, one per event. Needs a key. A state may have its own, directly under its header after its `key`. |
 | `param` | `param name lo..hi = default` or `param name = default` | A numeric game parameter. The range defaults to `0..1`, and the default must be inside the range. |
-| `state` | `state name:` then lines | A named section. Each line is exactly two spaces and an expression. The state plays the stack of its lines. |
+| `state` | `state name [hold B] [tempo BPM]:` then lines | A named section. Each line is exactly two spaces and an expression. The state plays the stack of its lines. |
 | `layer` | `layer name when param > number [margin M] [fade F]:` then lines | Inside a state, after two spaces; the lines of the layer start with four spaces. Heard only while the condition holds. `<` works too. |
-| `transition` | `transition from -> to [on Q] [fade F] [sync] [skip outro] [fill expr]` | A switch rule. `from` is a state name or `*`. The optional clauses appear in the order `on`, `fade`, `sync`, `skip outro`, `fill`. With `sync` the new state enters in phase instead of starting over. |
+| `transition` | `transition from -> to [on Q] [fade F] [tempo G] [sync] [skip outro] [fill expr]` | A switch rule. `from` is a state name or `*`. The optional clauses appear in the order `on`, `fade`, `tempo`, `sync`, `skip outro`, `fill`. With `sync` the new state enters in phase instead of starting over. |
 | `when` | `when param > number [for B]: from -> to` | Switches state by itself. `<` works too; `from` may be `*`; `B` is in bars. |
 | `stinger` | `stinger name [on Q] [len L]: expr` | A one-shot pattern played for `L` cycles (default 1). |
 | `bind` | `bind inst.control <- param [lo..hi]` | Maps a game param continuously onto an instrument control. The range defaults to the catalog range. |
+| `bind tempo` | `bind tempo <- param lo..hi` | The tempo follows a param, between two numbers of BPM. |
 
 Quantization `Q` is one of `now`, `beat`, `bar`, `N bars` or `N beats`. Transitions default to `on bar`; stingers default to `on beat`. `now` means the next scheduler window edge, `beat` the next beat, and `bar` the next whole cycle. `N bars` waits for the next global cycle that is a multiple of N.
 
@@ -120,6 +121,25 @@ when danger > 0.6 for 1: explore -> combat
 when danger < 0.3 for 4: combat -> explore
 ```
 
+## Tempo
+
+A state may have its own tempo, and a transition may glide to it over some bars:
+
+```cue
+tempo 100
+
+state explore:
+  n("<0 2 4>").scale("D3:minor").s("pad")
+
+state combat tempo 140:
+  s("kick*4")
+
+transition explore -> combat on bar tempo 2
+transition combat -> explore on bar fade 1
+```
+
+States without a tempo play at the file's. The meter is the file's for all. To make the tempo follow a game value instead, as with a timer running out, write `bind tempo <- hurry 100..150` (the range is required). A cue uses one of the two ways, never both.
+
 ## Mini-notation
 
 Every string is mini-notation, even a single word such as `"pad"` or `"D:minor"`.
@@ -199,7 +219,7 @@ A cue that would be too heavy to play is rejected when it is loaded. Ordinary ga
 | `s("kick")` at column 0 inside a state | `  s("kick")` | A layer needs exactly two spaces. |
 | A tab before a layer | Two spaces before a layer | Tabs are not indentation in a cue. |
 | `s("kick")` before any state | Put the layer inside a state | A layer outside a state is invalid. |
-| `transition a -> b fade 1 on bar` | `transition a -> b on bar fade 1` | Clauses go `on`, then `fade`, then `sync`, then `skip outro`, then `fill`. |
+| `transition a -> b fade 1 on bar` | `transition a -> b on bar fade 1` | Clauses go `on`, then `fade`, then `tempo`, then `sync`, then `skip outro`, then `fill`. |
 | `gain(1.)` | `gain(1)` or `gain(1.0)` | A decimal point needs digits after it. |
 | `s("kick").sustain(0.5)` | `s("kick").decay(0.5)` | Drums have no `sustain`: use only the controls the table lists for the instrument. |
 

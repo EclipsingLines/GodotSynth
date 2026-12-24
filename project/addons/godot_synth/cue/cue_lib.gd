@@ -220,6 +220,8 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 	var binds: Array = []
 	var rules: Array = []   # in file order
 	var holds: Dictionary = {}   # state -> the bars it stays at least
+	var tempos: Dictionary = {}   # state -> its own tempo in BPM
+	var tempo_bind: Variant = null
 	var tempo := {"bpm": 120.0, "beats": 4, "unit": 4}
 
 	for item: Variant in items:
@@ -261,6 +263,8 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 				states[name] = _layer_stack(node.get("layers", []), ctx)
 				if node.has("hold"):
 					holds[name] = float(node["hold"])
+				if node.has("tempo"):
+					tempos[name] = float(node["tempo"])
 				var blocks: Array = []
 				for block: Dictionary in node.get("blocks", []):
 					blocks.append({
@@ -314,6 +318,7 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 					"quant": _quant(node.get("quant"), "bar", 1),
 					"fade": _num(node.get("fade"), 0.0),
 					"sync": bool(node.get("sync", false)),
+					"glide": _num(node.get("glide"), 0.0),
 					"skip_outro": bool(node.get("skip_outro", false)),
 					"fill": fill,
 				})
@@ -327,6 +332,8 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 					"to": String(node["to"]),
 					"line": int(node["line"]),
 				})
+			"tempo_bind":
+				tempo_bind = {"param": String(node["param"]), "lo": float(node["lo"]), "hi": float(node["hi"])}
 			"bind":
 				binds.append({
 					"inst": String(node.get("inst", "")),
@@ -354,6 +361,8 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 		"binds": binds,
 		"rules": rules,
 		"holds": holds,
+		"tempos": tempos,
+		"tempo_bind": tempo_bind,
 		"key": file_key,
 		"keys": state_keys,
 		"chords": chords,

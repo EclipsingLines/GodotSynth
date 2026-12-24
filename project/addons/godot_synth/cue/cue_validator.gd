@@ -164,6 +164,8 @@ class _Run:
 				"state":
 					if node.has("hold") and not float(node["hold"]) > 0.0:
 						_err("E_RANGE", "hold is a number of bars above 0", _node_line(node), int(node["hold_col"]))
+					if node.has("tempo") and not float(node["tempo"]) > 0.0:
+						_err("E_RANGE", "a state's tempo is a number of bpm above 0", _node_line(node), int(node["tempo_col"]))
 					var layers: Array = node.get("layers", [])
 					for layer: Variant in layers:
 						_check_playing_expr(layer, playing)
@@ -178,7 +180,10 @@ class _Run:
 				"bind":
 					_check_bind(node)
 					binds.append(node)
+				"tempo_bind":
+					_check_tempo_bind(node)
 
+		_check_tempo_owners(items)
 		_check_rules(items)
 		_check_outros_play(items)
 		_check_keys(items)
@@ -340,6 +345,8 @@ class _Run:
 		if not states.has(to):
 			_err("E_UNKNOWN_STATE", "unknown state '%s'" % to, line,
 				int(node.get("to_col", _node_col(node))))
+		if node.has("glide") and float(node["glide"]) < 0.0:
+			_err("E_RANGE", "a tempo glide is a number of cycles, 0 or more", line, int(node["glide_col"]))
 		var fill: Variant = node.get("fill")
 		if fill is Dictionary:
 			_check_playing_expr(fill, playing)
@@ -658,6 +665,35 @@ class _Run:
 		if not params.has(param):
 			_err("E_UNKNOWN_PARAM", "unknown param '%s'" % param, line,
 				int(node.get("param_col", _node_col(node))))
+
+	func _check_tempo_bind(node: Dictionary) -> void:
+		var line := _node_line(node)
+		var param := String(node["param"])
+		if not params.has(param):
+			_err("E_UNKNOWN_PARAM", "unknown param '%s'" % param, line, int(node["param_col"]))
+		if not (float(node["lo"]) > 0.0 and float(node["hi"]) > 0.0):
+			_err("E_RANGE", "a bound tempo goes between two numbers of bpm above 0", line, int(node["range_col"]))
+
+	# The tempo has one owner: the states and their transitions, or one bind.
+	func _check_tempo_owners(items: Array) -> void:
+		var bound := 0   # the line of the first bind tempo
+		for item: Variant in items:
+			if item is Dictionary and item.get("type") == "tempo_bind":
+				if bound > 0:
+					_err("E_DUPLICATE", "tempo is bound more than once", _node_line(item), _node_col(item))
+				else:
+					bound = _node_line(item)
+		if bound == 0:
+			return
+		for item: Variant in items:
+			if not (item is Dictionary):
+				continue
+			if item.get("type") == "state" and item.has("tempo"):
+				_err("E_BIND_CONFLICT", "state '%s' has a tempo, but the bind on line %d drives the tempo: remove one of the two" % [
+						item.get("name", ""), bound], _node_line(item), int(item["tempo_col"]))
+			elif item.get("type") == "transition" and item.has("glide"):
+				_err("E_BIND_CONFLICT", "a transition's tempo glide does nothing where the bind on line %d drives the tempo: remove one of the two" % bound,
+						_node_line(item), int(item["glide_col"]))
 
 	func _expr(node: Variant) -> String:
 		if not (node is Dictionary):

@@ -297,16 +297,24 @@ class _Parser:
 			return null
 		var quant_node: Variant = null
 		var fade: Variant = null
+		var glide: Variant = null
+		var glide_col := 0
 		var fill: Variant = null
-		if _try_clause("on", ["fade", "sync", "skip", "fill"]):
+		if _try_clause("on", ["fade", "tempo", "sync", "skip", "fill"]):
 			quant_node = _parse_quant()
 			if quant_node == null:
 				return null
-		if _try_clause("fade", ["sync", "skip", "fill"]):
+		if _try_clause("fade", ["tempo", "sync", "skip", "fill"]):
 			var fade_number := _number(true)
 			if not error.is_empty():
 				return null
 			fade = fade_number["value"]
+		if _try_clause("tempo", ["sync", "skip", "fill"]):
+			glide_col = _col_at(pos)
+			var glide_number := _number(true)
+			if not error.is_empty():
+				return null
+			glide = glide_number["value"]
 		var sync := _try_flag("sync", ["skip", "fill"])
 		if not error.is_empty():
 			return null
@@ -322,7 +330,7 @@ class _Parser:
 		_end_of_line()
 		if not error.is_empty():
 			return null
-		return _make_node("transition", keyword_pos, {
+		var node := _make_node("transition", keyword_pos, {
 			"from": from,
 			"from_col": _col_at(from_pos),
 			"to": to,
@@ -333,6 +341,9 @@ class _Parser:
 			"skip_outro": skip,
 			"fill": fill,
 		})
+		if glide != null:
+			node.merge({"glide": glide, "glide_col": glide_col})
+		return node
 
 	func _parse_stinger(keyword_pos: int) -> Variant:
 		var name_pos := pos
@@ -374,6 +385,8 @@ class _Parser:
 		var inst := _ident()
 		if not error.is_empty():
 			return null
+		if inst == "tempo" and _peek() != ".":
+			return _parse_tempo_bind(keyword_pos)
 		_expect(".")
 		if not error.is_empty():
 			return null
@@ -416,6 +429,41 @@ class _Parser:
 			"param_col": _col_at(param_pos),
 			"lo": lo,
 			"hi": hi,
+		})
+
+	# bind tempo <- PARAM LO..HI, with the word "tempo" read.
+	func _parse_tempo_bind(keyword_pos: int) -> Variant:
+		_sp()
+		_expect("<-")
+		if not error.is_empty():
+			return null
+		_sp()
+		var param_pos := pos
+		var param := _ident()
+		if not error.is_empty():
+			return null
+		if _sp() == 0 or not (_is_digit(_peek()) or _peek() == "-"):
+			_fail(pos, "bind tempo needs the tempos to go between, as in bind tempo <- %s 90..140" % param)
+			return null
+		var range_col := _col_at(pos)
+		var first := _number(true, true)
+		if not error.is_empty():
+			return null
+		_expect("..")
+		if not error.is_empty():
+			return null
+		var second := _number(true)
+		if not error.is_empty():
+			return null
+		_end_of_line()
+		if not error.is_empty():
+			return null
+		return _make_node("tempo_bind", keyword_pos, {
+			"param": param,
+			"param_col": _col_at(param_pos),
+			"lo": first["value"],
+			"hi": second["value"],
+			"range_col": range_col,
 		})
 
 	# when PARAM >|< NUMBER [for BARS]: FROM|* -> STATE
@@ -513,12 +561,30 @@ class _Parser:
 			return null
 		var hold: Variant = null
 		var hold_col := 0
-		if _try_clause("hold"):
-			hold_col = _col_at(pos)
-			var hold_number := _number(true)
-			if not error.is_empty():
-				return null
-			hold = hold_number["value"]
+		var tempo: Variant = null
+		var tempo_col := 0
+		while true:
+			if hold == null and _try_clause("hold", ["tempo"] if tempo == null else []):
+				hold_col = _col_at(pos)
+				var hold_number := _number(true)
+				if not error.is_empty():
+					return null
+				hold = hold_number["value"]
+			elif error.is_empty() and tempo == null and _try_clause("tempo", ["hold"] if hold == null else []):
+				tempo_col = _col_at(pos)
+				var tempo_number := _number(true)
+				if not error.is_empty():
+					return null
+				tempo = tempo_number["value"]
+				var after := pos
+				if _sp() > 0 and _is_digit(_peek()):
+					_fail(pos, "a state's tempo takes no time signature: the meter is that of the file's tempo line, for every state")
+					return null
+				pos = after
+			else:
+				break
+		if not error.is_empty():
+			return null
 		_sp()
 		_expect(":")
 		if not error.is_empty():
@@ -585,6 +651,8 @@ class _Parser:
 		node.merge(settings)   # only what is written, so that other states read as before
 		if hold != null:
 			node.merge({"hold": hold, "hold_col": hold_col})
+		if tempo != null:
+			node.merge({"tempo": tempo, "tempo_col": tempo_col})
 		return node
 
 	# Passes over an empty line or a comment line inside a state.

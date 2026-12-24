@@ -90,6 +90,8 @@ func _all(source: TextEdit, line: int, column: int, at: Dictionary) -> Array:
 		"instrument":
 			for name: String in catalog.instrument_names():
 				out.append(_entry(name, CodeEdit.KIND_NODE_PATH))
+			for word: String in at["words"]:   # bind tempo
+				out.append(_entry(word, CodeEdit.KIND_PLAIN_TEXT, word + " <- "))
 		"control":
 			var controls: Dictionary = catalog.validator_catalog()
 			if controls.has(at["of"]):
@@ -234,7 +236,8 @@ func help(source: TextEdit, line: int, column: int) -> String:
 	if CueReference.SETTINGS.has(word) and (first == word and index == 0 and tokens.size() > 1
 			or word in ["key", "chords"] and index == 0 and text.begins_with("  " + word + " ") and next != ""):
 		return keyword_help(word)
-	if first == "when" and word == "for" or first == "state" and word == "hold" and index == 2:
+	if first == "when" and word == "for" or first == "state" and word in ["hold", "tempo"] and index >= 2 \
+			or word == "tempo" and (first == "bind" and index == 1 or first == "transition" and index > 1):
 		return keyword_help(word)
 	if first == "when" and index == 1:
 		return param_help(word, declared)
