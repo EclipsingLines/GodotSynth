@@ -18,7 +18,7 @@ var player_b: AudioSynthPlayer
 var on_f := 0
 var off_f := 0
 var rate := 0
-var seen_before := false
+var early := false
 var seen_active := false
 
 func check(name: String, ok: bool, detail: String) -> void:
@@ -150,14 +150,13 @@ func _process(delta: float) -> bool:
 		1:
 			if wall > 0.3:
 				rate = int(AudioServer.get_mix_rate())
-				# A full second of headroom keeps the "not active before" observation from being
-				# skipped when a slow frame lets the audio clock jump past a shorter lookahead.
 				live_sink.origin_frame = player_a.get_mixed_frames() + int(1.0 * rate)
 				on_f = 0
 				off_f = int(0.3 * rate)
 				live_sink.note("g/bass", 69.4, 1.0, on_f, off_f, {"pulse_width": 0.3})
 				live_sink.note("g/pad", 57.0, 1.0, on_f, off_f, {"no_such_control": 1.0})
 				live_sink.note("x/none", 60.0, 1.0, 0, 100, {})        # unknown track: warning only
+				check("not active when scheduled", not (live_sink.last_contexts["g/bass"] as SynthNoteContext).is_note_on(), "")
 				live_sink.param("g/bass", "pulse_width", 0.4, on_f + 100)
 				live_sink.gain_ramp("g", 0.5, off_f + 4000, 2000)     # reaches real players; must not error
 				live_sink.gain_ramp("nogroup", 0.5, 0, 0)
@@ -165,15 +164,16 @@ func _process(delta: float) -> bool:
 				step = 2
 		2:
 			var ctx: SynthNoteContext = live_sink.last_contexts["g/bass"]
+			var on := ctx.is_note_on() # Read before the clock: at m or earlier.
 			var m := player_a.get_mixed_frames()
 			var start: int = live_sink.origin_frame + on_f
 			var stop: int = live_sink.origin_frame + off_f
-			if m < start - 2048 and not ctx.is_note_on():
-				seen_before = true
+			if m < start - 2048 and on:
+				early = true
 			if m > start + 4096 and m < stop - 2048 and ctx.get_note_state() == ACTIVE:
 				seen_active = true
 			if m > stop + 4096:
-				check("not active before origin + on_frame", seen_before, "")
+				check("not active before origin + on_frame", not early, "")
 				check("active between on and off", seen_active, "")
 				check("released after off_frame", not ctx.is_note_on(), "state %d" % ctx.get_note_state())
 				return finish()
