@@ -209,6 +209,7 @@ Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note(const Ref<SynthConfig
 
 	Ref<SynthNoteContext> context;
 	context.instantiate();
+	context->set_voice_id(next_voice_id++);
 
 	SynthNoteEvent events[2];
 	events[0].type = SynthNoteEvent::START_VOICE;
@@ -250,6 +251,7 @@ Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note_at(const Ref<SynthCon
 
 	Ref<SynthNoteContext> context;
 	context.instantiate();
+	context->set_voice_id(next_voice_id++);
 
 	SynthNoteEvent events[3];
 	events[0].type = SynthNoteEvent::START_VOICE;

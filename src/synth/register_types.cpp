@@ -27,6 +27,9 @@
 #include "mod/level/synth_level_mod_source.h"
 #include "mod/lfo/lfo.h"
 #include "mod/macro/synth_macro_mod_source.h"
+#include "mod/curve/synth_curve_mod_source.h"
+#include "mod/random/synth_random_mod_source.h"
+#include "mod/steps/synth_step_mod_source.h"
 // Include our new modulation sources
 #include "mod/articulation/articulation_mod_source.h"
 #include "mod/duration/note_duration_mod_source.h"
@@ -186,6 +189,9 @@ void register_modulation_sources() {
 	GDREGISTER_CLASS(NoteDurationModSource);
 	GDREGISTER_CLASS(ArticulationModSource);
 	GDREGISTER_CLASS(SynthMacroModSource);
+	GDREGISTER_CLASS(SynthCurveModSource);
+	GDREGISTER_CLASS(SynthStepModSource);
+	GDREGISTER_CLASS(SynthRandomModSource);
 	GDREGISTER_CLASS(SynthLevelModSource);
 }
 
