@@ -47,6 +47,7 @@ public:
 	virtual bool find_field(const String &p_name, SynthSourceField &r_field) override;
 	virtual String get_field_names() const override { return "duration"; }
 	virtual void end_note_values() override { duration.end_note(); }
+	virtual void own_tables() override { set_curve(curve); }
 
 	void set_curve(const Ref<Curve> &p_curve);
 	Ref<Curve> get_curve() const { return curve; }

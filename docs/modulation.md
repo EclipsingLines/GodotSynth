@@ -157,18 +157,18 @@ In the inspector the same is: add a `SynthMacro` to the configuration's `macros`
 
 All three follow the note's own time, so every note starts them again. A source on the master effect chain follows the stream's time: a loop works there, a single pass is over after the first seconds. The value is multiplied by the parameter's `mod_amount` like any other.
 
-**Curve.** The values are the curve's own, also when its x domain or value range is not 0 to 1. After one pass without `loop` the last value stays. No curve gives 0. An edit of the curve is heard by the notes that are playing. The curve is read as 1024 straight pieces, so a jump in it takes a 1024th of `duration`.
+**Curve.** The values are the curve's own, also when its x domain or value range is not 0 to 1. After one pass without `loop` the last value stays. Without a curve the source is a line falling from 1 to 0, so a new one is heard. An edit of the curve is heard by the notes that are playing. The curve is read as 1024 straight pieces, so a jump in it takes a 1024th of `duration`.
 
-**Steps.** Without `loop` the last step stays. `glide` is the share at the end of each step that slides to the next value, so the new value is reached on time: 0 jumps, 1 slides all the way. A jump in a volume or a cutoff clicks as much as a square LFO does; a `glide` of 0.05 to 0.2 softens it. An empty list gives 0, and more than 32 steps are cut with a warning.
+**Steps.** Without `loop` the last step stays. `glide` is the share at the end of each step that slides to the next value, so the new value is reached on time: 0 jumps, 1 slides all the way. A jump in a volume or a cutoff clicks as much as a square LFO does; a `glide` of 0.05 to 0.2 softens it. A new source has the steps `[1, 0]`. An empty list gives 0, and more than 32 steps are cut with a warning. The pitch of a note without a `seed` control is read once per audio block, so a step on the pitch starts with the next block (up to 11.6 ms late with 512 frames at 44.1 kHz).
 
-**Random.** `smooth` draws a soft line through the values instead of holding each one. The values come from `seed`, the note and the number of the value, not from a random generator:
+**Random.** `smooth` draws a soft line through the values instead of holding each one; without it, a jump on a volume clicks. The values come from `seed`, the note and the number of the value, not from a random generator:
 
-- `seed` 0: every note has its own values. A render with `SynthOfflineMixer` or `SynthOfflineRenderer` repeats exactly. A note sent with a `seed` control (virtual analog) repeats by that seed.
-- `seed` 1 or more: every note has the same values. Two sources with the same seed and rate move together.
+- `seed` 0: each note of a player differs from the one before. The same series comes again after a restart, and on another player with the same sound: that is what lets a render (`SynthOfflineMixer`, `SynthOfflineRenderer`) play exactly what the game plays. For different series, give each player its own sound with another `seed` (the next point), or send a `seed` control with the notes (virtual analog). A note sent with a `seed` control repeats by that seed; the resonator takes none.
+- `seed` 1 or more: every note has the same values, on every player. Two sources with the same seed and rate move together.
 
 Two sources with `seed` 0 on one note also move together. Give one of them a seed to part them. This source is the repeatable replacement for an LFO with the noise wave.
 
-**After note-off** a curve or a sequence on the amplitude parameter runs on if it ends at 0 by itself (without `loop`): a drum-like hit is played to its end, however short the key press. One that loops or ends above 0 is faded out over 8 ms, and so is a random value. A held note whose one-pass curve or sequence has ended at silence is over, like an ADSR at sustain 0. The 5 second limit below applies. This is the virtual analog engine. The resonator shapes its level with these sources, but ends its notes by its own rules (only an `ADSR` there changes them).
+**After note-off** a curve or a sequence on the amplitude parameter runs on if its own last value is 0 (without `loop`). This looks at the source, not at the resulting volume, so `invert_mod` or a base value do not change the rule: a drum-like hit is played to its end, however short the key press. One that loops or ends above 0 is faded out over 8 ms, and so is a random value. A held note whose one-pass curve or sequence has ended at silence is over, like an ADSR at sustain 0. The 5 second limit below applies. This is the virtual analog engine. The resonator shapes its level with these sources, but ends its notes by its own rules (only an `ADSR` there changes them).
 
 This script uses all three. Put it on a `Node` in an empty scene and run it:
 

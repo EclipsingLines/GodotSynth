@@ -66,7 +66,7 @@ static func source_range(source: ModulationSource) -> Vector2:
 		return Vector2(sorted[0], sorted[-1])
 	if source is SynthCurveModSource:
 		var curve: Curve = (source as SynthCurveModSource).curve
-		return Vector2.ZERO if curve == null else Vector2(curve.min_value, curve.max_value)
+		return Vector2(0.0, 1.0) if curve == null else Vector2(curve.min_value, curve.max_value)
 	if source is SynthRandomModSource:
 		var from: float = (source as SynthRandomModSource).min_value
 		var to: float = (source as SynthRandomModSource).max_value

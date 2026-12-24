@@ -1227,9 +1227,9 @@ func documented_range(src: ModulationSource) -> Array[float]:
 		"ADSR":
 			return [0.0, 1.0]
 		"SynthCurveModSource":
-			# The curve's own values, set in configure(); 0 without a curve.
+			# The curve's own values, set in configure(); 1 down to 0 without one.
 			if src.get("curve") == null:
-				return [0.0, 0.0]
+				return [0.0, 1.0]
 			return [0.0, 0.9]
 		"SynthStepModSource":
 			# Between the lowest and the highest step; 0 without steps.

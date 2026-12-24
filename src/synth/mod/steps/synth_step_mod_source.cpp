@@ -50,7 +50,9 @@ float SynthStepModSource::get_value(const Ref<SynthNoteContext> &context) const 
 	}
 	const int next = loop ? (index + 1) % count : MIN(index + 1, count - 1);
 	const float to = data->values[next].load(std::memory_order_relaxed);
-	return value + (to - value) * ((within - slide_from) / glide.value);
+	// Rounding can put t past 1 when glide is tiny.
+	const float t = MIN((within - slide_from) / glide.value, 1.0f);
+	return value * (1.0f - t) + to * t;
 }
 
 void SynthStepModSource::reset() {

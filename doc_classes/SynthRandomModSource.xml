@@ -4,7 +4,8 @@
 		Random values: one per note, or several per second.
 	</brief_description>
 	<description>
-		Every value between [member min_value] and [member max_value] is worked out from [member seed], the note and the number of the value, so no random generator is used and a render can be repeated.
+		Every value between [member min_value] and [member max_value] is worked out from [member seed], the note and the number of the value, so no random generator is used and a render can be repeated. A jump to a new value on a volume clicks; [member smooth] avoids it.
+		On the virtual analog engine a note sent with a [code]seed[/code] control repeats its values.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -19,7 +20,7 @@
 			New values per second, up to 1000. 0 is one value for the whole note.
 		</member>
 		<member name="seed" type="int" setter="set_seed" getter="get_seed" default="0">
-			0: every note has its own values (a note sent with a [code]seed[/code] control repeats by that). Any other number: every note has the same values, and sources with the same seed and rate move together.
+			0: each note of a player has values of its own. The same series comes again after a restart and on another player with the same sound; use another seed in each player's sound for different ones. On virtual analog, a note sent with a [code]seed[/code] control repeats by that. Any other number: every note has the same values, and sources with the same seed and rate move together.
 		</member>
 		<member name="smooth" type="bool" setter="set_smooth" getter="get_smooth" default="false">
 			Draws a smooth line through the values instead of holding each one.

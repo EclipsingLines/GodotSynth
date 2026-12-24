@@ -176,7 +176,7 @@ private:
 	std::atomic<SynthMacroBlock *> macros{ nullptr };
 	// Audio thread, with macros: the frame after the last sample a voice put out.
 	int64_t sounded_until = 0;
-	int64_t next_voice_id = 1; // For queue_note() and queue_note_at()
+	std::atomic<int64_t> next_voice_id{ 1 }; // For queue_note() and queue_note_at()
 
 	// Audio thread.
 	SynthParameterRamps parameter_ramps;

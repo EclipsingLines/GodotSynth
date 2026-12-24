@@ -83,6 +83,8 @@ public:
 
 	// Creates a deep copy of this modulated parameter
 	Ref<ModulatedParameter> duplicate() const;
+	// For scripts: shares nothing that can be edited with this one.
+	Ref<ModulatedParameter> duplicate_apart() const;
 };
 
 } // namespace godot

@@ -209,13 +209,12 @@ func test_curve_domain_and_edits() -> void:
 
 	var curve := shape()
 	var source := curve_source(curve, 1.0)
-	var copy: SynthCurveModSource = param(0.0, source).duplicate().source
-	var before := values(copy, [1.0])
 	curve.set_point_value(3, 0.4)
-	check("curve: an edit reaches the source and its copies", near(before, [0.75]) and near(values(source, [1.0]), [0.4]) and near(values(copy, [1.0]), [0.4]),
-			"%s %s %s" % [before, values(source, [1.0]), values(copy, [1.0])])
+	check("curve: an edit reaches the source", near(values(source, [1.0]), [0.4]), str(values(source, [1.0])))
 	source.curve = null
-	check("curve: no curve gives 0", near(values(source, [0.0, 0.5, 2.0]), [0.0, 0.0, 0.0]) and near(values(copy, [1.0]), [0.0]))
+	check("curve: without a curve it falls from 1 to 0", near(values(source, [0.0, 0.5, 2.0]), [1.0, 0.5, 0.0]), str(values(source, [0.0, 0.5, 2.0])))
+	check("curve: a replaced curve is let go", curve.get_signal_connection_list("changed").is_empty())
+	check("curve: a new source is the falling line", near(values(SynthCurveModSource.new(), [0.0, 0.5, 2.0]), [1.0, 0.5, 0.0]))
 	check("curve: empty curve gives 0", near(values(curve_source(Curve.new(), 1.0), [0.0, 0.5, 2.0]), [0.0, 0.0, 0.0]))
 
 	# While a voice plays.
@@ -344,6 +343,123 @@ func _two_notes(sound: VASynthConfiguration, controls: Dictionary) -> Array[floa
 	for frame: Vector2 in mixer.render(SR):
 		out.append(frame.x)
 	return [peak(out, 0.05, 0.15), peak(out, 0.55, 0.65)]
+
+# --- Copies, notes of their own, ids ------------------------------------------------
+
+func test_script_copies() -> void:
+	var curve := shape()
+	var original := param(0.0, curve_source(curve, 1.0))
+	var copy := original.duplicate()
+	(original.source as SynthCurveModSource).curve = shape(0.1)
+	check("duplicate(): another curve on the original leaves the copy", near(values(copy.source, [1.0]), [0.75]), str(values(copy.source, [1.0])))
+	(copy.source as SynthCurveModSource).curve = shape(0.3)
+	check("duplicate(): another curve on the copy leaves the original", near(values(original.source, [1.0]), [0.1]), str(values(original.source, [1.0])))
+	original = param(0.0, curve_source(curve, 1.0))
+	copy = original.duplicate()
+	original = null
+	curve.set_point_value(3, 0.3)
+	check("duplicate(): the copy follows its curve by itself", near(values(copy.source, [1.0]), [0.3]), str(values(copy.source, [1.0])))
+
+	original = param(0.0, step_source([1.0, 2.0, 3.0], 10.0))
+	copy = original.duplicate()
+	(original.source as SynthStepModSource).steps = PackedFloat32Array([9.0])
+	check("duplicate(): steps of the original leave the copy", (copy.source as SynthStepModSource).steps == PackedFloat32Array([1.0, 2.0, 3.0]))
+	(copy.source as SynthStepModSource).steps = PackedFloat32Array([4.0])
+	check("duplicate(): steps of the copy leave the original", (original.source as SynthStepModSource).steps == PackedFloat32Array([9.0]))
+
+# A note with a control, then one without, on the same voice: the second is as if
+# the first had none.
+func test_own_values_end() -> void:
+	var cases := [["glide", step_source([0.2, 1.0], 10.0), 1.0], ["rate", step_source([0.2, 1.0], 10.0), 25.0],
+			["max_value", random_source(0.0, 5), 0.05], ["rate", random_source(10.0, 5), 33.0],
+			["duration", curve_source(shape(), 0.1), 0.4]]
+	for case: Array in cases:
+		var sound := gained(case[1])
+		var name := "fx0.output_gain.source." + str(case[0])
+		var with := _two_on_one_voice(sound, {name: case[2]})
+		var without := _two_on_one_voice(sound, {})
+		check("a note's own %s of %s ends with it" % [case[0], case[1].get_class()],
+				with.slice(0, SR / 5) != without.slice(0, SR / 5) and with.slice(SR / 2) == without.slice(SR / 2))
+
+func _two_on_one_voice(sound: VASynthConfiguration, controls: Dictionary) -> PackedVector2Array:
+	var mixer := SynthOfflineMixer.new()
+	mixer.init(SR)
+	var track := mixer.add_track(sound, 1)
+	mixer.schedule_note(track, 57.0, 1.0, 0, SR / 5, controls)
+	mixer.schedule_note(track, 57.0, 1.0, SR / 2, SR / 2 + SR / 5)
+	return mixer.render(SR * 3 / 4)
+
+# The levels of four notes of one track, alone or with another track's notes around them.
+func _levels(other: int) -> Array[float]:
+	var mixer := SynthOfflineMixer.new()
+	mixer.init(SR)
+	var track := mixer.add_track(patch(param(0.0, random_source(), 0.5)))
+	var silent := mixer.add_track(patch())
+	for i in 4:
+		var on := i * SR / 4
+		if other < 0:
+			mixer.schedule_note(silent, 57.0, 0.0, on, on + 100)
+		mixer.schedule_note(track, 57.0, 1.0, on, on + SR / 8)
+		if other > 0:
+			mixer.schedule_note(silent, 57.0, 0.0, on, on + 100)
+	var out := PackedFloat32Array()
+	for frame: Vector2 in mixer.render(SR):
+		out.append(frame.x)
+	var levels: Array[float] = []
+	for i in 4:
+		levels.append(peak(out, i * 0.25 + 0.03, i * 0.25 + 0.1))
+	return levels
+
+func test_ids_and_limits() -> void:
+	var alone := _levels(0)
+	check("random: another instrument changes nothing", _levels(-1) == alone and _levels(1) == alone and alone[0] != alone[1],
+			"%s %s %s" % [alone, _levels(-1), _levels(1)])
+
+	var first := playback().queue_note(patch(), 60.0, 1.0)
+	var by_id := random_source().get_value(first)
+	check("random: seed 1 is not the values of note 1", absf(random_source(0.0, 1).get_value(first) - by_id) > 0.001)
+
+	var times: Array = []
+	for i in range(1, 20):
+		times.append(i * 0.1 - 0.001)
+		times.append(i * 0.1 + 0.001)
+	var smooth := values(random_source(10.0, 3, true), times)
+	var corner := 0.0
+	for i in range(0, smooth.size(), 2):
+		corner = maxf(corner, absf(smooth[i + 1] - smooth[i]))
+	check("random: smooth has no corners at its values", corner < 0.002, "largest %f" % corner)
+
+	var tiny := values(step_source([0.0, 1.0], 10.0, 0.0000001), [0.099999999])
+	check("steps: a tiny glide does not overshoot", tiny[0] <= 1.0, str(tiny))
+	var huge := values(random_source(10.0, 3, true, -3.0e38, 3.0e38), [0.0, 0.05, 0.55])
+	huge.append_array(values(step_source([-3.0e38, 3.0e38], 10.0, 1.0), [0.05, 0.15]))
+	var finite := true
+	for value: float in huge:
+		finite = finite and is_finite(value)
+	check("numbers near the float limit stay finite", finite, str(huge))
+
+	var sound := gained(step_source([0.2, 1.0], 10.0))
+	check("glide set by name is held to 1", _mixed(sound, "fx0.output_gain.source.glide", 10.0) == _mixed(sound, "fx0.output_gain.source.glide", 1.0))
+
+func test_sfx_recipes() -> void:
+	for resonator: bool in [false, true]:
+		for seed_value: int in [0, 4]:
+			var sound: SynthConfiguration = patch()
+			if resonator:
+				sound = ResonatorSynthConfiguration.new()
+				sound.pitch_modulation = param(0.0, random_source(0.0, seed_value, false, -12.0, 12.0))
+			else:
+				sound.pitch_modulation = param(0.0, random_source(0.0, seed_value, false, -12.0, 12.0))
+			var recipe := SynthSfxRecipe.new()
+			recipe.configuration = sound
+			recipe.length = 0.1
+			var told := "takes no seed" in "\n".join(recipe.get_problems())
+			var varies := recipe.render(5) != recipe.render(6)
+			var repeats := recipe.render(5) == recipe.render(5)
+			var label := "%s, source seed %d" % ["resonator" if resonator else "virtual analog", seed_value]
+			check("sfx %s: a shot repeats" % label, repeats)
+			check("sfx %s: shots vary only where the text says" % label, varies == (not resonator and seed_value == 0))
+			check("sfx %s: get_problems" % label, told == (resonator and seed_value == 0), str(recipe.get_problems()))
 
 # --- Shared use, master effects, endings, fields, bad values, files ---------------
 
@@ -497,6 +613,10 @@ func test_save_and_load() -> void:
 func _initialize() -> void:
 	test_curve_shape()
 	test_curve_domain_and_edits()
+	test_script_copies()
+	test_own_values_end()
+	test_ids_and_limits()
+	test_sfx_recipes()
 	test_steps()
 	test_random_values()
 	test_random_renders()

@@ -56,7 +56,7 @@ float SynthRandomModSource::get_value(const Ref<SynthNoteContext> &context) cons
 		const float t = (float)(position - (double)index);
 		value += (number(key, index + 1) - value) * (t * t * (3.0f - 2.0f * t));
 	}
-	return min_value.value + (max_value.value - min_value.value) * value;
+	return min_value.value * (1.0f - value) + max_value.value * value; // No overflow
 }
 
 Ref<ModulationSource> SynthRandomModSource::duplicate() const {

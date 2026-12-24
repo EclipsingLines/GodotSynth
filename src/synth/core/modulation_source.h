@@ -53,6 +53,8 @@ public:
 
 	// Create a duplicate of this modulation source
 	virtual Ref<ModulationSource> duplicate() const = 0;
+	// Main thread: a copy stops reading the tables of the source it came from.
+	virtual void own_tables() {}
 };
 
 } // namespace godot

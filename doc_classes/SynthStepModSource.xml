@@ -5,8 +5,9 @@
 	</brief_description>
 	<description>
 		Each value of [member steps] is held for one step of [code]1 / rate[/code] seconds of the note's time. The [ModulatedParameter]'s [code]mod_amount[/code] scales them.
-		On the amplitude parameter, a sequence that does not loop and ends at 0 is played to its end after note-off, and the note ends with it. Otherwise note-off fades the note out.
+		On the amplitude parameter, a sequence that does not loop and whose last step is 0 (the value here, not the resulting volume) is played to its end after note-off, and the note ends with it. Otherwise note-off fades the note out.
 		A jump between steps in a volume or a cutoff clicks as much as a square [LFO] does; [member glide] softens it.
+		The pitch of a note without a [code]seed[/code] is read once per audio block, so a step on the pitch starts with the next block.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -21,7 +22,7 @@
 			Steps per second, 0.01 to 1000. A change under a playing note keeps the sequence's place.
 		</member>
 		<member name="steps" type="PackedFloat32Array" setter="set_steps" getter="get_steps" default="PackedFloat32Array()">
-			The values, at most 32; more are cut with a warning. A value that is not a finite number counts as 0. Empty gives 0.
+			The values, at most 32; more are cut with a warning. A value that is not a finite number counts as 0. Empty gives 0. A new source has [code][1, 0][/code].
 		</member>
 	</members>
 </class>

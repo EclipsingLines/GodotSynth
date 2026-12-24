@@ -35,7 +35,6 @@ bool SynthOfflineMixer::init(int p_sample_rate) {
 
 	tracks.clear();
 	mixed_frames = 0;
-	next_voice_id = 1;
 	sample_rate = p_sample_rate;
 	return true;
 }
@@ -89,7 +88,7 @@ bool SynthOfflineMixer::schedule_note(int p_track, float p_note, float p_velocit
 
 	Ref<SynthNoteContext> context;
 	context.instantiate();
-	context->set_voice_id(next_voice_id++);
+	context->set_voice_id(track.next_voice_id++);
 
 	// The same events AudioSynthPlayer::schedule_note queues.
 	SynthNoteEvent event;

@@ -5,14 +5,14 @@
 	</brief_description>
 	<description>
 		The curve's x domain is stretched over [member duration] seconds of the note's time, and its values are what the source gives, also outside 0 to 1. The [ModulatedParameter]'s [code]mod_amount[/code] scales them. After one pass without [member loop] the last value stays.
-		On the amplitude parameter, a curve that does not loop and ends at 0 is played to its end after note-off, and the note ends with it. Otherwise note-off fades the note out.
+		On the amplitude parameter, a curve that does not loop and whose own last value is 0 (before [code]mod_amount[/code], [code]invert_mod[/code] and the base value) is played to its end after note-off, and the note ends with it. Otherwise note-off fades the note out.
 		The curve is read as 1024 straight pieces. Edits of the curve are heard by playing notes.
 	</description>
 	<tutorials>
 	</tutorials>
 	<members>
 		<member name="curve" type="Curve" setter="set_curve" getter="get_curve">
-			The drawn curve. Without one the source gives 0.
+			The drawn curve. Without one the source gives a line falling from 1 to 0, so that a new source is heard.
 		</member>
 		<member name="duration" type="float" setter="set_duration" getter="get_duration" default="1.0">
 			Seconds one pass of the curve takes, 0.001 to 3600. A change under a playing note keeps the curve's place.

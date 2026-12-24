@@ -20,9 +20,7 @@ void SynthCurveModSource::_bind_methods() {
 
 SynthCurveModSource::SynthCurveModSource() {
 	table = std::make_shared<Table>();
-	for (std::atomic<float> &value : *table) {
-		value.store(0.0f, std::memory_order_relaxed);
-	}
+	bake();
 }
 
 // Main thread.
@@ -30,7 +28,8 @@ void SynthCurveModSource::bake() {
 	const float low = curve.is_valid() ? (float)curve->get_min_domain() : 0.0f;
 	const float width = curve.is_valid() ? (float)curve->get_max_domain() - low : 0.0f;
 	for (int i = 0; i <= SEGMENTS; i++) {
-		float value = curve.is_valid() ? (float)curve->sample(low + width * ((float)i / SEGMENTS)) : 0.0f;
+		// Without a curve: a line falling from 1 to 0, so that a new source is heard.
+		float value = curve.is_valid() ? (float)curve->sample(low + width * ((float)i / SEGMENTS)) : 1.0f - (float)i / SEGMENTS;
 		(*table)[i].store(std::isfinite(value) ? value : 0.0f, std::memory_order_relaxed);
 	}
 	emit_changed();
@@ -55,7 +54,8 @@ float SynthCurveModSource::get_value(const Ref<SynthNoteContext> &context) const
 	const int i = MIN((int)x, SEGMENTS - 1);
 	const float from = (*table)[i].load(std::memory_order_relaxed);
 	const float to = (*table)[i + 1].load(std::memory_order_relaxed);
-	return from + (to - from) * (float)(x - i);
+	const float t = (float)(x - i);
+	return from * (1.0f - t) + to * t; // No overflow near the float limit
 }
 
 void SynthCurveModSource::reset() {
