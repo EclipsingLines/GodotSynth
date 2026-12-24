@@ -459,7 +459,8 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 			}
 		} break;
 		case SynthNoteEvent::SET_MACRO:
-			if (macro_owner && !OutputStage::is_non_finite(p_event.value)) {
+			// Not after release_macros(): the values follow the next playback's clock.
+			if (macros.load(std::memory_order_acquire) != nullptr && !OutputStage::is_non_finite(p_event.value)) {
 				macro_owner->set_target(p_event.macro, CLAMP(p_event.value, 0.0f, 1.0f), p_event.frame, p_event.ramp_frames, sample_rate);
 				macro_owner->keep_value(p_event.macro);
 			}

@@ -821,6 +821,8 @@ func _process(delta: float) -> bool:
 				mark = 1
 				wall = 0.0
 				AudioServer.lock()
+				# Due in the block that fades the old playback out: not for the new one.
+				player.schedule_macro("g", 0.3, player.get_mixed_frames() + 100)
 				player.play()
 				player.schedule_note(69, 1.0, 0, -1)
 				player.schedule_parameter_ramp("macro.g", 1.0, 0, 2 * SR)
