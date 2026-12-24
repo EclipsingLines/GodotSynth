@@ -178,12 +178,16 @@ func until_blocks(p_blocks: int) -> void:
 		await process_frame
 
 # Runs action while the buses are captured: the largest step on any of them.
+# Between two mixes: a stop or a pause that arrives while Godot mixes that player is
+# cut off instead of faded (AudioServer::_mix_step reads the state twice).
 func step_around(action: Callable, p_blocks: int = 20) -> float:
 	AudioServer.lock()
 	clear_captures()
 	AudioServer.unlock()
 	await until_blocks(4)
+	AudioServer.lock()
 	action.call()
+	AudioServer.unlock()
 	await wait(p_blocks)
 	var worst := 0.0
 	AudioServer.lock()
