@@ -482,6 +482,13 @@ func _weighted() -> String:
 			_pick(states), _derive("sp")]
 	if _chance(0.3):
 		out += "stinger hit on %s: %s\n" % [_derive("quant"), _weighted_expr(1)]
+	if _chance(0.2):
+		out += "duck%s%s%sby%s%s" % [_derive("sp1"), _pick(["*", "pad", "bass"]), _derive("sp1"), _derive("sp1"), _pick(["kick", "hat", "marker"])]
+		if _chance(0.5):
+			out += "%sto%s%s" % [_derive("sp1"), _derive("sp1"), _pick(["0", "0.4", "1"])]
+		if _chance(0.5):
+			out += "%sover%s%s" % [_derive("sp1"), _derive("sp1"), _pick(["0.25", "2"])]
+		out += _derive("sp") + "\n"
 	if params and _chance(0.5):
 		out += "bind pad.lpf <- p0\n"
 	if params and _chance(0.2):
@@ -624,6 +631,13 @@ func _program() -> String:
 		if _chance(0.4):
 			line += " len " + _pick(["0", "0.5", "1", "2"])
 		lines.append(line + ": " + _pattern(2))
+	if _chance(0.15):
+		var line := "duck %s by %s" % [_pick(["*", "pad", "bass"]), _pick(["kick", "hat", "marker"])]
+		if _chance(0.5):
+			line += " to " + (_extreme() if _chance(0.05) else _pick(["0", "0.4", "1"]))
+		if _chance(0.5):
+			line += " over " + (_extreme() if _chance(0.05) else _pick(["0.001", "0.25", "4"]))
+		lines.append(line)
 	if not _params.is_empty() and _chance(0.2):
 		lines.append("bind %s.%s <- %s" % [_pick(["pad", "bass", "kick"]), _pick(["lpf", "gain", "lpq"]), _pick(_params)])
 	if bound:

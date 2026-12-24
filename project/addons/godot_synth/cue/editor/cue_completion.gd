@@ -91,7 +91,7 @@ func _all(source: TextEdit, line: int, column: int, at: Dictionary) -> Array:
 			for name: String in catalog.instrument_names():
 				out.append(_entry(name, CodeEdit.KIND_NODE_PATH))
 			for word: String in at["words"]:   # bind tempo
-				out.append(_entry(word, CodeEdit.KIND_PLAIN_TEXT, word + " <- "))
+				out.append(_entry(word, CodeEdit.KIND_PLAIN_TEXT, word + (" <- " if word == "tempo" else " ")))
 		"control":
 			var controls: Dictionary = catalog.validator_catalog()
 			if controls.has(at["of"]):
@@ -237,8 +237,11 @@ func help(source: TextEdit, line: int, column: int) -> String:
 			or word in ["key", "chords"] and index == 0 and text.begins_with("  " + word + " ") and next != ""):
 		return keyword_help(word)
 	if first == "when" and word == "for" or first == "state" and word in ["hold", "tempo"] and index >= 2 \
-			or word == "tempo" and (first == "bind" and index == 1 or first == "transition" and index > 1):
+			or word == "tempo" and (first == "bind" and index == 1 or first == "transition" and index > 1) \
+			or first == "duck" and (word == "by" and index == 2 or word in ["to", "over"] and index > 3):
 		return keyword_help(word)
+	if first == "duck" and (index == 1 or index == 3):
+		return instrument_help(word)
 	if first == "when" and index == 1:
 		return param_help(word, declared)
 	if first == "when" and declared["states"].has(word):

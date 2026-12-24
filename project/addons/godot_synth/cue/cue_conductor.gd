@@ -64,6 +64,7 @@ var _since: PackedFloat64Array = []    # per rule: since when its condition has 
 var _entry: float = 0.0                # where the current state was entered, its intro included
 var _switched_in: bool = false         # it was entered by a switch, not by start()
 var _spans: Array[Dictionary] = []     # {at, state, origin, intro_from} of each state entered
+var _ducker: CueDucker                 # null in a cue without "duck"
 var _scales: Dictionary = {}           # key text -> CueTheory.parse_scale(text)
 var _pairs: Dictionary                 # {group: PackedStringArray} from CueScan; used by binds
 var _stinger_src: Dictionary = {}      # name -> id of the last instance
@@ -302,6 +303,8 @@ func process_window(from_c: float, to_c: float) -> void:
 		if at == from_c:
 			_emit_binds(from_c, window_end)
 		scheduler.process_window(at, cut)
+		if _ducker != null:
+			_ducker.advance(int(cycle_to_frame.call(cut)))
 		_scheduled_to = cut
 		at = cut
 
@@ -540,6 +543,10 @@ func _make_scheduler() -> void:
 		defaults[name] = float(params[name]["default"])
 	scheduler.controls = {"params": defaults, "read": {}}
 	scheduler.skip_empty_spans = _on_beats
+	_ducker = null
+	if not (compiled.get("ducks", []) as Array).is_empty():
+		_ducker = CueDucker.new(compiled["ducks"], _pairs, catalog, sink)
+		scheduler.on_hits = _duck_hits
 
 # A position worked out in one way can differ in the last bit from the same one worked out another
 # way: in 3/4, 2/3 + 1 is not 5/3. A cue with sections or rules takes every position that lies on a beat as
@@ -702,7 +709,8 @@ func _is_heard(state: String, at: float) -> bool:
 func _set_layer(layer: Dictionary, at: float) -> void:
 	var group: String = layer["group"]
 	var target := 1.0 if _latch.get(group, false) else 0.0
-	_layer_env[group] = {"start": at, "end": at, "from": target, "to": target}
+	_layer_env[group] = {"start": at, "end": at, "from": target, "to": target,
+			"before": _gain_of(_layer_env.get(group, {}), at) if _layer_env.has(group) else target}
 	_moving[group] = true
 	scheduler.audible_until[group] = INF if target > 0.0 else at
 
@@ -729,7 +737,8 @@ func _fade_layer(layer: Dictionary, at: float, rate: float) -> void:
 	var target := 1.0 if _latch[group] else 0.0
 	var gain := _gain_of(_layer_env.get(group, {}), at)
 	var end := maxf(at + absf(target - gain) * rate, _declick_end(at))
-	_layer_env[group] = {"start": at, "end": end, "from": gain, "to": target}
+	_layer_env[group] = {"start": at, "end": end, "from": gain, "to": target, "before": gain,
+			"step": rate <= 0.0}
 	_moving[group] = true
 	# It is still heard while it fades, unless it has no fade.
 	scheduler.audible_until[group] = INF if target > 0.0 else (end if rate > 0.0 else at)
@@ -761,6 +770,33 @@ static func _gain_of(segment: Dictionary, at: float) -> float:
 	var x := 1.0 if at >= end else clampf((at - start) / (end - start), 0.0, 1.0)
 	return lerpf(float(segment["from"]), float(segment["to"]), x)
 
+# The triggers among the notes of a window: scheduler.collect()'s entries.
+func _duck_hits(entries: Array[Dictionary]) -> void:
+	for entry in entries:
+		var value: Variant = (entry["hap"] as CueHap).value
+		if not value is Dictionary or CueScheduler.velocity_of(value) <= 0.0:
+			continue
+		var ducks := _ducker.ducks_of(String(value.get("s", "")))
+		if ducks.is_empty():
+			continue
+		var on: float = entry["on"]
+		# A trigger that is faded ducks as much as it is heard: not at all in a layer that is off.
+		var group := String(entry["src"]["group"])
+		var heard := _state_gain(group.get_slice("#", 0), on)
+		if _layer_env.has(group):
+			var env: Dictionary = _layer_env[group]
+			if on < float(env["start"]):
+				heard *= float(env.get("before", 1.0))
+			else:
+				# A step is only a ramp to keep it from clicking: the hit on it is heard as it ends.
+				heard *= float(env["to"]) if env.get("step", false) else _gain_of(env, on)
+		if heard <= 1.0e-6:
+			continue
+		var frame := int(cycle_to_frame.call(on))
+		for duck: Dictionary in ducks:
+			_ducker.hit(duck["target"], frame, 1.0 - (1.0 - float(duck["to"])) * heard,
+					int(cycle_to_frame.call(on + float(duck["over"]))) - frame)
+
 # The crossfade gain of a state at `at`: that of the last segment that has begun by then.
 func _state_gain(state: String, at: float) -> float:
 	var current: Dictionary = {}
@@ -774,7 +810,10 @@ func _cut_envelope(state: String, at: float) -> void:
 	var kept: Array = []
 	for segment: Dictionary in _envelopes.get(state, []):
 		if float(segment["start"]) < at:
-			kept = [segment]
+			# The window that is being made may hold triggers from before the last segment.
+			if _ducker == null or float(segment["start"]) <= _scheduled_to:
+				kept.clear()
+			kept.append(segment)
 	_envelopes[state] = kept
 
 func _ramp(state: String, from_gain: float, gain: float, start: float, end: float) -> void:

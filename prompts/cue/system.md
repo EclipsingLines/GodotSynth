@@ -28,6 +28,7 @@ A state contains lines of exactly two spaces and then an expression, all playing
 | `layer` | `layer name when param > number [margin M] [fade F]:` then lines | Inside a state, after two spaces; the lines of the layer start with four spaces. Heard only while the condition holds. `<` works too. |
 | `transition` | `transition from -> to [on Q] [fade F] [tempo G] [sync] [skip outro] [fill expr]` | A switch rule. `from` is a state name or `*`. The optional clauses appear in the order `on`, `fade`, `tempo`, `sync`, `skip outro`, `fill`. With `sync` the new state enters in phase instead of starting over. |
 | `when` | `when param > number [for B]: from -> to` | Switches state by itself. `<` works too; `from` may be `*`; `B` is in bars. |
+| `duck` | `duck target by trigger [to G] [over B]` | The target dips on every hit of the trigger. |
 | `stinger` | `stinger name [on Q] [len L]: expr` | A one-shot pattern played for `L` cycles (default 1). |
 | `bind` | `bind inst.control <- param [lo..hi]` | Maps a game param continuously onto an instrument control. The range defaults to the catalog range. |
 | `bind tempo` | `bind tempo <- param lo..hi` | The tempo follows a param, between two numbers of BPM. |
@@ -119,6 +120,18 @@ state combat hold 4:
 
 when danger > 0.6 for 1: explore -> combat
 when danger < 0.3 for 4: combat -> explore
+```
+
+## Ducking
+
+To pump: `target` is an instrument or `*`, `G` a gain 0 to 1 (default 0.4), `B` bars (default 0.25).
+
+```cue
+duck pad by kick to 0.3 over 0.25
+
+state drive:
+  s("kick*4")
+  n("<0 4 3>").scale("D3:minor").s("pad")
 ```
 
 ## Tempo

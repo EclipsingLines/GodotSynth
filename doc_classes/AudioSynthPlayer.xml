@@ -150,7 +150,7 @@
 			<param index="2" name="ramp_frames" type="int" />
 			<param index="3" name="stage" type="int" default="0" />
 			<description>
-				Queues a ramp of one of the player's output gains from its current value to [param gain] (clamped to 0..4), over [param ramp_frames] frames starting at frame [param frame]. 0 ramp frames is an immediate step. The gains are applied after the master effect chain, and each starts at 1. There are 3 of them, numbered by [param stage]: they multiply, and a new ramp replaces only the running ramp of its own stage. A ramp that arrives late still ends on [code]frame + ramp_frames[/code], but takes 256 frames at least (less only if it was asked to be shorter). [CuePlayer] uses 0 for state crossfades, 1 for layers and 2 for bound gains.
+				Queues a ramp of one of the player's output gains from its current value to [param gain] (clamped to 0..4), over [param ramp_frames] frames starting at frame [param frame]. 0 ramp frames is an immediate step. The gains are applied after the master effect chain, and each starts at 1. There are 4 of them, numbered by [param stage]: they multiply, and a new ramp replaces only the running ramp of its own stage. A ramp that arrives late still ends on [code]frame + ramp_frames[/code], but takes 256 frames at least (less only if it was asked to be shorter). [CuePlayer] uses 0 for state crossfades, 1 for layers, 2 for bound gains and 3 for [code]duck[/code].
 			</description>
 		</method>
 		<method name="schedule_macro">
