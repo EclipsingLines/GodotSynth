@@ -533,7 +533,7 @@ func _process(_delta: float) -> void:
         # draw it away * pixels_per_bar above the line, while away >= 0
 ```
 
-The answer is `{"notes": [{"cycle", "note", "velocity"}], "until_cycle"}`. These are the notes that then sound, random choices included. It holds up to `until_cycle`, which stops at a state switch that is waiting (before an outro has started, where it starts; during it, where the next state enters), and it is void once `upcoming_notes_changed` is emitted (a state request or switch, a stinger, a change of a param that the pattern reads with `game()`, a tempo change, `play` or `stop`), at most once a frame: ask again. Each call queries the pattern, so ask on a signal and not every frame.
+The answer is `{"notes": [{"cycle", "note", "velocity", "instrument"}], "until_cycle"}`. An instrument of `""` asks for all of them at once; each note names its `"instrument"`. These are the notes that then sound, random choices included. It holds up to `until_cycle`, which stops at a state switch that is waiting (before an outro has started, where it starts; during it, where the next state enters), and it is void once `upcoming_notes_changed` is emitted (a state request or switch, a stinger, a change of a param that the pattern reads with `game()`, a tempo change, `play` or `stop`), at most once a frame: ask again. Each call queries the pattern, so ask on a signal and not every frame.
 
 A demo of all of this is in `addons/godot_synth/cue/demo/music_clock_demo.tscn`.
 
@@ -575,12 +575,14 @@ state loop:
 ```
 
 - **Envelope.** Each note raises a value from 0 to its velocity (to 1 with **Use Velocity** off). The rise takes **Attack Ms**, and the value then falls to 5 % in **Decay Ms**. Where notes overlap the highest counts; nothing adds up.
-- **Anticipate.** A cue knows its notes ahead, so the rise can start **Anticipate Ms** before the hit. At Attack Ms or more the peak is on the hit and the rise takes that long. A note that only becomes known shortly before (a state switch, a changed param) rises from wherever it then is.
+- **Anticipate.** A cue knows its notes ahead, so the rise can start **Anticipate Ms** before the hit. At Attack Ms or more the peak is on the hit and the rise takes that long. A note that only becomes known shortly before (a state switch, a changed param) rises from wherever it then is. One that is not foretold at all still flashes when it is heard. At 0 the node asks for nothing ahead, and the fall counts from the frame that shows the hit.
 - **Output.** A float property or uniform (`energy`, `scale:x`, `modulate:a`) goes from **Minimum** to **Maximum**. A vector or color is its own value times that number, a color keeping its alpha. To fade between two colors, set it on `modulate:r` and so on, or use a shader uniform.
-- **At rest** the target is at Minimum, also after the music stops. The old value is put back when the node leaves the tree, is disabled or gets another target.
+- **At rest** the target is at Minimum, also after the music stops. With a Minimum of 0 a `scale` or `modulate` vanishes or goes black between hits.
+- **The old value** is put back when the node leaves the tree, is disabled or gets another target. What your game wrote to that property in the meantime is lost: animate a parent node instead, or read `get_value()` and set it yourself.
+- **Several nodes** on one property or uniform share the old value, which returns when the last lets go. The one with the highest envelope counts, with its own Minimum and Maximum (kick and snare on one light).
 - **Materials** are changed where they are: every node sharing one changes with it. Turn on **Local to Scene** or use **Make Unique** if only one should.
 - **Pause.** The node pauses with the tree. With `keep_playing_when_paused`, make it a child of the player or set its process mode to Always.
-- **Code.** `get_value()` is the envelope (0..1), `value_changed` follows it and `hit(instrument, note, velocity)` comes with each note. For gameplay that must not miss a note use `note_played`.
+- **Code.** `get_value()` is the envelope (0..1), `value_changed` follows it and `hit(instrument, note, velocity)` is `note_played` for the chosen instruments.
 
 It follows notes, not sound: it hits on the frame the note is heard, can lead it, and tells instruments apart, but a long pad note only flashes where it starts, and `play_quantized` notes are not followed. To follow how loud the sound actually is, with its attack and tail, use the level meters below. The timing relies on the same clock as the signals, so see [Calibration](#calibration).
 
