@@ -29,7 +29,7 @@ const KEYWORDS: Dictionary = {
 	"param": {"statement": true, "form": "param name [lo..hi] = default",
 		"help": "A number the game can set. The range is 0..1 when left out.",
 		"example": "param danger 0..1 = 0"},
-	"state": {"statement": true, "form": "state name:",
+	"state": {"statement": true, "form": "state name [hold bars]:",
 		"help": "A state of the music. Its lines follow, indented two spaces, with layers, an intro and an outro among them.",
 		"example": "state calm:"},
 	"transition": {"statement": true, "form": "transition from -> to [on quant] [fade cycles] [sync] [skip outro] [fill expr]",
@@ -68,6 +68,26 @@ const KEYWORDS: Dictionary = {
 	"beats": {"statement": false, "form": "on N beats",
 		"help": "At the next beat that is a multiple of N.",
 		"example": "transition * -> calm on 2 beats"},
+}
+
+## Words that are keywords only where the language reads them, and no reserved names: a let may be
+## called the same. "statement": it starts a line, at the top of the file or under a state's header.
+const SETTINGS: Dictionary = {
+	"key": {"statement": true, "form": "key root:mode",
+		"help": "The key of the cue, or under a state's header of that state: what scale() without an argument and the game's sound effects use.",
+		"example": "key D:minor"},
+	"chords": {"statement": true, "form": "chords \"degrees\"",
+		"help": "The chords the game's sound effects can follow, as degrees of the key, at the top of the file or under a state's header.",
+		"example": "chords \"<0 5 3 4>\""},
+	"when": {"statement": true, "form": "when param > number [for bars]: from -> to",
+		"help": "Switches state by itself when a param passes a limit (> or <). from may be * for any state. The first rule that applies wins.",
+		"example": "when danger > 0.6 for 1: calm -> fight"},
+	"for": {"statement": false, "form": "for bars",
+		"help": "How long the condition of a rule must have held. Left out: not at all.",
+		"example": "when danger < 0.3 for 4: fight -> calm"},
+	"hold": {"statement": false, "form": "state name hold bars:",
+		"help": "How long the state stays at least, from where it is entered, before a rule can leave it. set_state() is not held back.",
+		"example": "state fight hold 4:"},
 }
 
 ## Absolute path of docs/cue-language.md.
@@ -122,8 +142,8 @@ static func keywords_block() -> String:
 	var lines := PackedStringArray()
 	lines.append("| Keyword | Form | What it does |")
 	lines.append("|---|---|---|")
-	for name: String in KEYWORDS:
-		var entry: Dictionary = KEYWORDS[name]
+	for name: String in KEYWORDS.keys() + SETTINGS.keys():
+		var entry: Dictionary = KEYWORDS.get(name, SETTINGS.get(name))
 		lines.append("| `%s` | `%s` | %s |" % [name, entry["form"], entry["help"]])
 	return "\n".join(lines)
 

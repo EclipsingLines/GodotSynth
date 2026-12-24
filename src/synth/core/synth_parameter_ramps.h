@@ -1,27 +1,27 @@
 #ifndef SYNTH_PARAMETER_RAMPS_H
 #define SYNTH_PARAMETER_RAMPS_H
 
-#include "modulated_parameter.h"
+#include "synth_target.h"
 #include <cstdint>
 #include <memory>
 #include <vector>
 
 namespace godot {
 
-// The parameters one scheduled change moves together: the copy of each voice of a pool
+// What one scheduled change moves together: the copy of each voice of a pool
 // (by voice index, null where a voice has none), or the left and right copies of a
 // master effect's parameter. Built on the main thread and never changed after that.
 struct SynthParameterSet {
-	std::vector<Ref<ModulatedParameter>> parameters;
+	std::vector<SynthTarget> parameters;
 	uint64_t pool = 0; // SynthVoicePool::get_id(); 0 for the master chain
 	uint32_t chain = 0; // Master only: the number of the chain it belongs to
 	bool geometric = false; // Ramps move in equal ratios (a cutoff in Hz)
 
 	// Two sets with the same first parameter are the same target ("fx0.x", "fx00.x").
-	const ModulatedParameter *key() const {
-		for (const Ref<ModulatedParameter> &parameter : parameters) {
+	const SynthNoteValue *key() const {
+		for (const SynthTarget &parameter : parameters) {
 			if (parameter.is_valid()) {
-				return parameter.ptr();
+				return parameter.value;
 			}
 		}
 		return nullptr;
@@ -73,9 +73,10 @@ public:
 	int64_t frames_until_change(int64_t p_position) const;
 	// A note starts on voice p_voice of a pool: it follows that pool's ramps again.
 	void note_started(uint64_t p_pool, int p_voice);
-	// A note's own control set p_parameter: ramps leave it alone until the next
-	// note on that voice, or the next change for all voices.
-	void note_control(uint64_t p_pool, const ModulatedParameter *p_parameter);
+	// A note's own control set p_value for good: ramps leave it alone until the
+	// next note on that voice, or the next change for all voices. (A value that
+	// ends with its note needs no such care: ramps write under it.)
+	void note_control(uint64_t p_pool, const SynthNoteValue *p_value);
 	// Every ramp jumps to its target.
 	void finish_all();
 	// Forgets the master chain's ramps: that chain is gone.
@@ -85,6 +86,7 @@ private:
 	struct Ramp {
 		std::shared_ptr<SynthParameterSet> set;
 		float from[MAX_PARAMETERS] = {};
+		float shared_from[MAX_PARAMETERS] = {}; // Where a note that starts during the ramp joins it
 		float to = 0.0f;
 		int64_t start = 0;
 		int64_t length = 0;
@@ -97,7 +99,7 @@ private:
 
 	int find(const SynthParameterSet &p_set) const;
 	void remove(int p_index);
-	static float value_at(const Ramp &p_ramp, int p_parameter, int64_t p_frame);
+	static float value_at(const Ramp &p_ramp, float p_from, int64_t p_frame);
 	static int size_of(const Ramp &p_ramp);
 	static void finish(const Ramp &p_ramp);
 };

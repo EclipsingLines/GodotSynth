@@ -9,11 +9,14 @@ class NoteDurationModSource : public ModulationSource {
 	GDCLASS(NoteDurationModSource, ModulationSource)
 
 private:
-	float attack_time;
-	float max_time;
-	float min_value;
-	float max_value;
+	SynthNoteValue attack_time;
+	SynthNoteValue max_time;
+	SynthNoteValue min_value;
+	SynthNoteValue max_value;
 	bool invert;
+	// The times of the running note; used_max < 0 before its first value.
+	mutable float used_attack = 0.0f;
+	mutable float used_max = -1.0f;
 
 protected:
 	static void _bind_methods();
@@ -29,6 +32,9 @@ public:
 	virtual void reset() override;
 	
 	// Create a duplicate of this modulation source
+	bool find_field(const String &p_name, SynthSourceField &r_field) override;
+	String get_field_names() const override { return "min_value, max_value, attack_time, max_time"; }
+	void end_note_values() override;
 	virtual Ref<ModulationSource> duplicate() const override;
 
 	// Setters and getters

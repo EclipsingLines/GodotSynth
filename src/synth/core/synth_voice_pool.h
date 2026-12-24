@@ -1,7 +1,6 @@
 #ifndef SYNTH_VOICE_POOL_H
 #define SYNTH_VOICE_POOL_H
 
-#include "modulated_parameter.h"
 #include "synth_note_context.h"
 #include "synth_parameter_ramps.h"
 #include "synth_voice.h"
@@ -50,7 +49,7 @@ private:
 	// the main thread, before the first event that uses it is queued, and never
 	// again: the audio thread reads it without a lock.
 	String control_names[MAX_CONTROLS];
-	std::vector<Ref<ModulatedParameter>> controls[MAX_CONTROLS];
+	std::vector<SynthTarget> controls[MAX_CONTROLS];
 	int control_count = 0; // Main thread
 
 	// The parameter sets asked for so far, by name. Locked: set_parameter() may be
@@ -61,6 +60,9 @@ private:
 
 protected:
 	static void _bind_methods() {}
+
+	// p_name on each voice; false when no voice has it.
+	bool resolve_on_voices(const String &p_name, std::vector<SynthTarget> &r_targets) const;
 
 public:
 	SynthVoicePool();
@@ -81,9 +83,12 @@ public:
 	// voice has such a parameter (or MAX_CONTROLS names are in use).
 	int resolve_control(const String &p_name);
 
+	// Main thread: what to tell about a name no voice has.
+	String describe_unknown(const String &p_name) const;
+
 	// Audio thread: the parameter in slot p_slot of the voice that plays
 	// p_context, null if no voice of the pool does.
-	ModulatedParameter *get_note_parameter(int p_slot, const SynthNoteContext *p_context) const;
+	const SynthTarget *get_note_parameter(int p_slot, const SynthNoteContext *p_context) const;
 
 	// Audio thread: the voice for a note that starts now, null to drop the note.
 	// r_stolen says that the voice still plays a note, which is cut off. Looks at

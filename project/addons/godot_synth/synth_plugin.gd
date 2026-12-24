@@ -7,6 +7,7 @@ const BUILD_URL: String = "https://github.com/EclipsingLines/GodotSynth#building
 var modulated_parameter_inspector: EditorInspectorPlugin
 var lfo_inspector: EditorInspectorPlugin
 var adsr_inspector: EditorInspectorPlugin
+var sfx_inspector: EditorInspectorPlugin
 var missing_library_dialog: AcceptDialog
 var cue_check
 var cue_export
@@ -14,7 +15,9 @@ var audition
 var audition_inspector
 var cue_editor
 var cue_audition_player
+var instrument_rack
 var missing_library_dock: EditorDock
+var sound_thumbnails: EditorResourcePreviewGenerator
 
 
 func _enter_tree() -> void:
@@ -35,7 +38,14 @@ func _enter_tree() -> void:
 	add_inspector_plugin(lfo_inspector)
 	add_inspector_plugin(adsr_inspector)
 	
+	# Waveform thumbnails for saved sounds
+	sound_thumbnails = load("res://addons/godot_synth/thumbnails/sound_thumbnail_generator.gd").new()
+	EditorInterface.get_resource_previewer().add_preview_generator(sound_thumbnails)
+	
 	_add_audition()
+	
+	sfx_inspector = load("res://addons/godot_synth/sfx/synth_sfx_recipe_inspector.gd").new()
+	add_inspector_plugin(sfx_inspector)
 	
 	load("res://addons/godot_synth/cue/cue_catalog.gd").register_project_setting()
 	
@@ -53,6 +63,11 @@ func _enter_tree() -> void:
 	cue_editor = load("res://addons/godot_synth/cue/editor/cue_editor_dock.gd").new(cue_check, cue_audition_player)
 	add_dock(cue_editor)
 	cue_editor.connect_editor()
+	
+	# The dock for the project's cue instruments, tabbed beside the cue editor
+	instrument_rack = load("res://addons/godot_synth/cue/rack/rack_dock.gd").new(_check_cues)
+	add_dock(instrument_rack)
+	instrument_rack.connect_editor()
 	
 	var fs := EditorInterface.get_resource_filesystem()
 	fs.filesystem_changed.connect(_check_cues)
@@ -79,6 +94,11 @@ func _exit_tree() -> void:
 		resource_saved.disconnect(_on_resource_saved)
 	if ProjectSettings.settings_changed.is_connected(_check_cues):
 		ProjectSettings.settings_changed.disconnect(_check_cues)
+	if instrument_rack != null:
+		instrument_rack.disconnect_editor()
+		remove_dock(instrument_rack)
+		instrument_rack.queue_free()
+		instrument_rack = null
 	if cue_editor != null:
 		cue_editor.disconnect_editor()
 		remove_dock(cue_editor)
@@ -95,17 +115,22 @@ func _exit_tree() -> void:
 	if cue_export != null:
 		remove_export_plugin(cue_export)
 		cue_export = null
+	if sound_thumbnails != null:
+		EditorInterface.get_resource_previewer().remove_preview_generator(sound_thumbnails)
+		sound_thumbnails = null
+
 	cue_check = null
 
 	_remove_audition()
 
-	for inspector: EditorInspectorPlugin in [modulated_parameter_inspector, lfo_inspector, adsr_inspector]:
+	for inspector: EditorInspectorPlugin in [modulated_parameter_inspector, lfo_inspector, adsr_inspector, sfx_inspector]:
 		if inspector != null:
 			remove_inspector_plugin(inspector)
 
 	modulated_parameter_inspector = null
 	lfo_inspector = null
 	adsr_inspector = null
+	sfx_inspector = null
 
 	if missing_library_dialog != null:
 		missing_library_dialog.queue_free()
@@ -116,6 +141,8 @@ func _exit_tree() -> void:
 func _build() -> bool:
 	if cue_audition_player != null:
 		cue_audition_player.stop()
+	if instrument_rack != null:
+		instrument_rack.panel.stop()
 	return true
 
 
@@ -132,6 +159,8 @@ func _edit(object: Object) -> void:
 
 # Ctrl+S, Save All and quitting with "Save".
 func _save_external_data() -> void:
+	if instrument_rack != null:
+		instrument_rack.save()
 	if cue_editor == null:
 		return
 	for path: String in cue_editor.panel.save_all():
@@ -141,7 +170,8 @@ func _save_external_data() -> void:
 func _get_unsaved_status(for_scene: String) -> String:
 	if cue_editor == null or not for_scene.is_empty():
 		return ""
-	return cue_editor.unsaved_message()
+	var messages := PackedStringArray([cue_editor.unsaved_message(), instrument_rack.panel.unsaved_message()])
+	return "\n\n".join(Array(messages).filter(func(text: String) -> bool: return not text.is_empty()))
 
 
 func _report_missing_library() -> void:
@@ -249,6 +279,8 @@ func _on_sources_changed(_exist: bool) -> void:
 
 # A saved patch may be one the playing cue uses.
 func _on_resource_saved(_resource: Resource) -> void:
+	if instrument_rack != null:
+		instrument_rack.panel.sounds_changed.call_deferred()
 	if cue_editor != null:
 		cue_editor.audition.check_instruments.call_deferred()
 

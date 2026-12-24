@@ -236,7 +236,7 @@ float TapeDelay::get_tail_length() const {
 	// Wow and flutter stretch the delay by up to 0.5% of its amount
 	ModulatedParameter *wow_param = find_parameter(PARAM_WOW_AMOUNT);
 	if (wow_param) {
-		delay_time *= 1.0f + wow_param->get_base_value() * 0.005f;
+		delay_time *= 1.0f + wow_param->get_held_value() * 0.005f;
 	}
 
 	if (feedback < 0.001f) {

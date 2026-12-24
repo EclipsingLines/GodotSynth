@@ -28,6 +28,8 @@ const WINDOWS_PER_SECOND: int = 60
 const MAX_PLAYERS: int = 128
 ## Named layers in one state.
 const MAX_LAYERS: int = 16
+## "when" rules in one cue. The conductor looks at each of them once a window.
+const MAX_RULES: int = 64
 const MAX_PATTERN_SIZE: int = 20000
 const MAX_TIME_RESOLUTION: int = 32000000
 ## The parts a cycle may be cut into when a signal or game() value is also used
@@ -103,6 +105,7 @@ class _Run:
 		var has_state := false
 		var seen_tempo := false
 		var seen_seed := false
+		var seen_settings: Dictionary = {}
 		var seen_states: Dictionary = {}
 		var seen_params: Dictionary = {}
 		var seen_stingers: Dictionary = {}
@@ -112,6 +115,11 @@ class _Run:
 				continue
 			var node: Dictionary = item
 			match String(node.get("type", "")):
+				"key", "chords":
+					var word := String(node["type"])
+					if seen_settings.has(word):
+						_err("E_DUPLICATE", "%s is declared more than once" % word, _node_line(node), _node_col(node))
+					seen_settings[word] = true
 				"state":
 					has_state = true
 					_declare(node, seen_states, states)
@@ -154,6 +162,8 @@ class _Run:
 				"let":
 					_check_let(node)
 				"state":
+					if node.has("hold") and not float(node["hold"]) > 0.0:
+						_err("E_RANGE", "hold is a number of bars above 0", _node_line(node), int(node["hold_col"]))
 					var layers: Array = node.get("layers", [])
 					for layer: Variant in layers:
 						_check_playing_expr(layer, playing)
@@ -169,13 +179,107 @@ class _Run:
 					_check_bind(node)
 					binds.append(node)
 
+		_check_rules(items)
 		_check_outros_play(items)
+		_check_keys(items)
 		_check_bind_conflicts(playing, binds)
+		_check_unmapped_controls(items)
 
 		for name: Variant in lets.keys():
 			if int(let_uses.get(name, 0)) == 0:
 				_warn("W_UNUSED_LET", "let '%s' is never used" % String(name),
 					int(let_lines.get(name, 1)), int(let_cols.get(name, 1)))
+
+	# W_UNKNOWN_CONTROL: a pattern sets a control that an instrument it plays does not have, where
+	# it would do nothing. A bind to one is E_UNKNOWN_CONTROL. "gain velocity legato" work
+	# everywhere, and a silent instrument hands its events to the game as they are.
+	#
+	# A pattern is followed as {"inst": {name: true}, "calls": {node key: {"node", "on": {name}}}}:
+	# the instruments it plays, and for each control call the instruments it lands on. Sets only,
+	# so that lets that stack each other stay as small as the text.
+	func _check_unmapped_controls(items: Array) -> void:
+		var bound: Dictionary = {}
+		for item: Variant in items:
+			if not (item is Dictionary):
+				continue
+			var node: Dictionary = item
+			var roots: Array = []
+			match String(node.get("type", "")):
+				"let":
+					bound[String(node.get("name", ""))] = _reach(node.get("expr"), bound)
+				"state":
+					roots = (node.get("layers", []) as Array).duplicate()
+					for part: Dictionary in node.get("blocks", []) + node.get("sections", []):
+						roots.append_array(part.get("lines", []))
+				"stinger":
+					roots = [node.get("expr")]
+				"transition":
+					roots = [node.get("fill")]
+			for root: Variant in roots:
+				var calls: Dictionary = _reach(root, bound)["calls"]
+				for key: String in calls:
+					var found: Dictionary = calls[key]
+					for inst: String in found["on"]:
+						_report_unmapped(inst, found["node"])
+
+	func _reach(node: Variant, bound: Dictionary) -> Dictionary:
+		var out := {"inst": {}, "calls": {}}
+		if not (node is Dictionary):
+			return out
+		var expr: Dictionary = node
+		var name := String(expr.get("name", ""))
+		if String(expr.get("type", "")) == "name":
+			if bound.has(name):
+				_merge(out, bound[name])
+			return out
+		if String(expr.get("type", "")) != "call":
+			return out
+		var args: Array = expr.get("args", [])
+		_merge(out, _reach(expr.get("receiver"), bound))
+		if name == "s":
+			var instruments: Dictionary = {}
+			if not args.is_empty() and args[0] is Dictionary:
+				var atoms: Array[Dictionary] = []
+				_pattern_atoms((args[0] as Dictionary).get("mini"), atoms)
+				for atom: Dictionary in atoms:
+					instruments[String(atom.get("text", ""))] = true
+			out["inst"] = instruments
+			# Whatever was set before now lands on these.
+			for key: String in out["calls"]:
+				out["calls"][key]["on"] = instruments.duplicate()
+			return out
+		for arg: Variant in args:
+			var from := _reach(arg, bound)
+			# A transform, as in every(4, decay(0.5)), lands on what it is applied to.
+			if (from["inst"] as Dictionary).is_empty():
+				for key: String in from["calls"]:
+					(from["calls"][key]["on"] as Dictionary).merge(out["inst"])
+			_merge(out, from)
+		if CueLib.CONTROL_METHODS.has(name) and not CueCatalog.BASE_CONTROLS.has(name):
+			# Without an instrument yet, it waits for s().
+			var key := "%s:%d:%d" % [name, _node_line(expr), _node_col(expr)]
+			if not (out["calls"] as Dictionary).has(key):
+				out["calls"][key] = {"node": expr, "on": {}}
+			(out["calls"][key]["on"] as Dictionary).merge(out["inst"])
+		return out
+
+	static func _merge(into: Dictionary, from: Dictionary) -> void:
+		(into["inst"] as Dictionary).merge(from["inst"])
+		for key: String in from["calls"]:
+			if not (into["calls"] as Dictionary).has(key):
+				into["calls"][key] = {"node": from["calls"][key]["node"], "on": {}}
+			(into["calls"][key]["on"] as Dictionary).merge(from["calls"][key]["on"])
+
+	func _report_unmapped(inst: String, call: Dictionary) -> void:
+		var entry: Variant = catalog.get(inst)
+		if not (entry is Dictionary) or (entry as Dictionary).get("silent", false):
+			return
+		var controls: Variant = (entry as Dictionary).get("controls", [])
+		var control := String(call.get("name", ""))
+		if not (controls is Array) or (controls as Array).has(control):
+			return
+		_warn("W_UNKNOWN_CONTROL", "instrument '%s' has no '%s' control, so it does nothing there; it has: %s" % [
+				inst, control, ", ".join(PackedStringArray(controls as Array))], _node_line(call), _node_col(call))
 
 	func _declare(node: Dictionary, seen: Dictionary, target: Dictionary) -> void:
 		var name := String(node.get("name", ""))
@@ -273,6 +377,218 @@ class _Run:
 					_node_line(section), int(section.get("bars_col", 1)))
 			for expr: Variant in section.get("lines", []):
 				_check_playing_expr(expr, playing)
+
+	# The keys and chords: each a scale or whole numbers, and a key wherever chords or a scale()
+	# without one need it.
+	func _check_keys(items: Array) -> void:
+		var file_key := false
+		var file_chords: Variant = null
+		var keyed_states: Dictionary = {}
+		var any_key := false
+		for item: Variant in items:
+			if not (item is Dictionary):
+				continue
+			match String(item.get("type", "")):
+				"key":
+					file_key = true
+					_check_key(item)
+				"chords":
+					file_chords = item
+					_check_chords(item)
+				"state":
+					keyed_states[String(item.get("name", ""))] = item.has("key")
+					any_key = any_key or item.has("key")
+					if item.has("key"):
+						_check_key(item["key"])
+					if item.has("chords"):
+						_check_chords(item["chords"])
+		any_key = any_key or file_key
+
+		var bare_lets: Dictionary = {}   # let -> its first scale() without an argument, or {}
+		var reported: Dictionary = {}
+		for item: Variant in items:
+			if not (item is Dictionary):
+				continue
+			var node: Dictionary = item
+			var roots: Array = []
+			var keyed := file_key
+			var where := "add key D:minor at the top of the file or under the state's header"
+			match String(node.get("type", "")):
+				"let":
+					var bare := _bare_scale(node.get("expr"), bare_lets)
+					bare_lets[String(node.get("name", ""))] = bare
+					# With no key in the file at all, a let that nothing plays is wrong too.
+					if not any_key:
+						roots = [node.get("expr")]
+				"state":
+					var name := String(node.get("name", ""))
+					keyed = file_key or bool(keyed_states[name])
+					roots = (node.get("layers", []) as Array).duplicate()
+					for block: Dictionary in node.get("blocks", []):
+						roots.append_array(block.get("lines", []))
+					for section: Dictionary in node.get("sections", []):
+						roots.append_array(section.get("lines", []))
+					var own: Variant = node.get("chords", file_chords)
+					if own != null and not keyed and not reported.has(own):
+						reported[own] = true
+						_err("E_NO_KEY", "chords needs a key: add key D:minor at the top of the file or under the header of state '%s'" % name,
+							_node_line(own), _node_col(own))
+				"stinger":
+					where = "a stinger plays in the file's key: add key D:minor at the top of the file"
+					roots = [node.get("expr")]
+				"transition":
+					keyed = file_key or bool(keyed_states.get(String(node.get("to", "")), false))
+					roots = [node.get("fill")]
+			if keyed:
+				continue
+			for root: Variant in roots:
+				var bare := _bare_scale(root, bare_lets)
+				if not bare.is_empty() and not reported.has(bare):
+					reported[bare] = true
+					_err("E_NO_KEY", "scale() without a scale needs a key: %s, or name the scale, as in scale(\"C:minor\")" % where,
+						_node_line(bare), _node_col(bare))
+
+	# The first scale without an argument that an expression reads, itself or through a let, or {}.
+	func _bare_scale(node: Variant, bare_lets: Dictionary) -> Dictionary:
+		if not (node is Dictionary):
+			return {}
+		var expr: Dictionary = node
+		var name := String(expr.get("name", ""))
+		if String(expr.get("type", "")) == "name":
+			if bare_lets.has(name):
+				return bare_lets[name]
+			return expr if name == "scale" else {}
+		if String(expr.get("type", "")) != "call":
+			return {}
+		var args: Array = expr.get("args", [])
+		if name == "scale" and args.is_empty():
+			return expr
+		for part: Variant in [expr.get("receiver")] + args:
+			var found := _bare_scale(part, bare_lets)
+			if not found.is_empty():
+				return found
+		return {}
+
+	func _check_key(node: Dictionary) -> void:
+		var text := String(node.get("text", ""))
+		if not _valid_scale(text.get_slice(":", 0), text.get_slice(":", 1)) \
+				or not bool(CueTheory.parse_scale(text)["ok"]):
+			_err("E_UNKNOWN_SCALE", "unknown scale '%s'" % text, _node_line(node),
+				int(node.get("text_col", _node_col(node))))
+
+	func _check_chords(node: Dictionary) -> void:
+		var string_node: Dictionary = node["expr"]
+		_mini_checks(string_node)
+		_check_chord(string_node.get("mini"), string_node)
+
+	func _check_chord(node: Variant, string_node: Dictionary) -> void:
+		if not (node is Dictionary):
+			return
+		var mini: Dictionary = node
+		var col := _node_col(string_node) + 1 + int(mini.get("col", 0))
+		match String(mini.get("type", "")):
+			"seq":
+				for step: Variant in mini.get("steps", []):
+					_check_chord(step, string_node)
+			"stack":
+				_err("E_CHORD", "one chord at a time: ',' plays two at once", _node_line(string_node), col)
+			"choice", "cat":
+				for item: Variant in mini.get("items", []):
+					_check_chord(item, string_node)
+			"step":
+				_check_chord(mini.get("term"), string_node)
+			"sub":
+				_check_chord(mini.get("item"), string_node)
+			"atom":
+				var text := String(mini.get("text", ""))
+				if not text.is_valid_int() or String(mini.get("suffix", "")) != "" \
+						or absi(CueMini.to_int_clamped(text)) > MAX_NUMBER:
+					_err("E_CHORD", "a chord is written as a degree of the key, a whole number, not '%s'" % text,
+						_node_line(string_node), col)
+
+	func _check_rules(items: Array) -> void:
+		var seen: Array[Dictionary] = []   # the rules above that are sound
+		var held: Dictionary = {}   # state -> it has a hold
+		var count := 0
+		for item: Variant in items:
+			if item is Dictionary and item.get("type") == "state":
+				held[String(item.get("name", ""))] = item.has("hold")
+		for item: Variant in items:
+			if not (item is Dictionary) or item.get("type") != "rule":
+				continue
+			var rule: Dictionary = item
+			var line := _node_line(rule)
+			count += 1
+			if count == MAX_RULES + 1:
+				_err("E_LIMIT_RULES", "a cue has at most %d rules" % MAX_RULES, line, _node_col(rule))
+			var from := String(rule["from"])
+			var to := String(rule["to"])
+			var sound := true
+			if from != "*" and not states.has(from):
+				_err("E_UNKNOWN_STATE", "unknown state '%s'" % from, line, int(rule["from_col"]))
+				sound = false
+			if not states.has(to):
+				_err("E_UNKNOWN_STATE", "unknown state '%s'" % to, line, int(rule["to_col"]))
+				sound = false
+			if rule["for"] != null and not float(rule["for"]) > 0.0:
+				_err("E_RANGE", "for is a number of bars above 0; leave it out to switch at once", line, int(rule["for_col"]))
+				sound = false
+			var name := String(rule["param"])
+			if not params.has(name):
+				_err("E_UNKNOWN_PARAM", "unknown param '%s'" % name, line, int(rule["param_col"]))
+				continue
+			var lo := float(params[name].get("lo", 0.0))
+			var hi := float(params[name].get("hi", 1.0))
+			var above: bool = rule["above"]
+			var threshold := float(rule["threshold"])
+			var col := int(rule["threshold_col"])
+			if (threshold >= hi) if above else (threshold <= lo):
+				_warn("W_RULE_NEVER", "this rule never applies: '%s' stays within %s..%s" % [name, lo, hi], line, col)
+				continue
+			if (threshold < lo) if above else (threshold > hi):
+				_warn("W_RULE_ALWAYS", "this condition always holds: '%s' stays within %s..%s" % [name, lo, hi], line, col)
+			if not sound:
+				continue
+			if from == to:
+				_warn("W_RULE_SELF", "this rule never switches: it only keeps '%s' from the rules below; write * -> %s to switch there from other states" % [to, to],
+						line, int(rule["from_col"]))
+			for earlier: Dictionary in seen:
+				if _covers(earlier, rule):
+					_warn("W_RULE_NEVER", "this rule never applies: the rule on line %d decides whenever it would" % _node_line(earlier),
+							line, _node_col(rule))
+					break
+				if _flaps(earlier, rule, held):
+					_warn("W_RULE_FLAPS", "this rule and the one on line %d lead back and forth with no gap: set their limits apart, or add for or hold" % _node_line(earlier),
+							line, col)
+					break
+			seen.append(rule)
+
+	# Whether `later` holds only when `earlier` does, so long enough for it, in every state it names.
+	func _covers(earlier: Dictionary, later: Dictionary) -> bool:
+		if earlier["param"] != later["param"] or earlier["above"] != later["above"]:
+			return false
+		if earlier["from"] != "*" and earlier["from"] != later["from"]:
+			return false
+		if float(0.0 if earlier["for"] == null else earlier["for"]) > float(0.0 if later["for"] == null else later["for"]):
+			return false
+		var a := float(earlier["threshold"])
+		var b := float(later["threshold"])
+		return a <= b if earlier["above"] else a >= b
+
+	# Two rules that undo each other with nothing to slow them down: the same limit from both
+	# sides, or limits that overlap where the first rule does not stay on to block the second.
+	func _flaps(first: Dictionary, second: Dictionary, held: Dictionary) -> bool:
+		if first["param"] != second["param"] or first["above"] == second["above"] \
+				or first["for"] != null or second["for"] != null or first["to"] == second["to"]:
+			return false
+		if not (second["from"] in ["*", first["to"]] and first["from"] in ["*", second["to"]]):
+			return false
+		if held.get(first["to"], false) or held.get(second["to"], false):
+			return false
+		var up := float(first["threshold"] if first["above"] else second["threshold"])
+		var down := float(second["threshold"] if first["above"] else first["threshold"])
+		# The first rule, where it applies in its own target, keeps the second from deciding.
+		return down == up or down > up and first["from"] != "*"
 
 	# An outro is played on the way to another state, by a transition that does not skip it.
 	func _check_outros_play(items: Array) -> void:

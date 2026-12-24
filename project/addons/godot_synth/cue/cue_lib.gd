@@ -93,8 +93,8 @@ const FUNCTIONS: Dictionary = {
 		"help": "Layers a transformed copy over the pattern.", "example": "n(\"0 2 4\").scale(\"C:minor\").superimpose(late(0.125))"},
 	"off": {"kind": "method", "min_args": 2, "max_args": 2, "arg_kinds": ["numeric", "transform"],
 		"help": "Layers a transformed copy, shifted late, over the pattern.", "example": "n(\"0 2 4\").scale(\"C:minor\").off(0.125, add(7))"},
-	"scale": {"kind": "method", "min_args": 1, "max_args": 1, "arg_kinds": ["string"],
-		"help": "Reads the numbers as degrees of a root:mode scale.", "example": "n(\"0 2 4\").scale(\"D:dorian\")"},
+	"scale": {"kind": "method", "min_args": 0, "max_args": 1, "arg_kinds": ["string"],
+		"help": "Reads the numbers as degrees of a root:mode scale, or with no argument of the state's key.", "example": "n(\"0 2 4\").scale(\"D:dorian\")"},
 	"transpose": {"kind": "method", "min_args": 1, "max_args": 1, "arg_kinds": ["numeric"],
 		"help": "Moves the notes by semitones.", "example": "note(\"c4 e4\").transpose(12)"},
 	"add": {"kind": "method", "min_args": 1, "max_args": 1, "arg_kinds": ["numeric"],
@@ -112,15 +112,15 @@ const FUNCTIONS: Dictionary = {
 	"lpq": {"kind": "method", "min_args": 1, "max_args": 1, "arg_kinds": ["numeric"],
 		"help": "Low-pass filter resonance, on instruments that have it.", "example": "s(\"bass\").lpf(900).lpq(0.4)"},
 	"attack": {"kind": "method", "min_args": 1, "max_args": 1, "arg_kinds": ["numeric"],
-		"help": "Envelope attack. No built-in instrument has it: \"choir\" stands for one of your catalog that does.", "example": "s(\"choir\").attack(0.2)"},
+		"help": "Seconds the note takes to reach full level. Instruments with an envelope have it.", "example": "s(\"pad\").attack(0.05)"},
 	"decay": {"kind": "method", "min_args": 1, "max_args": 1, "arg_kinds": ["numeric"],
-		"help": "Envelope decay. No built-in instrument has it: \"choir\" stands for one of your catalog that does.", "example": "s(\"choir\").decay(0.2)"},
+		"help": "Seconds from full level down to the sustain level. On drums and arp it is how long the hit rings, however short the note: a longer one opens a hi-hat.", "example": "s(\"hat*4\").decay(\"0.05 0.4\")"},
 	"sustain": {"kind": "method", "min_args": 1, "max_args": 1, "arg_kinds": ["numeric"],
-		"help": "Envelope sustain level. No built-in instrument has it: \"choir\" stands for one of your catalog that does.", "example": "s(\"choir\").sustain(0.5)"},
+		"help": "Level a held note stays at after the decay, 0 to 1 of the full level.", "example": "s(\"bass\").decay(0.2).sustain(0.3)"},
 	"release": {"kind": "method", "min_args": 1, "max_args": 1, "arg_kinds": ["numeric"],
-		"help": "Envelope release. No built-in instrument has it: \"choir\" stands for one of your catalog that does.", "example": "s(\"choir\").release(0.5)"},
+		"help": "Seconds the note takes to fade out after it ends.", "example": "s(\"pad\").release(0.3)"},
 	"pan": {"kind": "method", "min_args": 1, "max_args": 1, "arg_kinds": ["numeric"],
-		"help": "Stereo position. No built-in instrument has it: \"choir\" stands for one of your catalog that does.", "example": "s(\"choir\").pan(0.5)"},
+		"help": "Place from left to right: 0 left, 0.5 centre (the default), 1 right. Every instrument that makes a sound has it.", "example": "s(\"hat*4\").pan(\"0.3 0.7\")"},
 	"detune": {"kind": "method", "min_args": 1, "max_args": 1, "arg_kinds": ["numeric"],
 		"help": "Pitch offset in cents, on instruments that have it.", "example": "s(\"lead\").detune(5)"},
 }
@@ -138,6 +138,8 @@ const CONTROL_METHODS: Array[String] = [
 
 ## The margin of a layer without one, as a part of its param's range.
 const DEFAULT_MARGIN := 0.05
+## Where the random sites of chords are counted from.
+const CHORD_SITES := 1 << 20
 
 ## A twentieth of the range, but no more than the param has behind the threshold, so that
 ## "danger > 0" goes off again at 0.
@@ -180,7 +182,32 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 		if not force_seed and item is Dictionary and String(item.get("type", "")) == "seed":
 			seed_value = int(item.get("value", seed_value))
 
-	var ctx := {"seed": seed_value, "site_counter": 0, "lets": {}, "errors": []}
+	# "key" is the one in effect where an expression is compiled, what scale() without an argument
+	# reads. A let that reads it is "keyed": compiled once more for each other key it is used in.
+	var file_key := ""
+	var state_keys: Dictionary = {}
+	var file_chords: Variant = null
+	for item: Variant in items:
+		if not (item is Dictionary):
+			continue
+		match String(item.get("type", "")):
+			"key":
+				file_key = String(item["text"])
+			"chords":
+				file_chords = item
+	for item: Variant in items:
+		if item is Dictionary and String(item.get("type", "")) == "state":
+			var own: Variant = item.get("key")
+			state_keys[String(item.get("name", ""))] = String(own["text"]) if own != null else file_key
+
+	var ctx := {"seed": seed_value, "site_counter": 0, "lets": {}, "errors": [],
+			"key": file_key, "keyed": false, "keyed_lets": {}}
+	var chords: Dictionary = {}   # state -> the pattern of its chords' degrees
+	var chord_sites := CHORD_SITES
+	var shared_chords: CuePattern = null
+	if file_chords != null:
+		chord_sites += 1
+		shared_chords = _chords(file_chords, seed_value, chord_sites)
 	var lets: Dictionary = {}
 	var states: Dictionary = {}
 	var named: Dictionary = {}   # state -> Array of its named layers
@@ -189,6 +216,8 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 	var transitions: Array = []
 	var params: Dictionary = {}
 	var binds: Array = []
+	var rules: Array = []   # in file order
+	var holds: Dictionary = {}   # state -> the bars it stays at least
 	var tempo := {"bpm": 120.0, "beats": 4, "unit": 4}
 
 	for item: Variant in items:
@@ -206,7 +235,11 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 				}
 			"let":
 				var name := String(node.get("name", ""))
+				var first_site := int(ctx["site_counter"])
+				ctx["keyed"] = false
 				var value := _eval(node.get("expr", {}), ctx)
+				if ctx["keyed"]:
+					ctx["keyed_lets"][name] = {"node": node.get("expr", {}), "site": first_site, "by_key": {file_key: value}}
 				ctx["lets"][name] = value
 				lets[name] = value
 			"param":
@@ -217,7 +250,15 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 				params[name] = {"lo": lo, "hi": hi, "default": default_value}
 			"state":
 				var name := String(node.get("name", ""))
+				ctx["key"] = state_keys[name]
+				if node.has("chords"):
+					chord_sites += 1
+					chords[name] = _chords(node["chords"], seed_value, chord_sites)
+				elif shared_chords != null:
+					chords[name] = shared_chords
 				states[name] = _layer_stack(node.get("layers", []), ctx)
+				if node.has("hold"):
+					holds[name] = float(node["hold"])
 				var blocks: Array = []
 				for block: Dictionary in node.get("blocks", []):
 					blocks.append({
@@ -240,6 +281,7 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 						"bars": int(section["bars"]),
 						"pattern": _layer_stack(section["lines"], ctx),
 					}
+				ctx["key"] = file_key
 			"stinger":
 				var name := String(node.get("name", ""))
 				var pattern := _eval(node.get("expr", {}), ctx)
@@ -255,7 +297,10 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 				var fill: Variant = null
 				var fill_node: Variant = node.get("fill")
 				if fill_node != null:
+					# A fill is heard from the switch on: it plays in the key of where it leads.
+					ctx["key"] = state_keys.get(String(node.get("to", "")), file_key)
 					fill = _eval(fill_node, ctx)
+					ctx["key"] = file_key
 					if not (fill is CuePattern):
 						_error(ctx, fill_node, "E_KIND", "transition fill must be a pattern")
 						fill = null
@@ -269,6 +314,16 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 					"sync": bool(node.get("sync", false)),
 					"skip_outro": bool(node.get("skip_outro", false)),
 					"fill": fill,
+				})
+			"rule":
+				rules.append({
+					"param": String(node["param"]),
+					"above": bool(node["above"]),
+					"threshold": float(node["threshold"]),
+					"for": _num(node.get("for"), 0.0),
+					"from": String(node["from"]),
+					"to": String(node["to"]),
+					"line": int(node["line"]),
 				})
 			"bind":
 				binds.append({
@@ -295,10 +350,19 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 		"transitions": transitions,
 		"params": params,
 		"binds": binds,
+		"rules": rules,
+		"holds": holds,
+		"key": file_key,
+		"keys": state_keys,
+		"chords": chords,
 		"tempo": tempo,
 		"seed": seed_value,
 		"errors": ctx["errors"],
 	}
+
+# Chords take random sites of their own, so that adding them changes nothing else.
+static func _chords(node: Dictionary, seed_value: int, site: int) -> CuePattern:
+	return CueMiniCompiler.compile(node["expr"].get("mini", {}), _numeric_atom, seed_value, site)
 
 static func _layer_stack(lines: Array, ctx: Dictionary) -> CuePattern:
 	var patterns: Array[CuePattern] = []
@@ -363,7 +427,19 @@ static func _eval_name(node: Dictionary, ctx: Dictionary) -> Variant:
 	var name := String(node.get("name", ""))
 	var let_value: Dictionary = ctx["lets"]
 	if let_value.has(name):
-		return let_value[name]
+		var keyed: Variant = ctx["keyed_lets"].get(name)
+		if keyed == null:
+			return let_value[name]
+		ctx["keyed"] = true
+		var by_key: Dictionary = keyed["by_key"]
+		var key: String = ctx["key"]
+		if not by_key.has(key):
+			# Compiled again from the same random site, so that only the notes differ.
+			var site := int(ctx["site_counter"])
+			ctx["site_counter"] = keyed["site"]
+			by_key[key] = _eval(keyed["node"], ctx)
+			ctx["site_counter"] = site
+		return by_key[key]
 	if not FUNCTIONS.has(name):
 		_error(ctx, node, "E_UNKNOWN_FUNCTION", "unknown function '" + name + "'")
 		return CuePattern.silence()
@@ -396,6 +472,11 @@ static func _eval_call(node: Dictionary, ctx: Dictionary) -> Variant:
 	if node.get("receiver") != null:
 		receiver = _eval(node.get("receiver"), ctx)
 	var argv := _eval_args(name, args, ctx)
+	if name == "scale" and count == 0:
+		# The site the string would have taken: scale() then sounds exactly like the key written out.
+		_next_site(ctx)
+		ctx["keyed"] = true
+		argv = [CuePattern.pure(ctx["key"])]
 
 	var kind := String(entry.get("kind", ""))
 	if receiver == null:

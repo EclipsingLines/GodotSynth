@@ -91,7 +91,7 @@ class _Parser:
 		return program
 
 	func _parse_statement() -> Variant:
-		var keyword := _match_word(["tempo", "seed", "let", "param", "transition", "stinger", "bind", "state"])
+		var keyword := _match_word(["tempo", "seed", "let", "param", "transition", "stinger", "bind", "state", "key", "chords", "when"])
 		if keyword == "":
 			# A layer header at column 0: the likeliest way to get here with these letters.
 			if not error.is_empty() and text.substr(pos, 6) == "layer ":
@@ -120,7 +120,62 @@ class _Parser:
 				return _parse_bind(keyword_pos)
 			"state":
 				return _parse_state(keyword_pos)
+			"key":
+				return _parse_key(keyword_pos)
+			"chords":
+				return _parse_chords(keyword_pos)
+			"when":
+				return _parse_rule(keyword_pos)
 		return null
+
+	# key ROOT:MODE, without quotes. Whether it names a scale is CueValidator's to say.
+	func _parse_key(keyword_pos: int) -> Variant:
+		var start := pos
+		if not _is_letter(_peek()):
+			_fail(pos, "expected a key without quotes, as in key D:minor")
+			return null
+		while _is_letter(_peek()) or _is_digit(_peek()) or _peek() == "#":
+			pos += 1
+		_expect(":")
+		if error.is_empty() and not _is_letter(_peek()):
+			_fail(pos, "expected a mode, as in key D:minor")
+		if not error.is_empty():
+			return null
+		while _is_letter(_peek()):
+			pos += 1
+		var value := text.substr(start, pos - start)
+		_end_of_line()
+		if not error.is_empty():
+			return null
+		return _make_node("key", keyword_pos, {"text": value, "text_col": _col_at(start)})
+
+	func _parse_chords(keyword_pos: int) -> Variant:
+		if _peek() != "\"":
+			_fail(pos, "chords are written in quotes, as in chords \"<0 5 3 4>\"")
+			return null
+		var expr: Variant = _parse_string()
+		if expr == null:
+			return null
+		_end_of_line()
+		if not error.is_empty():
+			return null
+		return _make_node("chords", keyword_pos, {"expr": expr})
+
+	# "key" or "chords" when the line at `line_pos` is that setting of a state: the word, a space
+	# and then what only a setting can be followed by. A let of that name still plays as a line.
+	func _at_setting(line_pos: int) -> String:
+		for word: String in ["key", "chords"]:
+			if text.substr(line_pos, word.length() + 2) != "  " + word:
+				continue
+			var i := line_pos + word.length() + 2
+			while i < text.length() and (text.unicode_at(i) == 32 or text.unicode_at(i) == 9):
+				i += 1
+			if i == line_pos + word.length() + 2 or i >= text.length():
+				continue
+			var next := text[i]
+			if _is_letter(next) if word == "key" else (next == "\"" or next == "<" or _is_digit(next)):
+				return word
+		return ""
 
 	func _parse_tempo(keyword_pos: int) -> Variant:
 		var bpm := _number(true)
@@ -360,11 +415,97 @@ class _Parser:
 			"hi": hi,
 		})
 
+	# when PARAM >|< NUMBER [for BARS]: FROM|* -> STATE
+	func _parse_rule(keyword_pos: int) -> Variant:
+		var condition := _parse_comparison("a rule")
+		if condition.is_empty():
+			return null
+		var bars: Variant = null
+		var bars_col := 0
+		if _try_clause("for"):
+			bars_col = _col_at(pos)
+			var bars_number := _number(true)
+			if not error.is_empty():
+				return null
+			bars = bars_number["value"]
+		_sp()
+		var rest := text.substr(pos, 4)
+		_expect(":")
+		if not error.is_empty():
+			if rest.begins_with("and ") or rest.begins_with("or ") or rest.begins_with("&&") or rest.begins_with("||"):
+				error["message"] += ": a rule has one condition, param > number or param < number"
+			return null
+		_sp()
+		var from_pos := pos
+		var from := "*"
+		if _peek() == "*":
+			pos += 1
+		else:
+			from = _ident()
+			if not error.is_empty():
+				return null
+		_sp()
+		_expect("->")
+		if not error.is_empty():
+			return null
+		_sp()
+		var to_pos := pos
+		var to := _ident()
+		if not error.is_empty():
+			return null
+		_end_of_line()
+		if not error.is_empty():
+			return null
+		condition.merge({
+			"for": bars,
+			"for_col": bars_col,
+			"from": from,
+			"from_col": _col_at(from_pos),
+			"to": to,
+			"to_col": _col_at(to_pos),
+		})
+		return _make_node("rule", keyword_pos, condition)
+
+	# PARAM >|< NUMBER, as layers and rules write their conditions; {} on an error.
+	func _parse_comparison(what: String) -> Dictionary:
+		var param_pos := pos
+		var param := _ident()
+		if not error.is_empty():
+			return {}
+		_sp()
+		var op := _peek()
+		if op != ">" and op != "<":
+			_fail(pos, "expected '>' or '<'")
+			return {}
+		pos += 1
+		var equals := _peek() == "="
+		_sp()
+		var threshold := _number(true)
+		if not error.is_empty():
+			if equals:
+				error["message"] += ": %s compares with > or <, not with >= or <=" % what
+			return {}
+		return {
+			"param": param,
+			"param_col": _col_at(param_pos),
+			"above": op == ">",
+			"threshold": threshold["value"],
+			"threshold_col": _col_at(threshold["start"]),
+		}
+
 	func _parse_state(keyword_pos: int) -> Variant:
 		var name_pos := pos
 		var name := _ident()
 		if not error.is_empty():
 			return null
+		var hold: Variant = null
+		var hold_col := 0
+		if _try_clause("hold"):
+			hold_col = _col_at(pos)
+			var hold_number := _number(true)
+			if not error.is_empty():
+				return null
+			hold = hold_number["value"]
 		_sp()
 		_expect(":")
 		if not error.is_empty():
@@ -377,6 +518,19 @@ class _Parser:
 		var layers: Array = []
 		var blocks: Array = []
 		var sections: Array = []
+		# Its key and then its chords, if it has its own, stand directly under the header.
+		var settings: Dictionary = {}
+		for word: String in ["key", "chords"]:
+			if _at_setting(pos) != word:
+				continue
+			pos += 2
+			var setting_pos := pos
+			pos += word.length()
+			_sp1()
+			var setting: Variant = _parse_key(setting_pos) if word == "key" else _parse_chords(setting_pos)
+			if setting == null:
+				return null
+			settings[word] = setting
 		# The first line, layer or section must follow the header directly.
 		if _at_block(pos):
 			var first_block: Variant = _parse_block()
@@ -408,13 +562,17 @@ class _Parser:
 					return null
 			else:
 				break
-		return _make_node("state", keyword_pos, {
+		var node := _make_node("state", keyword_pos, {
 			"name": name,
 			"name_col": _col_at(name_pos),
 			"layers": layers,
 			"blocks": blocks,
 			"sections": sections,
 		})
+		node.merge(settings)   # only what is written, so that other states read as before
+		if hold != null:
+			node.merge({"hold": hold, "hold_col": hold_col})
+		return node
 
 	# Passes over an empty line or a comment line inside a state.
 	func _skip_blank_line() -> bool:
@@ -478,6 +636,7 @@ class _Parser:
 
 	func _parse_state_line(indent: String, out: Array) -> bool:
 		var header := _nested_header(pos) if indent == "    " else ""
+		var setting := _at_setting(pos) if indent == "  " else ""
 		_expect(indent)
 		var line: Variant = parse_expr() if error.is_empty() else null
 		if line != null:
@@ -485,6 +644,8 @@ class _Parser:
 		if not error.is_empty():
 			if header != "":
 				error["message"] += ": %s cannot sit inside a layer, an intro or an outro; it starts a line of the state, indented by two spaces" % _a(header)
+			elif setting != "":
+				error["message"] += ": a state's key and then its chords stand directly under its header, once each"
 			return false
 		out.append(line)
 		return true
@@ -556,22 +717,8 @@ class _Parser:
 		_sp1()
 		if not error.is_empty():
 			return null
-		var param_pos := pos
-		var param := _ident()
-		if not error.is_empty():
-			return null
-		_sp()
-		var op := _peek()
-		if op != ">" and op != "<":
-			_fail(pos, "expected '>' or '<'")
-			return null
-		pos += 1
-		var equals := _peek() == "="
-		_sp()
-		var threshold := _number(true)
-		if not error.is_empty():
-			if equals:
-				error["message"] += ": a layer compares with > or <, not with >= or <="
+		var condition := _parse_comparison("a layer")
+		if condition.is_empty():
 			return null
 		var margin: Variant = null
 		var fade: Variant = null
@@ -614,20 +761,16 @@ class _Parser:
 				break
 			if not _parse_state_line("    ", lines):
 				return null
-		return _make_node("block", keyword_pos, {
+		condition.merge({
 			"name": name,
 			"name_col": _col_at(name_pos),
-			"param": param,
-			"param_col": _col_at(param_pos),
-			"above": op == ">",
-			"threshold": threshold["value"],
-			"threshold_col": _col_at(threshold["start"]),
 			"margin": margin,
 			"margin_col": margin_col,
 			"fade": fade,
 			"fade_col": fade_col,
 			"lines": lines,
 		})
+		return _make_node("block", keyword_pos, condition)
 
 	func _parse_quant() -> Variant:
 		if _is_digit(_peek()):

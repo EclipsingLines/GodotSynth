@@ -286,6 +286,8 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog) ->
 		conductor.process_window(from_c, to_c)
 
 	var total_frames: int = transport.cycle_to_frame(duration) + roundi(tail_sec * float(sample_rate))
+	if not scenario.has("tail_sec"):
+		total_frames = mini(MAX_FRAMES, maxi(total_frames, _envelope_end(recording.events, sample_rate)))
 	var frames: PackedVector2Array = mixer.render(total_frames)
 	var log: Array[Dictionary] = conductor.get_log()
 	var sections: Array = _build_sections(compiled, log, duration, total_frames, transport)
@@ -302,6 +304,45 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog) ->
 		"log": log,
 		"sections": sections,
 	}
+
+# The frame by which the notes are over whose release or ringing decay the cue has lengthened, so
+# that the default tail does not cut them. 0 when the cue sets neither. A release starts when the
+# note ends, or after that when a ringing attack and decay are not over yet.
+static func _envelope_end(events: Array[Dictionary], sample_rate: int) -> int:
+	# The longest attack, release and ringing decay a bind gave each track.
+	var bound: Dictionary = {}  # track -> {target: seconds}
+	for event: Dictionary in events:
+		if String(event["type"]) == "param" and _envelope_stage(String(event["name"])) != "":
+			var of_track: Dictionary = bound.get_or_add(event["track"], {})
+			of_track[event["name"]] = maxf(float(of_track.get(event["name"], 0.0)), float(event["value"]))
+	var end := 0
+	for event: Dictionary in events:
+		if String(event["type"]) != "note":
+			continue
+		var lengths: Dictionary = (bound.get(event["track"], {}) as Dictionary).duplicate()
+		lengths.merge(event["controls"], true)
+		var seconds := {"attack": 0.0, "ring": 0.0, "release": 0.0}
+		for target: String in lengths:
+			var stage := _envelope_stage(target)
+			if stage != "":
+				seconds[stage] = maxf(float(seconds[stage]), float(lengths[target]))
+		if seconds["ring"] == 0.0 and seconds["release"] == 0.0:
+			continue
+		var released: int = event["off_frame"]
+		if seconds["ring"] > 0.0:
+			released = maxi(released, int(event["on_frame"]) + ceili((seconds["attack"] + seconds["ring"]) * sample_rate))
+		end = maxi(end, released + ceili(seconds["release"] * sample_rate))
+	return end
+
+# "attack", "ring" or "release" for a target that sets how long that takes, else "".
+static func _envelope_stage(target: String) -> String:
+	if target.ends_with(".source.attack"):
+		return "attack"
+	if target.ends_with(".source.ring"):
+		return "ring"
+	if target.ends_with(".source.release") or target == "release.note":
+		return "release"
+	return ""
 
 ## 16-bit stereo AudioStreamWAV from the frames: per channel clampi(roundi(v * 32767.0), -32768, 32767)
 ## (NaN gives 0), little-endian via PackedByteArray.encode_s16, mix_rate = sample_rate.

@@ -1,0 +1,76 @@
+[gd_resource type="ResonatorSynthConfiguration" format=3 uid="uid://dej88po8p2sui"]
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_dcjsp"]
+base_value = 1.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_gnyhx"]
+base_value = 0.7
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_juko3"]
+base_value = 0.15
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_mkyvr"]
+base_value = 3.0
+mod_min = 0.01
+mod_max = 30.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_q21oq"]
+base_value = 2.0
+mod_max = 5.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_1o2ye"]
+base_value = 0.15
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_epimj"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_t3mes"]
+base_value = 0.8
+mod_min = 0.005
+mod_max = 2.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_cxdrq"]
+base_value = 0.2
+mod_max = 0.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_akkuy"]
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_bmynl"]
+base_value = 0.25
+
+[resource]
+mode = 1
+damping = 0.15
+release = 0.8
+brightness = 0.7
+noise = 0.15
+material = 2.0
+strike_position = 0.25
+pitch_modulation = SubResource("ModulatedParameter_epimj")
+amplitude_modulation = SubResource("ModulatedParameter_dcjsp")
+decay_modulation = SubResource("ModulatedParameter_mkyvr")
+damping_modulation = SubResource("ModulatedParameter_juko3")
+release_modulation = SubResource("ModulatedParameter_t3mes")
+brightness_modulation = SubResource("ModulatedParameter_gnyhx")
+noise_modulation = SubResource("ModulatedParameter_1o2ye")
+pick_position_modulation = SubResource("ModulatedParameter_cxdrq")
+stiffness_modulation = SubResource("ModulatedParameter_akkuy")
+material_modulation = SubResource("ModulatedParameter_q21oq")
+strike_position_modulation = SubResource("ModulatedParameter_bmynl")
+headroom_db = 7.2
+parameters = {
+"amplitude": SubResource("ModulatedParameter_dcjsp"),
+"brightness": SubResource("ModulatedParameter_gnyhx"),
+"damping": SubResource("ModulatedParameter_juko3"),
+"decay": SubResource("ModulatedParameter_mkyvr"),
+"material": SubResource("ModulatedParameter_q21oq"),
+"noise": SubResource("ModulatedParameter_1o2ye"),
+"pick_position": SubResource("ModulatedParameter_cxdrq"),
+"pitch": SubResource("ModulatedParameter_epimj"),
+"release": SubResource("ModulatedParameter_t3mes"),
+"stiffness": SubResource("ModulatedParameter_akkuy"),
+"strike_position": SubResource("ModulatedParameter_bmynl")
+}
+metadata/synth_note = 72
+metadata/synth_tags = PackedStringArray("struck", "glass", "ringing")

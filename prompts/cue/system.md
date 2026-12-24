@@ -21,10 +21,13 @@ A state contains lines of exactly two spaces and then an expression, all playing
 | `tempo` | `tempo 120` or `tempo 90 3/4` | Beats per minute, with an optional meter. One cycle is one bar. At most one per file. |
 | `seed` | `seed 42` | Seed for every random choice. At most one per file. |
 | `let` | `let name = expr` | A reusable pattern or transform. Lets are read in file order, so declare before use. |
+| `key` | `key D:minor` | The key, without quotes, once per file. A state may have its own, indented two spaces directly under its header. `.scale()` with no argument then uses it, and so do the game's sound effects. |
+| `chords` | `chords "<0 5 3 4>"` | Optional chords the sound effects follow, as degrees of the key, one per event. Needs a key. A state may have its own, directly under its header after its `key`. |
 | `param` | `param name lo..hi = default` or `param name = default` | A numeric game parameter. The range defaults to `0..1`, and the default must be inside the range. |
 | `state` | `state name:` then lines | A named section. Each line is exactly two spaces and an expression. The state plays the stack of its lines. |
 | `layer` | `layer name when param > number [margin M] [fade F]:` then lines | Inside a state, after two spaces; the lines of the layer start with four spaces. Heard only while the condition holds. `<` works too. |
 | `transition` | `transition from -> to [on Q] [fade F] [sync] [skip outro] [fill expr]` | A switch rule. `from` is a state name or `*`. The optional clauses appear in the order `on`, `fade`, `sync`, `skip outro`, `fill`. With `sync` the new state enters in phase instead of starting over. |
+| `when` | `when param > number [for B]: from -> to` | Switches state by itself. `<` works too; `from` may be `*`; `B` is in bars. |
 | `stinger` | `stinger name [on Q] [len L]: expr` | A one-shot pattern played for `L` cycles (default 1). |
 | `bind` | `bind inst.control <- param [lo..hi]` | Maps a game param continuously onto an instrument control. The range defaults to the catalog range. |
 
@@ -100,6 +103,23 @@ transition combat -> explore on beat fade 1
 
 A `sync` entry skips the intro. An outro makes the switch later by its length; `skip outro` on a transition leaves at once (`transition combat -> menu on beat skip outro`).
 
+## Rules
+
+When the game only reports numbers, let the cue switch states itself. Write rules at column 0. Leave a gap between the limit that goes in and the one that goes out, and add `for` (how long the condition must hold) or `hold` on a state (`state combat hold 4:`, how long it stays at least). The first rule that applies wins, so put urgent ones on top.
+
+```cue
+param danger 0..1 = 0
+
+state explore:
+  n("<0 2 4>").scale("D3:minor").s("pad")
+
+state combat hold 4:
+  s("kick*4")
+
+when danger > 0.6 for 1: explore -> combat
+when danger < 0.3 for 4: combat -> explore
+```
+
 ## Mini-notation
 
 Every string is mini-notation, even a single word such as `"pad"` or `"D:minor"`.
@@ -148,7 +168,7 @@ Scales are written `root[octave]:mode` with octave default 3. The modes are `maj
 - Use only instruments from the Instruments table, and only controls that instrument lists.
 - Declare a param before `game("name")` or `bind` refers to it, and keep its default inside its range.
 - Every atom in `s(...)` must be an instrument name.
-- Every `n(...)` must have a `.scale(...)`.
+- Every `n(...)` must have a `.scale(...)`; `.scale()` with no argument needs a `key`, and a stinger then needs the file's.
 - Use double quotes for every string; there are no single-quoted strings.
 - Do not use `.` foot grouping or `_` elongation in mini strings.
 - Do not use braces `{}` or `%`.
@@ -181,8 +201,10 @@ A cue that would be too heavy to play is rejected when it is loaded. Ordinary ga
 | `s("kick")` before any state | Put the layer inside a state | A layer outside a state is invalid. |
 | `transition a -> b fade 1 on bar` | `transition a -> b on bar fade 1` | Clauses go `on`, then `fade`, then `sync`, then `skip outro`, then `fill`. |
 | `gain(1.)` | `gain(1)` or `gain(1.0)` | A decimal point needs digits after it. |
-| `s("lead").attack(0.1)` | `s("lead").gain(0.8)` | `attack` is not an available control. |
+| `s("kick").sustain(0.5)` | `s("kick").decay(0.5)` | Drums have no `sustain`: use only the controls the table lists for the instrument. |
 
 ## Musical guidance
+
+`attack`, `decay` and `release` are in seconds, `sustain` is 0 to 1 and `pan` is 0 (left) to 1 (right), 0.5 in the middle. A longer `decay` opens a hi-hat (`s("hat*4").decay("0.05 0.4")`).
 
 Choose a key and keep every pitched layer in it. Give states different energy through the number of layers, rhythmic density and tempo feel rather than through unrelated keys. Fades of 1 to 4 cycles sound natural. Use `param` plus `bind` for continuous intensity such as danger, speed or depth. Keep gains below 1 so stacked layers do not clip. Every state needs at least one layer.

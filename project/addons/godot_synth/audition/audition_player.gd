@@ -10,6 +10,7 @@ const Notes := preload("audition_notes.gd")
 const Debounce := preload("audition_debounce.gd")
 const Changes := preload("audition_changes.gd")
 const Keys := preload("audition_keys.gd")
+const Thumbnail := preload("../thumbnails/sound_thumbnail.gd")
 
 # Held notes, toggles or the sound itself changed: strips redraw.
 signal state_changed
@@ -25,8 +26,13 @@ var velocity := 0.8
 var loop_enabled := false
 var midi_enabled := false
 var last_note := 60
+# The last note of a sound that suggests none of its own.
+var _own_note := last_note
 
 var _config: SynthConfiguration
+# Values by target name that the sound itself does not hold, such as "pan" or "decay.note":
+# every note starts with them.
+var _controls := {}
 var _player := AudioSynthPlayer.new()
 var _held := Notes.new()
 var _restart := Debounce.new(RESTART_DELAY)
@@ -73,6 +79,9 @@ func activate(config: SynthConfiguration) -> void:
 		return
 	clear()
 	_config = config
+	# A preset file says which note shows it off.
+	if config != null:
+		last_note = Thumbnail.note_of(config) if config.has_meta("synth_note") else _own_note
 	_take_snapshot()
 	state_changed.emit()
 
@@ -81,13 +90,38 @@ func activate(config: SynthConfiguration) -> void:
 func clear() -> void:
 	stop_all()
 	_unwatch()
+	if _config != null and not _config.has_meta("synth_note"):
+		_own_note = last_note
 	_config = null
+	_controls.clear()
 	_snapshot = {}
 	_dirty = false
 	if _player.configuration != null:
 		_player.configuration = null
 		_player.stop()
 	state_changed.emit()
+
+
+# Moves a target of the sound, as a cue would: notes that sound and notes to come.
+func set_control(target: String, value: float) -> void:
+	if _config == null:
+		return
+	_controls[target] = value
+	if _loaded and _player.has_parameter(target):
+		_player.schedule_parameter(target, value, _player.get_mixed_frames())
+
+
+# The value set_control() gave the target, or null.
+func get_control(target: String) -> Variant:
+	return _controls.get(target)
+
+
+func _note_controls() -> Dictionary:
+	var usable := {}
+	for target: String in _controls:
+		if _player.has_parameter(target):
+			usable[target] = _controls[target]
+	return usable
 
 
 # A strip is a Node with a get_configuration() method.
@@ -133,7 +167,7 @@ func note_on(source: String, note: int, note_velocity: float) -> void:
 	_loop_wait = _loop_period()
 	var voice: SynthNoteContext = null
 	if _load():
-		voice = _player.schedule_note(note, note_velocity, _player.get_mixed_frames(), -1)
+		voice = _player.schedule_note(note, note_velocity, _player.get_mixed_frames(), -1, _note_controls())
 	_held.press(source, note, note_velocity, voice)
 	state_changed.emit()
 
@@ -167,7 +201,7 @@ func play_once(note: int, note_velocity: float) -> void:
 	if _load():
 		var frame := _player.get_mixed_frames()
 		var off := frame + int(hold * AudioServer.get_mix_rate())
-		_player.schedule_note(note, note_velocity, frame, off)
+		_player.schedule_note(note, note_velocity, frame, off, _note_controls())
 		_once[note] = hold
 	state_changed.emit()
 

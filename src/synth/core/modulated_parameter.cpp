@@ -49,20 +49,20 @@ void ModulatedParameter::_bind_methods() {
 }
 
 void ModulatedParameter::set_base_value(float p_value) {
-	base_value = p_value;
+	base_value.set(p_value);
 	emit_changed();
 }
 
 float ModulatedParameter::get_base_value() const {
-	return base_value;
+	return base_value.value;
 }
 
 void ModulatedParameter::set_mod_amount(float p_amount) {
-	mod_amount = p_amount;
+	mod_amount.set(p_amount);
 }
 
 float ModulatedParameter::get_mod_amount() const {
-	return mod_amount;
+	return mod_amount.shared;
 }
 
 void ModulatedParameter::set_mod_min(float p_min) {
@@ -109,27 +109,32 @@ float ModulatedParameter::get_value(const Ref<SynthNoteContext> &context) const 
 	if (mod_source.is_valid() && context.is_valid()) {
 		return get_value_for(mod_source->get_value(context));
 	}
-	return Math::clamp(base_value, mod_min, mod_max);
+	return Math::clamp(base_value.value, mod_min, mod_max);
+}
+
+float ModulatedParameter::get_held_value() const {
+	float held = 0.0f;
+	return mod_source.is_valid() && mod_source->get_held_value(held) ? get_value_for(held) : base_value.value;
 }
 
 float ModulatedParameter::get_value_for(float p_mod_value) const {
-	float value = base_value;
+	float value = base_value.value;
 	// Apply inversion if needed
 	const float mod_value = invert_mod ? 1.0f - p_mod_value : p_mod_value;
 
 	// Apply modulation based on selected type
 	switch (mod_type) {
 		case MODULATION_ADDITIVE:
-			value += mod_value * mod_amount;
+			value += mod_value * mod_amount.value;
 			break;
 		case MODULATION_MULTIPLICATIVE:
-			value *= 1.0f + (mod_value * mod_amount);
+			value *= 1.0f + (mod_value * mod_amount.value);
 			break;
 		case MODULATION_ABSOLUTE:
-			value = mod_value * mod_amount;
+			value = mod_value * mod_amount.value;
 			break;
 		case MODULATION_GATE:
-			value = (mod_value > 0.5f) ? base_value + mod_amount : base_value;
+			value = (mod_value > 0.5f) ? base_value.value + mod_amount.value : base_value.value;
 			break;
 	}
 
@@ -140,8 +145,8 @@ Ref<ModulatedParameter> ModulatedParameter::duplicate() const {
 	Ref<ModulatedParameter> new_param = memnew(ModulatedParameter);
 
 	// Copy all properties
-	new_param->set_base_value(base_value);
-	new_param->set_mod_amount(mod_amount);
+	new_param->set_base_value(base_value.shared);
+	new_param->set_mod_amount(mod_amount.shared);
 	new_param->set_mod_min(mod_min);
 	new_param->set_mod_max(mod_max);
 	new_param->set_mod_type(mod_type);

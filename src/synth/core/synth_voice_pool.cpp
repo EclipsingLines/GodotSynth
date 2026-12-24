@@ -19,21 +19,32 @@ std::shared_ptr<SynthParameterSet> SynthVoicePool::parameter_set(const String &p
 	}
 	std::shared_ptr<SynthParameterSet> set = std::make_shared<SynthParameterSet>();
 	set->pool = id;
-	bool found = false;
-	for (const Ref<SynthVoice> &voice : voices) {
-		Ref<ModulatedParameter> parameter;
-		if (voice->get_engine().is_valid()) {
-			parameter = voice->get_engine()->resolve_parameter(p_name);
-		}
-		found = found || parameter.is_valid();
-		set->parameters.push_back(parameter);
-	}
-	if (!found) {
+	if (!resolve_on_voices(p_name, set->parameters)) {
 		return nullptr;
 	}
-	set->geometric = p_name.get_slice(".", p_name.get_slice_count(".") - 1) == "cutoff";
+	const String parameter_name = p_name.trim_suffix(".note");
+	set->geometric = parameter_name.get_slice(".", parameter_name.get_slice_count(".") - 1) == "cutoff";
 	sets.emplace_back(p_name, set);
 	return set;
+}
+
+bool SynthVoicePool::resolve_on_voices(const String &p_name, std::vector<SynthTarget> &r_targets) const {
+	bool found = false;
+	for (const Ref<SynthVoice> &voice : voices) {
+		const SynthTarget target = voice->resolve_target(p_name);
+		found = found || target.is_valid();
+		r_targets.push_back(target);
+	}
+	return found;
+}
+
+String SynthVoicePool::describe_unknown(const String &p_name) const {
+	for (const Ref<SynthVoice> &voice : voices) {
+		if (voice->get_engine().is_valid()) {
+			return voice->get_engine()->describe_unknown(p_name);
+		}
+	}
+	return "no parameter '" + p_name + "'";
 }
 
 int SynthVoicePool::resolve_control(const String &p_name) {
@@ -46,17 +57,8 @@ int SynthVoicePool::resolve_control(const String &p_name) {
 		return -1;
 	}
 
-	std::vector<Ref<ModulatedParameter>> parameters;
-	bool found = false;
-	for (const Ref<SynthVoice> &voice : voices) {
-		Ref<ModulatedParameter> parameter;
-		if (voice->get_engine().is_valid()) {
-			parameter = voice->get_engine()->resolve_parameter(p_name);
-		}
-		found = found || parameter.is_valid();
-		parameters.push_back(parameter);
-	}
-	if (!found) {
+	std::vector<SynthTarget> parameters;
+	if (!resolve_on_voices(p_name, parameters)) {
 		return -1;
 	}
 	control_names[control_count] = p_name;
@@ -64,13 +66,13 @@ int SynthVoicePool::resolve_control(const String &p_name) {
 	return control_count++;
 }
 
-ModulatedParameter *SynthVoicePool::get_note_parameter(int p_slot, const SynthNoteContext *p_context) const {
+const SynthTarget *SynthVoicePool::get_note_parameter(int p_slot, const SynthNoteContext *p_context) const {
 	if (p_slot < 0 || p_slot >= MAX_CONTROLS || p_context == nullptr) {
 		return nullptr;
 	}
 	for (size_t i = 0; i < voices.size(); i++) {
 		if (voices[i]->plays(p_context) && i < controls[p_slot].size()) {
-			return controls[p_slot][i].ptr();
+			return controls[p_slot][i].is_valid() ? &controls[p_slot][i] : nullptr;
 		}
 	}
 	return nullptr;

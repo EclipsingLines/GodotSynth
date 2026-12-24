@@ -168,12 +168,96 @@ music.section_changed.connect(func(state: String, section: String) -> void:
 
 The [language reference](cue-language.html#intro-and-outro) has the exact rules.
 
+## Let the cue pick its state
+
+Instead of calling `set_state` from your game logic, report what is happening as params and let the cue decide. The composer then owns the mapping from numbers to music, and no state flickers when a number hovers around a limit.
+
+```cue
+tempo 120
+key D:minor
+
+param danger 0..1 = 0
+param health 0..1 = 1
+
+state explore:
+  n("<0 2 4 2>").scale().s("pad")
+  s("hat*4").gain(0.4)
+
+state combat hold 4:
+  intro 1:
+    s("snare*16").gain(saw.range(0.1, 0.7))
+  s("kick*4")
+  s("~ snare ~ snare")
+  n("0 0 3 4").scale("D2:minor").s("bass").fast(2)
+
+state last_stand:
+  s("kick ~ ~ ~")
+  n("<0 -1>").scale("D2:minor").s("bass")
+  n("7 4 2 0").scale("D4:minor").s("lead").slow(2)
+
+transition * -> combat on bar
+transition * -> explore on bar fade 1
+transition * -> last_stand on beat
+
+when health < 0.2: * -> last_stand
+when danger > 0.6 for 1: explore -> combat
+when danger < 0.3 for 4: combat -> explore
+when health > 0.4: last_stand -> combat
+```
+
+```gdscript
+func _process(_delta: float) -> void:
+    music.set_param("danger", clampf(1.0 - nearest_enemy_distance() / 30.0, 0.0, 1.0))
+    music.set_param("health", player.health / player.max_health)
+```
+
+- `combat` comes when danger has been above 0.6 for a bar, stays at least 4 bars (`hold 4`), and ends once danger has been below 0.3 for 4 bars. Between 0.3 and 0.6 nothing changes.
+- The first rule has priority: while health is below 0.2 the music is `last_stand`, whatever the danger.
+- Every switch uses the pair's `transition`, as `set_state` would.
+- Listen to `state_changed` if the game wants to know. `set_state` still works, for a boss or a cutscene; `music.rules_enabled = false` turns the rules off altogether.
+
+This cue is `cue/demo/rules_demo.cue`: play it in the Cue dock and move the sliders. Without a game, check it with `tools/cue_render.gd` and a scenario of param changes:
+
+```json
+{"duration_cycles": 24, "events": [
+    {"at": 2, "set_param": "danger", "value": 0.9},
+    {"at": 8, "set_param": "danger", "value": 0.1},
+    {"at": 16, "set_param": "health", "value": 0.1}
+]}
+```
+
+```sh
+godot --headless --path project -s ../tools/cue_render.gd -- res://addons/godot_synth/cue/demo/rules_demo.cue --scenario /tmp/fight.json --out /tmp/fight.wav --analysis /tmp/fight_analysis.json
+```
+
+The summary of the analysis lists each switch with the line of the rule that asked for it. The [language reference](cue-language.html#rules-when) has the exact rules.
+
 ## 3. Play your own patches
 
 A cue can play any sound you have made, not only the built-in instruments.
 
 1. In the inspector, save the sound's configuration (`VASynthConfiguration` or `ResonatorSynthConfiguration`) as a resource, for example `res://sounds/choir.tres`.
-2. Write a project catalog, `res://music/instruments.json`:
+2. Open the **Instruments** dock at the bottom of the editor, beside **Cue**. The first time, press **Create**: it writes `res://cue_instruments.json` and sets the project setting `godot_synth/cue/project_catalog`.
+3. Drag `choir.tres` from the FileSystem dock onto the panel (or use **Add Patch...**). The instrument gets the file's name, and the usual controls the sound has (`lpf`, `lpq`, `hpf`, `detune`).
+4. Set the role and the default note, listen with **Play note** and **Phrase**, and press **Measure**: it sets `trim_db` so that the sound is as loud as the built-in instruments.
+5. Press **Save** (or Ctrl+S), and use the name in a cue:
+
+```cue
+state calm:
+  n("<0 2 4>").scale("D3:minor").s("choir")
+```
+
+The **Cue** dock completes and checks the new name at once.
+
+In the panel:
+
+- **Controls a cue can move**: each row is a control a cue writes (`.lpf(800)`), the parameter of the sound it sets, the range the cue writes and the range the parameter gets. The list of parameters holds only what this sound has. The sliders under **Hear it** move a control while a note plays; they save nothing.
+- Built-in instruments are read-only. **Copy to project** makes your own version; with the same name it replaces the built-in one.
+- **Add > Built-in preset** and **Add > Silent marker** add the other two kinds of instrument.
+- After a rename, the panel lists the cues that still use the old name. It does not change them.
+- **More > Copy instrument table for prompts** copies the saved instruments for a language model that writes cues.
+
+The catalog is a JSON file, and you can also edit it by hand. The panel leaves what you did not change as it was written, so the two go together:
 
 ```json
 {
@@ -184,15 +268,7 @@ A cue can play any sound you have made, not only the built-in instruments.
 }
 ```
 
-3. Choose that file in **Project > Project Settings > Godot Synth > Cue > Project Catalog**.
-4. Use the name in a cue:
-
-```cue
-state calm:
-  n("<0 2 4>").scale("D3:minor").s("choir")
-```
-
-The built-in instruments stay available, and an entry with one of their names replaces it. The [catalog reference](cue-language.html#project-catalog) lists every key, including `controls` that let a cue set the patch's filter, pitch and other parameters.
+The built-in instruments stay available, and an entry with one of their names replaces it. The [catalog reference](cue-language.html#project-catalog) lists every key.
 
 ## 4. Set a parameter
 
@@ -248,9 +324,19 @@ Whatever is already scheduled can no longer change, so a `set_state` or `set_par
 
 `play_quantized` plays one note of a catalog instrument on the music's grid: a coin on the next sixteenth, a menu blip in the scale. The instrument does not have to appear in the cue. It gets its own player, so it takes no voice from the music and no state change fades it; `stop()` ends it.
 
+Give the cue a [key](cue-language.html#key-and-chords) and, if you like, chords. The game then needs no music theory:
+
+```cue
+tempo 96
+key D:minor
+chords "<0 5 2 6>"
+
+state explore:
+  n("0 ~ 2 ~").scale().s("bass")
+```
+
 ```gdscript
 func _ready() -> void:
-    music.key = "D:minor"                    # the key of the cue, as its scale() writes it
     music.prepare_one_shots(["lead", "arp"]) # at load time, not in the middle of play
 
 func pick_up_coin() -> void:
@@ -258,6 +344,10 @@ func pick_up_coin() -> void:
             {"duration": 0.1, "max_wait": 0.2, "play_if_later": true})
     if coin.scheduled:
         print("sounds in %.0f ms" % (coin.delay * 1000.0))
+
+func pick_up_gem() -> void:
+    # D5, moved to the nearest note of the chord that sounds when the note starts.
+    music.play_quantized("lead", 74, "beat/2", {"snap": "chord"})
 
 func drum_hit() -> void:
     # A drum is not a note of the key: without "snap": false it would be moved in pitch.
@@ -272,7 +362,7 @@ The call is `play_quantized(instrument, note, quant = "beat/4", options = {})`.
 | `duration` | `0.15` | seconds until note-off, at most 30 |
 | `max_wait` | `INF` | seconds; a grid point further away is not waited for |
 | `play_if_later` | `false` | play at once instead of not at all when the grid point is too far or there is no music |
-| `snap` | `true` | move the note into the key |
+| `snap` | `true` | `true`: move the note into the key; `"chord"`: onto the nearest note of the chord; `false`: leave it |
 
 An unknown option or a value of the wrong type is warned about once and plays nothing (`reason = "bad_argument"`).
 
@@ -289,7 +379,10 @@ An unknown option or a value of the wrong type is warned about once and plays no
 `beat/N` takes any N from 1 to 64. The beat is the one the cue's `tempo` line counts, and the grid starts with the cue, so a one-shot falls on exactly the same audio frame as a note of the music on that point. The delay is taken from the audio clock, not from what the cue has already scheduled ahead, so it is at most one grid step (right after `play()`, add the 0.1 s before the first beat). The output latency of the audio driver comes on top, as it does for the music.
 
 - **Longest wait.** With `max_wait`, a grid point further away than that is not waited for: the note is skipped, or played at once with `play_if_later`.
-- **Key.** `key` is a setting of the player, not of the cue. `snap_note(midi)` gives the nearest note of the key (halfway goes down), and `scale_note(degree, octave)` the note of a degree, also below 0 and above the octave. `play_quantized` snaps its note whenever a key is set; pass `"snap": false` for drums or a fixed pitch. Without a key, `scale_note` returns -1, which is not a note.
+- **Key.** The key is the cue's (its `key` line, or that of the state playing), unless the game sets `CuePlayer.key`, which wins while it is not empty. `get_key()` tells which is in effect at the heard position. `snap_note(midi)` gives the nearest note of the key (halfway goes down), and `scale_note(degree, octave)` the note of a degree, also below 0 and above the octave. Without any key, `scale_note` returns -1, which is not a note, and nothing is moved.
+- **Snapping is on by default.** A cue with a `key` moves every `play_quantized` note into it, although the game set nothing: pass `"snap": false` for drums or a fixed pitch.
+- **The key and chord of the note's start.** A note waiting for the next bar gets that bar's chord, and the key of a state whose switch is scheduled by then. A state asked for after the call does not move a note already queued. `"chord"` falls back to the key where there is no chord, and to the note as written where there is no key.
+- **The chord.** `get_chord()` gives the MIDI notes of the chord heard now, root first, in the key's octave: empty while stopped or without one.
 - **Not playing.** With the cue stopped or nothing loaded, `"now"` still plays (a menu blip on the title screen) and the grid words return `reason = "not_playing"`, unless `play_if_later` is set: then the sound plays at once and is not lost. While the node is paused nothing plays, not even `"now"`; set `keep_playing_when_paused` for a pause menu that should make sound.
 - **Many at once.** No more notes of an instrument can wait for their grid point than it has voices (`reason = "full"`, counted by `get_dropped_one_shot_count()`), and the same note asked for twice on the same frame plays once. Notes waiting for the grid do not keep a `"now"` note from playing.
 - **First frame.** A grid call in the frame of `play()` schedules the start of the cue right away, so that a long first frame cannot separate the sound from the music. What you call later in that same frame applies from after that start: `set_param` about a quarter of a second in, `set_state`, `stinger` and `set_tempo` at their next quant point or bar line. Call them before the first grid sound to have them from the first note.

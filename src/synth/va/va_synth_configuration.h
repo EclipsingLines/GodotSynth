@@ -39,6 +39,8 @@ public:
 	static const char *PARAM_AMPLITUDE;
 	static const char *PARAM_PITCH;
 	static const char *PARAM_PULSE_WIDTH;
+	// Not a sound setting: a note with a seed of 1 or more is reproducible.
+	static const char *PARAM_SEED;
 	VASynthConfiguration();
 	virtual ~VASynthConfiguration();
 

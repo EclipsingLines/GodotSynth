@@ -70,6 +70,15 @@ signal upcoming_notes_changed
 		lookahead = value
 		if transport != null:
 			transport.lookahead_sec = value
+## Whether the cue's "when" rules switch states by themselves as the params change. Off: only
+## [method set_state] does, and a switch a rule has waiting is dropped. Turned on again, the "for"
+## of a rule counts from then.
+@export var rules_enabled: bool = true:
+	set(value):
+		rules_enabled = value
+		if conductor != null:
+			conductor.rules_enabled = value
+			_upcoming_void = true
 ## Audio bus of every player of the cue. Empty: each instrument's configuration decides.
 @export var bus: StringName = &"":
 	set(value):
@@ -100,9 +109,9 @@ signal upcoming_notes_changed
 ## duplicate() and a saved scene keep it: declared after keep_playing_when_paused, it is applied
 ## after that setter, which on a copy only sees the ALWAYS that was copied first.
 @export_storage var _process_mode_before: int = -1
-## The key of the game's sound effects, in the form the cue language's scale() takes:
-## "root[octave]:mode", such as "D:minor" or "Bb4:majPent". Empty: no key. It does not change the
-## cue, and can change while it plays. A value that is not a scale is refused with a warning and
+## The game's own key for its sound effects, in the form the cue language's scale() takes:
+## "root[octave]:mode", such as "D:minor" or "Bb4:majPent". Empty: the cue's key, if it has one.
+## Set, it wins over the cue's. It does not change the music, and can change while it plays. A value that is not a scale is refused with a warning and
 ## the previous one is kept. See [method snap_note] and [method scale_note].
 @export var key: String = "":
 	set(value):
@@ -279,6 +288,7 @@ func load_source(source: String) -> Array[Dictionary]:
 	var tempo: Dictionary = compiled["tempo"]
 	transport.reset_tempo(float(tempo["bpm"]) / 60.0 / float(tempo["beats"]))
 	conductor = CueConductor.new(compiled, catalog, _sink, transport.cycle_to_frame, pairs)
+	conductor.rules_enabled = rules_enabled
 	_max_cps = CueCost.measure(parsed["ast"])["max_cps"]
 	_loaded = true
 	diagnostics = validated
@@ -716,37 +726,98 @@ func get_scheduled_ahead() -> float:
 		frame = mini(frame, held)
 	return maxf(0.0, float(frame - transport.now_frame())) / float(transport.sample_rate)
 
-## The note of [member key] nearest to the MIDI note [param midi]; a note exactly between two goes
-## to the lower one. Without a key, [param midi] unchanged.
+## The key in effect at [param at_cycle], by default at the heard position: [member key] if it is
+## set, else the key of the cue's state there, "" if there is none. A scheduled switch counts from
+## its cycle. While stopped, the key [method play] would start in.
+func get_key(at_cycle: float = NAN) -> String:
+	if key != "":
+		return key
+	if conductor == null or not conductor.has_keys:
+		return ""
+	if not _playing:
+		return conductor.start_key(_state_preset)
+	return conductor.key_at(_cycle_or_heard(at_cycle))
+
+## The MIDI notes of the chord at [param at_cycle], by default the one heard now: the triad on the
+## degree the cue's chords name, in the key of [method get_key], root first. Empty while stopped,
+## and where there is no chord or no key.
+func get_chord(at_cycle: float = NAN) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	if not _playing or conductor == null:
+		return out
+	var at := _cycle_or_heard(at_cycle)
+	var scale := _scale_at(at)
+	if scale.is_empty():
+		return out
+	var degree: Variant = conductor.chord_degree_at(at)
+	if degree == null:
+		return out
+	for step: int in [0, 2, 4]:
+		var note := CueTheory.degree_to_midi(int(degree) + step, scale)
+		if note >= 0 and note <= 127:
+			out.append(note)
+	return out
+
+func _cycle_or_heard(at_cycle: float) -> float:
+	# Nothing comes before cycle 0: a note in the count-in takes the first key and chord.
+	return maxf(0.0, _heard() if is_nan(at_cycle) else at_cycle)
+
+# The parsed scale of get_key(at_cycle), {} without one.
+func _scale_at(at_cycle: float = NAN) -> Dictionary:
+	if key != "":
+		return _scale
+	var text := get_key(at_cycle)
+	return {} if text == "" else conductor.scale_of(text)
+
+## The note of the key ([method get_key]) nearest to the MIDI note [param midi]; a note exactly
+## between two goes to the lower one. Without a key, [param midi] unchanged.
 func snap_note(midi: int) -> int:
-	if _scale.is_empty():
+	var scale := _scale_at()
+	if scale.is_empty():
 		return midi
+	return _nearest(midi, int(scale["root_midi"]), scale["steps"])
+
+# The nearest MIDI note that is one of `steps` semitones above `root`, in any octave.
+static func _nearest(midi: int, root: int, steps: Array) -> int:
 	var from := clampi(midi, 0, 127)
 	for distance in 12:
 		for candidate: int in [from - distance, from + distance]:
-			if candidate >= 0 and candidate <= 127 \
-					and posmod(candidate - int(_scale["root_midi"]), 12) in _scale["steps"]:
+			if candidate >= 0 and candidate <= 127 and posmod(candidate - root, 12) in steps:
 				return candidate
 	return from
 
-## The MIDI note of a degree of [member key], counted from 0 as n() with scale() does: in "C:major"
+# play_quantized()'s note for the cycle it starts on: in the chord there if `chord` asks for it
+# and there is one, else in the key.
+func _snapped(midi: int, at_cycle: float, chord: bool) -> int:
+	if chord:
+		var notes := get_chord(at_cycle)
+		if not notes.is_empty():
+			return _nearest(midi, 0, Array(notes).map(func(note: int) -> int: return note % 12))
+	var scale := _scale_at(at_cycle)
+	if scale.is_empty():
+		return midi
+	return _nearest(midi, int(scale["root_midi"]), scale["steps"])
+
+## The MIDI note of a degree of the key ([method get_key]), counted from 0 as n() with scale() does: in "C:major"
 ## degree 0 is C, 2 is E, 7 the C above and -1 the B below. [param octave] is the octave of degree
 ## 0 (4 puts C4 at MIDI 60); by default the key's own. Returns -1 without a key, or if the note
 ## would be outside 0..127.
 func scale_note(degree: int, octave: int = KEY_OCTAVE) -> int:
-	if _scale.is_empty():
+	var text := get_key()
+	if text == "":
 		return -1
-	var at: Dictionary = _scale
+	var scale := _scale if key != "" else conductor.scale_of(text)
+	var at: Dictionary = scale
 	if octave != KEY_OCTAVE:
-		at = _scale.duplicate()
+		at = scale.duplicate()
 		# Shifted from the written octave, so that Cb and B# stay where their name puts them.
-		at["root_midi"] = int(_scale["root_midi"]) + 12 * (octave - _octave_of_key())
+		at["root_midi"] = int(scale["root_midi"]) + 12 * (octave - _octave_of_key(text))
 	var note := CueTheory.degree_to_midi(degree, at)
 	return note if note >= 0 and note <= 127 else -1
 
-# The octave number written in the key (DEFAULT_OCTAVE without one).
-func _octave_of_key() -> int:
-	var root := key.substr(0, key.find(":"))
+# The octave number written in a key (DEFAULT_OCTAVE without one).
+func _octave_of_key(text: String) -> int:
+	var root := text.substr(0, text.find(":"))
 	var digits := root.length()
 	while digits > 0 and (root[digits - 1] >= "0" and root[digits - 1] <= "9" or root[digits - 1] == "-"):
 		digits -= 1
@@ -779,7 +850,9 @@ func prepare_one_shots(instruments: PackedStringArray) -> bool:
 ## (INF).
 ## [br]- "play_if_later": play at once when the grid point is too far, or when there is no music to
 ## take a grid from, instead of not at all (false).
-## [br]- "snap": move the note into [member key] (true). Pass false for drums or a fixed pitch.
+## [br]- "snap": true moves the note into the key in effect on the cycle it starts on (see
+## [method get_key]); "chord" to the nearest note of the chord there, or into the key where there
+## is no chord (true). Pass false for drums or a fixed pitch. A cue with a key snaps by default.
 ##
 ## "now" also plays while the cue is stopped or with none loaded; the other words then only play
 ## with "play_if_later". Nothing plays while the node is paused. At most as many notes of an
@@ -804,7 +877,7 @@ func play_quantized(instrument: String, note: int, quant: String = "beat/4", opt
 		return _refused(result, "not_in_tree")
 	if note < 0 or note > 127:
 		if note == -1:
-			_one_shots.warn_once("play_quantized() got the note -1, which scale_note() returns while no key is set (set key first) or for a note outside 0..127")
+			_one_shots.warn_once("play_quantized() got the note -1, which scale_note() returns while there is no key (set key, or give the cue one) or for a note outside 0..127")
 		else:
 			_one_shots.warn_once("play_quantized() needs a note of 0..127, got %d" % note)
 		return _refused(result, "bad_argument")
@@ -816,8 +889,13 @@ func play_quantized(instrument: String, note: int, quant: String = "beat/4", opt
 	if steps < 0:
 		_one_shots.warn_once("'%s' is not a quant: use \"now\", \"beat\", \"bar\" or \"beat/N\"" % quant)
 		return _refused(result, "bad_quant")
-	if bool(opts["snap"]):
-		note = snap_note(note)
+	var mode: Variant = opts["snap"]
+	var chord := not mode is bool
+	var snaps: bool = chord or mode
+	var asked := note
+	if snaps:
+		# What a refusal reports; a note on the grid is snapped again for the cycle it starts on.
+		note = _snapped(asked, NAN, chord)
 		result["note"] = note
 	if _one_shot_player(instrument) == null:
 		return _refused(result, "failed" if catalog.has_instrument(instrument) else "unknown_instrument")
@@ -834,7 +912,11 @@ func play_quantized(instrument: String, note: int, quant: String = "beat/4", opt
 		# cycle 0 is inside the window whatever the lookahead.
 		_pump(transport.start_delay_sec + lookahead)
 
-	var out := _one_shots.play(transport if running else null, instrument, note, steps, opts)
+	var snap := Callable()
+	if snaps and (chord or key == "" and conductor != null and conductor.has_keys):
+		snap = func(cycle: float) -> int: return _snapped(asked, cycle, chord)
+	var out := _one_shots.play(transport if running else null, instrument, note, steps, opts, snap)
+	result["note"] = out["note"]
 	var reason: String = out["reason"]
 	if reason != "" and reason != "merged":
 		return _refused(result, reason)
@@ -905,7 +987,9 @@ func _schedule_window(at_least_sec: float = 0.0) -> void:
 		var dropped := conductor.get_log_dropped()
 		for i in range(maxi(0, _log_seen - dropped), log.size()):
 			var e: Dictionary = log[i]
-			if e["type"] == "layer":
+			if e["type"] == "request" and e.has("when_line"):
+				_upcoming_void = true
+			elif e["type"] == "layer":
 				_upcoming_void = true # its notes are now reported, or no longer
 			elif e["type"] == "switch":
 				# A state that was left and, the game changing its mind during the outro, is entered
@@ -989,7 +1073,7 @@ func _write_state(name: String) -> void:
 		push_warning("CuePlayer: unknown state '%s'" % name)
 	elif not _playing:
 		_state_preset = name
-	elif name != conductor.get_pending_state():
+	elif name != conductor.get_pending_state() or conductor.is_pending_by_rule():
 		# An animation may write the same value every frame: asking again for the pending state
 		# would move its switch point each time.
 		_request_state(name)

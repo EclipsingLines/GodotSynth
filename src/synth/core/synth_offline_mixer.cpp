@@ -18,6 +18,7 @@ void SynthOfflineMixer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("schedule_note", "track", "note", "velocity", "on_frame", "off_frame", "controls"), &SynthOfflineMixer::schedule_note, DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("schedule_parameter", "track", "name", "value", "frame"), &SynthOfflineMixer::schedule_parameter);
 	ClassDB::bind_method(D_METHOD("schedule_parameter_ramp", "track", "name", "value", "frame", "ramp_frames"), &SynthOfflineMixer::schedule_parameter_ramp);
+	ClassDB::bind_method(D_METHOD("schedule_macro", "track", "name", "value", "frame"), &SynthOfflineMixer::schedule_macro);
 	ClassDB::bind_method(D_METHOD("get_ramp_overflow_count"), &SynthOfflineMixer::get_ramp_overflow_count);
 	ClassDB::bind_method(D_METHOD("schedule_gain_ramp", "track", "gain", "frame", "ramp_frames", "stage"), &SynthOfflineMixer::schedule_gain_ramp, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("render", "frames"), &SynthOfflineMixer::render);
@@ -53,6 +54,9 @@ int SynthOfflineMixer::add_track(const Ref<SynthConfiguration> &p_config, int p_
 	track.playback->set_output_stage(p_config->get_soft_clip(), p_config->get_headroom_db());
 	track.pool.instantiate();
 	track.pool->set_steal_policy(p_steal_policy);
+	track.macros = std::make_shared<SynthMacroBlock>();
+	track.macros->declare(p_config);
+	track.playback->set_macro_block(track.macros);
 
 	for (int i = 0; i < polyphony; i++) {
 		Ref<AudioStreamGeneratorEngine> engine = EngineFactory::create_engine_from_config(p_config);
@@ -60,6 +64,7 @@ int SynthOfflineMixer::add_track(const Ref<SynthConfiguration> &p_config, int p_
 			ERR_FAIL_V_MSG(-1, "SynthOfflineMixer: the configuration produced no engine.");
 		}
 		engine->set_sample_rate((float)sample_rate);
+		synth_bind_macros(engine, track.macros);
 
 		Ref<SynthVoice> voice;
 		voice.instantiate();
@@ -112,6 +117,19 @@ bool SynthOfflineMixer::schedule_note(int p_track, float p_note, float p_velocit
 		if (OutputStage::reject_non_finite((float)value, name)) {
 			continue;
 		}
+		String macro_name;
+		if (synth_parse_macro_name(name, macro_name)) {
+			const int slot = find_macro(track, macro_name);
+			if (slot >= 0) {
+				SynthNoteEvent macro_event;
+				macro_event.type = SynthNoteEvent::SET_MACRO;
+				macro_event.frame = p_on_frame;
+				macro_event.macro = (uint8_t)slot;
+				macro_event.value = (float)value;
+				track.queue.push_back(macro_event);
+			}
+			continue;
+		}
 		String effect_name;
 		if (AudioStreamGeneratorEngine::parse_master_name(name, effect_name)) {
 			SynthNoteEvent master_event;
@@ -128,7 +146,7 @@ bool SynthOfflineMixer::schedule_note(int p_track, float p_note, float p_velocit
 		}
 		const int slot = track.pool->resolve_control(name);
 		if (slot < 0) {
-			UtilityFunctions::push_warning("SynthOfflineMixer: unknown control '" + name + "'");
+			UtilityFunctions::push_warning("SynthOfflineMixer: unknown control '" + name + "': " + track.pool->describe_unknown(name));
 			continue;
 		}
 
@@ -172,18 +190,44 @@ bool SynthOfflineMixer::queue_parameter(int p_type, int p_track, const String &p
 	SynthNoteEvent event;
 	event.type = (SynthNoteEvent::Type)p_type;
 	event.frame = p_frame;
+	String macro_name;
+	if (synth_parse_macro_name(p_name, macro_name)) {
+		const int slot = find_macro(track, macro_name);
+		if (slot < 0) {
+			return false;
+		}
+		event.type = SynthNoteEvent::SET_MACRO;
+		event.macro = (uint8_t)slot;
+		event.value = p_value;
+		event.ramp_frames = (int32_t)CLAMP(p_ramp_frames, (int64_t)0, (int64_t)INT32_MAX);
+		track.queue.push_back(event);
+		return true;
+	}
 	String effect_name;
 	event.targets = AudioStreamGeneratorEngine::parse_master_name(p_name, effect_name)
 			? track.playback->master_parameter_set(effect_name)
 			: track.pool->parameter_set(p_name);
 	if (!event.targets) {
-		UtilityFunctions::push_warning("SynthOfflineMixer: unknown parameter '" + p_name + "'");
+		UtilityFunctions::push_warning("SynthOfflineMixer: unknown parameter '" + p_name + "': " + track.pool->describe_unknown(p_name));
 		return false;
 	}
 	event.value = p_value;
 	event.ramp_frames = (int32_t)CLAMP(p_ramp_frames, (int64_t)0, (int64_t)INT32_MAX);
 	track.queue.push_back(event);
 	return true;
+}
+
+int SynthOfflineMixer::find_macro(const Track &p_track, const String &p_name) {
+	if (p_track.macros->get_names().has(p_name)) {
+		return p_track.macros->find(p_name);
+	}
+	UtilityFunctions::push_warning("SynthOfflineMixer: unknown macro '" + p_name + "'");
+	return -1;
+}
+
+bool SynthOfflineMixer::schedule_macro(int p_track, const String &p_name, float p_value, int64_t p_frame) {
+	ERR_FAIL_INDEX_V_MSG(p_track, (int)tracks.size(), false, "SynthOfflineMixer: invalid track index.");
+	return queue_parameter(SynthNoteEvent::SET_PARAMETER, p_track, "macro." + p_name, p_value, p_frame, 0);
 }
 
 bool SynthOfflineMixer::schedule_parameter(int p_track, const String &p_name, float p_value, int64_t p_frame) {

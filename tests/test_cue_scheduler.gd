@@ -103,7 +103,7 @@ func _initialize() -> void:
 
 	# 4. Catalog controls become targets with mapped values; scheduler-level keys stay out.
 	var e4 := run_one({"s": "bass", "lpf": 1000.0, "lpq": 0.5, "gain": 0.5, "pan": 0.3})
-	check("controls mapped", e4.size() == 1 and Array(e4[0]["controls"].keys()) == ["fx0.cutoff", "fx0.resonance"] and near(e4[0]["controls"]["fx0.cutoff"], 1000.0) and near(e4[0]["controls"]["fx0.resonance"], 0.5), str(e4))
+	check("controls mapped", e4.size() == 1 and Array(e4[0]["controls"].keys()) == ["fx0.cutoff", "fx0.resonance", "pan"] and near(e4[0]["controls"]["pan"], 0.3) and near(e4[0]["controls"]["fx0.cutoff"], 1000.0) and near(e4[0]["controls"]["fx0.resonance"], 0.5), str(e4))
 
 	# 5. Unknown instruments are skipped, known ones still play.
 	check("unknown instrument -> no event", run_one({"s": "nope"}).is_empty(), "")

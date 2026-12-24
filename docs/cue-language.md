@@ -49,7 +49,7 @@ bind pad.lpf <- danger 400..4000
 - The language is line-oriented: a statement ends at a newline. The loader appends a final newline to the file and strips `\r`.
 - A comment starts with `//` and runs to the end of the line. There are no block comments.
 - Identifiers match `[a-zA-Z_][a-zA-Z0-9_]*`. Function names are camelCase (`degradeBy`), and user names (let, state, param, stinger) match `[a-z_][a-z0-9_]*` and must not be a keyword or a library function (`E_RESERVED`).
-- Keywords are `tempo seed let param state transition stinger bind on fade fill len now beat bar bars beats`. `layer`, `when`, `margin`, `sync`, `intro`, `outro` and `skip` mean something only where a layer header, a section header or a transition has them, and stay free as names.
+- Keywords are `tempo seed let param state transition stinger bind on fade fill len now beat bar bars beats`. `layer`, `when`, `margin`, `sync`, `intro`, `outro`, `skip`, `key` and `chords` mean something only where a layer header, a section header, a transition or a [key or chords line](#key-and-chords) has them, and stay free as names.
 - Numbers match `-?[0-9]+(\.[0-9]+)?`.
 - Strings are double-quoted, have no escapes and no newlines, and every string is mini-notation: a name such as `"danger"` or a scale such as `"C:minor"` is a one-atom mini sequence.
 - Whitespace between tokens is free, but newlines are only allowed inside `( ... )` and before a continuation line that starts with `.`.
@@ -61,12 +61,15 @@ bind pad.lpf <- danger 400..4000
 | `tempo` | `tempo 120` or `tempo 90 3/4` | BPM with an optional meter. One cycle is one bar, the default is `tempo 120 4/4`, and cps = bpm / 60 / beats per bar. The denominator is informational. At most one per file. |
 | `seed` | `seed 42` | Seed of every random function (default 0). At most one per file. |
 | `let` | `let name = expr` | Binds a pattern or a transform. Lets are resolved in file order, so a forward reference is an error (`E_UNKNOWN_IDENT`). |
+| `key` | `key D:minor` | The [key](#key-and-chords), written without quotes: at the start of a line for the file (at most one), or under a state's header for that state. |
+| `chords` | `chords "<0 5 3 4>"` | [Chords](#key-and-chords) as degrees of the key, for the file (at most one) or under a state's header, after its `key`. |
 | `param` | `param name lo..hi = default` or `param name = default` | A numeric game param. The range defaults to `0..1`, and the default must lie inside it (`E_RANGE`). |
-| `state` | `state name:` then lines, named layers, an intro and an outro | Each line is exactly two spaces and then an expression. Blank and comment lines may sit between lines. The state plays the `stack` of its lines. It may also hold named layers, one intro and one outro. A file needs at least one state (`E_NO_STATE`), and the first state declared is the initial one. |
+| `state` | `state name [hold B]:` then lines, named layers, an intro and an outro | Each line is exactly two spaces and then an expression. Blank and comment lines may sit between lines. The state plays the `stack` of its lines. It may also hold named layers, one intro and one outro. A file needs at least one state (`E_NO_STATE`), and the first state declared is the initial one. |
 | `layer` | `layer name when param > number [margin M] [fade F]:` then lines | Inside a state, indented by two spaces; its lines are indented by four. Heard only while the condition holds. `<` works too. See [Layers](#layers). |
 | `intro`, `outro` | `intro N:` or `outro N:` then lines | Inside a state, indented by two spaces; its lines are indented by four. `N` is a whole number of bars, 1 or more. See [Intro and outro](#intro-and-outro). |
 | `transition` | `transition from -> to [on Q] [fade F] [sync] [skip outro] [fill expr]` | A switch rule. `from` is a state name or `*`; the clauses are optional and in that order. |
 | `stinger` | `stinger name [on Q] [len L]: expr` | A one-shot quantized pattern played for `len` cycles (default 1). |
+| `when` | `when param > number [for B]: from -> to` | A [rule](#rules-when) that switches state by itself. `<` works too, `from` may be `*`, and `B` is in bars. |
 | `bind` | `bind inst.control <- param [lo..hi]` | Continuously maps a param onto an instrument control. The control range defaults to the catalog's range for that control. A change glides there over the scheduling window (see below). |
 
 Every keyword, with the form it is written in:
@@ -78,7 +81,7 @@ Every keyword, with the form it is written in:
 | `seed` | `seed number` | Seed of every random function. |
 | `let` | `let name = expr` | Names a pattern or a transform, to use further down. |
 | `param` | `param name [lo..hi] = default` | A number the game can set. The range is 0..1 when left out. |
-| `state` | `state name:` | A state of the music. Its lines follow, indented two spaces, with layers, an intro and an outro among them. |
+| `state` | `state name [hold bars]:` | A state of the music. Its lines follow, indented two spaces, with layers, an intro and an outro among them. |
 | `transition` | `transition from -> to [on quant] [fade cycles] [sync] [skip outro] [fill expr]` | How to switch between states. from may be * for any state. |
 | `stinger` | `stinger name [on quant] [len cycles]: expr` | A short phrase the game can play over the music. |
 | `bind` | `bind instrument.control <- param [lo..hi]` | Makes a param move an instrument's control. |
@@ -91,6 +94,11 @@ Every keyword, with the form it is written in:
 | `bar` | `on bar` | At the next bar line. |
 | `bars` | `on N bars` | At the next bar whose number is a multiple of N. |
 | `beats` | `on N beats` | At the next beat that is a multiple of N. |
+| `key` | `key root:mode` | The key of the cue, or under a state's header of that state: what scale() without an argument and the game's sound effects use. |
+| `chords` | `chords "degrees"` | The chords the game's sound effects can follow, as degrees of the key, at the top of the file or under a state's header. |
+| `when` | `when param > number [for bars]: from -> to` | Switches state by itself when a param passes a limit (> or <). from may be * for any state. The first rule that applies wins. |
+| `for` | `for bars` | How long the condition of a rule must have held. Left out: not at all. |
+| `hold` | `state name hold bars:` | How long the state stays at least, from where it is entered, before a rule can leave it. set_state() is not held back. |
 <!-- END GENERATED: keywords -->
 
 Quantization `Q` is one of: `now` (the next scheduler window edge), `beat` (the next multiple of 1 / beats-per-bar cycle), `bar` (the next whole cycle), `N bars` (the next global cycle that is a multiple of N, counted from cue start), or `N beats`. Transitions default to `on bar` and stingers to `on beat`.
@@ -142,9 +150,9 @@ Patterned arguments: every numeric argument of a method accepts a number, a mini
 | `add` | method | `add(numeric)` | Adds to the numbers: scale degrees before scale(), semitones after it. |
 | `almostAlways` | method | `almostAlways(transform)` | Applies the transform to about 90 % of the events. |
 | `almostNever` | method | `almostNever(transform)` | Applies the transform to about 10 % of the events. |
-| `attack` | method | `attack(numeric)` | Envelope attack. No built-in instrument has it: "choir" stands for one of your catalog that does. |
+| `attack` | method | `attack(numeric)` | Seconds the note takes to reach full level. Instruments with an envelope have it. |
 | `cat` | constructor | `cat(pattern...)` | Plays one pattern per cycle, in turn. |
-| `decay` | method | `decay(numeric)` | Envelope decay. No built-in instrument has it: "choir" stands for one of your catalog that does. |
+| `decay` | method | `decay(numeric)` | Seconds from full level down to the sustain level. On drums and arp it is how long the hit rings, however short the note: a longer one opens a hi-hat. |
 | `degrade` | method | `degrade()` | Drops about half the events, seeded. |
 | `degradeBy` | method | `degradeBy(numeric)` | Drops events with this probability, seeded. |
 | `detune` | method | `detune(numeric)` | Pitch offset in cents, on instruments that have it. |
@@ -168,18 +176,18 @@ Patterned arguments: every numeric argument of a method accepts a number, a mini
 | `off` | method | `off(numeric, transform)` | Layers a transformed copy, shifted late, over the pattern. |
 | `often` | method | `often(transform)` | Applies the transform to about 75 % of the events. |
 | `palindrome` | method | `palindrome()` | Plays forwards and backwards in turn. |
-| `pan` | method | `pan(numeric)` | Stereo position. No built-in instrument has it: "choir" stands for one of your catalog that does. |
+| `pan` | method | `pan(numeric)` | Place from left to right: 0 left, 0.5 centre (the default), 1 right. Every instrument that makes a sound has it. |
 | `perlin` | signal | `perlin` | Smooth seeded noise from 0 to 1. |
 | `ply` | method | `ply(numeric)` | Repeats every event inside its own time. |
 | `rand` | signal | `rand` | A seeded random value from 0 to 1. |
 | `range` | method | `range(numeric, numeric)` | Maps a 0..1 signal onto the range from low to high. |
 | `rarely` | method | `rarely(transform)` | Applies the transform to about 25 % of the events. |
-| `release` | method | `release(numeric)` | Envelope release. No built-in instrument has it: "choir" stands for one of your catalog that does. |
+| `release` | method | `release(numeric)` | Seconds the note takes to fade out after it ends. |
 | `rev` | method | `rev()` | Plays each cycle backwards. |
 | `run` | constructor | `run(numeric)` | The numbers 0 to the count minus one, in one cycle. |
 | `s` | constructor, method | `s(string)` | Plays instruments of the catalog by name. |
 | `saw` | signal | `saw` | A rising ramp from 0 to 1, once per cycle. |
-| `scale` | method | `scale(string)` | Reads the numbers as degrees of a root:mode scale. |
+| `scale` | method | `scale([string])` | Reads the numbers as degrees of a root:mode scale, or with no argument of the state's key. |
 | `segment` | method | `segment(numeric)` | Samples the pattern this many times per cycle. |
 | `seq` | constructor | `seq(pattern...)` | Squeezes the patterns into one cycle, one after another. |
 | `silence` | constructor | `silence` | A pattern with no events. |
@@ -193,7 +201,7 @@ Patterned arguments: every numeric argument of a method accepts a number, a mini
 | `stack` | constructor | `stack(pattern...)` | Plays the patterns at the same time. |
 | `struct` | method | `struct(numeric)` | Takes the rhythm from another pattern: its events that are not 0. |
 | `superimpose` | method | `superimpose(transform)` | Layers a transformed copy over the pattern. |
-| `sustain` | method | `sustain(numeric)` | Envelope sustain level. No built-in instrument has it: "choir" stands for one of your catalog that does. |
+| `sustain` | method | `sustain(numeric)` | Level a held note stays at after the decay, 0 to 1 of the full level. |
 | `transpose` | method | `transpose(numeric)` | Moves the notes by semitones. |
 | `tri` | signal | `tri` | A triangle wave from 0 to 1, one period per cycle. |
 | `velocity` | method | `velocity(numeric)` | How hard the notes are played, 0 to 1 (default 0.8). |
@@ -300,6 +308,66 @@ A layer plays all the time its state plays, in phase with it, at gain 0 while of
 
 A bound control takes its first value at once. After that a change of its param glides to the new value over the window being scheduled (a frame or so in a game, 1/32 cycle in `cue_render`), so sweeping a param makes no stepping noise. The new value is reached at the end of that window. A custom `CueSink` receives glides as `param_ramp()`, which calls `param()` unless it is overridden.
 
+### Rules (`when`)
+
+```cue
+param danger 0..1 = 0
+param health 0..1 = 1
+
+state explore:
+  s("pad")
+state combat hold 4:
+  s("kick*4")
+state last_stand:
+  s("kick ~ ~ ~")
+
+when health < 0.2: * -> last_stand
+when danger > 0.6 for 1: explore -> combat
+when danger < 0.3 for 4: combat -> explore
+```
+
+The game only reports numbers; the cue says when the state changes. A rule is a statement at the top of the file (not indented).
+
+- **The switch** is exactly that of `set_state`: the transition rule of the pair, its quant, fade, fill, `sync` and outro.
+- **Condition.** `param > N` holds above `N` and `param < N` below it. At exactly `N` neither holds.
+- **`for B`.** The condition must have held for `B` bars, without a break. The time is counted in cycles from the point where the changed param took effect, or from the entry into the current state if that is later. Without `for` there is no wait.
+- **`hold B`** on a state: no rule leaves it until `B` bars after it was entered, its intro included. `set_state` is not held back.
+- **When it switches.** At the transition's next boundary at or after the point where `for` and `hold` are both satisfied. With `on 4 bars` that may be some bars later.
+- **Priority.** Rules are read in file order, and the first one whose `from` matches the current state and whose `for` and `hold` are done decides. A rule that leads to the current state decides "stay": `health < 0.2: * -> last_stand` written first keeps `last_stand` while health is low, whatever the rules below say. A rule that is still waiting for its `for` blocks nothing.
+- **A waiting switch.** A switch a rule has asked for is dropped again when its condition stops holding, or when a rule that decides says otherwise, as long as neither the outro nor the switch has begun. After that it is finished like any other.
+- **The game comes first.** What `set_state` asked for is never replaced or dropped by a rule. Once it is carried out, the rules look at the new state from its entry on. To keep a cutscene state, give it a `hold`, or write rules `from` named states and not `*`. A game that calls `set_state` on every frame should turn the rules off.
+- **Off switch.** `CuePlayer.rules_enabled = false` (also `CueConductor.rules_enabled`) stops the rules and drops a switch one of them has waiting. Turned on again, `for` counts from then.
+- **No endless switching.** A rule leaves a state no sooner than one beat after it was switched to, so two rules that both hold take turns, at their transitions' quant. `W_RULE_FLAPS` warns about the obvious cases. Leave a gap between the limits (`> 0.6` in, `< 0.3` out) or add `for` or `hold`.
+- **At the start.** A param set before `play()` counts from cycle 0. A rule without `for` that holds there switches at once, as `set_state` right after `play()` would.
+- **Windows.** The points where rules switch depend on where the param changes took effect, not on how long the scheduler's windows are. After a long hitch, every switch that fell due in it is made, in order. A change of a param takes effect at the next window.
+
+### Key and chords
+
+A cue says its key once, and both its patterns and the game's sound effects use it.
+
+```cue
+key D:minor
+chords "<0 5 2 6>"
+
+let riff = n("0 2 4 7").scale().s("lead")
+
+state explore:
+  riff
+  n("0 ~ 0 ~").scale().s("bass")
+
+state victory:
+  key F:major
+  chords "<0 3 4 0>"
+  riff
+
+transition explore -> victory on bar
+```
+
+- `key` takes what `scale()` takes, `root[octave]:mode`, without quotes. A state's own `key` and `chords` stand directly under its header, `key` first, indented by two spaces; a state without them has the file's.
+- `scale()` with no argument reads the key of the state that plays it: `riff` sounds in D minor in `explore` and in F major in `victory`, with the same random choices. Its layers, intro and outro use the state's key too. A transition's fill uses the key of the state it leads to. A stinger uses the file's key, as it may play over any state. With no key where one is needed, the cue does not load (`E_NO_KEY`). `scale("C:minor")` works as before.
+- `chords` is [mini-notation](#4-mini-notation) of whole numbers, degrees of the key counted from 0, one chord at a time. The chord on degree `d` is the notes `d`, `d+2` and `d+4` of the key: `0` in D minor is D F A. It changes no pattern; the game reads it, see [sound effects](adaptive-music.html#9-sound-effects-in-key-and-on-the-beat). A rest (`~`) means no chord.
+- **At a switch** the new state's key and chords count from the switch point, at the start of a crossfade too. The chords count with the lines of the part that is playing: from the start of an intro, again from the start of the body, and on through an outro. With `sync` they count on as the patterns do.
+
 ## 7. Diagnostics
 
 Every diagnostic is `{code, message, line, col, severity}` with 1-based line and col.
@@ -310,25 +378,32 @@ Every diagnostic is `{code, message, line, col, severity}` with 1-based line and
 | `E_UNKNOWN_IDENT` | A name is not a let and not a known function. |
 | `E_UNKNOWN_FUNCTION` | A call names a function the library does not have. |
 | `E_UNKNOWN_INSTRUMENT` | `s()` names an instrument that is not in the catalog. |
-| `E_UNKNOWN_CONTROL` | A control is not available on that instrument. |
-| `E_UNKNOWN_STATE` | A transition or `set_state` names a state that is not declared. |
-| `E_UNKNOWN_PARAM` | `game()` or a bind names a param that is not declared. |
-| `E_UNKNOWN_SCALE` | A `scale()` string names an unknown scale. |
+| `E_UNKNOWN_CONTROL` | A bind names a control that its instrument does not have. |
+| `E_UNKNOWN_STATE` | A transition, a rule or `set_state` names a state that is not declared. |
+| `E_UNKNOWN_PARAM` | `game()`, a bind, a layer or a rule names a param that is not declared. |
+| `E_UNKNOWN_SCALE` | A `scale()` string or a `key` names an unknown scale. |
+| `E_NO_KEY` | `chords`, or `scale()` without an argument, where there is no key. |
+| `E_CHORD` | Something in `chords` is not a whole number, or two chords at once. |
 | `E_ARITY` | A function is called with too few or too many arguments. |
 | `E_ARG_TYPE` | An argument has the wrong type, for example a number where a string is required. |
 | `E_KIND` | A pattern is used where a transform is required, or the other way round. |
 | `E_DUPLICATE` | A name is declared twice, or a state has two intros or two outros. |
 | `E_RESERVED` | A user name is a keyword or a library function. |
-| `E_RANGE` | A param default, tempo or range is out of bounds, or the length of an intro or outro is not a whole number of bars of 1 or more. |
+| `E_RANGE` | A param default, tempo or range is out of bounds, the length of an intro or outro is not a whole number of bars of 1 or more, or a `for` or `hold` is not above 0. |
 | `E_NO_STATE` | The file declares no state. |
 | `E_BIND_CONFLICT` | A bind targets a control that a pattern also sets on the same instrument. |
 | `E_BIND_CONTROL` | A bind targets `velocity` or `legato`, which are fixed when a note starts. |
 | `E_MINI` | A mini-notation semantic error such as Euclidean `n = 0`. A mini syntax error is `E_SYNTAX` at the string's column plus the offset inside it. |
-| `E_LIMIT_SOURCE` `E_LIMIT_DEPTH` `E_LIMIT_REPEAT` `E_LIMIT_NUMBER` `E_LIMIT_DENSITY` `E_LIMIT_COMPLEXITY` `E_LIMIT_RESOLUTION` `E_LIMIT_PLAYERS` `E_LIMIT_TEMPO` `E_LIMIT_LAYERS` | The cue is past a safety limit (section 10). |
+| `E_LIMIT_SOURCE` `E_LIMIT_DEPTH` `E_LIMIT_REPEAT` `E_LIMIT_NUMBER` `E_LIMIT_DENSITY` `E_LIMIT_COMPLEXITY` `E_LIMIT_RESOLUTION` `E_LIMIT_PLAYERS` `E_LIMIT_TEMPO` `E_LIMIT_LAYERS` `E_LIMIT_RULES` | The cue is past a safety limit (section 10). |
 | `W_N_WITHOUT_SCALE` | `n()` is used without `scale()`. |
 | `W_UNUSED_LET` | A let is never used. |
+| `W_UNKNOWN_CONTROL` | A pattern sets a control that an instrument it plays does not have, so it does nothing there. The message lists the controls the instrument has. |
 | `W_LAYER_NEVER` | A layer's condition cannot hold within its param's range. |
 | `W_LAYER_STAYS` | A layer's written margin reaches past the range, so once on it never goes off. |
+| `W_RULE_NEVER` | A rule that cannot apply: its condition cannot hold within the param's range, or a rule above for the same states always decides first. |
+| `W_RULE_ALWAYS` | A rule whose condition holds for every value of the param. |
+| `W_RULE_SELF` | A rule from a state to itself. It never switches, and only blocks the rules below it in that state. |
+| `W_RULE_FLAPS` | Two rules without `for` or `hold` that lead back and forth on the same param with no gap between their limits. |
 | `W_OUTRO_NEVER` | An outro that cannot play: the cue has no other state, or every transition out of this one says `skip outro`. |
 | `W_CATALOG` | Given when a cue is loaded or rendered, not by `cue_check`: a control of an instrument it plays has a `target` the sound does not have, or a catalog of your own given as `CuePlayer.catalog` or `--catalog` has an unknown key or control name. |
 
@@ -336,22 +411,53 @@ Every diagnostic is `{code, message, line, col, severity}` with 1-based line and
 
 ## 8. Instruments
 
-Instruments come from the catalog: the built-in ones below, plus those of your [project catalog](#project-catalog). The table columns are `name | role | tags | controls | description`. The controls `gain velocity legato` work on every instrument. `marker` makes no sound: its notes are events for the game. `lpf hpf lpq` exist only where the preset has that filter, and `detune` (in cents, -100 to 100) on the pitched instruments `arp bass lead pad`. No built-in instrument has `attack decay sustain release pan`: envelope times are not parameters a note can set, and the engines have no pan.
+Instruments come from the catalog: the built-in ones below, plus those of your [project catalog](#project-catalog). The table columns are `name | role | tags | controls | description`. The controls `gain velocity legato` work on every instrument, and `pan` on every instrument that makes a sound. `marker` makes no sound: its notes are events for the game. `lpf hpf lpq` exist only where the preset has that filter, and `detune` (in cents, -100 to 100) on the pitched instruments `arp bass lead pad`.
 
-A `bind` to a control the instrument does not have is an `E_UNKNOWN_CONTROL` that lists the ones it has. A pattern that sets such a control is not reported, and the setting does nothing on that instrument. A control set on a note stays on the voice that played it until a later note sets it again, so when some notes of an instrument use a control, set it on the others too (`detune(0)`).
+A `bind` to a control the instrument does not have is an `E_UNKNOWN_CONTROL` that lists the ones it has. A pattern that sets such a control is reported as `W_UNKNOWN_CONTROL`, and the setting does nothing on that instrument.
+
+### Envelope and pan
+
+| Control | Unit | Meaning | Example |
+|---|---|---|---|
+| `attack` | seconds | From silence to full level. | `s("pad").attack(0.05)` |
+| `decay` | seconds | From full level down to the sustain level. | `s("bass").decay(0.1).sustain(0.3)` |
+| `sustain` | 0 to 1 | The level a held note stays at, as a share of full level. Not on drums. | `s("lead").sustain(0.4)` |
+| `release` | seconds | From the end of the note to silence. | `s("pad").release(0.3)` |
+| `pan` | 0 to 1 | 0 left, 0.5 centre, 1 right. | `s("hat*4").pan("0.3 0.7")` |
+
+The ranges, outside which a number is clamped:
+
+| Instruments | `attack` | `decay` | `release` |
+|---|---|---|---|
+| `bass`, `lead` | 0.001 to 2 | 0.01 to 3 | 0.005 to 3 |
+| `pad` | 0.005 to 4 | 0.01 to 4 | 0.01 to 4 |
+| `arp` | 0.001 to 0.5 | 0.01 to 2 (rings) | 0.005 to 3 |
+| `kick` | 0.001 to 0.1 | 0.03 to 2 (rings) | 0.005 to 1 |
+| `snare` | 0.001 to 0.1 | 0.02 to 2 (rings) | 0.005 to 1 |
+| `hat` | 0.001 to 0.1 | 0.01 to 1.5 (rings) | 0.005 to 1 |
+
+A decay marked "rings" is heard in full however short the note is, so the step length does not cut it: `s("hat*8").decay("0.05 0.05 0.05 0.4")` opens every fourth hi-hat. On the other instruments the release starts when the note ends, whatever stage the envelope is in.
+
+A control belongs to the note it is written on: the next note on the same voice starts from the instrument's own sound again, unless a bind has set the control. This holds for `attack decay sustain release pan`. The older controls (`lpf hpf lpq detune`) stay on the voice until a later note sets them again, so when some notes of an instrument use one, set it on the others too (`detune(0)`).
+
+A bind on these glides like any other, without clicks: an envelope time that changes while its stage is running changes the speed of what is left of the stage, not the level, a sustain level moves over 5 ms, and a voice that is heard moves to its new place over 3 ms.
+
+Pan is equal power, with the centre at the level of a note without `pan`. At the hard sides the one channel is therefore 3 dB louder than each channel of a centred note, which can reach the limiter on a loud mix. A voice is mono, effects of its own included, and is placed where it joins the mix, so its delay sits at the same place; a master effect chain keeps the two sides apart where its effects do (a reverb spreads them).
+
+`CueRenderer` adds 2 seconds of tail after the last cycle, or more when a cue lengthens a release or a ringing decay beyond that. A `tail_sec` given in the scenario is used as it is.
 
 Catalog instruments are level matched with an optional `trim_db` (0 or negative) in `catalog/instruments.json`, which becomes the configuration's `headroom_db`: sustained instruments sit at -19 LUFS on a held note, percussive ones peak at -10 dBFS. The hi-hat has no trim while its preset is silent.
 
 <!-- BEGIN GENERATED: instruments -->
 ```text
-arp | arp | plucky, bright | gain, velocity, legato, detune | Plucky arpeggio voice: pulse, triangle and sine layers, band-pass filter, ping-pong delay.
-bass | bass | low, warm | gain, velocity, legato, lpf, lpq, detune | Low bass: square, sine and triangle layers, low-pass filter, light overdrive.
-hat | drums | bright, noisy, short | gain, velocity, legato, hpf | Closed hi-hat: noise and square layers, high-pass filter, bitcrush.
-kick | drums | punchy, low | gain, velocity, legato, lpf, lpq | Kick drum: sine and square body with a noise click, fast pitch drop, low-pass filter, clip distortion.
-lead | lead | bright, sustained | gain, velocity, legato, detune | Bright lead: pulse, sine and triangle layers, band-pass filter, vibrato, ping-pong delay.
+arp | arp | plucky, bright | gain, velocity, legato, detune, attack, decay, sustain, release, pan | Plucky arpeggio voice: pulse, triangle and sine layers, band-pass filter, ping-pong delay.
+bass | bass | low, warm | gain, velocity, legato, lpf, lpq, detune, attack, decay, sustain, release, pan | Low bass: square, sine and triangle layers, low-pass filter, light overdrive.
+hat | drums | bright, noisy, short | gain, velocity, legato, hpf, attack, decay, release, pan | Hi-hat: noise and square layers, high-pass filter, bitcrush. Closed as it is; decay(0.4) opens it.
+kick | drums | punchy, low | gain, velocity, legato, lpf, lpq, attack, decay, release, pan | Kick drum: sine and square body with a noise click, fast pitch drop, low-pass filter, clip distortion.
+lead | lead | bright, sustained | gain, velocity, legato, detune, attack, decay, sustain, release, pan | Bright lead: pulse, sine and triangle layers, band-pass filter, vibrato, ping-pong delay.
 marker | marker | silent, gameplay | gain, velocity, legato | Silent marker: no sound, the game gets each one as CuePlayer.note_played.
-pad | pad | soft, slow, ambient | gain, velocity, legato, lpf, lpq, detune | Slow pad: 1.5 s attack, 2 s release, sine and triangle layers, low-pass filter, reverb.
-snare | drums | punchy, noisy | gain, velocity, legato, hpf | Snare drum: noise and square layers, high-pass filter, clip distortion, short reverb.
+pad | pad | soft, slow, ambient | gain, velocity, legato, lpf, lpq, detune, attack, decay, sustain, release, pan | Slow pad: 1.5 s attack, 2 s release, sine and triangle layers, low-pass filter, reverb.
+snare | drums | punchy, noisy | gain, velocity, legato, hpf, attack, decay, release, pan | Snare drum: noise and square layers, high-pass filter, clip distortion, short reverb.
 ```
 <!-- END GENERATED: instruments -->
 
@@ -360,6 +466,8 @@ snare | drums | punchy, noisy | gain, velocity, legato, hpf | Snare drum: noise 
 ### Project catalog
 
 The project setting `godot_synth/cue/project_catalog` names a JSON file of your own instruments. It is merged over the default catalog: a new name is added, and a name that exists is replaced as a whole. `CuePlayer`, `CueRenderer`, `tools/cue_check.gd`, the editor's check on save and `tools/cue_prompt.gd` all use the merged catalog. A catalog given explicitly (`CuePlayer.catalog`, `--catalog`) is used alone. In a script, `CueCatalog.load_project()` returns the merged catalog and `CueCatalog.load_default()` the built-in one.
+
+The **Instruments** dock edits this file, so you need not write it by hand: see [Play your own patches](adaptive-music.html#3-play-your-own-patches).
 
 ```json
 {
@@ -395,20 +503,50 @@ The file holds `version` (1) and `instruments`. An instrument's name starts with
 | `polyphony` | 4 | Voices per player, 1 to 32. |
 | `default_note` | 60 | The MIDI note of an event without `n` or `note`. |
 | `trim_db` | 0 | Level trim, -24 to 0 dB. It adds to the configuration's `headroom_db` (at most 24 dB together). |
-| `controls` | `{}` | The controls beyond `gain velocity legato`, by name: `lpf`, `hpf`, `lpq`, `attack`, `decay`, `sustain`, `release`, `pan` or `detune`. |
+| `controls` | `{}` | The controls beyond `gain velocity legato`, by name: `lpf`, `hpf`, `lpq`, `attack`, `decay`, `sustain`, `release`, `pan` or `detune`. `pan` and, for a saved patch, the envelope controls are there without being named. |
 
 A control is an object:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `target` | | A parameter of the sound: one of the engine's (`pitch`, `pulse_width`, a resonator's `decay` or `release`) or `fx<i>.<name>` for effect `i` of the voice effect chain, such as `fx0.cutoff`, or `master.fx<i>.<name>` for one of the master chain (of a saved patch; all notes share it). |
+| `target` | | A parameter of the sound: one of the engine's (`pitch`, `pulse_width`, a resonator's `decay` or `release`) or `fx<i>.<name>` for effect `i` of the voice effect chain, such as `fx0.cutoff`, or `master.fx<i>.<name>` for one of the master chain (of a saved patch; all notes share it), or `macro.<name>` for a [macro](#macro-targets) of a saved patch. |
 | `lo`, `hi` | | The range a cue writes. Values outside it are clamped. |
 | `curve` | `"linear"` | `"linear"` or `"log"` (with `lo` above 0). |
 | `out_lo`, `out_hi` | `lo`, `hi` | The parameter values that `lo` and `hi` give. |
 
-A control sets the parameter's base value, so it replaces what the patch saved there, and the parameter's modulation still applies on top.
+A `target` can also reach inside a parameter's modulation: `<parameter>.amount`, `<parameter>.source.<field>` or `<parameter>.note`, as in `amplitude.source.release`, `fx0.cutoff.source.rate` or `decay.note` (see [the names](modulation.html#changing-a-modulation-while-it-plays)). A control with such a target belongs to its note. A control with a plain parameter as its target sets the base value, so it replaces what the patch saved there, the parameter's modulation still applies on top, and it stays on the voice until a later note sets it.
 
-A control whose `target` the sound does not have is left out of patterns and binds, and loading a cue that plays the instrument says so once (`W_CATALOG`). Unknown keys of an entry are ignored with a warning. So is a control named `gain`, `velocity` or `legato`. A control with a name the language does not have is warned about too: no pattern can set it, though a `bind` can.
+A saved patch needs no mapping for its envelope. When its `amplitude` is modulated by an `ADSR`, it has `attack` (0.001 to 5 s), `decay` (0.01 to 5 s), `sustain` (0 to 1) and `release` (0.005 to 4 s); with a sustain of 0 its decay rings out, as on the drums. A resonator has `decay` (0.01 to 30 s) and `release` (0.005 to 2 s), the time the string or object takes to fall by 60 dB while the note is held and after it. A control the entry names itself is used as written.
+
+A control whose `target` the sound does not have is left out of patterns and binds, and loading a cue that plays the instrument says so once (`W_CATALOG`). Unknown keys of an entry are ignored with a warning. So is a control named `gain`, `velocity` or `legato`. A control with a name the language does not have is warned about too: no pattern can set it, though a `bind` can. A control with a `macro.` target is for binds and is not warned about.
+
+<a id="macro-targets"></a>
+**Macro targets.** A [macro](modulation.html#macros) of a saved patch moves many settings at once, so one `bind` can too. With a patch that has a macro `danger`, the control may have any name:
+
+```json
+{
+  "version": 1,
+  "instruments": {
+    "menace": {
+      "config": "res://sounds/menace.tres",
+      "role": "pad",
+      "description": "A pad that gets rougher with danger.",
+      "controls": {"danger": {"target": "macro.danger", "lo": 0, "hi": 1}}
+    }
+  }
+}
+```
+
+```
+param threat 0..1 = 0
+
+state explore:
+  s("menace")
+
+bind menace.danger <- threat
+```
+
+A bound macro does not set a base value: the parameters that follow it move as their sources say. It glides over the scheduling window, or over the macro's `smoothing_ms` if that is longer, the same live and in a render. A macro belongs to the instrument's player: the same macro on two instruments needs a bind for each. A patch without the macro makes the control one the sound does not have (`W_CATALOG`).
 
 Problems in the project catalog are warned about once, and the built-in instruments keep working. A patch that cannot be loaded stops a cue that plays it from loading, with an `E_CATALOG` diagnostic that says why. `CueCatalog.load_project().validate_presets()` loads every instrument and lists what is wrong, including control targets a sound does not have.
 
@@ -456,6 +594,7 @@ A game may load any text as a cue, so `CuePlayer.load_source()` rejects a cue th
 | Any number | 1000000000 | `E_LIMIT_NUMBER` |
 | Events in one cycle of a state (all lines, those of its layers too), an intro, an outro, a stinger or a fill | 512 | `E_LIMIT_DENSITY` |
 | Named layers in one state | 16 | `E_LIMIT_LAYERS` |
+| `when` rules in one cue | 64 | `E_LIMIT_RULES` |
 | Work to query one cycle of a state, an intro, an outro, a stinger or a fill (below) | 8000 | `E_LIMIT_COMPLEXITY` |
 | Work per second of the same | 15000 | `E_LIMIT_COMPLEXITY` |
 | Pattern objects the file builds | 20000 | `E_LIMIT_COMPLEXITY` |

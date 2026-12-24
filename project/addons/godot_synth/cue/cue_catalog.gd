@@ -16,6 +16,8 @@ const NAME_PATTERN := "^[a-zA-Z][a-zA-Z0-9_]*$"
 const MAX_TRIM_DB := 24.0
 ## Scheduler-level controls: every instrument accepts them, they are never mapped to a target.
 const BASE_CONTROLS: Array[String] = ["gain", "velocity", "legato"]
+## Every instrument that makes a sound has this control, whether its entry names it or not.
+const PAN_SPEC := {"target": "pan", "lo": 0.0, "hi": 1.0, "curve": "linear", "out_lo": 0.0, "out_hi": 1.0}
 ## Keys of an instrument's entry. Others are reported and ignored.
 const ENTRY_KEYS: Array[String] = ["preset", "config", "role", "tags", "description", "polyphony",
 		"default_note", "trim_db", "controls", "silent"]
@@ -28,6 +30,7 @@ var warnings: Array[String] = []
 ## Why the last [method create_configuration] returned null, or "".
 var last_error: String = ""
 var _inst: Dictionary = {}       # name -> normalised entry (below)
+var _completed: Dictionary = {}  # names of saved patches whose envelope controls have been added
 var _dead: Dictionary = {}       # name -> {control: message}: targets the sound does not have
 
 static var _reported: String = ""   # the project catalog problems already warned about
@@ -49,6 +52,7 @@ static func load_project() -> CueCatalog:
 	var own := load_file(path)
 	for name: String in own._inst:
 		cat._inst[name] = own._inst[name]
+		cat._completed.erase(name)
 	var report := "\n".join(PackedStringArray(own.errors + own.warnings))
 	if not report.is_empty() and report != _reported:
 		push_warning("CueCatalog: problems in the project catalog %s:\n%s" % [path, report])
@@ -149,12 +153,12 @@ static func from_dict(d: Dictionary) -> CueCatalog:
 				if control in BASE_CONTROLS:
 					cat.warnings.append("%s.%s: every instrument has '%s' itself, a catalog cannot map it" % [name, control, control])
 					continue
-				# Kept: a bind can still name it.
-				if not control in CueLib.CONTROL_METHODS:
-					cat.warnings.append("%s.%s: the language has no '%s' control, so no pattern can set it" % [name, control, control])
 				var normalised: Dictionary = cat._normalise_control(name, control, control_dict[control])
 				if not normalised.is_empty():
 					controls[control] = normalised
+				# Kept: a bind can still name it. For a macro that is what it is for.
+				if not control in CueLib.CONTROL_METHODS and not String(normalised.get("target", "")).begins_with("macro."):
+					cat.warnings.append("%s.%s: the language has no '%s' control, so no pattern can set it" % [name, control, control])
 
 		var raw_trim: Variant = entry.get("trim_db", 0.0)
 		var trim := 0.0
@@ -171,6 +175,9 @@ static func from_dict(d: Dictionary) -> CueCatalog:
 		if not cat._is_number(note_raw):
 			cat.errors.append(name + ": default_note must be a number")
 			note_raw = 60
+
+		if not silent and not controls.has("pan"):
+			controls["pan"] = PAN_SPEC.duplicate()
 
 		cat._inst[name] = {
 			"preset": source if source_key == "preset" else "",
@@ -235,7 +242,7 @@ func control_names(name: String) -> PackedStringArray:
 	var names := PackedStringArray()
 	if not _inst.has(name):
 		return names
-	var controls: Dictionary = _inst[name]["controls"]
+	var controls := _controls(name)
 	for control: String in controls:
 		names.append(control)
 	return names
@@ -243,7 +250,7 @@ func control_names(name: String) -> PackedStringArray:
 func control_target(name: String, control: String) -> String:
 	if not _inst.has(name):
 		return ""
-	var controls: Dictionary = _inst[name]["controls"]
+	var controls := _controls(name)
 	if not controls.has(control):
 		return ""
 	return String(controls[control]["target"])
@@ -251,7 +258,7 @@ func control_target(name: String, control: String) -> String:
 func control_range(name: String, control: String) -> Vector2:
 	if not _inst.has(name):
 		return Vector2(0.0, 1.0)
-	var controls: Dictionary = _inst[name]["controls"]
+	var controls := _controls(name)
 	if not controls.has(control):
 		return Vector2(0.0, 1.0)
 	var spec: Dictionary = controls[control]
@@ -260,7 +267,7 @@ func control_range(name: String, control: String) -> Vector2:
 func map_control_value(name: String, control: String, v: float) -> float:
 	if not _inst.has(name):
 		return v
-	var controls: Dictionary = _inst[name]["controls"]
+	var controls := _controls(name)
 	if not controls.has(control):
 		return v
 	var spec: Dictionary = controls[control]
@@ -280,7 +287,7 @@ func map_controls(name: String, hap_value: Dictionary) -> Dictionary:
 	var mapped: Dictionary = {}
 	if not _inst.has(name):
 		return mapped
-	var controls: Dictionary = _inst[name]["controls"]
+	var controls := _controls(name)
 	for control: String in controls:
 		if not hap_value.has(control) or is_dead_control(name, control):
 			continue
@@ -299,6 +306,8 @@ func validator_catalog() -> Dictionary:
 		for control: String in control_names(name):
 			controls.append(control)
 		catalog[name] = {"controls": controls}
+		if is_silent(name):
+			catalog[name]["silent"] = true
 	return catalog
 
 func to_prompt_table() -> String:
@@ -344,6 +353,8 @@ func create_configuration(name: String) -> SynthConfiguration:
 	# effect, so it changes the level and nothing else (live and offline alike). A saved patch
 	# keeps its own headroom, and the setter holds the sum to the property's range.
 	cfg.headroom_db = cfg.headroom_db - trim_db(name)
+	if not config_path(name).is_empty():
+		_add_patch_controls(name, cfg)
 	_find_dead_controls(name, cfg)
 	return cfg
 
@@ -365,6 +376,45 @@ func load_warnings(instruments: PackedStringArray) -> Array[Dictionary]:
 	for message: String in messages:
 		out.append({"code": "W_CATALOG", "message": message, "line": 0, "col": 0, "severity": "warning"})
 	return out
+
+# The entry's controls. For a saved patch the envelope controls are added on first use, which
+# loads the patch; a patch that cannot be loaded has none, and create_configuration() says why.
+func _controls(name: String) -> Dictionary:
+	var path := config_path(name)
+	if not path.is_empty() and not _completed.has(name) and ResourceLoader.exists(path):
+		_completed[name] = true
+		var loaded: Resource = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE_DEEP)
+		if loaded is SynthConfiguration:
+			_add_patch_controls(name, loaded as SynthConfiguration)
+	return _inst[name]["controls"]
+
+# What an envelope or a resonator offers, for the controls the entry does not map itself. The
+# patch may have changed on disk, so earlier additions are made anew.
+func _add_patch_controls(name: String, cfg: SynthConfiguration) -> void:
+	_completed[name] = true
+	var controls: Dictionary = _inst[name]["controls"]
+	for control: String in controls.keys():
+		if (controls[control] as Dictionary).has("added"):
+			controls.erase(control)
+	var found: Dictionary = {}
+	var amplitude: ModulatedParameter = cfg.get_parameter("amplitude")
+	if amplitude != null and amplitude.source is ADSR:
+		var envelope: ADSR = amplitude.source
+		var source := "amplitude.source."
+		found["attack"] = [source + "attack", 0.001, 5.0]
+		# Without a sustain the sound is a hit: its decay is heard in full, however short the note.
+		found["decay"] = [source + ("ring" if envelope.sustain_level <= 0.0 else "decay"), 0.01, 5.0]
+		found["sustain"] = [source + "sustain", 0.0, 1.0]
+		found["release"] = [source + "release", 0.005, 4.0]
+	if cfg is ResonatorSynthConfiguration:
+		# How long the string or object rings, held and after its release.
+		found["decay"] = ["decay.note", 0.01, 30.0]
+		found["release"] = ["release.note", 0.005, 2.0]
+	for control: String in found:
+		if not controls.has(control):
+			var spec: Array = found[control]
+			controls[control] = {"target": spec[0], "lo": spec[1], "hi": spec[2], "curve": "linear",
+					"out_lo": spec[1], "out_hi": spec[2], "added": true}
 
 # Asked anew for every configuration: the patch on disk may have changed since the last one.
 func _find_dead_controls(name: String, cfg: SynthConfiguration) -> void:

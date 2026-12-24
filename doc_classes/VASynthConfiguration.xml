@@ -11,6 +11,7 @@
 		A [ModulatedParameter] clamps to 0..1 unless you change [member ModulatedParameter.mod_min] and [member ModulatedParameter.mod_max]; set them to about -24 and 24 on a pitch parameter.
 		Waveform values: 0 Sine, 1 Square, 2 Triangle, 3 Saw, 4 Log Saw, 5 Exp Saw, 6 Pulse, 7 Noise, 8 Super Saw, 9 Sub Square, 10 Pulse Train, 11 Sine Fold, 12 Additive, 13 Sync Saw.
 		Changes affect voices built afterwards. While notes play, use [method AudioSynthPlayer.set_parameter].
+		Every voice also takes a [code]seed[/code] control (1 to 16777215), which is not a setting of the sound and is not saved. A note with a seed starts from the same oscillator phases, draws the same noise and, unless it took the voice of a note still sounding, starts with empty effects, so it repeats sample for sample, wherever the mixer's blocks fall. For that, a seeded note reads a modulated pitch as often as its other modulated parameters instead of once per block, so its pitch sweeps are smooth. A random modulation source (an [LFO] with the noise wave) still differs every time. Like any control it stays on its voice until set again; 0 turns it off.
 	</description>
 	<tutorials>
 	</tutorials>

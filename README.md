@@ -48,10 +48,11 @@ On Linux, MIDI needs an ALSA sound device (`/dev/snd`).
 - **Preset System**: Create and save your own sound presets
 - **Positional Audio**: hear a synth, or one instrument of the music, through an `AudioStreamPlayer2D` or `3D`: an engine hum on a car, a radio in a room. See [Positional Audio](docs/positional-audio.md)
 - **Babbling Characters**: `BabbleVoice` gives dialogue cheerful gibberish, one sound per syllable, while the text appears. See [Babbling Characters](docs/babble-voices.md)
+- **Sound Effects**: `SynthSfxPlayer` plays coins, footsteps, lasers and more from one line, never quite the same twice, from recipes you can edit, generate or bake. See [Sound Effects](docs/sound-effects.md)
 
 ## Adaptive Music
 
-`CuePlayer` plays a text cue whose states, stingers and parameters your game changes while it runs. Start with the [Adaptive Music Quickstart](docs/adaptive-music.md). With the plugin enabled, double-click a `.cue` file to [edit it in Godot](docs/adaptive-music.md#editing-cues-in-godot), with highlighting and errors shown while you type. The game can follow [the music's time](docs/adaptive-music.md#10-the-musics-time-in-your-game): signals on the beat and on notes, judging a press, and showing notes before they sound.
+`CuePlayer` plays a text cue whose states, stingers and parameters your game changes while it runs. Start with the [Adaptive Music Quickstart](docs/adaptive-music.md). With the plugin enabled, double-click a `.cue` file to [edit it in Godot](docs/adaptive-music.md#editing-cues-in-godot), with highlighting and errors shown while you type. The game can follow [the music's time](docs/adaptive-music.md#10-the-musics-time-in-your-game): signals on the beat and on notes, judging a press, and showing notes before they sound. To play your own patches in a cue, drop them into the [**Instruments** dock](docs/adaptive-music.md#3-play-your-own-patches).
 
 ## Core Components
 
@@ -121,9 +122,20 @@ func open_filter(seconds: float) -> void:
 
 A ramp is a straight line, except that a parameter called `cutoff` moves in equal ratios (every octave takes the same time), unless it starts or ends at 0 or below. Its value changes every 16 frames and is exact from the last frame on. A later ramp or step takes over from where it is. The rules for notes, `stop()`, pause and the limit of 64 ramps per player are in the `schedule_parameter_ramp` class reference.
 
-These calls also take `fx<i>.<param>` names, which address parameter `<param>` of effect `<i>` (0-based, in chain order) in each voice's effect chain: `synth.schedule_parameter("fx0.cutoff", 800.0, frame)` moves the first effect's filter cutoff, and `{"fx0.cutoff": 800.0}` does the same for one note's controls. `master.fx<i>.<param>` addresses effect `<i>` of the master chain the same way, for example `master.fx0.mix`; in `controls` it sets the master chain, which all notes share, on the note's frame. `AudioSynthPlayer.has_parameter(name)` reports whether a name resolves.
+These calls also take `fx<i>.<param>` names, which address parameter `<param>` of effect `<i>` (0-based, in chain order) in each voice's effect chain: `synth.schedule_parameter("fx0.cutoff", 800.0, frame)` moves the first effect's filter cutoff, and `{"fx0.cutoff": 800.0}` does the same for one note's controls. `master.fx<i>.<param>` addresses effect `<i>` of the master chain the same way, for example `master.fx0.mix`; in `controls` it sets the master chain, which all notes share, on the note's frame. `AudioSynthPlayer.has_parameter(name)` reports whether a name resolves. Names also reach inside a parameter's modulation, such as `amplitude.source.release` or `fx0.cutoff.source.rate`, and `pan` places a voice: see [Changing a Modulation While It Plays](docs/modulation.md#changing-a-modulation-while-it-plays).
 
-A note gets its voice on the frame it starts, not when you schedule it: a free voice, else one that is only ringing out its effects, else a released note (the quietest first), else the oldest held one. `steal_policy` changes the last two steps (`STEAL_OLDEST`, or `STEAL_DROP_NEW` to drop the new note instead), and `get_stolen_note_count()` counts the notes that lost. A stolen note fades out over 3 ms (the resonator engine lets its last sample die away) while the new one starts on time. A control in `controls` is written to the voice's engine, so it stays on that voice for later notes until it is overwritten: send a control with every note that needs it.
+### Macros
+
+One game value can move many settings of a sound at once: filter, drive, reverb, for sounding notes and master effects. A parameter follows a macro through a `SynthMacroModSource`, and the game calls `set_macro`, every frame if it likes. The change glides, so it makes no steps.
+
+```gdscript
+synth.set_macro("danger", 0.7)
+synth.schedule_macro("danger", 1.0, synth.get_mixed_frames() + 22050) # At a frame of the audio clock.
+```
+
+`get_macro(name)`, `has_macro(name)` and `get_macro_names()` read them, and `macro.<name>` works wherever a parameter name does. [Macros](https://eclipsinglines.github.io/GodotSynth/modulation.html#macros) has a whole example.
+
+A note gets its voice on the frame it starts, not when you schedule it: a free voice, else one that is only ringing out its effects, else a released note (the quietest first), else the oldest held one. `steal_policy` changes the last two steps (`STEAL_OLDEST`, or `STEAL_DROP_NEW` to drop the new note instead), and `get_stolen_note_count()` counts the notes that lost. A stolen note fades out over 3 ms (the resonator engine lets its last sample die away) while the new one starts on time. A control with a plain parameter name is written to the voice's engine, so it stays on that voice for later notes until it is overwritten: send it with every note that needs it. Controls that reach inside a modulation, and `pan`, last for their note only.
 
 `restart_stream()` stops and restarts the player and re-acquires its new playback. Call it for several players inside one `AudioServer.lock()`/`AudioServer.unlock()` pair so their clocks start together:
 
@@ -197,6 +209,9 @@ Uses the midi note for modulation, useful for filters and other effects.
 
 Uses the total duration of the note for modulation.
 
+#### Macro
+`SynthMacroModSource` follows a value the game sets by name (see [Macros](#macros)).
+
 ## Effects
 
 > [!IMPORTANT]
@@ -245,6 +260,23 @@ Small collection of predefined set of parameters, can be used directly or as a s
 - UI: `UIAcceptPreset`, `UIDeclinePreset`, `UIHoverPreset`, `UIConfirmPreset`, `UIErrorPreset`, `UINotificationPreset`
 - Sound effects: `WindPreset`, `FootstepPreset`, `WaterDropPreset`, `LaserBeamPreset`, `ExplosionPreset`, `GunShotPreset`
 - Music: `BassPreset`, `LeadSynthPreset`, `PadSynthPreset`, `KickDrumPreset`, `SnareDrumPreset`, `HiHatPreset`, `ArpeggiatorPreset`
+
+Each is also a file in `addons/godot_synth/presets/`, at a common level, with a waveform thumbnail. Drag one onto the **Configuration** slot of an `AudioSynthPlayer`, or load it:
+
+```gdscript
+extends Node
+
+func _ready() -> void:
+    var synth := AudioSynthPlayer.new()
+    synth.configuration = load("res://addons/godot_synth/presets/synth/bass.tres")
+    add_child(synth)
+    var note := synth.get_context()
+    note.note_on(36, 0.8)
+    await get_tree().create_timer(0.5).timeout
+    note.note_off(note.get_absolute_time())
+```
+
+Duplicate a file before you change it. [Preset Files](docs/presets.md) lists the sounds and says how to contribute one.
 
 All of them take their pitch from the note you play; many sound effects sit some octaves above or below it. A resource saved with a preset keeps the values it was saved with, so assign the preset again to pick up changes.
 

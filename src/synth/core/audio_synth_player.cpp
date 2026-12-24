@@ -44,6 +44,12 @@ void AudioSynthPlayer::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_parameter", "name", "value"), &AudioSynthPlayer::set_parameter);
 
+	ClassDB::bind_method(D_METHOD("set_macro", "name", "value"), &AudioSynthPlayer::set_macro);
+	ClassDB::bind_method(D_METHOD("get_macro", "name"), &AudioSynthPlayer::get_macro);
+	ClassDB::bind_method(D_METHOD("has_macro", "name"), &AudioSynthPlayer::has_macro);
+	ClassDB::bind_method(D_METHOD("get_macro_names"), &AudioSynthPlayer::get_macro_names);
+	ClassDB::bind_method(D_METHOD("schedule_macro", "name", "value", "frame"), &AudioSynthPlayer::schedule_macro);
+
 	// Add polyphony property
 	ClassDB::bind_method(D_METHOD("set_polyphony", "polyphony"), &AudioSynthPlayer::set_polyphony);
 	ClassDB::bind_method(D_METHOD("get_polyphony"), &AudioSynthPlayer::get_polyphony);
@@ -173,7 +179,12 @@ void AudioSynthPlayer::follow_play() {
 	abandon_replaced(); // Two play() in a row
 	replaced_playback = playback;
 	replaced_at_msec = Time::get_singleton()->get_ticks_msec();
-	// The one before fades out with its own voices.
+	// The one before fades out with its own voices. It hands on the macro values
+	// now: its abandon() comes later and must not end the new one's glides.
+	AudioServer *server = AudioServer::get_singleton();
+	server->lock();
+	playback->release_macros();
+	server->unlock();
 	initialize_voice_pool();
 	acquire_playback();
 }
@@ -184,6 +195,7 @@ void AudioSynthPlayer::acquire_playback() {
 		SynthDriverPlayback *driver = Object::cast_to<SynthDriverPlayback>(stream_playback.ptr());
 		playback = driver != nullptr ? driver->source : Ref<SynthAudioStreamPlayback>(Object::cast_to<SynthAudioStreamPlayback>(stream_playback.ptr()));
 		if (playback.is_valid()) {
+			playback->set_macro_block(macro_block);
 			// A new playback starts without a master chain or output settings.
 			sync_master_chain();
 			sync_output_stage();
@@ -224,6 +236,7 @@ bool AudioSynthPlayer::_set(const StringName &p_name, const Variant &p_value) {
 }
 
 void AudioSynthPlayer::on_configuration_changed() {
+	macro_block->declare(configuration);
 	sync_output_stage();
 	// Engines already in the pool; new ones copy it when they are made.
 	for (int i = 0; voice_pool.is_valid() && i < voice_pool->get_voice_count(); i++) {
@@ -247,6 +260,9 @@ void AudioSynthPlayer::set_configuration(const Ref<SynthConfiguration> &p_config
 
 	// Stop all current voices when configuration changes
 	stop_all_notes();
+
+	// Before any voice or chain is connected to the values.
+	macro_block->declare(configuration);
 
 	// Set the output bus if specified in the configuration, unless the user
 	// has given the player a bus of their own. get_bus() reads "Master" for a
@@ -280,7 +296,7 @@ void AudioSynthPlayer::set_configuration(const Ref<SynthConfiguration> &p_config
 	sync_output_stage();
 
 	// Reinitialize the voice pool with the new configuration
-	initialize_voice_pool();
+	initialize_voice_pool(false);
 }
 
 Ref<SynthConfiguration> AudioSynthPlayer::get_configuration() const {
@@ -304,9 +320,12 @@ void AudioSynthPlayer::set_steal_policy(StealPolicy p_policy) {
 	}
 }
 
-void AudioSynthPlayer::initialize_voice_pool() {
+void AudioSynthPlayer::initialize_voice_pool(bool p_read_macros) {
 	// A new pool. Notes already queued or sounding keep the one they were made
 	// for, which the playback holds until they are over.
+	if (p_read_macros) {
+		macro_block->declare(configuration);
+	}
 	voice_pool.instantiate();
 	voice_pool->set_steal_policy(steal_policy);
 
@@ -319,6 +338,7 @@ void AudioSynthPlayer::initialize_voice_pool() {
 			Ref<AudioStreamGeneratorEngine> engine = EngineFactory::create_engine_from_config(configuration);
 			if (engine.is_valid()) {
 				engine->set_sample_rate(sample_rate);
+				synth_bind_macros(engine, macro_block);
 				voice->set_engine(engine);
 			}
 		}
@@ -470,10 +490,18 @@ Ref<SynthNoteContext> AudioSynthPlayer::schedule_note(int p_note, float p_veloci
 
 	// Before the producer lock is taken: resolving a master parameter takes it.
 	std::vector<std::shared_ptr<SynthParameterSet>> master_targets;
+	std::vector<int> macro_slots; // -1: not a macro; -2: one the sound does not have
 	for (const std::pair<String, float> &control : controls) {
 		String effect_name;
 		const bool master = AudioStreamGeneratorEngine::parse_master_name(control.first, effect_name);
 		master_targets.push_back(master ? playback->master_parameter_set(effect_name) : nullptr);
+		String macro_name;
+		int slot = -1;
+		if (synth_parse_macro_name(control.first, macro_name)) {
+			slot = find_macro(macro_name, "schedule_note");
+			slot = slot < 0 ? -2 : slot;
+		}
+		macro_slots.push_back(slot);
 	}
 
 	// The whole note or nothing: a note whose note-off did not fit would never end.
@@ -500,6 +528,18 @@ Ref<SynthNoteContext> AudioSynthPlayer::schedule_note(int p_note, float p_veloci
 	// A "master." control is not a voice's: it sets the master chain on the note's frame.
 	for (size_t i = 0; i < controls.size(); i++) {
 		const std::pair<String, float> &control = controls[i];
+		// A macro is shared by all voices: as "master.", it is set on the note's frame.
+		if (macro_slots[i] != -1) {
+			if (macro_slots[i] >= 0) {
+				SynthNoteEvent macro_event;
+				macro_event.type = SynthNoteEvent::SET_MACRO;
+				macro_event.macro = (uint8_t)macro_slots[i];
+				macro_event.value = control.second;
+				macro_event.frame = p_on_frame;
+				events.push_back(macro_event);
+			}
+			continue;
+		}
 		if (master_targets[i]) {
 			SynthNoteEvent master_event;
 			master_event.type = SynthNoteEvent::SET_PARAMETER;
@@ -511,7 +551,7 @@ Ref<SynthNoteContext> AudioSynthPlayer::schedule_note(int p_note, float p_veloci
 		}
 		const int slot = voice_pool->resolve_control(control.first);
 		if (slot < 0) {
-			UtilityFunctions::push_warning("AudioSynthPlayer: unknown control '" + control.first + "'");
+			UtilityFunctions::push_warning("AudioSynthPlayer: unknown control '" + control.first + "': " + voice_pool->describe_unknown(control.first));
 			continue;
 		}
 		SynthNoteEvent param_event;
@@ -556,6 +596,12 @@ void AudioSynthPlayer::queue_parameter(int p_type, const String &p_name, float p
 	if (OutputStage::reject_non_finite(p_value, p_name)) {
 		return;
 	}
+	String macro_name;
+	const bool is_macro = synth_parse_macro_name(p_name, macro_name);
+	const int macro_slot = is_macro ? find_macro(macro_name, p_what) : -1;
+	if (is_macro && macro_slot < 0) {
+		return;
+	}
 	if (!ensure_playback()) {
 		UtilityFunctions::push_warning("AudioSynthPlayer: cannot schedule a parameter without a playback.");
 		return;
@@ -566,9 +612,16 @@ void AudioSynthPlayer::queue_parameter(int p_type, const String &p_name, float p
 	// base value is left alone (unlike set_parameter()).
 	SynthNoteEvent event;
 	event.type = (SynthNoteEvent::Type)p_type;
-	event.targets = resolve_targets(p_name);
-	if (!event.targets) {
-		return;
+	if (is_macro) {
+		event.type = SynthNoteEvent::SET_MACRO;
+		event.macro = (uint8_t)macro_slot;
+	} else {
+		event.targets = resolve_targets(p_name);
+		if (!event.targets) {
+			const String why = voice_pool.is_valid() && !p_name.begins_with("master.") ? ": " + voice_pool->describe_unknown(p_name) : String();
+			UtilityFunctions::push_warning(String("AudioSynthPlayer: ") + p_what + ": unknown parameter '" + p_name + "'" + why);
+			return;
+		}
 	}
 	event.value = p_value;
 	event.frame = p_frame;
@@ -602,6 +655,32 @@ void AudioSynthPlayer::schedule_gain_ramp(float p_gain, int64_t p_frame, int p_r
 	}
 }
 
+Ref<ModulatedParameter> AudioSynthPlayer::resolve_configuration_parameter(const String &p_name) const {
+	const Ref<ModulatedParameter> param = configuration->get_parameter(p_name);
+	return param.is_valid() ? param : AudioStreamGeneratorEngine::resolve_effect_parameter(configuration->get_effect_chain(), p_name);
+}
+
+SynthTarget AudioSynthPlayer::resolve_master_target(const String &p_effect_name) const {
+	if (p_effect_name.ends_with(".note")) {
+		return SynthTarget();
+	}
+	const SynthTarget target = AudioStreamGeneratorEngine::resolve_target_in(
+			[this](const String &p_param) { return resolve_master_parameter(p_param); }, p_effect_name);
+	return target.next_note_only ? SynthTarget() : target;
+}
+
+// The configuration's own parameters and sources, which no thread plays.
+void AudioSynthPlayer::write_configuration(const SynthTarget &p_target, float p_value) {
+	if (p_target.parameter.is_valid() && p_target.value == p_target.parameter->base_slot()) {
+		p_target.parameter->set_base_value(p_value);
+		return;
+	}
+	p_target.value->set(p_target.clamp(p_value));
+	if (p_target.mark != nullptr) {
+		p_target.mark->set(1.0f);
+	}
+}
+
 Ref<ModulatedParameter> AudioSynthPlayer::resolve_master_parameter(const String &p_effect_name) const {
 	const Ref<EffectChain> chain = configuration.is_valid() ? configuration->get_master_effect_chain() : Ref<EffectChain>();
 	int index = 0;
@@ -625,13 +704,18 @@ bool AudioSynthPlayer::has_parameter(const String &p_name) const {
 		return false;
 	}
 
+	String macro_name;
+	if (synth_parse_macro_name(p_name, macro_name)) {
+		return has_macro(macro_name);
+	}
+
 	String effect_name;
 	if (AudioStreamGeneratorEngine::parse_master_name(p_name, effect_name)) {
 		if (playback.is_valid() && !playback->is_abandoned()) {
 			return playback->master_parameter_set(effect_name) != nullptr;
 		}
 		// No chain is playing yet: ask the configuration's.
-		return resolve_master_parameter(effect_name).is_valid();
+		return resolve_master_target(effect_name).is_valid();
 	}
 
 	// A pooled voice engine is what schedule_note and schedule_parameter resolve
@@ -639,7 +723,7 @@ bool AudioSynthPlayer::has_parameter(const String &p_name) const {
 	for (int i = 0; voice_pool.is_valid() && i < voice_pool->get_voice_count(); i++) {
 		const Ref<SynthVoice> &voice = voice_pool->get_voice(i);
 		if (voice->get_engine().is_valid()) {
-			return voice->get_engine()->resolve_parameter(p_name).is_valid();
+			return voice->resolve_target(p_name).is_valid();
 		}
 	}
 
@@ -647,7 +731,7 @@ bool AudioSynthPlayer::has_parameter(const String &p_name) const {
 	if (engine.is_null()) {
 		return false;
 	}
-	return engine->resolve_parameter(p_name).is_valid();
+	return p_name == SynthPan::NAME || engine->resolve_target(p_name).is_valid();
 }
 
 void AudioSynthPlayer::restart_stream() {
@@ -706,23 +790,29 @@ void AudioSynthPlayer::stop_all_notes() {
 }
 
 void AudioSynthPlayer::set_parameter(const String &p_name, float p_value) {
+	String macro_name;
+	if (synth_parse_macro_name(p_name, macro_name)) {
+		set_macro(macro_name, p_value);
+		return;
+	}
 	if (!configuration.is_valid() || OutputStage::reject_non_finite(p_value, p_name)) {
 		return;
 	}
 
 	// The configuration's copy is what engines created from now on start from.
+	// "pan" has no place there.
 	String effect_name;
-	Ref<ModulatedParameter> param;
 	if (AudioStreamGeneratorEngine::parse_master_name(p_name, effect_name)) {
-		param = resolve_master_parameter(effect_name);
-	} else {
-		param = configuration->get_parameter(p_name);
-		if (!param.is_valid()) {
-			param = AudioStreamGeneratorEngine::resolve_effect_parameter(configuration->get_effect_chain(), p_name);
+		const SynthTarget target = resolve_master_target(effect_name);
+		if (target.is_valid()) {
+			write_configuration(target, p_value);
 		}
-	}
-	if (param.is_valid()) {
-		param->set_base_value(p_value);
+	} else {
+		const SynthTarget target = AudioStreamGeneratorEngine::resolve_target_in(
+				[this](const String &p_param) { return resolve_configuration_parameter(p_param); }, p_name);
+		if (target.is_valid()) {
+			write_configuration(target, p_value);
+		}
 	}
 
 	// Engines already in the pool own duplicates of the parameter. The audio
@@ -748,9 +838,15 @@ void AudioSynthPlayer::set_parameter(const String &p_name, float p_value) {
 	server->lock();
 	if (playback.is_null() || playback->is_abandoned()) {
 		// Nothing left to play it: no queue and no ramp to take account of.
-		for (const Ref<ModulatedParameter> &target : targets->parameters) {
-			if (target.is_valid()) {
-				target->set_base_value(p_value);
+		for (const SynthTarget &target : targets->parameters) {
+			if (!target.is_valid()) {
+				continue;
+			}
+			if (!target.note_scoped && target.parameter.is_valid()) {
+				target.parameter->set_base_value(p_value);
+			} else {
+				target.drop_note();
+				target.write_shared(p_value);
 			}
 		}
 	} else {
@@ -767,6 +863,83 @@ void AudioSynthPlayer::set_parameter(const String &p_name, float p_value) {
 		playback->set_parameter_now(*targets, p_value);
 	}
 	server->unlock();
+}
+
+bool AudioSynthPlayer::set_macro(const String &p_name, float p_value) {
+	if (OutputStage::reject_non_finite(p_value, p_name)) {
+		return false;
+	}
+	// A new name gets a slot with this value: the configuration may come later.
+	const float value = CLAMP(p_value, 0.0f, 1.0f);
+	const int slot = macro_block->add(p_name, value);
+	if (slot < 0) {
+		return false;
+	}
+	// A paused playback goes on later: a change that was due must not undo this one.
+	if (playback.is_valid() && !playback->is_abandoned() && get_stream_paused()) {
+		AudioServer *server = AudioServer::get_singleton();
+		server->lock();
+		playback->apply_due_events();
+		server->unlock();
+	}
+	macro_block->set(slot, value);
+	if (configuration.is_valid() && !macro_block->get_names().has(p_name)) {
+		if (macro_block->warn_once(slot)) {
+			UtilityFunctions::push_warning("AudioSynthPlayer: set_macro: the configuration has no macro '" + p_name + "'.");
+		}
+		return false;
+	}
+	return true;
+}
+
+float AudioSynthPlayer::get_macro(const String &p_name) const {
+	const int slot = macro_block->find(p_name);
+	return slot >= 0 ? macro_block->get_target(slot) : 0.0f;
+}
+
+bool AudioSynthPlayer::has_macro(const String &p_name) const {
+	return macro_block->get_names().has(p_name);
+}
+
+PackedStringArray AudioSynthPlayer::get_macro_names() const {
+	return macro_block->get_names();
+}
+
+int AudioSynthPlayer::find_macro(const String &p_name, const char *p_what) {
+	if (has_macro(p_name)) {
+		return macro_block->find(p_name);
+	}
+	// Remembered in a slot, so that a call on every frame warns only once.
+	const int slot = macro_block->add(p_name, 0.0f);
+	if (slot < 0 || macro_block->warn_once(slot)) {
+		UtilityFunctions::push_warning(String("AudioSynthPlayer: ") + p_what + ": the configuration has no macro '" + p_name + "'.");
+	}
+	return -1;
+}
+
+bool AudioSynthPlayer::schedule_macro(const String &p_name, float p_value, int64_t p_frame) {
+	ERR_FAIL_COND_V_MSG(p_frame < 0, false, "AudioSynthPlayer: frame must be >= 0.");
+	if (OutputStage::reject_non_finite(p_value, p_name)) {
+		return false;
+	}
+	const int slot = find_macro(p_name, "schedule_macro");
+	if (slot < 0) {
+		return false;
+	}
+	if (!ensure_playback()) {
+		UtilityFunctions::push_warning("AudioSynthPlayer: cannot schedule a macro without a playback.");
+		return false;
+	}
+	SynthNoteEvent event;
+	event.type = SynthNoteEvent::SET_MACRO;
+	event.macro = (uint8_t)slot;
+	event.value = p_value;
+	event.frame = p_frame;
+	if (!playback->push_event(event)) {
+		UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, schedule_macro dropped.");
+		return false;
+	}
+	return true;
 }
 
 } // namespace godot

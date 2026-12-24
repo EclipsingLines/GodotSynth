@@ -71,8 +71,9 @@ func _all(source: TextEdit, line: int, column: int, at: Dictionary) -> Array:
 			for i: int in source.get_line_count():
 				if i != line:
 					has[source.get_line(i).get_slice(" ", 0)] = true
-			for word: String in CueReference.KEYWORDS:
-				if CueReference.KEYWORDS[word]["statement"] and not (word in ["tempo", "seed"] and has.has(word)):
+			for word: String in CueReference.KEYWORDS.keys() + CueReference.SETTINGS.keys():
+				if CueReference.KEYWORDS.get(word, CueReference.SETTINGS.get(word))["statement"] \
+						and not (word in ["tempo", "seed", "key", "chords"] and has.has(word)):
 					out.append(_entry(word, CodeEdit.KIND_PLAIN_TEXT, word + " "))
 		"word":
 			for word: String in at["words"]:
@@ -108,6 +109,8 @@ func _all(source: TextEdit, line: int, column: int, at: Dictionary) -> Array:
 			_expression_entries(out, source, line, at, called)
 			if at.get("header", false):
 				for word: String in ["intro", "outro"]:
+					out.append(_entry(word, CodeEdit.KIND_PLAIN_TEXT, word + " ", 0, word))
+				for word: String in at.get("settings", []):
 					out.append(_entry(word, CodeEdit.KIND_PLAIN_TEXT, word + " ", 0, word))
 	return out
 
@@ -228,6 +231,15 @@ func help(source: TextEdit, line: int, column: int) -> String:
 	var section := index == 0 and first == "" and text.begins_with("  " + word) and (next == ":" or next.is_valid_int())
 	if section and word in ["intro", "outro"]:
 		return section_help(word)
+	if CueReference.SETTINGS.has(word) and (first == word and index == 0 and tokens.size() > 1
+			or word in ["key", "chords"] and index == 0 and text.begins_with("  " + word + " ") and next != ""):
+		return keyword_help(word)
+	if first == "when" and word == "for" or first == "state" and word == "hold" and index == 2:
+		return keyword_help(word)
+	if first == "when" and index == 1:
+		return param_help(word, declared)
+	if first == "when" and declared["states"].has(word):
+		return state_help(source, word, declared)
 	if first == "transition" and (word == "skip" and next == "outro" or word == "outro" and previous == "skip"):
 		return section_help("skip")
 	if CueReference.KEYWORDS.has(word) and (index == 0 and first == word or clause and index > 0 and word != first
@@ -310,7 +322,7 @@ static func section_help(word: String) -> String:
 
 
 static func keyword_help(word: String) -> String:
-	var keyword: Dictionary = CueReference.KEYWORDS[word]
+	var keyword: Dictionary = CueReference.KEYWORDS.get(word, CueReference.SETTINGS.get(word))
 	return _join([keyword["form"], keyword["help"], "Example: " + keyword["example"]])
 
 
@@ -373,6 +385,10 @@ func state_help(source: TextEdit, name: String, declared: Dictionary) -> String:
 		var row := source.get_line(i)
 		var tokens: Array = context.lex(row)["tokens"]
 		if tokens.is_empty():
+			continue
+		# A state's own key and chords are no layers.
+		if row.begins_with("  key ") or row.begins_with("  chords \""):
+			previous = tokens
 			continue
 		# A line indented by two is a layer, unless the one above goes on into it.
 		if row.begins_with("  ") and row.length() > 2 and row[2] != " " and row[2] != "." \

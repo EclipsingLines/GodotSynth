@@ -19,7 +19,6 @@ func _ready() -> void:
 	add_child(player)
 	var diagnostics: Array[Dictionary] = player.load_cue(CUE_PATH)
 	player.diagnostics = diagnostics  # keeps the last load_cue() result on the node for callers/tests to read
-	player.key = "D:minor"  # the key of forest_demo.cue, for the coin sound
 	player.prepare_one_shots(["lead"])
 	_build_ui(diagnostics)
 	if player.is_loaded():
@@ -101,11 +100,11 @@ func _on_stinger_pressed(stinger_name: String) -> void:
 	player.stinger(stinger_name)
 
 func _on_coin_pressed() -> void:
-	# Two notes of the key on the next sixteenth; at once if that is over 0.2 s away or the music
-	# is stopped.
-	for degree: int in [0, 4]:
-		player.play_quantized("lead", player.scale_note(degree, 5), "beat/4",
-				{"velocity": 0.7, "duration": 0.08, "max_wait": 0.2, "play_if_later": true})
+	# Two notes of the chord heard on the next sixteenth, in the cue's key; at once if that is over
+	# 0.2 s away or the music is stopped.
+	for note: int in [74, 81]:
+		player.play_quantized("lead", note, "beat/4",
+				{"snap": "chord", "velocity": 0.7, "duration": 0.08, "max_wait": 0.2, "play_if_later": true})
 
 func _on_param_changed(value: float) -> void:
 	player.set_param(param_name, value)

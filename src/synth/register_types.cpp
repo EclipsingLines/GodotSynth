@@ -25,6 +25,7 @@
 // Include modulation sources
 #include "mod/adsr/adsr.h"
 #include "mod/lfo/lfo.h"
+#include "mod/macro/synth_macro_mod_source.h"
 // Include our new modulation sources
 #include "mod/articulation/articulation_mod_source.h"
 #include "mod/duration/note_duration_mod_source.h"
@@ -107,6 +108,7 @@ void register_core_classes() {
 	GDREGISTER_CLASS(SynthOfflineMixer);
 	GDREGISTER_ABSTRACT_CLASS(ConfigurationPrototype);
 	GDREGISTER_ABSTRACT_CLASS(SynthPreset);
+	GDREGISTER_CLASS(SynthMacro);
 	GDREGISTER_ABSTRACT_CLASS(SynthConfiguration);
 	GDREGISTER_CLASS(SynthAudioStream);
 	GDREGISTER_CLASS(SynthAudioStreamPlayback);
@@ -182,6 +184,7 @@ void register_modulation_sources() {
 	GDREGISTER_CLASS(KeyboardTrackingModSource);
 	GDREGISTER_CLASS(NoteDurationModSource);
 	GDREGISTER_CLASS(ArticulationModSource);
+	GDREGISTER_CLASS(SynthMacroModSource);
 }
 
 void register_va_classes() {

@@ -57,7 +57,8 @@ static func source_range(source: ModulationSource) -> Vector2:
 	if source is LFO:
 		var amplitude := absf((source as LFO).amplitude)
 		return Vector2(-amplitude, amplitude)
-	if source is VelocityModSource or source is KeyboardTrackingModSource or source is NoteDurationModSource:
+	if source is VelocityModSource or source is KeyboardTrackingModSource or source is NoteDurationModSource \
+			or source is SynthMacroModSource:
 		var low: float = source.get("min_value")
 		var high: float = source.get("max_value")
 		var result := Vector2(minf(low, high), maxf(low, high))

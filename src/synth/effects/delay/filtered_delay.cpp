@@ -252,8 +252,8 @@ float FilteredDelay::get_tail_length() const {
 	// later one is at least `feedback` times quieter: count down to -60dB.
 	float gain = 1.0f;
 	ModulatedParameter *res_param = find_parameter(PARAM_RESONANCE);
-	if (res_param && res_param->get_base_value() > 0.0f) {
-		gain = 1.0f + res_param->get_base_value() * 3.0f;
+	if (res_param && res_param->get_held_value() > 0.0f) {
+		gain = 1.0f + res_param->get_held_value() * 3.0f;
 	}
 	const float repeats = std::log(0.001f / gain) / std::log(MIN(feedback, 0.999f));
 

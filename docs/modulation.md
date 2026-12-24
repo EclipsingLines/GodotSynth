@@ -18,6 +18,7 @@ The Godot Synth Engine features a powerful modulation system that allows you to 
 - **Velocity Tracking**: Modulate parameters based on note velocity (hardcoded to amplitude)
 - **Keyboard Tracking**: Modulate parameters based on note position
 - **Note Duration**: Modulate parameters based on how long a note has been playing
+- **Macro**: a value the game sets by name, shared by all notes and the master effects (see [Macros](#macros))
 - **Articulation**: Freely assignable parameter. Articulation 0 to 1 maps to `min_value` to `max_value`, or with `bipolar` 0, 0.5 and 1 give `min_value`, 0 and `max_value`, as for velocity. Values outside 0 to 1 are extrapolated.
 
 ## Modulation Types
@@ -34,6 +35,113 @@ The Godot Synth Engine features a powerful modulation system that allows you to 
 Expanding the modulated parameter allows for control of the modulation source and depth.
 
 The white bar in the visualizer indicates the base value, the blue area represents the modulated region.
+
+## Changing a Modulation While It Plays
+
+`set_parameter`, `schedule_parameter`, `schedule_parameter_ramp`, `has_parameter` and the controls of `schedule_note` (on a player and on `SynthOfflineMixer`) take names that reach inside a parameter:
+
+| Name | What it sets | Example |
+|---|---|---|
+| `<parameter>` | The base value | `pulse_width`, `fx0.cutoff` |
+| `<parameter>.amount` | `mod_amount`, how far the source moves it | `pitch.amount` |
+| `<parameter>.source.<field>` | A field of its modulation source | `amplitude.source.release`, `fx0.cutoff.source.rate` |
+| `<parameter>.note` | The base value, for one note only when it is a note's control | `decay.note` |
+| `pan` | Where the voice is: 0 left, 0.5 centre, 1 right | `pan` |
+
+`master.fx<i>.<param>` takes `.amount` and `.source.<field>` too.
+
+| Source | Fields | When a change is heard |
+|---|---|---|
+| `ADSR` | `attack`, `decay`, `release` (seconds), `sustain` (0 to 1), `ring` (seconds) | At once. A running stage keeps the part it has covered and takes the new time for the rest, so the level does not jump. The sustain level moves over 5 ms. `ring` is the decay time of a note that finishes attack and decay even if it is released before. |
+| `LFO` | `rate` (Hz), `amplitude`, `phase_offset`, `pulse_width` | At once. A new rate keeps the wave where it is. The others move the wave's value at once, so use a ramp to glide. |
+| Note duration | `attack_time`, `max_time` (seconds), `min_value`, `max_value` | The times at the next note, the values at once. Not the times on the master chain, which starts no notes. |
+| Keyboard tracking | `note_range`, `min_value`, `max_value` | At once |
+| Velocity, articulation | `min_value`, `max_value` | At once |
+
+`set_parameter("<param>.source.ring", seconds)` also turns ring on in the configuration's `ADSR`, which has no property for it: it does not show in the inspector, it is not saved, and a later `...source.decay` does not turn it off.
+
+One `ADSR` shared by two parameters is one resource in the configuration, but each playing voice has a copy per parameter. So `set_parameter("waveform.source.sustain", 1.0)` also changes the amplitude's sustain in the configuration, while playing voices change only the one named, and the two differ until the voices are rebuilt.
+
+An `amount` and a base value change at once. Under a sounding note a large step of the amplitude can click: use `schedule_parameter_ramp`. Without voice effects, a release longer than 5 seconds is cut at 5.
+
+**Whose value it is.** A note's control with `.amount`, `.source.<field>`, `.note` or the name `pan` lasts for that note: the next note on the voice has the shared value again, also when the voice is taken from a note that still sounds. A change for all voices (`set_parameter`, `schedule_parameter` or the start of a ramp) takes over from a note's own value. A control with a plain parameter name keeps what it always did: it stays on the voice until it is set again. None of these changes the configuration, except `set_parameter`, which keeps the value there as it does a base value (not `pan`, which the configuration has no place for).
+
+An unknown name is refused with a warning that says what is missing.
+
+## Macros
+
+A game has a value, such as danger, speed or depth, that should open a filter, raise the drive and lengthen the reverb at once. Give each of those parameters a `SynthMacroModSource` with the same macro name, set how far each moves with its `mod_amount`, and call one method:
+
+```gdscript
+player.set_macro("danger", 0.7) # 0 to 1; every frame is fine
+```
+
+This script is a whole example. Put it on a `Node` in an empty scene and run it: a held pad gets brighter, rougher and more distant as `danger` rises and falls.
+
+```gdscript
+extends Node
+
+var player := AudioSynthPlayer.new()
+var time := 0.0
+
+func _ready() -> void:
+	var sound := VASynthConfiguration.new()
+	sound.bottom_waveform = 3 # Saw
+	sound.middle_waveform = 3
+	sound.top_waveform = 3
+
+	var danger := SynthMacro.new()
+	danger.name = "danger"
+	danger.smoothing_ms = 40.0
+	sound.macros = [danger] as Array[SynthMacro]
+
+	var filter := LowPassFilter.new()
+	follow(filter.cutoff_parameter, 400.0, 3600.0) # 400 Hz, at 1 4000 Hz
+	var drive := OverdriveDistortion.new()
+	follow(drive.get_parameter("drive"), 0.1, 0.7)
+	var voice_effects := EffectChain.new()
+	voice_effects.add_effect(drive)
+	voice_effects.add_effect(filter)
+	sound.effect_chain = voice_effects
+
+	var reverb := Reverb.new()
+	follow(reverb.room_size_parameter, 0.2, 0.7)
+	follow(reverb.mix_parameter, 0.1, 0.35)
+	var master_effects := EffectChain.new()
+	master_effects.add_effect(reverb)
+	sound.master_effect_chain = master_effects
+
+	sound.headroom_db = 6.0
+	player.configuration = sound
+	add_child(player)
+	var note := player.get_context()
+	player.play_note_on_context(note, 45, 0.8)
+
+# The parameter is `base` at danger 0 and `base + amount` at danger 1.
+func follow(parameter: ModulatedParameter, base: float, amount: float) -> void:
+	var source := SynthMacroModSource.new()
+	source.macro = "danger"
+	parameter.base_value = base
+	parameter.mod_amount = amount
+	parameter.source = source
+
+func _process(delta: float) -> void:
+	time += delta
+	player.set_macro("danger", 0.5 - 0.5 * cos(time))
+```
+
+In the inspector the same is: add a `SynthMacro` to the configuration's `macros`, pick `SynthMacroModSource` as the source of a parameter, type the macro's name, and set `mod_amount`.
+
+- **The source** gives `min_value + (max_value - min_value) * macro ^ curve`. `min_value` above `max_value` turns it round. With modulation type Additive (the default) the parameter is `base_value + source * mod_amount`, within `mod_min` and `mod_max`.
+- **The list** on the configuration gives each macro its `default_value` and `smoothing_ms`, at most 16 macros. A source may name a macro that is not listed: it starts at 0 with 20 ms of smoothing.
+- **Smoothing.** A change glides to its target in a straight line over `smoothing_ms`, in steps of 16 frames. Sounding notes and master effects follow. When nothing is sounding, the next note starts at the value without a glide. A ramp that was asked for (`schedule_parameter_ramp`, or a cue bind after its first value) is different: it runs its length also in silence and with the first note, and a late one still ends on `frame + ramp_frames`, though it takes the smoothing time at least. A change to the value such a ramp is heading for gets there over the smoothing time, if that is sooner.
+- **Per player.** All voices of a player share a value. Two players with one configuration each have their own. The value stays when the stream restarts or the player gets another configuration.
+- **On the beat, and offline.** `schedule_macro(name, value, frame)` makes the change at a frame of the audio clock, on `AudioSynthPlayer` and `SynthOfflineMixer` (there with the track first). Of a scheduled and an immediate change the one applied last wins; at the same frame the scheduled one does.
+- **As a parameter name.** `macro.<name>` works in `set_parameter`, `schedule_parameter`, `schedule_parameter_ramp` (which glides over `ramp_frames`, or the smoothing time if that is longer), `has_parameter`, note controls (every note shares the macro, so the control sets it for all of them on that note's frame) and [cue catalog targets](cue-language.md#macro-targets).
+- **Offline renders without a player** (`SynthOfflineRenderer`) use the defaults.
+- **Amplitude.** A macro on the amplitude parameter replaces its envelope, so a released note is faded out in a few milliseconds. To fade a sound that has an envelope, put the macro on an effect's `output_gain`.
+- **Some settings are read only when a note starts** (such as the resonator's pick position); a macro on one of them is heard from the next note.
+- A source added to a sound reaches a player when the configuration is assigned to it again.
 
 ## Note Starts
 
