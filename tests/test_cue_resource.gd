@@ -182,6 +182,6 @@ func export_cues(preset_name: String) -> Array[String]:
 func test_export() -> void:
 	var all := export_cues("all")
 	check("a first-run export obeys the exclude filter and packs each cue once",
-			all == ["a.cue", "addons/godot_synth/cue/demo/forest_demo.cue", "addons/godot_synth/cue/demo/music_clock.cue", "b.cue", "sub/c.cue"], str(all))
+			all == ["a.cue", "addons/godot_synth/cue/demo/forest_demo.cue", "addons/godot_synth/cue/demo/music_clock.cue", "addons/godot_synth/cue/demo/rules_demo.cue", "b.cue", "sub/c.cue"], str(all))
 	var scenes := export_cues("scenes")
 	check("a first-run export of selected scenes packs only their cue, once", scenes == ["a.cue"], str(scenes))

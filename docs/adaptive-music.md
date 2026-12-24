@@ -168,6 +168,70 @@ music.section_changed.connect(func(state: String, section: String) -> void:
 
 The [language reference](cue-language.html#intro-and-outro) has the exact rules.
 
+## Let the cue pick its state
+
+Instead of calling `set_state` from your game logic, report what is happening as params and let the cue decide. The composer then owns the mapping from numbers to music, and no state flickers when a number hovers around a limit.
+
+```cue
+tempo 120
+key D:minor
+
+param danger 0..1 = 0
+param health 0..1 = 1
+
+state explore:
+  n("<0 2 4 2>").scale().s("pad")
+  s("hat*4").gain(0.4)
+
+state combat hold 4:
+  intro 1:
+    s("snare*16").gain(saw.range(0.1, 0.7))
+  s("kick*4")
+  s("~ snare ~ snare")
+  n("0 0 3 4").scale("D2:minor").s("bass").fast(2)
+
+state last_stand:
+  s("kick ~ ~ ~")
+  n("<0 -1>").scale("D2:minor").s("bass")
+  n("7 4 2 0").scale("D4:minor").s("lead").slow(2)
+
+transition * -> combat on bar
+transition * -> explore on bar fade 1
+transition * -> last_stand on beat
+
+when health < 0.2: * -> last_stand
+when danger > 0.6 for 1: explore -> combat
+when danger < 0.3 for 4: combat -> explore
+when health > 0.4: last_stand -> combat
+```
+
+```gdscript
+func _process(_delta: float) -> void:
+    music.set_param("danger", clampf(1.0 - nearest_enemy_distance() / 30.0, 0.0, 1.0))
+    music.set_param("health", player.health / player.max_health)
+```
+
+- `combat` comes when danger has been above 0.6 for a bar, stays at least 4 bars (`hold 4`), and ends once danger has been below 0.3 for 4 bars. Between 0.3 and 0.6 nothing changes.
+- The first rule has priority: while health is below 0.2 the music is `last_stand`, whatever the danger.
+- Every switch uses the pair's `transition`, as `set_state` would.
+- Listen to `state_changed` if the game wants to know. `set_state` still works, for a boss or a cutscene; `music.rules_enabled = false` turns the rules off altogether.
+
+This cue is `cue/demo/rules_demo.cue`: play it in the Cue dock and move the sliders. Without a game, check it with `tools/cue_render.gd` and a scenario of param changes:
+
+```json
+{"duration_cycles": 24, "events": [
+    {"at": 2, "set_param": "danger", "value": 0.9},
+    {"at": 8, "set_param": "danger", "value": 0.1},
+    {"at": 16, "set_param": "health", "value": 0.1}
+]}
+```
+
+```sh
+godot --headless --path project -s ../tools/cue_render.gd -- res://addons/godot_synth/cue/demo/rules_demo.cue --scenario /tmp/fight.json --out /tmp/fight.wav --analysis /tmp/fight_analysis.json
+```
+
+The summary of the analysis lists each switch with the line of the rule that asked for it. The [language reference](cue-language.html#rules-when) has the exact rules.
+
 ## 3. Play your own patches
 
 A cue can play any sound you have made, not only the built-in instruments.
