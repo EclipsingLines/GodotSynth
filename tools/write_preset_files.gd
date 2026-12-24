@@ -66,7 +66,9 @@ func _run() -> void:
 
 func _from_preset(type: String) -> SynthConfiguration:
 	var config: SynthConfiguration
-	if ClassDB.is_parent_class(type, "ResonatorSynthPreset"):
+	if ClassDB.is_parent_class(type, "SynthDrumPreset"):
+		config = SynthDrumConfiguration.new()
+	elif ClassDB.is_parent_class(type, "ResonatorSynthPreset"):
 		config = ResonatorSynthConfiguration.new()
 	else:
 		config = VASynthConfiguration.new()
@@ -144,7 +146,7 @@ func _write_layered(name: String) -> bool:
 
 
 func _write(type: String) -> bool:
-	return _save(_from_preset(type), type.trim_suffix("Preset").to_snake_case(), PRESETS[type])
+	return _save(_from_preset(type), type.trim_prefix("Synth").trim_suffix("Preset").to_snake_case(), PRESETS[type])
 
 
 func _save(config: SynthConfiguration, name: String, entry: Array) -> bool:
