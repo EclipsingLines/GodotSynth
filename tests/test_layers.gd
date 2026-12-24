@@ -694,13 +694,19 @@ func test_note_changes() -> void:
 
 	# A new note_on() on the same context, with its trigger already taken by an
 	# update of the time, as when it arrives while a block is mixed.
-	var again := func(c: SynthNoteContext) -> void:
-		c.note_off(c.get_absolute_time())
-		c.note_on(64, 1.0)
-		c.update_time(c.get_absolute_time())
-	var restarted := changed_note(plain, layered([layer(plain)]), again)
-	check("a note_on() whose trigger was taken is not lost", peak(restarted[1], 0.2) > 0.19 and absf(frequency(restarted[1], 0.15, 0.27) - 329.63) < 1.0,
-			"peak %f, %f Hz" % [peak(restarted[1], 0.2), frequency(restarted[1], 0.15, 0.27)])
+	# Split, so that only a note taken as new one plays the upper layer.
+	var sound := layered([layer(plain, {"key_high": 59}), layer(plain, {"key_low": 60, "transpose": 12})])
+	var playback := SynthAudioStreamPlayback.new()
+	playback.set_sample_rate(SR)
+	var context := playback.queue_note_at(sound, 57.0, 1.0, 0, -1)
+	pull(playback, 4096)
+	context.note_off(context.get_absolute_time())
+	pull(playback, 1024)
+	context.note_on(64, 1.0)
+	context.update_time(context.get_absolute_time())
+	var restarted := mono(pull(playback, 8192))
+	check("a note_on() whose trigger was taken is not lost", not context.is_note_finished() and peak(restarted, 0.1) > 0.19
+			and absf(frequency(restarted, 0.05, 0.18) - 659.26) < 2.0, "peak %f, %s" % [peak(restarted, 0.1), context.get_note_state_name()])
 
 	var high := mixer(layered([layer(va(SINE))]))
 	high.schedule_note(0, 130, 1.0, 0, -1)
@@ -750,6 +756,13 @@ func test_layer_effects() -> void:
 				"differs by %f" % difference(mono(sides[0], side), mono(sides[1], side)))
 	var mean := render(layered([layer(wide)]))
 	check("the mono render of a stereo layered sound", difference(mean, render(wide)) < 1.0e-6, "differs by %f" % difference(mean, render(wide)))
+	# The engine's own mono render, which scripts reach: the mean of its sides.
+	var blocks: Array[PackedFloat32Array] = []
+	for config: SynthConfiguration in [wide, layered([layer(wide)])]:
+		var context := SynthNoteContext.new()
+		context.note_on(57, 1.0)
+		blocks.append(config.create_engine().process_block(4096, context, true))
+	check("and its engine's", difference(blocks[0], blocks[1]) < 1.0e-6 and peak(blocks[0]) > 0.05, "differs by %f" % difference(blocks[0], blocks[1]))
 
 	var tailed := va(SINE, adsr(0.001, 0.03, 0.0, 0.03))
 	tailed.effect_chain = chain([delay(0.3, 0.5)])
@@ -775,7 +788,8 @@ func test_layer_effects() -> void:
 func runaway() -> DelayEffect:
 	var echo := delay(0.01, 0.5)
 	echo.get_parameter("feedback").mod_max = 1.0e12
-	echo.get_parameter("feedback").base_value = 100.0
+	# Far out of range within the note, and still a finite number at its end.
+	echo.get_parameter("feedback").base_value = 4.0
 	return echo
 
 func test_resonator_legato() -> void:
