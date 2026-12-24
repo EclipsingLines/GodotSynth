@@ -176,11 +176,11 @@ static func find_rule(transitions: Array, from: String, to: String) -> Dictionar
 static func has_function(name: String) -> bool:
 	return FUNCTIONS.has(name)
 
-## `seed` applies when the program has no seed line; with `force_seed` it wins over that line.
 ## What "duck" dips to and how many bars it takes back up when the cue does not say.
 const DUCK_TO := 0.4
 const DUCK_OVER := 0.25
 
+## `seed` applies when the program has no seed line; with `force_seed` it wins over that line.
 static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false) -> Dictionary:
 	var items: Array = program_ast.get("items", [])
 	var seed_value := seed

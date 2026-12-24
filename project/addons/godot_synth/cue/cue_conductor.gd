@@ -65,6 +65,7 @@ var _entry: float = 0.0                # where the current state was entered, it
 var _switched_in: bool = false         # it was entered by a switch, not by start()
 var _spans: Array[Dictionary] = []     # {at, state, origin, intro_from} of each state entered
 var _ducker: CueDucker                 # null in a cue without "duck"
+var _bound_gains: Dictionary = {}      # instrument -> {at, from, to, frames}: its bound gain's last ramp
 var _scales: Dictionary = {}           # key text -> CueTheory.parse_scale(text)
 var _pairs: Dictionary                 # {group: PackedStringArray} from CueScan; used by binds
 var _stinger_src: Dictionary = {}      # name -> id of the last instance
@@ -159,6 +160,7 @@ func start(initial: String = "") -> void:
 	_ramps = []
 	_stinger_src = {}
 	_bind_last = {}
+	_bound_gains = {}
 	_log = []
 	_log_dropped = 0
 	_counter = 0
@@ -776,7 +778,8 @@ func _duck_hits(entries: Array[Dictionary]) -> void:
 		var value: Variant = (entry["hap"] as CueHap).value
 		if not value is Dictionary or CueScheduler.velocity_of(value) <= 0.0:
 			continue
-		var ducks := _ducker.ducks_of(String(value.get("s", "")))
+		var inst := String(value.get("s", ""))
+		var ducks := _ducker.ducks_of(inst)
 		if ducks.is_empty():
 			continue
 		var on: float = entry["on"]
@@ -790,9 +793,10 @@ func _duck_hits(entries: Array[Dictionary]) -> void:
 			else:
 				# A step is only a ramp to keep it from clicking: the hit on it is heard as it ends.
 				heard *= float(env["to"]) if env.get("step", false) else _gain_of(env, on)
+		var frame := int(cycle_to_frame.call(on))
+		heard *= minf(1.0, _bound_gain(inst, frame))
 		if heard <= 1.0e-6:
 			continue
-		var frame := int(cycle_to_frame.call(on))
 		for duck: Dictionary in ducks:
 			_ducker.hit(duck["target"], frame, 1.0 - (1.0 - float(duck["to"])) * heard,
 					int(cycle_to_frame.call(on + float(duck["over"]))) - frame)
@@ -941,14 +945,33 @@ func _emit_binds(from_c: float, to_c: float) -> void:
 			continue
 		var first := not _bind_last.has(key)
 		_bind_last[key] = mapped
+		var glide := 0 if first else maxi(DECLICK_FRAMES, window)
+		if level:
+			# What a player's gain does, for "duck": from the gain it has, as the playback ramps it.
+			_bound_gains[inst] = {"at": frame, "from": mapped if first else _bound_gain(inst, frame), "to": mapped, "frames": glide}
 		for group: String in _pairs:
 			if inst in _pairs[group]:
 				if level:
-					sink.level_gain_ramp(group + "/" + inst, mapped, frame, 0 if first else maxi(DECLICK_FRAMES, window))
+					sink.level_gain_ramp(group + "/" + inst, mapped, frame, glide)
 				elif first:
 					sink.param(group + "/" + inst, target, mapped, frame)
 				else:
 					sink.param_ramp(group + "/" + inst, target, mapped, frame, window)
+
+# The bound gain of an instrument at a frame at or after its last ramp's start, 1 without a bind.
+func _bound_gain(inst: String, frame: int) -> float:
+	var ramp: Dictionary = _bound_gains.get(inst, {})
+	if ramp.is_empty():
+		return 1.0
+	var passed := frame - int(ramp["at"])
+	if passed >= int(ramp["frames"]):
+		return ramp["to"]
+	return lerpf(ramp["from"], ramp["to"], maxf(0.0, float(passed) / float(ramp["frames"])))
+
+## Sends what is left of the dips, for a render whose last window is made: its tail comes back up.
+func finish_ducks() -> void:
+	if _ducker != null:
+		_ducker.advance(1 << 62)
 
 func _emit_ramps(to_c: float) -> void:
 	var kept: Array[Dictionary] = []

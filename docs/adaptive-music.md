@@ -255,7 +255,7 @@ state groove:
 - **to**: the gain at the bottom, 0 to 1. Default 0.4.
 - **over**: bars from the bottom back to full, at most 16. Default 0.25. The way down is 256 frames.
 
-Several statements may name one target; where their dips overlap, the deepest counts. A trigger ducks only when it is heard: a layer that is off and a note of velocity 0 do nothing, and while a trigger fades with its layer or in a crossfade its dips fade with it. With `duck * by kick` and `duck * by snare` the kick and the snare duck each other; name the targets to keep the drums steady.
+Several statements may name one target; where their dips overlap, the deepest counts. A trigger ducks only when it is heard: a layer that is off and a note of velocity 0 do nothing, and while a trigger is turned down by a fade of its layer, a crossfade or `bind <trigger>.gain` its dips are smaller by as much (a bound gain above 1 makes them no deeper). With `duck * by kick` and `duck * by snare` the kick and the snare duck each other; name the targets to keep the drums steady.
 
 Sound effects played with `play_quantized` are not ducked and do not trigger. The demo is `cue/demo/duck_demo.cue`.
 

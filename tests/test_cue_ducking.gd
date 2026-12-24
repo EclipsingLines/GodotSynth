@@ -62,8 +62,10 @@ func _initialize() -> void:
 	test_model()
 	test_triggers()
 	test_fades()
+	test_bound_gain()
 	test_windows_and_tempo()
 	test_render()
+	test_render_tail()
 	test_demo()
 	root.add_child.call_deferred(InTree.new(self))
 
@@ -311,6 +313,41 @@ func test_fades() -> void:
 	check("a switch back mid-fade, whatever the windows", runs[0] == runs[1] and runs[0].size() >= 8 and runs[0][0][0] > 0.2,
 			str(apart_at(runs[0], runs[1])))
 
+# A trigger turned down by "bind x.gain" ducks as much as its player lets it be heard.
+func test_bound_gain() -> void:
+	var source := "param p = %s\nbind kick.gain <- p 0..2\nduck pad by kick to 0.2 over 0.001\nstate a:\n  s(\"pad\")\n  s(\"kick*8\")\n"
+	for case: Array in [[0.0, -1.0], [0.25, 0.6], [0.5, 0.2], [1.0, 0.2]]:
+		var c := make(source % case[0])
+		run(c, 1.0)
+		var bottoms := ducks(c, "a/pad").filter(func(e: Array) -> bool: return e[0] < 1.0).map(func(e: Array) -> float: return e[0])
+		var want: Array = [] if case[1] < 0.0 else range(8).map(func(_i: int) -> float: return snappedf(case[1], 0.0001))
+		check("a bound gain of %s" % (2.0 * case[0]), bottoms == want, str(bottoms))
+	# The param moves: in a long window, and in windows shorter than the gain's ramp, where the
+	# next ramp starts while the last one runs.
+	for changes: Array in [[1.0, [[1.0, 0.5]]], [0.0125, [[0.975, 0.4], [0.9875, 0.1], [1.0, 0.5]]]]:
+		var c := make(source % 0.0)
+		run(c, 0.9)
+		for change: Array in changes[1]:
+			run(c, change[0])
+			c.set_param("p", change[1])
+			c.process_window(c.get_scheduled_to(), c.get_scheduled_to() + changes[0])
+		run(c, 2.0, changes[0])
+		var level := (c.sink as SinkScript).of_type("level_gain_ramp").filter(func(e: Dictionary) -> bool: return e["track"] == "a/kick") \
+				.map(func(e: Dictionary) -> Array: return [e["gain"], e["frame"], e["ramp_frames"]])
+		var gain := played(level, 16000)
+		var dips: Dictionary = {}
+		for e: Array in ducks(c, "a/pad"):
+			if e[0] < 1.0:
+				dips[e[1]] = e[0]
+		var wrong: Array = []
+		var partly := 0
+		for f in range(0, 16000, 1000):
+			var want := 1.0 - 0.8 * minf(1.0, gain[f])
+			partly += 1 if want > 0.21 and want < 0.99 else 0
+			if absf(float(dips.get(f, 1.0)) - want) > 0.001:
+				wrong.append([f, dips.get(f, 1.0), want])
+		check("a moving bound gain (windows of %s)" % changes[0], wrong.is_empty() and partly > 0, str([wrong.slice(0, 4), partly]))
+
 func apart_at(a: Array, b: Array) -> Array:
 	for i in mini(a.size(), b.size()):
 		if a[i] != b[i]:
@@ -364,8 +401,10 @@ transition b -> a on beat
 # A bound gain works on both renders: the dips multiply with it, on a stage of their own.
 
 func test_render() -> void:
-	var body := "tempo 120\nparam g = 0.5\nbind pad.gain <- g\n%sstate a:\n  note(\"48\").s(\"pad\")\n  s(\"<~ marker(3,8)>\")\n"
-	var scenario := {"duration_cycles": 2.0, "sample_rate": 22050, "tail_sec": 0.0}
+	# The ducked pad is in a layer that fades out under the hits: the dips multiply with that too.
+	var body := "tempo 120\nparam g = 0.5\nparam d = 1\nbind pad.gain <- g\n%sstate a:\n  s(\"<~ marker(3,8)>\")\n  layer soft when d > 0.5 fade 4:\n    note(\"48\").s(\"pad\")\n"
+	var scenario := {"duration_cycles": 2.0, "sample_rate": 22050, "tail_sec": 0.0,
+			"events": [{"at": 1.0, "set_param": "d", "value": 0.0}]}
 	var plain: Dictionary = RendererScript.render(body % "", scenario, catalog)
 	var ducked: Dictionary = RendererScript.render(body % "duck pad by marker to 0.25 over 0.25\n", scenario, catalog)
 	check("the two render", plain["ok"] and ducked["ok"], str(ducked.get("diagnostics")))
@@ -392,6 +431,24 @@ func test_render() -> void:
 	var after: float = rms.call(wet, bar + bar / 4 + A) / rms.call(dry, bar + bar / 4 + A)
 	check("RMS before, at and after the hit", rms.call(dry, bar) > 0.01 and absf(before - 1.0) < 0.01 and absf(at - 0.26) < 0.03
 			and absf(after - 1.0) < 0.05, str([before, at, after, rms.call(dry, bar)]))
+
+# The render goes on past its last window: the gain still comes back up, from two dips that cross
+# there and from a hit just before the end.
+func test_render_tail() -> void:
+	var body := "tempo 120\n%sstate a:\n  note(\"48\").s(\"pad\")\n  s(\"~ ~ ~ marker\")\n  s(\"~ ~ ~ kick\").gain(0)\n"
+	for case: Array in [[0.8, "duck pad by marker to 0.2 over 0.25\nduck * by marker to 0.6 over 1\n", 1.75], [0.752, "duck pad by marker to 0.2 over 0.25\n", 1.0]]:
+		var scenario := {"duration_cycles": case[0], "sample_rate": 22050, "tail_sec": 4.0}
+		var dry: Dictionary = RendererScript.render(body % "", scenario, catalog)
+		var wet: Dictionary = RendererScript.render(body % case[1], scenario, catalog)
+		var sent: Array = (wet.get("events", []) as Array).filter(func(e: Dictionary) -> bool: return e["type"] == "duck_gain_ramp")
+		var ok: bool = dry["ok"] and wet["ok"] and not sent.is_empty() and sent.back()["gain"] == 1.0
+		var worst := 0.0
+		if ok:
+			var full := roundi(float(case[2]) * 44100) + A * 2
+			for i in range(full, mini((wet["frames"] as PackedVector2Array).size(), full + 4000)):
+				worst = maxf(worst, absf(wet["frames"][i].x - dry["frames"][i].x))
+			ok = (wet["frames"] as PackedVector2Array).size() > full + 4000 and worst < 0.002
+		check("the tail of a render of %s bars comes back up" % case[0], ok, str([sent.slice(-2), worst]))
 
 func test_demo() -> void:
 	var source := FileAccess.get_file_as_string(DEMO)
