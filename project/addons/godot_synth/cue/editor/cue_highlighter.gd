@@ -87,7 +87,7 @@ func scan(line: String) -> Array:
 				i += 1
 			var word := line.substr(start, i - start)
 			var kind := "text"
-			if _keywords.has(word) or words.has(word):
+			if _keywords.has(word) or words.has(word) and _is_clause(line, start, word):
 				kind = "keyword"
 				in_bind = in_bind or word == "bind"
 			elif in_bind and _instruments.has(word) and i < length and line[i] == ".":
@@ -104,11 +104,25 @@ func scan(line: String) -> Array:
 	return spans
 
 
+# "when", "for" and "hold" may also be names: the statement starts its line, and a clause has a
+# number after it.
+static func _is_clause(line: String, start: int, word: String) -> bool:
+	if word == "when" and line.begins_with("when"):
+		return start == 0
+	if word != "for" and word != "hold":
+		return true
+	var after := line.substr(start + word.length())
+	var rest := after.strip_edges(true, false)
+	return rest.length() < after.length() and rest != "" \
+			and (_is_digit(rest.unicode_at(0)) or rest.length() > 1 and rest[0] == "-" and _is_digit(rest.unicode_at(1)))
+
+
 static func _words_here(line: String) -> PackedStringArray:
-	if line.begins_with("when "):
+	var first := line.replace("\t", " ").get_slice(" ", 0)
+	if first == "when":
 		return ["when", "for"]
-	if line.begins_with("state "):
-		return ["hold"] if line.strip_edges().trim_prefix("state").strip_edges().get_slice(" ", 1) == "hold" else []
+	if first == "state":
+		return ["hold"]
 	for word: String in ["key", "chords"]:
 		var after_word := line.trim_prefix("  ").trim_prefix(word)
 		# The setting, at the top of a file or in a state, not a let of that name.
