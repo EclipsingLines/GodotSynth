@@ -76,6 +76,7 @@ void SynthStringResonator::reset() {
 	fade_end = 0;
 	join_end = 0;
 	last_input = 0.0f;
+	input_slope = 0.0f;
 	last_open = 1.0f;
 }
 
@@ -115,12 +116,20 @@ void SynthStringResonator::fade_string() {
 	for (int i = 0; i < length; i++) {
 		const float window = 0.5f + 0.5f * std::cos(static_cast<float>(Math::PI) * i / length);
 		const float before = i < left ? fade[fade_at + i] : 0.0f;
-		fade[i] = before + tick(0.0f) * mix.value * window;
+		// Its input goes out under the same window: cut off at once, the step
+		// would come back a period later. It goes on in its direction for a few
+		// samples, so that there is no corner either. Only the string is kept,
+		// the input of the new note is heard as it is.
+		const float ahead = SLOPE_SAMPLES * (1.0f - std::exp(-(i + 1) / SLOPE_SAMPLES));
+		const float input = held ? (last_input + input_slope * ahead) * window : 0.0f;
+		const float string = tick(input) - input * last_open;
+		fade[i] = before + string * mix.value * window;
 	}
 	fade_at = 0;
 	fade_end = length;
 	join_end = held ? length : 0;
 	last_input = 0.0f;
+	input_slope = 0.0f;
 	clear_string();
 }
 
@@ -272,14 +281,12 @@ float SynthStringResonator::process_sample(float sample, const Ref<SynthNoteCont
 	float offset = 0.0f;
 	float weight = 0.0f;
 	if (join_at < join_end) {
-		if (join_at == 0) {
-			join_offset = std::isfinite(sample) ? sample : 0.0f;
-		}
 		weight = 0.5f + 0.5f * std::cos(static_cast<float>(Math::PI) * join_at / join_end);
-		offset = join_offset * weight;
+		offset = std::isfinite(sample) ? sample * weight : 0.0f;
 		join_at++;
 	}
 	const float wet = tick(sample, offset, weight);
+	input_slope = sample - last_input;
 	last_input = sample;
 	ringing = ringing || sample != 0.0f;
 	const float blend = mix.value;

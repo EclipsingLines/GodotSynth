@@ -361,6 +361,63 @@ func test_held_takeover() -> void:
 				check("no step when a held note is taken, mode %d, damping %s, seed %d" % [mode, damping, seed],
 						worst < allowed * 1.3, "%.5f at the note or a period later, %.5f before" % [worst, allowed])
 
+# The same with the string above its exciter, where the old string's period is
+# shorter than the fade.
+func test_transposed_takeover() -> void:
+	for mode: int in [1, 0]:
+		for transpose: float in [7.0, 12.0]:
+			for damping: float in [0.1, 0.3]:
+				for seed: int in [0, 4]:
+					var config := va(SINE, 0.01, 0.5, string_fx({"decay": 1.0, "damping": damping, "transpose": transpose}))
+					config.voice_mode = mode
+					config.mod_update_rate = 1
+					config.amplitude_modulation.mod_amount = 0.2
+					config.amplitude_modulation.source.attack = 0.01
+					var worst := 0.0
+					for on: int in [22050, 22075, 22100, 22125]:
+						var s := seeded(config, [[0, 2 * SR, 69, seed], [on, 2 * SR, 72, seed]], on + 2000)
+						var alone := seeded(config, [[on, 2 * SR, 72, seed]], on + 2000)
+						var steady := maxf(roughness(s, on - 4000, on), roughness(alone, on, alone.size()))
+						worst = maxf(worst, roughness(s, on - 2, on + 600) / steady)
+					check("no step when a transposed string is taken, mode %d, transpose %s, damping %s, seed %d"
+							% [mode, transpose, damping, seed], worst < 1.6, "%.2f times the steady tone's" % worst)
+
+# An exciter that has ended needs no leading over: a pluck that takes a loud
+# string is the pluck alone, once the old string has faded.
+func test_pluck_takeover() -> void:
+	var config := va(1, 0.02, 0.0, string_fx({"decay": 6.0, "damping": 0.0}))
+	config.reset_phase_on_note = true
+	config.amplitude_modulation.mod_amount = 1.0
+	config.amplitude_modulation.source.attack = 0.0
+	var on := int(0.3 * SR)
+	var s := mix(config, [[0, 4 * SR, 57], [on, 4 * SR, 60]], on + SR / 2, 1)
+	var alone := mix(config, [[on, 4 * SR, 60]], on + SR / 2, 1)
+	var from := on + int(0.005 * SR)
+	var apart := difference(s.slice(from), alone.slice(from))
+	check("a pluck that takes a loud string is not led over", apart == 0.0 and peak(s, on - 500, on) > 0.7,
+			"%f apart, old peak %.3f" % [apart, peak(s, on - 500, on)])
+
+# Both sides of a stereo voice start a seeded note with nothing left in them.
+func test_seeded_stereo() -> void:
+	var echo := DelayEffect.new()
+	var config := va(SAW, 0.02, 0.0, echo)
+	config.unison = 3
+	config.unison_spread = 1.0
+	var on := SR
+	var render := func(notes: Array) -> PackedVector2Array:
+		var mixer := SynthOfflineMixer.new()
+		mixer.init(SR)
+		var track := mixer.add_track(config, 1)
+		for n: Array in notes:
+			mixer.schedule_note(track, n[1], 1.0, n[0], 4 * SR, {"seed": n[2]})
+		return mixer.render(on + SR)
+	var s: PackedVector2Array = render.call([[0, 45, 3], [on, 57, 5]])
+	var alone: PackedVector2Array = render.call([[on, 57, 5]])
+	var sides := Vector2.ZERO
+	for i in range(on, s.size()):
+		sides = sides.max((s[i] - alone[i]).abs())
+	check("a seeded stereo note repeats on both sides", sides == Vector2.ZERO, str(sides))
+
 # The harmonics of the highest notes must not grow at high rates.
 func test_high_rates() -> void:
 	for sr: int in [96000, 192000]:
@@ -632,6 +689,9 @@ func _initialize() -> void:
 	test_seeded_steal()
 	test_held_takeover()
 	test_high_rates()
+	test_transposed_takeover()
+	test_pluck_takeover()
+	test_seeded_stereo()
 	test_key_tracking()
 	await test_published_pitch()
 	print("%d failures" % failures.size())

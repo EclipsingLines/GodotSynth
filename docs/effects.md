@@ -189,7 +189,7 @@ func _ready() -> void:
 - A note off does not damp the string. It rings for `decay`, and the voice is busy that long, so long decays need more polyphony.
 - A held input at the resonance is faded out as the string nears full scale, so it cannot run away.
 - In a master chain it is a fixed resonator at note 60, tuned with `transpose`.
-- The exciter decides the level. A held input can reach a few dB over full scale on a high note with a long decay. A burst of fixed length gives high notes more periods, so they come out louder; a low-pass before the string evens that out, as in the `plucked_string` preset.
+- The exciter decides the level. A held input can reach a few dB over full scale on a high note with a long decay. With `damping` 0 a loud exciter gets harsh on high notes: for a pure tone, turn the exciter down or the damping up. A burst of fixed length gives high notes more periods, so they come out louder; a low-pass before the string evens that out, as in the `plucked_string` preset.
 
 ### Delay Effects
 

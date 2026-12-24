@@ -41,6 +41,7 @@ private:
 	static constexpr float SMOOTHING_SECONDS = 0.005f; // Of pitch and parameters
 	static constexpr float FADE_SECONDS = 0.004f; // The old string at a new note
 	static constexpr float KNEE = 0.7f;
+	static constexpr float SLOPE_SAMPLES = 8.0f; // See fade_string()
 	// The all-pass delays by ALLPASS_MIN to ALLPASS_MIN + 1 samples.
 	static constexpr float ALLPASS_MIN = 0.35f;
 
@@ -65,14 +66,15 @@ private:
 
 	DelayLine line;
 	std::vector<float> fade; // What is left of the string before the last note
-	// A note that takes over while the input still sounds: the input steps into
-	// an empty string, and the string forgets how far it had faded the input
-	// out. Both are led over during the first samples, as many as the fade.
+	// A note that takes over while the input still sounds: the input would step
+	// into an empty string, and the string forgets how far it had faded the input
+	// out. So the input fades into the new string, and the fade-out of the input
+	// goes on from where it was, over as many samples as the old string fades.
 	int join_at = 0;
 	int join_end = 0;
-	float join_offset = 0.0f; // The input's first value, kept out of the line
 	float join_open = 1.0f; // How open the input was before the note
 	float last_input = 0.0f;
+	float input_slope = 0.0f; // Of the last two samples
 	float last_open = 1.0f;
 	int fade_at = 0;
 	int fade_end = 0;
@@ -114,7 +116,8 @@ private:
 	void update(const Ref<SynthNoteContext> &p_context);
 	void tune(float p_pitch, float p_decay, float p_damping);
 	// One sample of the string. p_input excites it. p_weight goes from 1 to 0
-	// after a takeover, and p_offset is heard but not put into the line.
+	// after a takeover, and p_offset of the input is heard but not put into the
+	// line.
 	float tick(float p_input, float p_offset = 0.0f, float p_weight = 0.0f);
 	// Renders what the string would still play into the fade, and empties it.
 	void fade_string();
