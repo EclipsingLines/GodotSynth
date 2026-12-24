@@ -32,6 +32,8 @@ class State:
 	## What the picture was made from, "" while there is none.
 	var rendered: String = ""
 	var error: String = ""
+	## Why there is no picture of a text that reads fine. Reading the text again does not clear it.
+	var render_error: String = ""
 	var pixels_per_cycle: float = 0.0
 	var scroll := Vector2.ZERO
 	var playhead: float = 0.0
@@ -183,6 +185,7 @@ func preview() -> void:
 		return
 	_note = ""
 	_close_summary()
+	_state.render_error = ""
 	var source := _entry.editor.get_text()
 	var catalog := CatalogScript.load_project()
 	if not _compile(source, catalog):
@@ -212,7 +215,7 @@ func preview() -> void:
 				_state.roles[name] = catalog.role(name)
 	job.set_meta("rendered", _key(source, scenario))
 	if _rendering != null and _rendering != _state:
-		_rendering.error = "Its render gave way to another tab's: press Preview again."
+		_rendering.render_error = "Its render gave way to another tab's: press Preview again."
 	_rendering = _state
 	_render.request(job)
 	set_process(true)
@@ -251,7 +254,10 @@ func current_scenario() -> Dictionary:
 func copy_scenario() -> void:
 	if _state == null:
 		return
-	_compile(_entry.editor.get_text(), CatalogScript.load_project(), true)
+	if not _compile(_entry.editor.get_text(), CatalogScript.load_project()):
+		_note = "The scenario was not copied: the text has errors."
+		_refresh()
+		return
 	DisplayServer.clipboard_set(JSON.stringify(current_scenario(), "\t", false))
 	_note = "The scenario is on the clipboard."
 	_refresh()
@@ -261,6 +267,7 @@ func set_bars(bars: int) -> void:
 	if _state == null or bars == _state.bars:
 		return
 	_state.bars = clampi(bars, 1, ModelScript.SCENARIO_MAX_BARS)
+	_state.render_error = ""
 	bars_box.set_value_no_signal(_state.bars)
 	if not _state.edited:
 		_default_markers()
@@ -512,6 +519,7 @@ func _on_text_changed() -> void:
 	# What was wrong may be gone; Preview says again.
 	if _state != null:
 		_state.error = ""
+		_state.render_error = ""
 	_refresh()
 
 
@@ -535,13 +543,14 @@ func _on_rendered(job: TaskScript.Job) -> void:
 	if state == null:
 		return
 	if not done.result.get("ok", false):
-		state.error = _render_error(state, done.result.get("diagnostics", []))
+		state.render_error = _render_error(state, done.result.get("diagnostics", []))
 		state.model = {}
 		state.result = {}
 		state.wav = null
 		state.rendered = ""
 	else:
 		state.error = ""
+		state.render_error = ""
 		state.model = done.model
 		state.result = done.result
 		state.wav = done.wav
@@ -602,6 +611,9 @@ func _refresh() -> void:
 			message = "Rendering..."
 		elif _state.error != "":
 			message = _state.error
+			color = "error_color"
+		elif _state.render_error != "":
+			message = _state.render_error
 			color = "error_color"
 		elif _state.model.is_empty():
 			message = "Press Preview to see what this cue plays."

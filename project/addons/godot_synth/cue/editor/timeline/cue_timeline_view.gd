@@ -25,6 +25,8 @@ const MARKERS := 18.0
 const DRUM_HEIGHT := 12.0
 const PITCHED_HEIGHT := 22.0
 const DRAG_DISTANCE := 4.0
+## The narrowest note that gets a mark at its start, in pixels.
+const MARK_FROM := 4.0
 
 var model: Dictionary = {}
 var markers: Array = []
@@ -46,6 +48,8 @@ var selected: int = -1
 ## What the last draw made, for tests: a {lane, note, rect, outlined} per note and the state names.
 var drawn: Array[Dictionary] = []
 var drawn_states: PackedStringArray = []
+## The filled rectangles the last draw made for notes, in order: [rect, colour].
+var painted: Array[Array] = []
 
 var _head := Control.new()
 var _lanes: Array = []   # [top, height] per lane, before scrolling
@@ -203,6 +207,7 @@ func _text(at: Vector2, text: String, color: Color, width: float = INF) -> void:
 func _draw() -> void:
 	drawn.clear()
 	drawn_states.clear()
+	painted.clear()
 	var colors := _colors()
 	var factor := scale_factor()
 	_fix_scroll()
@@ -336,13 +341,21 @@ func _draw_notes(colors: Dictionary, from: float, to: float) -> void:
 			if outlined:
 				draw_rect(rect, Color(color, 0.6), false)
 				continue
-			draw_rect(rect, Color(color, 0.45 + 0.55 * clampf(note["velocity"], 0.0, 1.0)))
-			# The start stands out from a longer note under it, and from the one before.
-			draw_rect(Rect2(rect.position, Vector2(1, rect.size.y)), colors["background"])
+			_paint(rect, Color(color, 0.45 + 0.55 * clampf(note["velocity"], 0.0, 1.0)))
+			# Marks where a note starts, and where one inside a longer note ends. A darker shade
+			# inside the note, and only in a note wide enough: nothing is ever painted out.
 			var end: float = reached.get(row, -INF)
-			if rect.end.x < end - 0.5:
-				draw_rect(Rect2(rect.end.x - 1, rect.position.y, 1, rect.size.y), colors["background"])
 			reached[row] = maxf(end, rect.end.x)
+			if rect.size.x >= MARK_FROM:
+				var shade := color.darkened(0.45)
+				_paint(Rect2(rect.position, Vector2(1, rect.size.y)), shade)
+				if rect.end.x < end - 0.5:
+					_paint(Rect2(rect.end.x - 1, rect.position.y, 1, rect.size.y), shade)
+
+
+func _paint(rect: Rect2, color: Color) -> void:
+	painted.append([rect, color])
+	draw_rect(rect, color)
 
 
 ## Where a note of lane `index` is drawn, with the present zoom and scroll.

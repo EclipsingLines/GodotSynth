@@ -42,6 +42,8 @@ const OVERLAP := "state a:\n  stack(s(\"hat\"), s(\"hat*8\"))\n  n(\"0\").s(\"pa
 const KICKS := "state a:\n  s(\"kick*2\")\n  s(\"kick(3,8)\")\n"
 const LAYER := "param p 0..1 = 0\nstate a:\n  s(\"kick\")\n  layer l when p > 0.5:\n    n(\"0 1\").s(\"bass\")\n"
 const HELD := "state a:\n  n(\"0\").s(\"pad\").slow(16)\nstate b:\n  s(\"kick\")\ntransition a -> b on bar fade 1\n"
+const BACK := "state a:\n  n(\"0\").s(\"pad\").slow(8)\nstate b:\n  s(\"kick*4\")\ntransition a -> b on bar fade 4\ntransition b -> a on bar fade 1\n"
+const DENSE := "state a:\n  s(\"hat*16\")\n  stack(s(\"kick\"), s(\"kick*8\"))\n"
 const WALTZ := "tempo 120 3/4\nstate a:\n  s(\"kick\")\n"
 # No noise in these sounds, so that two renders are alike to the sample.
 const STEADY := "state a:\n  s(\"kick*4\")\n  n(\"0 3\").s(\"bass\")\n  n(\"0 2 4\").s(\"pad\")\n"
@@ -242,6 +244,10 @@ func shown(name: String, text: String, bars: int) -> void:
 
 
 # How many notes of the model in view differ on screen: those of one pitch, place and length are one.
+static func columns(rect: Rect2) -> Array:
+	return range(ceili(rect.position.x - 0.5), ceili(rect.end.x - 0.5))
+
+
 func unlike(model: Dictionary) -> int:
 	var found := {}
 	for row: Dictionary in model["lanes"]:
@@ -290,6 +296,44 @@ func test_drawing() -> void:
 	var held: Array = lane(timeline.model(), "pad")["notes"]
 	var faded: float = timeline.model()["switches"][0]["at"] + 1.0
 	check("a note ends where its state has faded out", is_equal_approx(held[0]["end"], faded), "%s, not %s" % [held[0]["end"], faded])
+
+	await shown("back", BACK, 20)
+	timeline.remove_marker(0)
+	timeline.add_marker("set_state", "b", 4.0)
+	timeline.add_marker("set_state", "a", 6.0)
+	timeline.preview()
+	await rendered()
+	var heard: Array = lane(timeline.model(), "pad")["notes"].filter(func(n: Dictionary) -> bool:
+		return absf(n["start"] - 6.0) < 0.01)
+	check("a state that comes back during its fade keeps its notes", heard.size() == 1
+			and is_equal_approx(heard[0]["end"], 14.0), str(lane(timeline.model(), "pad")["notes"]))
+
+	await shown("dense", DENSE, 64)
+	var view := timeline.view
+	for ppc: float in [0.0, 8.0, 17.0, 40.0, 130.0, 600.0]:
+		view.pixels_per_cycle = ppc
+		view.queue_redraw()
+		await frames(2)
+		# Pixel columns by row: those the notes cover, and what colour each has in the end.
+		var wanted := {}
+		for d: Dictionary in view.drawn:
+			for x: int in columns(d["rect"]):
+				wanted[Vector2i(x, roundi(d["rect"].position.y))] = true
+		var shade := {}
+		for p: Array in view.painted:
+			for x: int in columns(p[0]):
+				shade[Vector2i(x, roundi(p[0].position.y))] = p[1]
+		var background: Color = view._colors()["background"]
+		var lost := wanted.keys().filter(func(at: Vector2i) -> bool:
+			return not shade.has(at) or Color(shade[at], 1.0).is_equal_approx(Color(background, 1.0)))
+		check("no note is painted out at %d px a bar" % ppc, lost.is_empty() and not wanted.is_empty(),
+				"%d of %d columns" % [lost.size(), wanted.size()])
+		if ppc < 100.0:
+			continue
+		var unmarked := view.drawn.filter(func(d: Dictionary) -> bool:
+			return not view.painted.any(func(p: Array) -> bool:
+				return p[0].size.x == 1.0 and p[0].position == d["rect"].position and p[1] != background))
+		check("each start is marked at %d px a bar" % ppc, unmarked.is_empty(), "%d of %d" % [unmarked.size(), view.drawn.size()])
 
 	await shown("states", CUE, 16)
 	# Calm (2 s a bar) until bar 9, then the fight at twice the tempo.
@@ -496,6 +540,32 @@ func test_panel() -> void:
 	timeline._close_summary()
 	check("the first tab has its picture still", notes_of(timeline.model()) > 0 and timeline.view.pixels_per_cycle == ppc)
 
+	var away := open_cue("away", CUE)
+	await frames(2)
+	timeline.preview()
+	await rendered()
+	timeline.export_wav(DIR + "/away")
+	var elsewhere := open_cue("elsewhere", CUE)
+	await rendered()
+	await frames(2)
+	check("a summary stays with its tab", not timeline.summary_box.visible)
+	timeline.set_bars(128)
+	timeline.preview()
+	open_cue("away", CUE)
+	await frames(2)
+	timeline.preview()
+	await rendered()
+	open_cue("elsewhere", CUE)
+	await frames(3)
+	check("a render that gave way is said so on its tab", timeline.status_label.text.contains("gave way"),
+			timeline.status_label.text)
+	elsewhere.editor.code.text = BAD
+	elsewhere.editor.code.text_changed.emit()
+	timeline.copy_scenario()
+	check("copying from a text with errors says so", timeline.status_label.text.contains("not copied"),
+			timeline.status_label.text)
+	panel.close(elsewhere)
+	panel.close(away)
 	var quiet := open_cue("quiet", EMPTY)
 	await frames(2)
 	timeline.preview()

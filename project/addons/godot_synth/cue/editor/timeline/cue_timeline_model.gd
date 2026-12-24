@@ -79,9 +79,7 @@ static func build(result: Dictionary, instruments: Dictionary) -> Dictionary:
 		length = maxf(length, float(note["end"]))
 		(lanes[name]["notes"] as Array).append(note)
 
-	for entry: Dictionary in result.get("log", []):
-		if entry.get("type", "") == "switch" and float(entry.get("fade", 0.0)) > 0.0 and entry["from"] != entry["to"]:
-			_cut_at_fade_end(lanes, String(entry["from"]), float(entry["cycle"]) + float(entry["fade"]))
+	_cut_where_silent(lanes, result.get("events", []), tempo_map, sample_rate)
 
 	var ordered: Array = lanes.values()
 	for lane: Dictionary in ordered:
@@ -197,12 +195,33 @@ static func marker_label(marker: Dictionary) -> String:
 	return "%s = %s" % [marker["name"], String.num(float(marker["value"]), 2)]
 
 
-# A state that has faded out is silent, however long its notes are written.
-static func _cut_at_fade_end(lanes: Dictionary, state: String, at: float) -> void:
+# Ends a note where its state's gain has reached 0 and nothing raises it again while the note is
+# held: a state that comes back, also in the middle of its fade, makes held notes heard again.
+# Layers have gains of their own and are left as written.
+static func _cut_where_silent(lanes: Dictionary, events: Array, tempo_map: Array, sample_rate: int) -> void:
+	var ramps: Dictionary = {}   # group -> [[frame, order, gain, ramp_frames]]
+	for i: int in events.size():
+		var event: Dictionary = events[i]
+		if event["type"] == "gain_ramp":
+			(ramps.get_or_add(event["group"], []) as Array).append(
+					[int(event["frame"]), i, float(event["gain"]), int(event["ramp_frames"])])
+	for group: String in ramps:
+		(ramps[group] as Array).sort()   # as they are applied: by frame, then as they were sent
 	for lane: Dictionary in lanes.values():
 		for note: Dictionary in lane["notes"]:
-			if String(note["group"]).get_slice("#", 0) == state and note["start"] < at - 1e-4 and note["end"] > at:
-				note["end"] = at
+			var of_group: Array = ramps.get(note["group"], [])
+			var off := cycle_to_frame(tempo_map, sample_rate, note["end"])
+			var silent_from := -1
+			for i: int in range(of_group.size() - 1, -1, -1):
+				if of_group[i][0] >= off:
+					continue
+				if of_group[i][2] > 0.0:
+					break
+				silent_from = of_group[i][0] + of_group[i][3]
+			if silent_from >= 0 and silent_from < off:
+				var at := frame_to_cycle(tempo_map, sample_rate, silent_from)
+				if at > float(note["start"]):
+					note["end"] = at
 
 
 static func _lane(name: String, info: Dictionary) -> Dictionary:
