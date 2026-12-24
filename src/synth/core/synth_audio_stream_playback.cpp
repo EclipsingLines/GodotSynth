@@ -262,6 +262,25 @@ bool SynthAudioStreamPlayback::queue_gain_ramp(float p_gain, int64_t p_frame, in
 	return push_event(event);
 }
 
+SynthNoteEvent SynthAudioStreamPlayback::tempo_event(double p_bpm, int64_t p_frame, double p_beat) {
+	SynthNoteEvent event;
+	event.type = SynthNoteEvent::SET_TEMPO;
+	event.frame = p_frame < 0 ? -1 : p_frame;
+	event.anchor_frame = p_frame;
+	event.bpm = p_bpm;
+	event.beat = p_beat;
+	return event;
+}
+
+bool SynthAudioStreamPlayback::queue_tempo(double p_bpm, int64_t p_frame, double p_beat) {
+	SynthNoteEvent event = tempo_event(p_bpm, p_frame, p_beat);
+	// A position given for a frame that has passed is not a late event.
+	if (event.frame >= 0 && event.frame < get_mixed_frames()) {
+		event.frame = -1;
+	}
+	return push_event(event);
+}
+
 // ---------------------------------------------------------------------------
 // Event queue
 // ---------------------------------------------------------------------------
@@ -464,6 +483,17 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 				macro_owner->set_target(p_event.macro, CLAMP(p_event.value, 0.0f, 1.0f), p_event.frame, p_event.ramp_frames, sample_rate);
 				macro_owner->keep_value(p_event.macro);
 			}
+			break;
+		case SynthNoteEvent::SET_TEMPO:
+			// p_event.frame is the frame it is applied on.
+			if (std::isnan(p_event.beat)) {
+				tempo.anchor_beat += (double)(p_event.frame - tempo.anchor_frame) * tempo.bpm / (60.0 * sample_rate);
+				tempo.anchor_frame = p_event.frame;
+			} else {
+				tempo.anchor_beat = p_event.beat;
+				tempo.anchor_frame = p_event.anchor_frame;
+			}
+			tempo.bpm = p_event.bpm;
 			break;
 		case SynthNoteEvent::SET_MASTER_CHAIN:
 			// Applied in process_events and never queued as pending.
@@ -844,6 +874,7 @@ void SynthAudioStreamPlayback::render(AudioFrame *p_buffer, float p_rate_scale, 
 			}
 		}
 		const bool voiced = active_voice_count > 0;
+		chunk_frame = position;
 		mix_chunk(p_buffer + done, frames);
 		if (values != nullptr && voiced) {
 			int last = frames - 1;
@@ -901,6 +932,7 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames) {
 
 		if (voice.is_valid()) {
 			voice->follow_pitch(pitch_target, pitch_step);
+			voice->follow_tempo(tempo, chunk_frame, sample_rate);
 			voice->render(voice_buffer, p_frames, now);
 			// Before the sum: one bad voice must not reach the master chain.
 			bool flush = false;
@@ -940,6 +972,7 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames) {
 	mixed_sides = panned;
 
 	// Master effect chain (or a plain copy to both sides), then the output stage.
+	master_bus.follow_tempo({ tempo, start, chunk_frame, sample_rate });
 	non_finite += master_bus.process(mono_mix, out_left, out_right, p_frames, start, time_per_frame, voices_playing,
 			panned ? side_left : nullptr, panned ? side_right : nullptr);
 	master_bypassed.store(master_bus.is_bypassed(), std::memory_order_relaxed);

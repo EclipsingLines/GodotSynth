@@ -33,8 +33,9 @@ public:
 	 * @param p_release_at Time of note_off in seconds; negative holds the note.
 	 * @param p_sample_rate Sample rate in Hz.
 	 * @param p_block_size Samples per processing block (note_off lands on a block boundary).
+	 * @param p_tempo Tempo in BPM, for what is in beats. Beat 0 is the first sample.
 	 */
-	static PackedFloat32Array render_note(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity, double p_duration, double p_release_at = -1.0, float p_sample_rate = 44100.0f, int p_block_size = 512);
+	static PackedFloat32Array render_note(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity, double p_duration, double p_release_at = -1.0, float p_sample_rate = 44100.0f, int p_block_size = 512, double p_tempo = 120.0);
 
 	/**
 	 * @brief Renders one note as stereo frames (x = left, y = right), through
@@ -45,7 +46,7 @@ public:
 	 * applies headroom_db and soft_clip. Unlike the live mix it does not hard
 	 * clamp, so a configuration that would clip shows peaks above 1.
 	 */
-	static PackedVector2Array render_note_stereo(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity, double p_duration, double p_release_at = -1.0, float p_sample_rate = 44100.0f, int p_block_size = 512);
+	static PackedVector2Array render_note_stereo(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity, double p_duration, double p_release_at = -1.0, float p_sample_rate = 44100.0f, int p_block_size = 512, double p_tempo = 120.0);
 
 	/// Bad samples silenced by all render_note_stereo() calls so far.
 	// A bad voice sample counts once, a bad master sample once per channel

@@ -25,8 +25,9 @@
 			<param index="4" name="release_at" type="float" default="-1.0" />
 			<param index="5" name="sample_rate" type="float" default="44100.0" />
 			<param index="6" name="block_size" type="int" default="512" />
+			<param index="7" name="tempo" type="float" default="120.0" />
 			<description>
-				Renders one note as mono samples. [param note] is a MIDI note number, [param velocity] 0 to 1, [param duration] the length in seconds, [param release_at] the note-off time in seconds (negative holds the note; it takes effect on the first sample at or after that time) and [param sample_rate] is in Hz. [param block_size] is the number of samples per processing block. The master effect chain, headroom and clip stage are not applied, and bad samples are returned as they are.
+				Renders one note as mono samples. [param note] is a MIDI note number, [param velocity] 0 to 1, [param duration] the length in seconds, [param release_at] the note-off time in seconds (negative holds the note; it takes effect on the first sample at or after that time) and [param sample_rate] is in Hz. [param block_size] is the number of samples per processing block. The master effect chain, headroom and clip stage are not applied, and bad samples are returned as they are. [param tempo] in BPM is for what is in beats; beat 0 is the first sample.
 			</description>
 		</method>
 		<method name="render_note_stereo" qualifiers="static">
@@ -38,6 +39,7 @@
 			<param index="4" name="release_at" type="float" default="-1.0" />
 			<param index="5" name="sample_rate" type="float" default="44100.0" />
 			<param index="6" name="block_size" type="int" default="512" />
+			<param index="7" name="tempo" type="float" default="120.0" />
 			<description>
 				Like [method render_note], but with bad samples silenced as in live playback, then the configuration's [member SynthConfiguration.master_effect_chain], [member SynthConfiguration.headroom_db] and, if set, [member SynthConfiguration.soft_clip]. Returns stereo frames (x left, y right). There is no hard clamp, so a sound that would clip shows peaks above 1. A [param block_size] above 512 counts as 512.
 			</description>

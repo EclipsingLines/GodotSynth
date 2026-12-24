@@ -140,6 +140,8 @@ The Q values in the notch column are for the default `bandwidth` of 0.5.
 - Multi-Tap Delay: Multiple delay taps
 - Tape Delay: Tape-style delay with wow and flutter
 
+`DelayEffect`, `PingPongDelay` and `TapeDelay` can echo in beats of the music: set `delay_beats` (0.75 is a dotted eighth), and the echo follows the tempo of the player. See [In Time With the Music](modulation.md#in-time-with-the-music). The other delays keep to their time in seconds.
+
 The delays read whole samples while the delay time holds still and interpolate between samples while it is swept, so a sweep doesn't step.
 
 Filtered Delay and Tape Delay send each echo through a low-pass and a high-pass, and their echoes die away at every feedback setting. Filtered Delay's `resonance` boosts and soft clips the echoes you hear but not what is fed back.

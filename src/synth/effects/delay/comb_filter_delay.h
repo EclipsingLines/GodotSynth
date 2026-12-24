@@ -24,6 +24,7 @@ protected:
 	// Shows polarity as a choice in the inspector.
 	void _validate_property(PropertyInfo &p_property) const;
 	int get_line_samples() const override;
+	bool has_delay_beats() const override { return false; }
 
 public:
 	CombFilterDelay();

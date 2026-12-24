@@ -188,6 +188,58 @@ public:
 	}
 };
 
+// A delay time in beats: how long it is at a tempo, and the read that changes
+// over to a new length without a click.
+class SyncedDelay {
+	static constexpr float FADE_SECONDS = 0.03f;
+
+	float from = 0.0f; // Samples read now; 0: nothing read since reset()
+	float to = 0.0f;
+	int fade_at = 0; // Samples of the fade done; 0: none
+	int fade_length = 1;
+
+public:
+	// The longest echo: a longer one is halved until it fits, which keeps it on
+	// the grid. The line of a synced delay holds this much.
+	static constexpr float MAX_SECONDS = 4.0f;
+
+	static float seconds(float p_beats, double p_bpm) {
+		double result = p_beats * 60.0 / p_bpm;
+		while (result > MAX_SECONDS) {
+			result *= 0.5;
+		}
+		return (float)result;
+	}
+
+	void reset() {
+		from = 0.0f;
+		fade_at = 0;
+	}
+
+	// p_target is the synced length in whole samples, p_offset what modulation
+	// adds to it.
+	float read(const DelayLine &p_line, float p_target, float p_offset, float p_sample_rate) {
+		if (from <= 0.0f) {
+			from = p_target;
+		} else if (fade_at == 0 && p_target != from) {
+			to = p_target;
+			fade_length = static_cast<int>(FADE_SECONDS * p_sample_rate) + 1;
+			fade_at = 1;
+		}
+		if (fade_at == 0) {
+			return p_line.read_linear(from + p_offset);
+		}
+		const float gain = static_cast<float>(fade_at) / static_cast<float>(fade_length);
+		const float old = p_line.read_linear(from + p_offset);
+		const float result = old + (p_line.read_linear(to + p_offset) - old) * gain;
+		if (++fade_at >= fade_length) {
+			from = to;
+			fade_at = 0;
+		}
+		return result;
+	}
+};
+
 } // namespace godot
 
 #endif // DELAY_LINE_H

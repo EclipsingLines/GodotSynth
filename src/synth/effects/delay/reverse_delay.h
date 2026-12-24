@@ -29,6 +29,7 @@ protected:
 	// Its own ranges for the properties it shares with DelayEffect.
 	void _validate_property(PropertyInfo &p_property) const;
 	int get_line_samples() const override;
+	bool has_delay_beats() const override { return false; }
 	void parameters_changed() override;
 
 public:

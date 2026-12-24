@@ -40,6 +40,7 @@ void SynthMasterBus::swap_chain(Ref<EffectChain> &p_chain, float p_tail_seconds,
 	idle();
 	tail_frames = (int64_t)(MAX(0.0f, p_tail_seconds) * p_sample_rate);
 	tail_frames_left = 0;
+	tail_bpm = SynthTempo::DEFAULT_BPM; // prepare_chain() measured at this
 }
 
 void SynthMasterBus::parameters_moved(float p_sample_rate) {
@@ -52,6 +53,18 @@ void SynthMasterBus::parameters_moved(float p_sample_rate) {
 			tail_frames_left += frames - tail_frames;
 		}
 		tail_frames = frames;
+	}
+}
+
+void SynthMasterBus::follow_tempo(const SynthBeatClock &p_clock) {
+	context->set_beat_clock(p_clock);
+	if (chain.is_valid()) {
+		chain->set_tempo(p_clock.tempo.bpm);
+		// An echo that got longer makes the tail longer.
+		if (p_clock.tempo.bpm != tail_bpm) {
+			tail_bpm = p_clock.tempo.bpm;
+			parameters_moved((float)p_clock.rate);
+		}
 	}
 }
 

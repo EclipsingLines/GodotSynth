@@ -14,6 +14,9 @@
 		<member name="cross_feedback_parameter" type="ModulatedParameter" setter="set_cross_feedback_parameter" getter="get_cross_feedback_parameter">
 			The [ModulatedParameter] behind the cross feedback setting (name [code]cross_feedback[/code]), with its modulation source and clamp range 0..1 (share of the second line's feedback that returns to the first, default 0.7).
 		</member>
+		<member name="delay_beats" type="float" setter="set_delay_beats" getter="get_delay_beats" default="0.0">
+			The delay time in beats of the stream's tempo (0.5 is an eighth note, 0.75 a dotted eighth); 0, the default, uses [code]delay_time[/code]. A time over 4 seconds is halved until it fits, which keeps it on the grid. A modulation source on [code]delay_time[/code] still moves the time, by what it adds to the base value. A tempo change crossfades to the new time over 30 ms. The second line stays longer by the [code]offset[/code], so set that to 0 for both echoes on the grid.
+		</member>
 		<member name="delay_time_parameter" type="ModulatedParameter" setter="set_delay_time_parameter" getter="get_delay_time_parameter">
 			The [ModulatedParameter] behind the delay time setting (name [code]delay_time[/code]), with its modulation source and clamp range 0.05..1.5 (seconds, default 0.4).
 		</member>

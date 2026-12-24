@@ -23,6 +23,10 @@ class CycleWindow extends RefCounted:
 ## Seconds between drift checks of the players' clocks while running.
 @export var drift_check_interval_sec: float = 1.0
 
+## Beats (quarter notes) in one cycle. The players are told the tempo and the position in these
+## (AudioSynthPlayer.schedule_tempo()), for LFOs and delays in beats; 0 leaves their tempo alone.
+@export var beats_per_cycle: float = 4.0
+
 ## Players started together by [method start] and scheduled on the same clock.
 var players: Array[AudioSynthPlayer] = []
 ## Mix rate used by the tempo map, in frames per second.
@@ -43,6 +47,8 @@ var _scheduled_to: float = 0.0
 var _drift_warned: bool = false
 var _reanchored: bool = false
 var _drift_timer: float = 0.0
+## Changes whenever the players are told a new tempo (see [method give_tempo]).
+var tempo_revision: int = 0
 
 func _init() -> void:
 	reset_tempo(0.5)
@@ -104,7 +110,32 @@ func poll_window(at_least_sec: float = 0.0) -> CycleWindow:
 	if to_cycle > _scheduled_to:
 		w.to_cycle = to_cycle
 		_scheduled_to = to_cycle
+		_send_tempo()
 	return w
+
+# A segment that lies before the end of what is scheduled is final: set_cps() cannot take it back.
+func _send_tempo() -> void:
+	if beats_per_cycle <= 0.0:
+		return
+	for s: Dictionary in _segments:
+		if s.get("sent", false) or float(s["start_cycle"]) >= _scheduled_to:
+			continue
+		s["sent"] = true
+		tempo_revision += 1
+		_drop_freed_players()
+		for p in players:
+			_schedule_tempo(p, s, 0)
+
+## Tells [param player], whose clock is [param offset] frames ahead of this one, the tempo of every
+## segment its players have been told. For a player outside [member players].
+func give_tempo(player: AudioSynthPlayer, offset: int) -> void:
+	for s: Dictionary in _segments:
+		if s.get("sent", false):
+			_schedule_tempo(player, s, offset)
+
+func _schedule_tempo(player: AudioSynthPlayer, s: Dictionary, offset: int) -> void:
+	player.schedule_tempo(float(s["cps"]) * beats_per_cycle * 60.0,
+			origin_frame + int(s["start_frame"]) + offset, float(s["start_cycle"]) * beats_per_cycle)
 
 ## The audio clock in frames: [member frame_source], or the first player's mixed frames.
 func now_frame() -> int:

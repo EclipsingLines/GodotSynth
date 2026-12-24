@@ -20,6 +20,11 @@ class ResonatorEngine : public AudioStreamGeneratorEngine {
 	GDCLASS(ResonatorEngine, AudioStreamGeneratorEngine);
 
 public:
+	double get_next_sample_time(const SynthNoteContext &p_context) const override {
+		// Its samples are timed from the excitation, and the context holds the last one's.
+		const bool running = started && !p_context.get_is_note_triggered();
+		return running ? time_origin + (double)samples / (double)sample_rate : p_context.get_absolute_time();
+	}
 	enum Mode {
 		MODE_STRING,
 		MODE_MODAL

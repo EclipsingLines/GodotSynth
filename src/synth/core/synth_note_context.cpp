@@ -28,6 +28,8 @@ void SynthNoteContext::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_note_time", "time"), &SynthNoteContext::set_note_time);
 	ClassDB::bind_method(D_METHOD("get_note_time"), &SynthNoteContext::get_note_time);
+	ClassDB::bind_method(D_METHOD("get_beat_position"), &SynthNoteContext::get_beat_position);
+	ClassDB::bind_method(D_METHOD("get_beats_since_note_on"), &SynthNoteContext::get_beats_since_note_on);
 
 	ClassDB::bind_method(D_METHOD("set_note", "note"), &SynthNoteContext::set_note);
 	ClassDB::bind_method(D_METHOD("get_note"), &SynthNoteContext::get_note);
@@ -182,6 +184,7 @@ void SynthNoteContext::note_on(float p_note, float p_velocity) {
 	is_note_active = true;
 	is_note_triggered = true;
 	note_on_time = absolute_time; // Set note_on_time to current absolute_time
+	note_on_beat = NAN;
 	note_off_time = 0.0; // Clear any previous note_off_time
 	started_silent = !(p_velocity > 0.0f) || p_note < 0.0f;
 
@@ -218,6 +221,19 @@ void SynthNoteContext::note_off(float p_time) {
 	}
 
 	start_release(p_time);
+}
+
+void SynthNoteContext::set_beat_clock(const SynthBeatClock &p_clock) {
+	const SynthTempo &tempo = p_clock.tempo;
+	if (std::isnan(note_on_beat)) {
+		if (note_state != NOTE_STATE_READY) {
+			note_on_beat = p_clock.beat_at(note_on_time);
+		}
+	} else if (tempo.bpm != beat_clock.tempo.bpm || tempo.anchor_frame != beat_clock.tempo.anchor_frame || tempo.anchor_beat != beat_clock.tempo.anchor_beat) {
+		const double passed = beat_clock.beat_at(p_clock.time) - note_on_beat;
+		note_on_beat = p_clock.beat_at(p_clock.time) - passed;
+	}
+	beat_clock = p_clock;
 }
 
 void SynthNoteContext::update_time(double p_absolute_time) {

@@ -16,6 +16,11 @@ const char *TapeDelay::PARAM_FILTERING = "filtering";
 
 void TapeDelay::_bind_methods() {
 	// Bind parameter accessors
+	ClassDB::bind_method(D_METHOD("set_delay_beats", "beats"), &TapeDelay::set_delay_beats);
+	ClassDB::bind_method(D_METHOD("get_delay_beats"), &TapeDelay::get_delay_beats);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "delay_beats", PROPERTY_HINT_RANGE, "0,16,0.00001,or_greater,suffix:beats"),
+			"set_delay_beats", "get_delay_beats");
+
 	ClassDB::bind_method(D_METHOD("set_delay_time_parameter", "param"), &TapeDelay::set_delay_time_parameter);
 	ClassDB::bind_method(D_METHOD("get_delay_time_parameter"), &TapeDelay::get_delay_time_parameter);
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "delay_time_parameter", PROPERTY_HINT_RESOURCE_TYPE, "ModulatedParameter"),
@@ -112,7 +117,8 @@ float TapeDelay::process_sample(float sample, const Ref<SynthNoteContext> &conte
 	float filtering = 0.3f; // Default: 30% filtering
 
 	ModulatedParameter *delay_param = find_parameter(PARAM_DELAY_TIME);
-	if (delay_param) {
+	const bool sync = delay_beats > 0.0f;
+	if (delay_param && !sync) {
 		delay_time = delay_param->get_value(context);
 	}
 
@@ -159,7 +165,15 @@ float TapeDelay::process_sample(float sample, const Ref<SynthNoteContext> &conte
 	float current_delay_time = delay_time * (1.0f + wow_mod);
 
 	// Fractional read, so wow and delay time changes don't step
-	float delayed_sample = line.read_linear(current_delay_time * sample_rate);
+	float delayed_sample;
+	if (sync) {
+		// Wow and modulation move the read around the synced time.
+		const float base = std::round(SyncedDelay::seconds(delay_beats, tempo_bpm) * sample_rate);
+		const float offset = get_modulation_offset(delay_param, context) * sample_rate;
+		delayed_sample = synced.read(line, base, offset + (base + offset) * wow_mod, sample_rate);
+	} else {
+		delayed_sample = line.read_linear(current_delay_time * sample_rate);
+	}
 
 	// Apply filtering (tape-like EQ)
 	// Low-pass filter
@@ -187,6 +201,7 @@ float TapeDelay::process_sample(float sample, const Ref<SynthNoteContext> &conte
 
 void TapeDelay::reset() {
 	line.clear();
+	synced.reset();
 	last_delay_time = 0.5f;
 
 	// Reset filter states
@@ -200,7 +215,8 @@ void TapeDelay::reset() {
 int TapeDelay::get_line_samples() const {
 	// Wow stretches the delay by up to 0.5% of its amount (see process_sample)
 	const float wow_limit = MAX(0.0f, get_parameter_limit(PARAM_WOW_AMOUNT, 0.5f));
-	const float seconds = get_parameter_limit(PARAM_DELAY_TIME, 2.0f) * (1.0f + wow_limit * 0.005f);
+	const float limit = get_parameter_limit(PARAM_DELAY_TIME, 2.0f);
+	const float seconds = (delay_beats > 0.0f ? MAX(limit, SyncedDelay::MAX_SECONDS) : limit) * (1.0f + wow_limit * 0.005f);
 	return DelayLine::samples_for(seconds, sample_rate);
 }
 
@@ -214,6 +230,7 @@ void TapeDelay::set_sample_rate(float p_sample_rate) {
 	// Main thread only, before playback: reallocating here is allowed
 	line.set_max_delay(get_line_samples());
 	line.clear();
+	synced.reset();
 	lp_state = 0.0f;
 	hp_state = 0.0f;
 }
@@ -225,7 +242,7 @@ float TapeDelay::get_tail_length() const {
 
 	ModulatedParameter *delay_param = find_parameter(PARAM_DELAY_TIME);
 	if (delay_param) {
-		delay_time = get_parameter_reach(PARAM_DELAY_TIME, delay_time);
+		delay_time = get_delay_reach(delay_time);
 	}
 
 	ModulatedParameter *fb_param = find_parameter(PARAM_FEEDBACK);
@@ -252,7 +269,7 @@ float TapeDelay::get_tail_length() const {
 
 float TapeDelay::get_echo_gap() const {
 	// Wow stretches the delay (see process_sample)
-	return get_parameter_reach(PARAM_DELAY_TIME, 0.5f) * (1.0f + MAX(0.0f, get_parameter_reach(PARAM_WOW_AMOUNT, 0.1f)) * 0.005f);
+	return get_delay_reach(0.5f) * (1.0f + MAX(0.0f, get_parameter_reach(PARAM_WOW_AMOUNT, 0.1f)) * 0.005f);
 }
 
 bool TapeDelay::can_mute_output() const {
@@ -274,9 +291,30 @@ Ref<SynthAudioEffect> TapeDelay::duplicate() const {
 		}
 	}
 
+	new_delay->delay_beats = delay_beats;
+	new_delay->tempo_bpm = tempo_bpm;
 	new_delay->set_sample_rate(sample_rate);
 
 	return new_delay;
+}
+
+void TapeDelay::set_delay_beats(float p_beats) {
+	if (!Math::is_finite(p_beats) || p_beats < 0.0f) {
+		UtilityFunctions::push_warning("TapeDelay: delay_beats must be 0 or above, got " + String::num(p_beats));
+		return;
+	}
+	delay_beats = MIN(p_beats, 64.0f);
+	line.set_max_delay(get_line_samples());
+}
+
+float TapeDelay::get_delay_reach(float p_fallback) const {
+	const float reach = get_parameter_reach(PARAM_DELAY_TIME, p_fallback);
+	if (!(delay_beats > 0.0f)) {
+		return reach;
+	}
+	const ModulatedParameter *param = find_parameter(PARAM_DELAY_TIME);
+	const float swing = param && param->get_mod_source_ptr() ? MAX(0.0f, reach - param->get_base_value()) : 0.0f;
+	return SyncedDelay::seconds(delay_beats, tempo_bpm) + swing;
 }
 
 // Parameter accessors

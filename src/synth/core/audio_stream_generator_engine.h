@@ -114,6 +114,10 @@ public:
 
 	// Get the maximum tail length from all effects
 	float get_tail_length() const;
+	// Audio thread: the tempo the effects with a time in beats go by.
+	void set_tempo(double p_bpm);
+	// Audio thread: the context time of the next sample render() puts out.
+	virtual double get_next_sample_time(const SynthNoteContext &p_context) const { return p_context.get_absolute_time(); }
 	// EffectChain::get_echo_sum() of the voice effects, 0 without any.
 	float get_echo_sum(bool &r_muting) const;
 

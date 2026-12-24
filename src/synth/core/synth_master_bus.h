@@ -21,6 +21,7 @@ class SynthMasterBus {
 	Ref<SynthNoteContext> context;
 	int64_t tail_frames = 0;
 	int64_t tail_frames_left = 0;
+	double tail_bpm = SynthTempo::DEFAULT_BPM; // Of tail_frames
 
 	// Audio thread: a chain that ran away is left out, the voices passing
 	// through dry, until flush() or idle(), or the chain is replaced. Bad
@@ -47,6 +48,10 @@ public:
 	void swap_chain(Ref<EffectChain> &p_chain, float p_tail_seconds, float p_sample_rate);
 
 	bool has_chain() const;
+
+	// Audio thread, before process(): the tempo, for the master effects and
+	// what modulates them.
+	void follow_tempo(const SynthBeatClock &p_clock);
 
 	// Audio thread: parameters of the chain were changed. The tail may now be
 	// longer, and it is never made shorter.

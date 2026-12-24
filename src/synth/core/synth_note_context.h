@@ -1,4 +1,5 @@
 #pragma once
+#include "synth_tempo.h"
 #include <godot_cpp/classes/resource.hpp>
 
 namespace godot {
@@ -58,6 +59,8 @@ private:
 	bool started_silent = false; ///< note_on() was called with velocity 0 or a negative note
 	bool dropped = false; ///< See drop()
 	double end_time = 0.0; ///< Absolute time at which the note entered RELEASED or FINISHED
+	SynthBeatClock beat_clock; ///< Of the stream; see set_beat_clock()
+	double note_on_beat = NAN; ///< NaN until a clock is set after note_on()
 
 protected:
 	static void _bind_methods();
@@ -211,6 +214,15 @@ public:
 	bool was_started_silent() const { return started_silent; }
 	/** @brief Absolute time at which the note's amplitude ended (RELEASED or FINISHED). */
 	double get_end_time() const { return end_time; }
+
+	// Audio thread, before a block: the tempo of the stream. Across a change the
+	// beats passed since note_on() go on from where they are.
+	void set_beat_clock(const SynthBeatClock &p_clock);
+	/** @brief Position of the music in beats at the current time. */
+	double get_beat_position() const { return beat_clock.beat_at(absolute_time); }
+	double get_beats_since_note_on() const {
+		return std::isnan(note_on_beat) ? note_time * beat_clock.tempo.bpm / 60.0 : get_beat_position() - note_on_beat;
+	}
 
 	// Main thread: the playback that keeps a reference to this context, so that
 	// the audio thread never holds the last one.

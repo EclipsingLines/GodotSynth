@@ -78,6 +78,8 @@ public:
 	// Main thread only: passes the sample rate to every effect in the chain.
 	void set_sample_rate(float p_sample_rate);
 	float get_sample_rate() const;
+	// Audio thread: the tempo for every effect, the right-channel copies too.
+	void set_tempo(double p_bpm);
 
 	struct Levels {
 		bool processed = false; // Something other than silence went through

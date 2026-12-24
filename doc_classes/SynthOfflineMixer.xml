@@ -129,5 +129,14 @@
 				Schedules a glide of a parameter on [param track] to [param value] over [param ramp_frames] frames from [param frame] on. It behaves as [method AudioSynthPlayer.schedule_parameter_ramp] does, so a schedule sounds alike live and offline. Returns [code]false[/code] if the track has no parameter called [param name] or an argument is invalid.
 			</description>
 		</method>
+		<method name="schedule_tempo">
+			<return type="bool" />
+			<param index="0" name="bpm" type="float" />
+			<param index="1" name="frame" type="int" />
+			<param index="2" name="beat" type="float" />
+			<description>
+				As [method AudioSynthPlayer.schedule_tempo], for every track, also those added later. Without it the tempo is 120 BPM and beat 0 is frame 0.
+			</description>
+		</method>
 	</methods>
 </class>

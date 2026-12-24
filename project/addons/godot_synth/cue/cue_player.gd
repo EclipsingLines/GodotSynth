@@ -266,6 +266,7 @@ func load_source(source: String) -> Array[Dictionary]:
 		push_warning("CuePlayer: " + String(warning["message"]))
 	transport = SynthTransport.new()
 	transport.lookahead_sec = lookahead
+	transport.beats_per_cycle = float(compiled["tempo"]["beats"])
 	add_child(transport)
 	for key: Variant in players:
 		transport.players.append(players[key])
@@ -932,6 +933,8 @@ func _one_shot_player(instrument: String) -> AudioSynthPlayer:
 	var known := _one_shots.players.has(instrument) and _one_shots.catalog == catalog
 	var player := _one_shots.ensure_player(self, catalog, instrument)
 	if player != null and not known:
+		if get_tempo() > 0.0: # 0 with no cue, or one whose children were cleared
+			player.tempo = get_tempo() # without music, its notes go by the cue's tempo
 		_apply_emitter(instrument, player)
 		_apply_one_shot_mix()
 		if not can_process():
@@ -966,6 +969,7 @@ func _pump(at_least_sec: float = 0.0) -> void:
 		_sink.origin_frame = transport.origin_frame
 	_sink.flush()
 	_schedule_window(at_least_sec)
+	_one_shots.follow_tempo(transport)
 
 ## Schedules up to the lookahead horizon, or `at_least_sec` ahead if that is further.
 func _schedule_window(at_least_sec: float = 0.0) -> void:

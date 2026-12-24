@@ -175,6 +175,15 @@
 				Stopping or restarting the stream sets a running ramp to [param value] and drops the ones still waiting; pausing holds them. A ramp stays with the voices it was queued for, so voices made by assigning [member configuration] or [member polyphony] start from the configuration's value. A change for the master chain is dropped when that chain is replaced. A player runs 64 ramps at once; one more jumps to its value and is counted by [method get_ramp_overflow_count].
 			</description>
 		</method>
+		<method name="schedule_tempo">
+			<return type="bool" />
+			<param index="0" name="bpm" type="float" />
+			<param index="1" name="frame" type="int" />
+			<param index="2" name="beat" type="float" />
+			<description>
+				From [param frame] on (a [method get_mixed_frames] value) the tempo is [param bpm], and [param beat] is the position of the music there, in beats. Applied on exactly that frame; a frame that has passed states where the music was, and counts from the next block. [member tempo] reads [param bpm] at once, and a new stream starts with it. Returns false for a tempo outside 1 to 1000, a beat that is not finite, or without a playback.
+			</description>
+		</method>
 		<method name="set_host">
 			<return type="void" />
 			<param index="0" name="host" type="Node" />
@@ -219,6 +228,9 @@
 		</member>
 		<member name="steal_policy" type="int" setter="set_steal_policy" getter="get_steal_policy" enum="AudioSynthPlayer.StealPolicy" default="0">
 			What happens when a note starts and every voice is busy, after those that only ring out their effects have been used. Default [constant STEAL_QUIETEST]. A change applies from the next note that starts.
+		</member>
+		<member name="tempo" type="float" setter="set_tempo" getter="get_tempo" default="120.0">
+			The tempo in beats (quarter notes) per minute, for what is measured in beats: [member LFO.sync] and the [code]delay_beats[/code] of the delays. Default 120, from 1 to 1000; other values are refused with a warning. A change while playing keeps the position of the music; beat 0 is the first frame of the stream unless [method schedule_tempo] said otherwise. A [CuePlayer] sets it on its players.
 		</member>
 	</members>
 	<constants>
