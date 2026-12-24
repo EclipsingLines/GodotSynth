@@ -769,8 +769,7 @@ func _process(delta: float) -> bool:
 				next_step()
 		1: # Set on every frame of the game, with no event.
 			var free := player.get_free_event_slots()
-			# Between two mixes: one in the middle of the loop would rightly play the 0.9.
-			AudioServer.lock()
+			AudioServer.lock() # A mix between two of these would rightly hear 0.9.
 			for i in 50:
 				player.set_macro("level", 0.9 if i < 49 else 0.0)
 			AudioServer.unlock()
