@@ -377,7 +377,12 @@ func test_long_course() -> void:
 				"off_frame": on + 1000, "controls": {}})
 	result.events = events
 	transport.free()
-	check_times("256 steps of tempo", result, export_of(result), 0.0005)
+	var file := export_of(result)
+	check_times("256 steps of tempo", result, file, 0.0005)
+	# The notes are on the cue's bars in the file too, which the times alone do not show.
+	var off_grid: Array = track(file, "kick").map(func(n: Dictionary) -> int: return n.on - (n.on + 1920) / 3840 * 3840)
+	check("256 steps of tempo: notes on the bar lines", off_grid.size() == 16 and off_grid.all(
+			func(d: int) -> bool: return absi(d) <= 1), str(off_grid))
 
 
 func test_layers() -> void:
