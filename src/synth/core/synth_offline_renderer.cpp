@@ -127,6 +127,7 @@ PackedFloat32Array render_voice(const Ref<SynthConfiguration> &p_config, float p
 
 	Ref<SynthNoteContext> context;
 	context.instantiate();
+	context->set_voice_id(1); // As the first note of a player or a mixer
 	voice->start(context);
 	context->note_on(p_note, p_velocity);
 

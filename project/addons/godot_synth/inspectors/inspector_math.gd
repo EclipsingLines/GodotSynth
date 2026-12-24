@@ -57,6 +57,20 @@ static func source_range(source: ModulationSource) -> Vector2:
 	if source is LFO:
 		var amplitude := absf((source as LFO).amplitude)
 		return Vector2(-amplitude, amplitude)
+	if source is SynthStepModSource:
+		var steps: PackedFloat32Array = (source as SynthStepModSource).steps
+		if steps.is_empty():
+			return Vector2.ZERO
+		var sorted := steps.duplicate()
+		sorted.sort()
+		return Vector2(sorted[0], sorted[-1])
+	if source is SynthCurveModSource:
+		var curve: Curve = (source as SynthCurveModSource).curve
+		return Vector2.ZERO if curve == null else Vector2(curve.min_value, curve.max_value)
+	if source is SynthRandomModSource:
+		var from: float = (source as SynthRandomModSource).min_value
+		var to: float = (source as SynthRandomModSource).max_value
+		return Vector2(minf(from, to), maxf(from, to))
 	if source is VelocityModSource or source is KeyboardTrackingModSource or source is NoteDurationModSource \
 			or source is SynthMacroModSource:
 		var low: float = source.get("min_value")

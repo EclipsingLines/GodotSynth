@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthStepModSource" inherits="ModulationSource" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		A step sequence: up to 32 values, one after the other.
+	</brief_description>
+	<description>
+		Each value of [member steps] is held for one step of [code]1 / rate[/code] seconds of the note's time. The [ModulatedParameter]'s [code]mod_amount[/code] scales them.
+		On the amplitude parameter, a sequence that does not loop and ends at 0 is played to its end after note-off, and the note ends with it. Otherwise note-off fades the note out.
+		A jump between steps in a volume or a cutoff clicks as much as a square [LFO] does; [member glide] softens it.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="glide" type="float" setter="set_glide" getter="get_glide" default="0.0">
+			The share at the end of each step that slides to the next value, 0 to 1. 0 jumps.
+		</member>
+		<member name="loop" type="bool" setter="set_loop" getter="get_loop" default="true">
+			Starts again after the last step. Off, the last step stays.
+		</member>
+		<member name="rate" type="float" setter="set_rate" getter="get_rate" default="8.0">
+			Steps per second, 0.01 to 1000. A change under a playing note keeps the sequence's place.
+		</member>
+		<member name="steps" type="PackedFloat32Array" setter="set_steps" getter="get_steps" default="PackedFloat32Array()">
+			The values, at most 32; more are cut with a warning. A value that is not a finite number counts as 0. Empty gives 0.
+		</member>
+	</members>
+</class>

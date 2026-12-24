@@ -1184,6 +1184,14 @@ func check_specific(cls: String, sr: int) -> void:
 
 # Non-default value for every property the class itself declares.
 func configure(src: ModulationSource) -> void:
+	# A curve and steps are not numbers: set here, or both would stay at 0.
+	if src is SynthCurveModSource:
+		var curve := Curve.new()
+		curve.add_point(Vector2(0.0, 0.2))
+		curve.add_point(Vector2(1.0, 0.9))
+		(src as SynthCurveModSource).curve = curve
+	elif src is SynthStepModSource:
+		(src as SynthStepModSource).steps = PackedFloat32Array([-0.5, 1.5, 0.25])
 	for info in ClassDB.class_get_property_list(src.get_class(), true):
 		var name: String = info.name
 		var v: Variant = src.get(name)
@@ -1218,10 +1226,20 @@ func documented_range(src: ModulationSource) -> Array[float]:
 	match src.get_class():
 		"ADSR":
 			return [0.0, 1.0]
+		"SynthCurveModSource":
+			# The curve's own values, set in configure(); 0 without a curve.
+			if src.get("curve") == null:
+				return [0.0, 0.0]
+			return [0.0, 0.9]
+		"SynthStepModSource":
+			# Between the lowest and the highest step; 0 without steps.
+			if (src.get("steps") as PackedFloat32Array).is_empty():
+				return [0.0, 0.0]
+			return [-0.5, 1.5]
 		"LFO":
 			var amp: float = src.get("amplitude")
 			return [-amp, amp]
-		"VelocityModSource", "KeyboardTrackingModSource", "NoteDurationModSource", "ArticulationModSource", "SynthMacroModSource":
+		"VelocityModSource", "KeyboardTrackingModSource", "NoteDurationModSource", "ArticulationModSource", "SynthMacroModSource", "SynthRandomModSource":
 			var lo: float = src.get("min_value")
 			var hi: float = src.get("max_value")
 			# Bipolar velocity passes through 0 at velocity 0.5 by design, and bipolar articulation

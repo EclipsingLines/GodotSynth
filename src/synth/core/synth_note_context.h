@@ -212,6 +212,9 @@ public:
 	/** @brief Absolute time at which the note's amplitude ended (RELEASED or FINISHED). */
 	double get_end_time() const { return end_time; }
 
+	// The "seed" control a note was sent with, 0 for none. Set by the engine.
+	uint32_t note_seed = 0;
+
 	// Main thread: the playback that keeps a reference to this context, so that
 	// the audio thread never holds the last one.
 	uint64_t kept_by = 0;

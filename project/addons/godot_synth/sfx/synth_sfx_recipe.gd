@@ -7,7 +7,8 @@ extends Resource
 ## shot has a seed, and the same recipe, seed and options give the same samples.
 ## That holds for a [VASynthConfiguration] (noise oscillators included), and for
 ## other configurations that have no voice effects. A random modulation source,
-## an [LFO] with the noise wave, never repeats on any configuration.
+## an [LFO] with the noise wave, never repeats on any configuration. A
+## [SynthRandomModSource] does repeat: use it instead.
 ## A [code]master_effect_chain[/code] is shared by all shots and keeps what it
 ## heard, so put a recipe's effects in the voice [code]effect_chain[/code].
 
@@ -95,7 +96,7 @@ func get_problems() -> PackedStringArray:
 			continue
 		var engine: Object = part.configuration.create_engine()
 		if _has_random_source(engine):
-			out.append(who + "An LFO with the noise wave never repeats, so the same seed does not give the same sound.")
+			out.append(who + "An LFO with the noise wave never repeats, so the same seed does not give the same sound. A SynthRandomModSource can be repeated.")
 		for variation: SynthSfxVariation in part.variations:
 			if variation == null:
 				continue
