@@ -681,12 +681,14 @@ func from_first_sound(frames: PackedVector2Array) -> PackedVector2Array:
 # How a take differs from the same shot rendered offline: from which sample, and at
 # which shift the two agree again further on.
 func against(take: PackedVector2Array, reference: PackedVector2Array) -> String:
+	if take.is_empty():
+		return "empty: nothing was heard"
 	var length := mini(take.size(), reference.size())
 	var from := 0
 	while from < length and absf(take[from].x - reference[from].x) < 1.0e-6:
 		from += 1
 	if from == length:
-		return "as rendered offline"
+		return "as rendered offline" if length == reference.size() else "as rendered offline, but only %d samples" % length
 	for distance in 2049:
 		for shift: int in [distance, -distance]:
 			var i := 2100
@@ -707,15 +709,10 @@ func difference(a: PackedVector2Array, b: PackedVector2Array) -> float:
 	return best
 
 func check_live_playback() -> void:
-	AudioServer.add_bus()
-	var index := AudioServer.bus_count - 1
-	AudioServer.set_bus_name(index, "SfxTest")
-	var capture := AudioEffectCapture.new()
-	capture.buffer_length = 4.0
-	AudioServer.add_bus_effect(index, capture)
-	var player := SynthSfxPlayer.new()
-	player.bus = &"SfxTest"
-	root.add_child(player)
+	var made: Array = await capture_player()
+	var player: SynthSfxPlayer = made[0]
+	var capture: AudioEffectCapture = made[1]
+	var index := AudioServer.get_bus_index(player.bus)
 	await create_timer(0.3).timeout
 	var first := await capture_shot(player, capture, "footstep_stone", 77)
 	# Fill the pool, so that the next take of seed 77 is on a voice that has been used.
@@ -754,6 +751,9 @@ func check_live_playback() -> void:
 	AudioServer.remove_bus(index)
 
 # A capture bus with a player on it. The bus is removed by drop_capture().
+# Returns once the mixer has put a block into the capture: Godot fades a stopped
+# playback out in its next mix step and finds the bus by name, so what a player
+# of an earlier check played would else be in the first take of this one.
 func capture_player() -> Array:
 	AudioServer.add_bus()
 	var index := AudioServer.bus_count - 1
@@ -764,6 +764,11 @@ func capture_player() -> Array:
 	var player := SynthSfxPlayer.new()
 	player.bus = &"SfxTest"
 	root.add_child(player)
+	var deadline := Time.get_ticks_msec() + 10000
+	while capture.get_pushed_frames() == 0 and Time.get_ticks_msec() < deadline:
+		await process_frame
+	if capture.get_pushed_frames() == 0:
+		check("the mixer feeds the capture bus", false, "no frames in 10 s")
 	return [player, capture]
 
 func drop_capture(player: SynthSfxPlayer) -> void:
@@ -774,7 +779,7 @@ func drop_capture(player: SynthSfxPlayer) -> void:
 
 # A shot's blocks also end at the events of the other shots of its recipe.
 func check_overlapping_live() -> void:
-	var made := capture_player()
+	var made: Array = await capture_player()
 	var player: SynthSfxPlayer = made[0]
 	var capture: AudioEffectCapture = made[1]
 	for name: String in ["laser", "powerup", "jump", "footstep_wood"]:
@@ -808,7 +813,7 @@ func heard(capture: AudioEffectCapture, seconds: float) -> float:
 	return peak_of(capture.get_buffer(capture.get_frames_available()))
 
 func check_paused_tree() -> void:
-	var made := capture_player()
+	var made: Array = await capture_player()
 	var player: SynthSfxPlayer = made[0]
 	var capture: AudioEffectCapture = made[1]
 	var long := SynthSfxGenerator.copy(recipe("menu_move"))
