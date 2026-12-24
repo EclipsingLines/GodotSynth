@@ -30,7 +30,10 @@ func _run() -> void:
 	check_stereo_and_normalize()
 	check_tails()
 	check_stale()
+	check_sliders()
+	check_hash_parts()
 	check_safety()
+	check_copies()
 	check_bad_input()
 	check_bake_all()
 	await check_strip()
@@ -124,6 +127,16 @@ func check_recipe() -> void:
 	var randomizer := text_of(DIR.path_join("step.tres"))
 	check("a randomizer holds the takes", bake.last_files.size() == 4 and "streams_count = 3" in randomizer
 			and "step_3.wav" in randomizer and 'type="AudioStreamRandomizer"' in randomizer, str(bake.last_files))
+	for rate: int in [22050, 48000]:
+		bake.sample_rate = rate
+		bake.seed = -3
+		bake.bake()
+		var at_rate := 0
+		for take in 3:
+			var wav := recipe.bake(-3 + take, false, {}, rate)
+			var file := AudioStreamWAV.load_from_file(DIR.path_join("step_%d.wav" % (take + 1)), {"compress/mode": 0})
+			at_rate += int(file != null and file.data == wav.data and file.mix_rate == rate)
+		check("and at %d Hz, from a negative seed too" % rate, at_rate == 3, str(at_rate))
 	var hidden := bake.get_property_list().filter(func(p: Dictionary) -> bool:
 		return p.name in ["notes", "velocity", "length", "variations"] and p.usage & PROPERTY_USAGE_EDITOR)
 	check("the inspector hides what a recipe decides itself", hidden.is_empty())
@@ -198,6 +211,32 @@ func check_stereo_and_normalize() -> void:
 	check("normalize: the loudest file peaks at peak_db", absf(linear_to_db(maxf(after[0], after[1])) + 3.0) < 0.05,
 			str(linear_to_db(maxf(after[0], after[1]))))
 	check("and the notes keep their balance", absf(before[0] / before[1] - after[0] / after[1]) < 0.002, "%s %s" % [before, after])
+
+	var takes := bake_of(tone(), "levels")
+	takes.takes = 4
+	takes.variations = [SynthSfxVariation.make("volume_db", -18.0, 0.0)]
+	var levels: Array = []
+	for normalized: bool in [false, true]:
+		takes.normalize = normalized
+		takes.peak_db = -6.0
+		takes.bake()
+		var found: Array[float] = []
+		for take in 4:
+			found.append(peak(samples(DIR.path_join("levels_%d.wav" % (take + 1)))))
+		levels.append(found)
+	var apart: float = levels[0].max() / levels[0].min()
+	var drift := 0.0
+	for take in 4:
+		drift = maxf(drift, absf(levels[1][take] / levels[1].max() - levels[0][take] / levels[0].max()))
+	check("quiet takes stay quiet when normalized", apart > 1.5 and drift < 0.002
+			and absf(linear_to_db(levels[1].max()) + 6.0) < 0.05, "%s %s" % [levels, drift])
+
+	var long := bake_of(tone(), "vary")
+	long.length = 10.0
+	long.variations = [SynthSfxVariation.make("length", -5.0, -5.0)]
+	long.bake()
+	var seconds := samples(DIR.path_join("vary.wav")).size() / 44100.0
+	check("a length variation is not limited to a recipe's lengths", absf(seconds - 5.1) < 0.1, "%.2f s" % seconds)
 
 func check_tails() -> void:
 	var pad := tone()
@@ -295,6 +334,212 @@ func check_stale() -> void:
 	var player_only := not of_recipe.is_stale()
 	recipe.volume_db -= 1.0
 	check("a recipe's level makes it stale, its player limits do not", player_only and of_recipe.is_stale())
+
+# What the inspector's slider would set: a Range with the property's own limits and step.
+func slider(object: Object, property: String) -> Range:
+	var out := HSlider.new()
+	out.min_value = -100000.0
+	out.max_value = 100000.0
+	out.step = 0.001
+	for found: Dictionary in object.get_property_list():
+		if found.name == property and found.hint == PROPERTY_HINT_RANGE:
+			var parts: PackedStringArray = found.hint_string.split(",")
+			out.step = parts[2].to_float()
+			out.min_value = parts[0].to_float()
+			out.max_value = parts[1].to_float()
+	return out
+
+# Slider positions of every number on the script side, saved and read back: the hash has to
+# be the same after, and different from one position to the next.
+func check_sliders() -> void:
+	var kinds: Array = [
+		["bake", "velocity", 0, 99, 1], ["bake", "length", 0, 600, 1], ["bake", "length", 600, 600, 31],
+		["bake", "peak_db", 0, 601, 1], ["recipe", "note", 0, 600, 1], ["recipe", "note", 600, 300, 40],
+		["recipe", "length", 0, 600, 1], ["recipe", "volume_db", 0, 601, 1], ["recipe", "delay", 0, 600, 1],
+		["variation", "low", -300, 600, 1], ["variation", "high", 9000000, 300, 1]]
+	var bakes: Array[SynthBake] = []
+	var series: Array[int] = [] # which kind each belongs to
+	var plain := tone()
+	for k in kinds.size():
+		var kind: Array = kinds[k]
+		var bake := SynthBake.new()
+		var target: Object = bake
+		if kind[0] == "recipe":
+			bake.source = SynthSfxRecipe.new()
+			target = bake.source
+		elif kind[0] == "variation":
+			target = SynthSfxVariation.new()
+		var range_of := slider(target, kind[1])
+		for i in kind[3]:
+			var one := SynthBake.new()
+			one.normalize = true
+			one.source = plain
+			var set_on: Object = one
+			if kind[0] == "recipe":
+				one.source = SynthSfxRecipe.new()
+				set_on = one.source
+			elif kind[0] == "variation":
+				set_on = SynthSfxVariation.new()
+				one.variations = [set_on]
+			var at: int = kind[2] + i * kind[4]
+			range_of.value = at * range_of.step if kind[0] == "variation" else range_of.min_value + at * range_of.step
+			set_on.set(kind[1], range_of.value)
+			bakes.append(one)
+			series.append(k)
+		range_of.free()
+	# The native 32-bit numbers, a curve's points and a packed array.
+	for i in 60:
+		var sound := tone()
+		sound.get_parameters()["pulse_width"].base_value = 0.001 * (i * 13 + 1)
+		sound.headroom_db = 0.1 * i
+		var curve := SynthCurveModSource.new()
+		curve.curve = Curve.new()
+		curve.curve.add_point(Vector2(0.001 * i, 0.017), 0.1 * i, 0.3)
+		curve.curve.add_point(Vector2(1.0, 0.001 * i))
+		sound.get_parameters()["pulse_width"].source = curve
+		var steps := SynthStepModSource.new()
+		steps.steps = PackedFloat32Array([0.001 * i, 0.7])
+		sound.get_parameters()["pitch"].source = steps
+		var one := SynthBake.new()
+		one.source = sound
+		bakes.append(one)
+		series.append(kinds.size())
+	var holder := Resource.new()
+	holder.set_meta("bakes", bakes)
+	var path := DIR.path_join("sliders.tres")
+	ResourceSaver.save(holder, path)
+	var back: Array = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE_DEEP).get_meta("bakes")
+	var changed: Array = []
+	var unseen: Array = []
+	var before := ""
+	for i in bakes.size():
+		var hash := bakes[i].get_source_hash()
+		if back[i].get_source_hash() != hash:
+			changed.append(i)
+		if i > 0 and series[i] == series[i - 1] and hash == before:
+			unseen.append(i)
+		before = hash
+	var names := func(found: Array) -> String:
+		return "%d of %d, in %s" % [found.size(), bakes.size(), str(found.slice(0, 5).map(func(i: int) -> String:
+			return str(kinds[series[i]].slice(0, 2)) if series[i] < kinds.size() else "native"))]
+	check("slider values are the same to the hash after save and load", changed.is_empty(), names.call(changed))
+	check("and every slider step changes the hash", unseen.is_empty(), names.call(unseen))
+
+func check_hash_parts() -> void:
+	var bake := bake_of(tone(), "parts")
+	bake.normalize = true
+	bake.bake()
+	bake.peak_db = -2.0
+	check("stale after a change of peak_db", bake.is_stale())
+	bake.bake()
+	var version := DIR.path_join("version.cfg")
+	write_text(version, "[plugin]\nversion=\"99\"\n")
+	var own: String = SynthBake._version_file
+	SynthBake._version_file = version
+	check("stale after a change of the addon's version", bake.is_stale())
+	SynthBake._version_file = own
+	var recipe := SynthSfxRecipe.new()
+	recipe.configuration = tone()
+	recipe.layer = SynthSfxRecipe.new()
+	recipe.layer.configuration = tone()
+	var layered := bake_of(recipe, "layered")
+	layered.bake()
+	recipe.layer.note = 72.0
+	check("stale after a change in a recipe's layer", layered.is_stale())
+
+	var moving := bake_of(tone(), "moving")
+	moving.takes = 2
+	moving.begin_bake()
+	moving.bake_step()
+	moving.sample_rate = 22050
+	moving.bake_step()
+	check("a setting changed during a bake: nothing is written", moving.finish_bake() != OK
+			and not FileAccess.file_exists(DIR.path_join("moving_1.wav")) and "changed" in moving.last_message, moving.last_message)
+
+	var cut := bake_of(tone(), "cut")
+	cut.bake()
+	check("no time limit message for a sound that ends", "time limit" not in cut.last_message)
+	var endless := SynthSfxRecipe.new()
+	endless.configuration = tone()
+	endless.configuration.get_parameters()["amplitude"].source.release = 10.0
+	endless.length = 5.0
+	var of_recipe := bake_of(endless, "endless")
+	of_recipe.sample_rate = 22050
+	of_recipe.bake()
+	check("a recipe cut at its limit says so", "time limit" in of_recipe.last_message, of_recipe.last_message)
+	var echo := DelayEffect.new()
+	echo.get_parameter("delay_time").base_value = 900.0
+	echo.get_parameter("feedback").base_value = 0.99
+	var echoes := EffectChain.new()
+	echoes.add_effect(echo)
+	cut.source = tone()
+	cut.source.effect_chain = echoes
+	cut.length = 1.0
+	cut.sample_rate = 22050
+	cut.bake()
+	check("and a configuration cut at 30 s", "time limit" in cut.last_message, cut.last_message)
+
+# A bake saved with a uid, and copies of it: as a file manager makes them (same uid) and as
+# the editor does (a resource of its own).
+func check_copies() -> void:
+	# Inside the project: uids are only read there.
+	var folder := "res://.test_bake_copies"
+	clear(folder)
+	DirAccess.make_dir_recursive_absolute(folder)
+	var path := folder.path_join("one_bake.tres")
+	var first := SynthBake.new()
+	first.source = tone()
+	first.output_path = "zap"
+	first.takes = 2
+	ResourceSaver.save(first, path)
+	# Outside the editor a uid is only known once it is registered.
+	var id := ResourceUID.create_id()
+	ResourceUID.add_id(id, path)
+	ResourceSaver.set_uid(path, id)
+	first = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_REPLACE)
+	first.bake()
+	var file := folder.path_join("zap_1.wav")
+	var sound := FileAccess.get_file_as_bytes(file)
+	var copy := folder.path_join("two_bake.tres")
+	DirAccess.copy_absolute(path, copy)
+	var second: SynthBake = load(copy)
+	second.length = 0.5
+	# As the editor may see them: the one uid leads to the copy.
+	ResourceUID.set_id(id, copy)
+	var same := ResourceLoader.get_resource_uid(copy) == id and ("uid=\"%s\"" % ResourceUID.id_to_text(id)) in text_of(copy)
+	check("a copied file with the same uid is refused", same and second.bake() == ERR_ALREADY_EXISTS and "one_bake" in second.last_message
+			and FileAccess.get_file_as_bytes(file) == sound, second.last_message)
+	var duplicate := folder.path_join("three_bake.tres")
+	ResourceSaver.save(first.duplicate(), duplicate)
+	var third: SynthBake = load(duplicate)
+	check("so is a duplicate", third.bake() == ERR_ALREADY_EXISTS and third.get_bake_state() == "never", third.last_message)
+	check("and the first one stays up to date", not first.is_stale() and first.bake() == OK, first.last_message)
+	# Moved: the recorded owner is gone.
+	DirAccess.remove_absolute(copy)
+	DirAccess.remove_absolute(duplicate)
+	var moved := folder.path_join("renamed_bake.tres")
+	DirAccess.rename_absolute(path, moved)
+	var after: SynthBake = load(moved)
+	check("a moved bake carries on", after.bake() == OK and not after.is_stale(), after.last_message)
+
+	# The randomizer's uid and the settings a user gave it.
+	var randomizer := folder.path_join("zap.tres")
+	var text := RegEx.create_from_string(" uid=\"uid://[a-z0-9]+\"").sub(text_of(randomizer), "")
+	text = text.replace("format=3", "format=3 uid=\"uid://cafe1234\"").replace("[resource]\n", "[resource]\nrandom_volume_offset_db = 2.5\n")
+	write_text(randomizer, text)
+	after.length = 0.3
+	after.bake()
+	check("a randomizer keeps its uid and volume offset", "uid=\"uid://cafe1234\"" in text_of(randomizer)
+			and "random_volume_offset_db = 2.5\n" in text_of(randomizer), text_of(randomizer).left(200))
+
+	# Everything in the way is named at once.
+	for name: String in ["zap_1.wav.baking", "zap_2.wav.replaced"]:
+		write_text(folder.path_join(name), "x")
+	after.bake()
+	check("all leftovers of a stopped bake are named", "zap_1.wav.baking" in after.last_message
+			and "zap_2.wav.replaced" in after.last_message, after.last_message)
+	ResourceUID.remove_id(id)
+	clear(folder)
 
 func text_of(path: String) -> String:
 	return FileAccess.get_file_as_string(path)

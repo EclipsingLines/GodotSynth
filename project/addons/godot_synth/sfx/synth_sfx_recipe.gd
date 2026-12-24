@@ -173,11 +173,12 @@ func roll(shot_seed: int, amount: float = 1.0, pitch: float = 0.0, gain_db: floa
 
 ## Renders a shot to stereo samples (x left, y right), through the same path as
 ## live playback, trimmed where it has died away. Empty if there is nothing to
-## play. [param options] are those of [method SynthSfxPlayer.play].
-func render(shot_seed: int = 0, options: Dictionary = {}, sample_rate: int = DEFAULT_RATE) -> PackedVector2Array:
+## play. [param options] are those of [method SynthSfxPlayer.play], [param info] that of
+## [method render_shot].
+func render(shot_seed: int = 0, options: Dictionary = {}, sample_rate: int = DEFAULT_RATE, info: Dictionary = {}) -> PackedVector2Array:
 	var chosen := read_options(options)
 	var shot := roll(shot_seed, chosen.get("variation", 1.0), chosen.get("pitch", 0.0), chosen.get("volume_db", 0.0))
-	return render_shot(shot, sample_rate)
+	return render_shot(shot, sample_rate, MAX_SECONDS, 0.25, info)
 
 
 ## What [method render] does with a shot as [method roll] gives it, with other limits:

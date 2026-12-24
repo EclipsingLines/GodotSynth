@@ -146,7 +146,7 @@ if bake.bake() != OK:
 
 **What is in a file.** The sound as `SynthOfflineMixer` renders it, with the voice effects and the `master_effect_chain` and their tails, as 16 bit. The silent end is cut off, the start is never trimmed. A configuration's sound can be up to 30 seconds (a `length` of up to 20) and ends after 2 seconds of silence; a recipe ends at 6 seconds, as `recipe.bake()` does. A sound still heard at the limit is faded out. Sounds are not looped. Noise is the same in every bake for `VASynthConfiguration`; other engines and an `LFO` with the noise wave do not repeat.
 
-**Nothing of yours is overwritten.** `<output>.baked.cfg` lists the files a bake wrote. Only those are ever replaced, and any other file in the way stops the bake with its name. No file is deleted: after fewer takes or another note, the message names the files that are no longer used. A failed bake leaves the old files. Import settings you have changed for a WAV stay, and so does the uid of a randomizer and its `playback_mode`, `random_pitch` and volume offset. Keep the `.baked.cfg` in version control with the files.
+**Nothing of yours is overwritten.** `<output>.baked.cfg` lists the files a bake wrote. Only those are ever replaced, and any other file in the way stops the bake with its name. No file is deleted: after fewer takes or another note, the message names the files that are no longer used. A failed bake leaves the old files. A copy of a `SynthBake` with the same `output_path` is refused; after moving or renaming one, it carries on. Import settings you have changed for a WAV stay, and so does the uid of a randomizer and its `playback_mode`, `random_pitch` and volume offset. Keep the `.baked.cfg` in version control with the files.
 
 **Keeping them up to date.** The inspector says when the sound, the bake's settings or the addon's version have changed since the last bake. **Project > Tools > Bake synth sounds** bakes every saved `SynthBake` that needs it. From the command line, for a build or a CI job:
 
@@ -157,4 +157,4 @@ godot --headless --path my_game -s res://addons/godot_synth/bake/bake_all.gd -- 
 
 `--check` writes nothing and exits with 1 if something is not up to date. Without it the stale sounds are baked; `--force` bakes all of them. Files or folders after the options limit the search. Files baked outside the editor are imported the next time the editor or `--import` runs.
 
-An export takes the WAVs and randomizers that your scenes refer to, without the `SynthBake` resources. Streams that are loaded only by a path built at run time have to be in the export preset's include filter, as with any other file.
+An export needs only the WAVs and randomizers. In the export mode for all resources the `SynthBake` resources come along too, which does no harm. Streams that are loaded only by a path built at run time have to be in the export preset's include filter, as with any other file.

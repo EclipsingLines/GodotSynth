@@ -14,7 +14,7 @@ const _OLD := ".replaced"
 const _KEPT: Array[String] = ["playback_mode", "random_pitch", "random_volume"]
 
 
-# {hash, seconds, files, old, owner, owner_uid}, or empty if there is no usable list.
+# {hash, seconds, files, old, owner}, or empty if there is no usable list.
 static func record(base: String) -> Dictionary:
 	var config := ConfigFile.new()
 	if base.is_empty() or not FileAccess.file_exists(base + _LIST) or config.load(base + _LIST) != OK:
@@ -22,7 +22,6 @@ static func record(base: String) -> Dictionary:
 	var out := {
 		"hash": str(config.get_value("bake", "hash", "")),
 		"owner": str(config.get_value("bake", "owner", "")),
-		"owner_uid": str(config.get_value("bake", "owner_uid", "")),
 		"seconds": 0.0,
 		"files": PackedStringArray(),
 		"old": PackedStringArray(),
@@ -46,14 +45,10 @@ static func listed(base: String) -> PackedStringArray:
 	return out
 
 
-# Whether the list is this resource's own, or one whose resource is gone.
+# Whether the list is this resource's own, or one whose resource is gone (as after a move).
+# The uid does not count: a file copied outside the editor keeps it.
 static func is_owner(found: Dictionary, owner: String) -> bool:
-	if found.owner == owner:
-		return true
-	var uid := _uid_of(owner)
-	if not uid.is_empty() and uid == found.owner_uid:
-		return true
-	return not FileAccess.file_exists(found.owner)
+	return found.owner == owner or not FileAccess.file_exists(found.owner)
 
 
 # Why the files cannot be written, or "".
@@ -62,13 +57,16 @@ static func in_the_way(base: String, targets: PackedStringArray, owner: String) 
 	if found.is_empty() and FileAccess.file_exists(base + _LIST):
 		return "%s cannot be read. Delete it, and the files of that bake, to bake here again." % (base + _LIST)
 	if not found.is_empty() and not is_owner(found, owner):
-		return "%s writes to %s too. Give one of them another output_path." % [found.owner, base]
+		return "The files at %s belong to %s, says %s. Set another output_path, or delete that list and its files." % [base, found.owner, base + _LIST]
 	var ours := listed(base)
+	var foreign := PackedStringArray()
 	for path: String in targets:
 		if DirAccess.dir_exists_absolute(path):
 			return "%s is a folder." % path
 		if FileAccess.file_exists(path) and path.get_file() not in ours:
-			return "%s exists and was not written by this bake. Move it away, or set another output_path." % path
+			foreign.append(path)
+	if not foreign.is_empty():
+		return "Not written by this bake: %s. Move them away, or set another output_path." % ", ".join(foreign)
 	return ""
 
 
@@ -107,7 +105,6 @@ static func write(base: String, wavs: Array[Dictionary], randomize_takes: bool, 
 			old.append(name)
 	var config := ConfigFile.new()
 	config.set_value("bake", "owner", owner)
-	config.set_value("bake", "owner_uid", _uid_of(owner))
 	config.set_value("bake", "hash", info.hash)
 	config.set_value("bake", "seconds", info.seconds)
 	config.set_value("bake", "files", names)
@@ -119,10 +116,13 @@ static func write(base: String, wavs: Array[Dictionary], randomize_takes: bool, 
 # All of the files, or none: each is written beside its place first.
 static func _replace(contents: Dictionary) -> String:
 	var problem := ""
+	var leftover := PackedStringArray()
 	for path: String in contents:
 		for waiting: String in [path + _NEW, path + _OLD]:
 			if FileAccess.file_exists(waiting) or DirAccess.dir_exists_absolute(waiting):
-				return "%s is in the way, perhaps from a bake that was stopped. Delete it." % waiting
+				leftover.append(waiting)
+	if not leftover.is_empty():
+		return "In the way, perhaps from a bake that was stopped: %s. Delete them." % ", ".join(leftover)
 	var written := PackedStringArray()
 	for path: String in contents:
 		var file := FileAccess.open(path + _NEW, FileAccess.WRITE)
@@ -212,13 +212,6 @@ static func _randomizer_text(path: String, streams: Array) -> String:
 	for i in streams.size():
 		out += "stream_%d/stream = ExtResource(\"%d\")\n" % [i, i + 1]
 	return out
-
-
-static func _uid_of(path: String) -> String:
-	if path.is_empty() or not ResourceLoader.exists(path):
-		return ""
-	var id := ResourceLoader.get_resource_uid(path)
-	return "" if id == ResourceUID.INVALID_ID else ResourceUID.id_to_text(id)
 
 
 # Imports the WAVs, then has the randomizers read again. Outside the editor nothing to do.

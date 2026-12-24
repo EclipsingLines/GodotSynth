@@ -28,8 +28,10 @@ const MAX_TAKES: int = 16
 const RATES: Array[int] = [22050, 44100, 48000]
 # A configuration has ended after this much silence: echoes may be far apart.
 const _QUIET_SECONDS := 2.0
-# The default note length of the temporary recipe that rolls a configuration's variations.
+# The note length of the temporary recipe that rolls a configuration's variations. A recipe
+# keeps a length within 0.005 to 5 s, so length offsets are drawn this much smaller.
 const _ROLL_LENGTH := 2.5
+const _ROLL_SCALE := 16.0
 const _ADDON := "res://addons/godot_synth/"
 const _NOTE_NAMES: Array[String] = ["c", "cs", "d", "ds", "e", "f", "fs", "g", "gs", "a", "as", "b"]
 # Settings of a recipe that only the player reads.
@@ -108,10 +110,13 @@ const _PLAYER_ONLY: Array[String] = ["max_shots", "min_interval"]
 
 ## What the last bake did or why it failed, in words.
 var last_message: String = ""
-## The files the last successful bake wrote.
+## The files the last bake wrote; empty if it failed.
 var last_files := PackedStringArray()
 
-# The bake in progress: base, hash, items, frames, problem.
+# The file with the addon's version, which is part of the hash.
+static var _version_file: String = _ADDON + "plugin.cfg"
+
+# The bake in progress: base, hash, items, targets, frames, cut.
 var _job: Dictionary = {}
 
 
@@ -155,7 +160,7 @@ func begin_bake() -> Error:
 			if note_list.size() > 1:
 				stem += "_" + note_name(note_list[n])
 			var file := stem + ("_%d" % (take + 1) if takes > 1 else "") + ".wav"
-			items.append({"note": note_list[n], "seed": (seed + take) & 0x7fffffff, "file": file, "stem": stem})
+			items.append({"note": note_list[n], "seed": seed + take, "file": file, "stem": stem})
 	var targets := PackedStringArray()
 	for item: Dictionary in items:
 		targets.append(item.file)
@@ -190,6 +195,8 @@ func finish_bake() -> Error:
 		return _fail(ERR_UNCONFIGURED, "There is no finished render to write.")
 	var job := _job
 	_job = {}
+	if job.hash != get_source_hash():
+		return _fail(ERR_BUSY, "The sound or a setting changed while it was rendering, so nothing was written. Bake again.")
 	var peak := 0.0
 	var wide := stereo == Stereo.ON
 	for i in job.frames.size():
@@ -244,7 +251,7 @@ func _written_peak(all: Array, wide: bool) -> float:
 
 func _render(note: int, take_seed: int, info: Dictionary) -> PackedVector2Array:
 	if source is SynthSfxRecipe:
-		return source.render(take_seed, {}, sample_rate)
+		return source.render(take_seed, {}, sample_rate, info)
 	# A recipe around the configuration draws the variations and the noise seed, so that
 	# there is one way of rendering. Its note length is shorter than ours may be.
 	var around := SynthSfxRecipe.new()
@@ -252,11 +259,17 @@ func _render(note: int, take_seed: int, info: Dictionary) -> PackedVector2Array:
 	around.note = note
 	around.length = _ROLL_LENGTH
 	around.volume_db = linear_to_db(velocity)
-	around.variations = variations
+	var scaled: Array[SynthSfxVariation] = []
+	for variation: SynthSfxVariation in variations:
+		if variation != null and variation.parameter == "length":
+			scaled.append(SynthSfxVariation.make("length", variation.low / _ROLL_SCALE, variation.high / _ROLL_SCALE, variation.spread))
+		else:
+			scaled.append(variation)
+	around.variations = scaled
 	var shot := around.roll(take_seed)
 	if shot.is_empty():
 		return PackedVector2Array()
-	shot[0].length = clampf(length + (shot[0].length - _ROLL_LENGTH), 0.005, MAX_LENGTH)
+	shot[0].length = clampf(length + (shot[0].length - _ROLL_LENGTH) * _ROLL_SCALE, 0.005, MAX_LENGTH)
 	var frames := SynthSfxRecipe.render_shot(shot, sample_rate, MAX_SECONDS, _QUIET_SECONDS, info)
 	# What follows the last sample that can be heard goes to zero.
 	var fade := mini(16, frames.size())
@@ -367,13 +380,13 @@ func get_baked_files() -> PackedStringArray:
 func get_source_hash() -> String:
 	var text := PackedStringArray()
 	var plugin := ConfigFile.new()
-	plugin.load(_ADDON + "plugin.cfg")
+	plugin.load(_version_file)
 	text.append(str(plugin.get_value("plugin", "version", "")))
 	var settings: Array = [takes, seed, sample_rate, stereo, normalize, peak_db if normalize else 0.0]
 	if source is SynthConfiguration:
 		settings.append_array([get_bake_notes(), velocity, length])
 		_describe(variations, text, [])
-	text.append(var_to_str(settings))
+	_describe(settings, text, [])
 	_describe(source, text, [])
 	return "\n".join(text).sha256_text()
 
@@ -397,7 +410,15 @@ func _describe(value: Variant, out: PackedStringArray, inside: Array) -> void:
 			_describe(value.get(name), out, inside)
 		out.append(">")
 		inside.pop_back()
-	elif value is Array:
+	elif typeof(value) == TYPE_FLOAT:
+		out.append(_number(value))
+	elif typeof(value) in [TYPE_VECTOR2, TYPE_VECTOR3, TYPE_VECTOR4, TYPE_COLOR, TYPE_QUATERNION]:
+		var count: int = {TYPE_VECTOR2: 2, TYPE_VECTOR3: 3}.get(typeof(value), 4)
+		out.append(type_string(typeof(value)))
+		for i in count:
+			out.append(_number(value[i]))
+	elif value is Array or typeof(value) in [TYPE_PACKED_FLOAT32_ARRAY, TYPE_PACKED_FLOAT64_ARRAY,
+			TYPE_PACKED_VECTOR2_ARRAY, TYPE_PACKED_VECTOR3_ARRAY, TYPE_PACKED_VECTOR4_ARRAY, TYPE_PACKED_COLOR_ARRAY]:
 		out.append("[")
 		for item: Variant in value:
 			_describe(item, out, inside)
@@ -414,6 +435,19 @@ func _describe(value: Variant, out: PackedStringArray, inside: Array) -> void:
 		out.append(value.get_class())
 	else:
 		out.append(var_to_str(value))
+
+
+# A float as the hash sees it: to 32 bits, as the engine hears it. A .tres does not always
+# give a 64-bit number back to the last digit, and leaves out one that is all but its default.
+# What this rounds away is also below what the engine, in 32 bits, can tell apart: a slider's
+# steps are larger for values up to some thousands.
+static func _number(value: float) -> String:
+	if absf(value) < 1.0e-9:
+		return "0"
+	var bytes := PackedByteArray()
+	bytes.resize(4)
+	bytes.encode_float(0, value)
+	return bytes.hex_encode()
 
 
 func _fail(error: Error, message: String) -> Error:
