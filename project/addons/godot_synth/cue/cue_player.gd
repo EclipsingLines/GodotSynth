@@ -75,6 +75,8 @@ signal upcoming_notes_changed
 ## of a rule counts from then.
 @export var rules_enabled: bool = true:
 	set(value):
+		if value == rules_enabled:
+			return
 		rules_enabled = value
 		if conductor != null:
 			conductor.rules_enabled = value

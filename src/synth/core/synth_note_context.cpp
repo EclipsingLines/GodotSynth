@@ -372,6 +372,8 @@ void SynthNoteContext::continue_from(const SynthNoteContext &p_old) {
 	value_id = p_old.value_id != 0 ? p_old.value_id : p_old.voice_id;
 	note_seed = p_old.note_seed;
 	note_state = NOTE_STATE_ACTIVE;
+	// A note gone back to may have an old level_map, of a time it no longer has.
+	restarts.fetch_add(1, std::memory_order_release);
 }
 
 void SynthNoteContext::finish_now() {
