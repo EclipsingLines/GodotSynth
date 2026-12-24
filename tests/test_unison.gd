@@ -277,8 +277,12 @@ func test_no_clicks() -> void:
 	# A low sine, where a jump in level would stand far above the waveform's own steps.
 	var calm := play(sound(SINE, 3, 1.0, 15.0), [[45, 0.0, 1.0]], 1.0)
 	var own := step(calm)
-	var spread := play(sound(SINE, 3, 0.0, 15.0), [[45, 0.0, 1.0]], 1.0,
-			[["unison_spread", 1.0, 0.301], ["unison_spread", 0.0, 0.503], ["unison_spread", 1.0, 0.6, 0.05]])
+	# Many jumps, so that some fall where the copies are far from zero.
+	var jumps: Array = []
+	for i in 16:
+		jumps.append(["unison_spread", float(i % 2 == 0), 0.2 + i * 0.0317])
+	jumps.append(["unison_spread", 1.0, 0.8, 0.05])
+	var spread := play(sound(SINE, 3, 0.0, 15.0), [[45, 0.0, 1.0]], 1.0, jumps)
 	check("clicks: spread jumps and ramps", step(spread) < 1.25 * own and spread != calm, "%f, waveform %f" % [step(spread), own])
 	var detune := play(sound(SINE, 3, 1.0, 15.0), [[45, 0.0, 1.0]], 1.0,
 			[["unison_detune", 80.0, 0.301], ["unison_detune", 0.0, 0.6, 0.1]])
@@ -301,6 +305,12 @@ func test_no_clicks() -> void:
 	var stolen := play(enveloped, [[45, 0.0, 0.8], [46, 0.3013, 0.8]], 0.8, [], 1)
 	alone = step(play(one, [[45, 0.0, 0.8], [46, 0.3013, 0.8]], 0.8, [], 1))
 	check("clicks: a stolen voice fades on both sides", step(stolen) < bound * alone, "%f, one copy %f" % [step(stolen), alone])
+	# Just after the second note takes the voice, the first is still on each side.
+	var at := int(0.3013 * SR)
+	for which in 2:
+		var after := power(side(stolen, which), at, at + 60)
+		var before := power(side(stolen, which), at - 400, at)
+		check("clicks: the stolen note fades out on the %s" % ["left", "right"][which], after > 0.25 * before, "%f of %f" % [after, before])
 
 func differs(a: PackedVector2Array, b: PackedVector2Array) -> bool:
 	return a != b
