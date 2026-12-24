@@ -69,7 +69,7 @@ public:
 	// Audio thread: true while such a fade has samples left to play.
 	virtual bool is_fading() const { return false; }
 	// Audio thread: EffectChain::take_levels() of the voice's chain.
-	EffectChain::Levels take_effect_levels();
+	virtual EffectChain::Levels take_effect_levels();
 
 	// Audio thread, when a voice starts a new note: resets the modulation
 	// sources of this engine's and its effects' parameters. Unlike reset(),
@@ -79,7 +79,7 @@ public:
 
 	// Audio thread, legato: a new note goes on in the sound of the one before.
 	// The last note's own control values end; nothing else is reset.
-	void note_takeover();
+	virtual void note_takeover();
 
 	// Whether a note can take over the sound without a new attack, and whether
 	// the pitch can glide.
@@ -88,7 +88,7 @@ public:
 
 	// Audio thread: the next rendered sample is p_from semitones away from the
 	// note, and the pitch reaches it after p_seconds. 0 for either: no glide.
-	void set_glide(float p_from, float p_seconds) {
+	virtual void set_glide(float p_from, float p_seconds) {
 		const float frames = p_seconds * sample_rate;
 		if (frames >= 1.0f && p_from != 0.0f && p_from >= -256.0f && p_from <= 256.0f) {
 			glide_from = glide_offset = p_from;
@@ -107,7 +107,7 @@ public:
 	// Audio thread: see pitch_offset. Envelopes, LFOs and effects keep their timing.
 	void set_pitch_offset(float p_semitones) { pitch_offset = p_semitones; }
 
-	void set_sample_rate(float p_sample_rate);
+	virtual void set_sample_rate(float p_sample_rate);
 	float get_sample_rate() const;
 
 	// Parameter management
@@ -128,7 +128,7 @@ public:
 	// get_parameter(p_name), and when that finds nothing and p_name is "fx<i>.<param>", the
 	// effect parameter of this engine's own effect chain. THE lookup for controls and
 	// schedule_parameter; do not call get_parameter(name) directly for user-supplied names.
-	Ref<ModulatedParameter> resolve_parameter(const String &p_name) const;
+	virtual Ref<ModulatedParameter> resolve_parameter(const String &p_name) const;
 
 	// What a name can stand for, beyond the parameters resolve_parameter() finds:
 	// "<param>.amount" (of its modulation), "<param>.source.<field>" and
@@ -139,8 +139,13 @@ public:
 	// Why resolve_target_in() found nothing, for a warning.
 	static String describe_unknown_in(const ParameterLookup &p_find, const String &p_name);
 	// resolve_target_in() over resolve_parameter().
-	SynthTarget resolve_target(const String &p_name) const;
+	virtual SynthTarget resolve_target(const String &p_name) const;
 	String describe_unknown(const String &p_name) const;
+
+	// The engines inside this one (a layered sound), for whoever connects what
+	// parameters and effects read. An entry can be null.
+	virtual int get_part_count() const { return 0; }
+	virtual Ref<AudioStreamGeneratorEngine> get_part(int p_index) const { return Ref<AudioStreamGeneratorEngine>(); }
 
 	// Create a duplicate of this engine
 	virtual Ref<AudioStreamGeneratorEngine> duplicate() const;
@@ -149,13 +154,13 @@ public:
 	bool has_effects() const { return effect_chain.is_valid() && !effect_chain->is_empty(); }
 
 	// Get the maximum tail length from all effects
-	float get_tail_length() const;
+	virtual float get_tail_length() const;
 	// Audio thread: the tempo the effects with a time in beats go by.
-	void set_tempo(double p_bpm);
+	virtual void set_tempo(double p_bpm);
 	// Audio thread: the context time of the next sample render() puts out.
 	virtual double get_next_sample_time(const SynthNoteContext &p_context) const { return p_context.get_absolute_time(); }
 	// EffectChain::get_echo_sum() of the voice effects, 0 without any.
-	float get_echo_sum(bool &r_muting) const;
+	virtual float get_echo_sum(bool &r_muting) const;
 
 	// Effect chain management
 	void set_effect_chain(const Ref<EffectChain> &p_chain);

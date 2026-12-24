@@ -137,7 +137,17 @@ func median_tap_peak(config: SynthConfiguration, note: int) -> float:
 # saves a file again with every scene that uses it, so a file without the block
 # would change although nobody touched the sound.
 func check_as_saved(name: String, text: String, config: SynthConfiguration) -> void:
-	var block := RegEx.create_from_string("\\nparameters = \\{[^{}]*\\}").search(text)
+	var pattern := RegEx.create_from_string("\\nparameters = \\{[^{}]*\\}")
+	var layered := config as SynthLayeredConfiguration
+	if layered != null:
+		# Each layer's sound has the block, the layered one has no parameters.
+		var sounds := layered.layers.map(func(layer: SynthLayer) -> int: return layer.configuration.get_instance_id())
+		var distinct := {}
+		for id: int in sounds:
+			distinct[id] = true
+		check(name + " is as the editor saves it", pattern.search_all(text).size() == distinct.size(), "save it from the editor")
+		return
+	var block := pattern.search(text)
 	var missing: Array[String] = []
 	for parameter: String in config.get_parameters():
 		if block == null or not block.get_string().contains("\"%s\": SubResource(" % parameter):

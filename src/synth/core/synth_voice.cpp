@@ -182,7 +182,8 @@ void SynthVoice::follow_tail(float *out, float *right, int frames) {
 	const bool over = context->get_note_state() >= SynthNoteContext::NOTE_STATE_RELEASED;
 	if (!engine->has_effects()) {
 		// Not while the sound of a note it was taken from is still fading.
-		if (over && !engine->is_fading()) {
+		// A muted voice has nothing to wait for, as in the branch below.
+		if (over && (muted || !engine->is_fading())) {
 			leave();
 		}
 		return;

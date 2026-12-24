@@ -89,6 +89,10 @@
 #include "resonator/resonator_synth_configuration.h"
 #include "resonator/resonator_synth_preset.h"
 
+// Include layered sounds
+#include "layers/synth_layered_configuration.h"
+#include "layers/synth_layered_engine.h"
+
 // Include wave helper
 #include "core/wave_helper.h"
 
@@ -269,6 +273,10 @@ void initialize_gdextension_types(ModuleInitializationLevel p_level) {
 
 		// Register the resonator engine
 		register_resonator_classes();
+
+		GDREGISTER_CLASS(SynthLayer);
+		GDREGISTER_CLASS(SynthLayeredConfiguration);
+		GDREGISTER_CLASS(SynthLayeredEngine);
 
 		register_sequencer();
 	}

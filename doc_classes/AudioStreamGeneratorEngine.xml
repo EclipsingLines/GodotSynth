@@ -9,6 +9,12 @@
 	<tutorials>
 	</tutorials>
 	<methods>
+		<method name="duplicate_engine" qualifiers="const">
+			<return type="AudioStreamGeneratorEngine" />
+			<description>
+				A copy of the engine with its settings, parameters and effect chains, and for a layered engine those of its layers. [method Resource.duplicate] copies the stored properties only.
+			</description>
+		</method>
 		<method name="process_block">
 			<return type="PackedFloat32Array" />
 			<param index="0" name="buffer" type="int" />
@@ -20,6 +26,13 @@
 		<method name="reset">
 			<return type="void" />
 			<description>
+			</description>
+		</method>
+		<method name="resolve_parameter" qualifiers="const">
+			<return type="ModulatedParameter" />
+			<param index="0" name="name" type="String" />
+			<description>
+				The parameter a control name stands for: one of the engine's own, [code]fx&lt;i&gt;.&lt;name&gt;[/code] of its effect chain, or [code]layer&lt;i&gt;.&lt;name&gt;[/code] of a layered engine. Null if there is none.
 			</description>
 		</method>
 	</methods>

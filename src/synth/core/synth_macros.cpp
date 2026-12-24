@@ -1,11 +1,13 @@
 #include "synth_macros.h"
 #include "../effects/effect_chain.h"
 #include "../effects/synth_audio_effect.h"
+#include "../layers/synth_layered_configuration.h"
 #include "../mod/macro/synth_macro_mod_source.h"
 #include "audio_stream_generator_engine.h"
 #include "modulated_parameter.h"
 #include "synth_configuration.h"
 #include <cmath>
+#include <vector>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
@@ -100,7 +102,31 @@ void SynthMacroBlock::declare(const Ref<SynthConfiguration> &p_config) {
 		names_in_use.push_back(p_name);
 	};
 
-	const TypedArray<SynthMacro> declared = p_config->get_macros();
+	TypedArray<SynthMacro> declared = p_config->get_macros();
+	// A layered sound: its own declarations first, then those of its layers.
+	std::vector<Ref<SynthConfiguration>> sounds{ p_config };
+	const SynthLayeredConfiguration *layered = Object::cast_to<SynthLayeredConfiguration>(p_config.ptr());
+	for (int i = 0; layered != nullptr && i < layered->get_layer_count(); i++) {
+		const Ref<SynthLayer> layer = layered->get_layer(i);
+		if (layer.is_valid() && layer->get_configuration().is_valid()) {
+			sounds.push_back(layer->get_configuration());
+		}
+	}
+	for (size_t s = 1; s < sounds.size(); s++) {
+		const TypedArray<SynthMacro> own = sounds[s]->get_macros();
+		for (int i = 0; i < own.size(); i++) {
+			const Ref<SynthMacro> macro = own[i];
+			bool known = macro.is_null();
+			for (int k = 0; !known && k < declared.size(); k++) {
+				const Ref<SynthMacro> other = declared[k];
+				known = other.is_valid() && other->get_macro_name() == macro->get_macro_name();
+			}
+			if (!known) {
+				declared = declared.duplicate();
+				declared.push_back(macro);
+			}
+		}
+	}
 	for (int i = 0; i < declared.size(); i++) {
 		const Ref<SynthMacro> macro = declared[i];
 		if (macro.is_null()) {
@@ -132,8 +158,12 @@ void SynthMacroBlock::declare(const Ref<SynthConfiguration> &p_config) {
 			}
 		}
 	};
-	used_by(p_config->get_parameters());
-	const Ref<EffectChain> chains[2] = { p_config->get_effect_chain(), p_config->get_master_effect_chain() };
+	std::vector<Ref<EffectChain>> chains;
+	for (const Ref<SynthConfiguration> &sound : sounds) {
+		used_by(sound->get_parameters());
+		chains.push_back(sound->get_effect_chain());
+	}
+	chains.push_back(p_config->get_master_effect_chain());
 	for (const Ref<EffectChain> &chain : chains) {
 		if (chain.is_null()) {
 			continue;
@@ -308,6 +338,9 @@ void synth_bind_macros(const Ref<AudioStreamGeneratorEngine> &p_engine, const st
 	}
 	bind_parameters(p_engine->get_parameters(), p_block);
 	synth_bind_macros(p_engine->get_effect_chain(), p_block);
+	for (int i = 0; i < p_engine->get_part_count(); i++) {
+		synth_bind_macros(p_engine->get_part(i), p_block);
+	}
 }
 
 } // namespace godot

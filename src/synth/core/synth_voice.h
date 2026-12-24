@@ -196,6 +196,17 @@ public:
 	}
 	bool is_gliding(float p_target) const { return pitch_sounds && pitch_offset != p_target; }
 
+	// Audio thread, a layer's voice: as start(), but the engine has had its
+	// note_start() already and keeps what it was given since.
+	void resume(const Ref<SynthNoteContext> &p_context) {
+		context = p_context;
+		rung_frames = -1;
+		active = true;
+		clear_bad_state();
+	}
+	// A layer's voice: free, and the context stays usable.
+	void stop_now() { active = false; }
+
 	// Audio thread: attach a new note context and make the voice audible. The
 	// engine's note_start() runs here, so live and offline renders share it. A
 	// note the voice still plays is cut off: its context reads as finished, and

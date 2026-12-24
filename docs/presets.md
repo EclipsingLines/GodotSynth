@@ -73,6 +73,9 @@ All of them follow the note you play. The note below is the one each file is lev
 | `synth/lead_synth` | 72 | Bright lead with vibrato and delay |
 | `synth/pad_synth` | 60 | Slow soft pad |
 | `synth/arpeggiator` | 72 | Plucky voice with delay |
+| `drums/click_kick` | 36 | [Layered](engines.html#layered-sounds): kick body, noise click, a knock on a hard hit |
+| `synth/sub_pad` | 60 | [Layered](engines.html#layered-sounds): soft pad with a sine an octave below |
+| `struck/bell_string` | 60 | [Layered](engines.html#layered-sounds): plucked string with a bell above it |
 | `synth/wide_pad` | 60 | Slow pad of seven saws, spread wide |
 | `synth/unison_lead` | 69 | Lead of five detuned voices with a filter sweep |
 | `struck/nylon_string` | 52 | Plucked nylon string |

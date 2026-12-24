@@ -10,6 +10,9 @@ namespace godot {
 void AudioStreamGeneratorEngine::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("process_block", "buffer", "context"), &AudioStreamGeneratorEngine::process_block);
 	ClassDB::bind_method(D_METHOD("reset"), &AudioStreamGeneratorEngine::reset);
+	// Not Resource.duplicate(), which copies properties only: the engine's own.
+	ClassDB::bind_method(D_METHOD("duplicate_engine"), &AudioStreamGeneratorEngine::duplicate);
+	ClassDB::bind_method(D_METHOD("resolve_parameter", "name"), &AudioStreamGeneratorEngine::resolve_parameter);
 
 	ClassDB::bind_method(D_METHOD("set_sample_rate", "sample_rate"), &AudioStreamGeneratorEngine::set_sample_rate);
 	ClassDB::bind_method(D_METHOD("get_sample_rate"), &AudioStreamGeneratorEngine::get_sample_rate);

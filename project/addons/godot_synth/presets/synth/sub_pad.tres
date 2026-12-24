@@ -1,0 +1,149 @@
+[gd_resource type="SynthLayeredConfiguration" format=3 uid="uid://b8kovijk1wc5x"]
+
+[sub_resource type="ADSR" id="ADSR_xldi6"]
+attack = 1.5
+decay = 1.0
+sustain_level = 0.8
+release = 2.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_jnxhc"]
+mod_amount = 1.0
+mod_max = 0.8
+source = SubResource("ADSR_xldi6")
+mod_type = 2
+
+[sub_resource type="LFO" id="LFO_a5rfq"]
+rate = 0.3
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_ak63x"]
+base_value = 1500.0
+mod_amount = 500.0
+mod_min = 20.0
+mod_max = 20000.0
+source = SubResource("LFO_a5rfq")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_mxruk"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_phx62"]
+base_value = 0.2
+
+[sub_resource type="LowPassFilter" id="LowPassFilter_dqu03"]
+cutoff_base_value = 1500.0
+cutoff_parameter = SubResource("ModulatedParameter_ak63x")
+resonance_base_value = 0.2
+resonance_parameter = SubResource("ModulatedParameter_phx62")
+gain_parameter = SubResource("ModulatedParameter_mxruk")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_q86vn"]
+base_value = 0.5
+mod_max = 0.9
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_vhl8w"]
+base_value = 0.6
+mod_max = 0.9
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_ioimc"]
+base_value = 0.7
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_l2k3c"]
+base_value = 0.02
+mod_max = 0.1
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_p886y"]
+base_value = 0.9
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_vvmou"]
+base_value = 1.0
+
+[sub_resource type="Reverb" id="Reverb_xha0h"]
+room_size_parameter = SubResource("ModulatedParameter_p886y")
+damping_parameter = SubResource("ModulatedParameter_q86vn")
+width_parameter = SubResource("ModulatedParameter_vvmou")
+mix_parameter = SubResource("ModulatedParameter_ioimc")
+pre_delay_parameter = SubResource("ModulatedParameter_l2k3c")
+diffusion_parameter = SubResource("ModulatedParameter_vhl8w")
+
+[sub_resource type="EffectChain" id="EffectChain_nuruw"]
+effects = Array[SynthAudioEffect]([SubResource("LowPassFilter_dqu03"), SubResource("Reverb_xha0h")])
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_3ue8t"]
+base_value = 0.3
+
+[sub_resource type="LFO" id="LFO_uhj6v"]
+rate = 0.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_wr10w"]
+mod_amount = 0.2
+mod_min = -24.0
+mod_max = 24.0
+source = SubResource("LFO_uhj6v")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_sjw1d"]
+base_value = 0.5
+
+[sub_resource type="VASynthConfiguration" id="VASynthConfiguration_bpaq7"]
+top_waveform = 0
+waveform = 0.3
+waveform_modulation = SubResource("ModulatedParameter_3ue8t")
+amplitude_modulation = SubResource("ModulatedParameter_jnxhc")
+pitch_modulation = SubResource("ModulatedParameter_wr10w")
+pulse_width_modulation = SubResource("ModulatedParameter_sjw1d")
+effect_chain = SubResource("EffectChain_nuruw")
+parameters = {
+"amplitude": SubResource("ModulatedParameter_jnxhc"),
+"pitch": SubResource("ModulatedParameter_wr10w"),
+"pulse_width": SubResource("ModulatedParameter_sjw1d"),
+"waveform": SubResource("ModulatedParameter_3ue8t")
+}
+
+[sub_resource type="SynthLayer" id="SynthLayer_jqkrb"]
+configuration = SubResource("VASynthConfiguration_bpaq7")
+
+[sub_resource type="ADSR" id="ADSR_fget3"]
+attack = 0.4
+decay = 0.5
+sustain_level = 0.8
+release = 0.8
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_mmjhv"]
+mod_amount = 1.0
+mod_max = 0.3
+source = SubResource("ADSR_fget3")
+mod_type = 2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_4issw"]
+base_value = 0.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_t7gic"]
+mod_min = -48.0
+mod_max = 48.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_x1mkc"]
+base_value = 0.5
+
+[sub_resource type="VASynthConfiguration" id="VASynthConfiguration_crqax"]
+middle_waveform = 0
+top_waveform = 0
+waveform_modulation = SubResource("ModulatedParameter_4issw")
+amplitude_modulation = SubResource("ModulatedParameter_mmjhv")
+pitch_modulation = SubResource("ModulatedParameter_t7gic")
+pulse_width_modulation = SubResource("ModulatedParameter_x1mkc")
+parameters = {
+"amplitude": SubResource("ModulatedParameter_mmjhv"),
+"pitch": SubResource("ModulatedParameter_t7gic"),
+"pulse_width": SubResource("ModulatedParameter_x1mkc"),
+"waveform": SubResource("ModulatedParameter_4issw")
+}
+
+[sub_resource type="SynthLayer" id="SynthLayer_a06hl"]
+configuration = SubResource("VASynthConfiguration_crqax")
+transpose = -12.0
+volume_db = -6.0
+
+[resource]
+headroom_db = 3.4
+layers = Array[SynthLayer]([SubResource("SynthLayer_jqkrb"), SubResource("SynthLayer_a06hl")])
+metadata/synth_note = 60
+metadata/synth_tags = PackedStringArray("synth", "pad", "sustained", "slow", "layered")

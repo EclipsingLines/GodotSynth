@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthLayer" inherits="Resource" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		One sound of a [SynthLayeredConfiguration], and the notes it plays.
+	</brief_description>
+	<description>
+		A [SynthLayer] holds a sound and says when it plays: a range of keys and of velocities, both looked at once when a note starts, with their borders inside. A later change of the note's velocity changes the level of the layers that play, not which ones do. The defaults play every note as it is. A change to a layer reaches voices made afterwards, as a change to any configuration does: assign the configuration to the player again. Only [member volume_db] has a name that sounding notes follow: [code]layer&lt;i&gt;.volume[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="configuration" type="SynthConfiguration" setter="set_configuration" getter="get_configuration">
+			The sound: a [VASynthConfiguration] or a [ResonatorSynthConfiguration]. Its own [code]effect_chain[/code] runs on each voice of this layer. Its [code]master_effect_chain[/code], [code]headroom_db[/code], [code]soft_clip[/code], [code]voice_mode[/code], glide settings and [code]output_bus[/code] belong to the player and are [b]not used[/b] here; those of the [SynthLayeredConfiguration] count. A [SynthLayeredConfiguration] is refused.
+		</member>
+		<member name="detune" type="float" setter="set_detune" getter="get_detune" default="0.0">
+			Cents added to the note, on top of [member transpose].
+		</member>
+		<member name="enabled" type="bool" setter="set_enabled" getter="is_enabled" default="true">
+			A disabled layer plays no notes. Its parameters still resolve by name.
+		</member>
+		<member name="key_high" type="int" setter="set_key_high" getter="get_key_high" default="127">
+			Highest note the layer plays. At 127 it does not limit: higher notes play too. The note asked for counts (before [member transpose]), rounded to a whole key.
+		</member>
+		<member name="key_low" type="int" setter="set_key_low" getter="get_key_low" default="0">
+			Lowest note the layer plays. At 0 it does not limit.
+		</member>
+		<member name="transpose" type="float" setter="set_transpose" getter="get_transpose" default="0.0">
+			Semitones added to every note of this layer. A note moved below 0 is silent.
+		</member>
+		<member name="velocity_high" type="float" setter="set_velocity_high" getter="get_velocity_high" default="1.0">
+			Highest velocity the layer plays. A velocity of 0 plays no layer.
+		</member>
+		<member name="velocity_low" type="float" setter="set_velocity_low" getter="get_velocity_low" default="0.0">
+			Lowest velocity the layer plays.
+		</member>
+		<member name="volume_db" type="float" setter="set_volume_db" getter="get_volume_db" default="0.0">
+			Level of the layer, -80 to 24; -80 is silent. The control [code]layer&lt;i&gt;.volume[/code] is this same value as a [b]linear[/b] gain (1 is 0 dB, 0 is silent): setting it with [method AudioSynthPlayer.set_parameter] changes this property, and it is saved. It glides over a few milliseconds, so it can be moved under a sounding note.
+		</member>
+	</members>
+</class>

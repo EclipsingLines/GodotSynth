@@ -37,6 +37,15 @@ const PRESETS := {
 }
 
 
+# Layered sounds have no preset class: they are put together here.
+# name: [folder, suggested note, headroom_db, tags].
+const LAYERED := {
+	"click_kick": ["drums", 36, 10.2, ["drums", "kick", "low", "layered"]],
+	"sub_pad": ["synth", 60, 3.4, ["synth", "pad", "sustained", "slow", "layered"]],
+	"bell_string": ["struck", 60, 9.2, ["struck", "bell", "plucked", "layered"]],
+}
+
+
 func _enter_tree() -> void:
 	_run.call_deferred()
 
@@ -49,20 +58,97 @@ func _run() -> void:
 	var failed := 0
 	for type: String in PRESETS:
 		failed += 0 if _write(type) else 1
+	for name: String in LAYERED:
+		failed += 0 if _write_layered(name) else 1
 	print("PRESETS WRITTEN" if failed == 0 else "PRESETS FAILED: %d" % failed)
 	get_tree().quit(1 if failed > 0 else 0)
 
 
-func _write(type: String) -> bool:
-	var entry: Array = PRESETS[type]
-	var path: String = "%s/%s/%s.tres" % [ROOT, entry[0], type.trim_suffix("Preset").to_snake_case()]
-	var preset: Resource = ClassDB.instantiate(type)
+func _from_preset(type: String) -> SynthConfiguration:
 	var config: SynthConfiguration
 	if ClassDB.is_parent_class(type, "ResonatorSynthPreset"):
 		config = ResonatorSynthConfiguration.new()
 	else:
 		config = VASynthConfiguration.new()
-	config.set("preset", preset)
+	config.set("preset", ClassDB.instantiate(type))
+	return config
+
+
+func _enveloped(wave: int, attack: float, decay: float, sustain: float, release: float, level: float) -> VASynthConfiguration:
+	var envelope := ADSR.new()
+	envelope.attack = attack
+	envelope.decay = decay
+	envelope.sustain_level = sustain
+	envelope.release = release
+	var amplitude := ModulatedParameter.new()
+	amplitude.mod_max = level
+	amplitude.mod_amount = 1.0
+	amplitude.mod_type = 2 # Absolute
+	amplitude.source = envelope
+	var config := VASynthConfiguration.new()
+	config.bottom_waveform = wave
+	config.middle_waveform = wave
+	config.top_waveform = wave
+	var shape := ModulatedParameter.new()
+	shape.base_value = 0.5
+	config.waveform_modulation = shape
+	config.amplitude_modulation = amplitude
+	var pitch := ModulatedParameter.new()
+	pitch.mod_min = -48.0
+	pitch.mod_max = 48.0
+	config.pitch_modulation = pitch
+	var width := ModulatedParameter.new()
+	width.base_value = 0.5
+	config.pulse_width_modulation = width
+	return config
+
+
+func _layer(config: SynthConfiguration, settings := {}) -> SynthLayer:
+	var layer := SynthLayer.new()
+	layer.configuration = config
+	for key: String in settings:
+		layer.set(key, settings[key])
+	return layer
+
+
+func _layers(name: String) -> Array[SynthLayer]:
+	match name:
+		"click_kick":
+			# A kick body, a noise click, and on a hard hit a knock an octave up.
+			var click := _enveloped(7, 0.0005, 0.012, 0.0, 0.01, 0.25)
+			var high := HighPassFilter.new()
+			var cutoff := ModulatedParameter.new()
+			cutoff.mod_min = 20.0
+			cutoff.mod_max = 20000.0
+			cutoff.base_value = 2500.0
+			high.cutoff_parameter = cutoff
+			var effects := EffectChain.new()
+			effects.add_effect(high)
+			click.effect_chain = effects
+			return [_layer(_from_preset("KickDrumPreset")), _layer(click, {"volume_db": -6.0}),
+					_layer(_enveloped(2, 0.001, 0.06, 0.0, 0.02, 0.4), {"transpose": 12.0, "velocity_low": 0.9})]
+		"sub_pad":
+			var sub := _enveloped(0, 0.4, 0.5, 0.8, 0.8, 0.3)
+			return [_layer(_from_preset("PadSynthPreset")), _layer(sub, {"transpose": -12.0, "volume_db": -6.0})]
+		_:
+			var bell := _enveloped(0, 0.002, 1.2, 0.0, 0.6, 0.2)
+			return [_layer(_from_preset("NylonStringPreset")),
+					_layer(bell, {"transpose": 24.0, "volume_db": -10.0}),
+					_layer(bell, {"transpose": 31.0, "detune": 6.0, "volume_db": -18.0})]
+
+
+func _write_layered(name: String) -> bool:
+	var config := SynthLayeredConfiguration.new()
+	config.layers = _layers(name)
+	return _save(config, name, LAYERED[name])
+
+
+func _write(type: String) -> bool:
+	return _save(_from_preset(type), type.trim_suffix("Preset").to_snake_case(), PRESETS[type])
+
+
+func _save(config: SynthConfiguration, name: String, entry: Array) -> bool:
+	var path: String = "%s/%s/%s.tres" % [ROOT, entry[0], name]
 	if ResourceLoader.exists(path):
 		# A file keeps its level and metadata: only the sound follows the class.
 		var old: SynthConfiguration = load(path)
