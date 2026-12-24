@@ -537,6 +537,53 @@ The answer is `{"notes": [{"cycle", "note", "velocity"}], "until_cycle"}`. These
 
 A demo of all of this is in `addons/godot_synth/cue/demo/music_clock_demo.tscn`.
 
+## Visuals that follow the music
+
+Add a `CueReactive` node to make a light, a sprite or a shader react to single notes, with no code: set its **Player** to your `CuePlayer` (or make it a child of it), name **Instruments** (`kick`) or a **Role** (`drums`), pick a **Target** node and a **Target Property** or a **Shader Uniform**. This script builds such a scene: a square that jumps and brightens with every kick.
+
+```gdscript
+extends Node2D
+
+func _ready() -> void:
+    var music := CuePlayer.new()
+    add_child(music)
+    music.load_source("""
+tempo 110
+state loop:
+  s("kick*4")
+  s("hat*8").gain(0.5)
+""")
+
+    var square := ColorRect.new()
+    square.position = Vector2(200, 200)
+    square.size = Vector2(100, 100)
+    square.pivot_offset = square.size / 2
+    square.color = Color.ORANGE
+    add_child(square)
+
+    var pulse := CueReactive.new()
+    pulse.player = music
+    pulse.instruments = PackedStringArray(["kick"])
+    pulse.target = square
+    pulse.target_property = ^"scale"
+    pulse.minimum = 1.0          # its own scale between hits
+    pulse.maximum = 1.5          # and half as much again on a hit
+    pulse.anticipate_ms = 60.0   # starts to grow just before the kick
+    add_child(pulse)
+
+    music.play()
+```
+
+- **Envelope.** Each note raises a value from 0 to its velocity (to 1 with **Use Velocity** off). The rise takes **Attack Ms**, and the value then falls to 5 % in **Decay Ms**. Where notes overlap the highest counts; nothing adds up.
+- **Anticipate.** A cue knows its notes ahead, so the rise can start **Anticipate Ms** before the hit. At Attack Ms or more the peak is on the hit and the rise takes that long. A note that only becomes known shortly before (a state switch, a changed param) rises from wherever it then is.
+- **Output.** A float property or uniform (`energy`, `scale:x`, `modulate:a`) goes from **Minimum** to **Maximum**. A vector or color is its own value times that number, a color keeping its alpha. To fade between two colors, set it on `modulate:r` and so on, or use a shader uniform.
+- **At rest** the target is at Minimum, also after the music stops. The old value is put back when the node leaves the tree, is disabled or gets another target.
+- **Materials** are changed where they are: every node sharing one changes with it. Turn on **Local to Scene** or use **Make Unique** if only one should.
+- **Pause.** The node pauses with the tree. With `keep_playing_when_paused`, make it a child of the player or set its process mode to Always.
+- **Code.** `get_value()` is the envelope (0..1), `value_changed` follows it and `hit(instrument, note, velocity)` comes with each note. For gameplay that must not miss a note use `note_played`.
+
+It follows notes, not sound: it hits on the frame the note is heard, can lead it, and tells instruments apart, but a long pad note only flashes where it starts, and `play_quantized` notes are not followed. To follow how loud the sound actually is, with its attack and tail, use the level meters below. The timing relies on the same clock as the signals, so see [Calibration](#calibration).
+
 ## 11. Make things move with the music
 
 Lights, shaders and UI can pulse with the sound, at little cost and without an FFT. Switch the meter on and read it each frame. This script, on a `Node2D`, plays a cue and draws a bar for each band:
