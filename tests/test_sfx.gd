@@ -637,7 +637,7 @@ func check_player_limits() -> void:
 	check("mutate with amount 0 is an exact copy", copied.is_empty(), copied)
 
 # Frames of one recipe's shot, taken from the bus it plays on.
-func capture_shot(player: SynthSfxPlayer, capture: AudioEffectCapture, name: String, shot_seed: int) -> PackedVector2Array:
+func capture_shot(player: SynthSfxPlayer, capture: AudioEffectCapture, name: Variant, shot_seed: int) -> PackedVector2Array:
 	capture.clear_buffer()
 	player.play(name, {"seed": shot_seed})
 	var frames := PackedVector2Array()
@@ -691,6 +691,16 @@ func check_live_playback() -> void:
 		baked.resize(SR / 2)
 		baked = from_first_sound(baked)
 		check("live playback is the baked sound", difference(first, baked) < 1.0e-6, str(difference(first, baked)))
+	# A drum's noise follows the shot's seed too.
+	var clap := SynthSfxRecipe.new()
+	clap.configuration = load("res://addons/godot_synth/presets/drums/clap.tres")
+	await create_timer(1.5).timeout # The footsteps are over.
+	var clapped := await capture_shot(player, capture, clap, 7)
+	await create_timer(1.5).timeout
+	var clapped_again := await capture_shot(player, capture, clap, 7)
+	check("live: a drum repeats its seed", clapped.size() > 4100 and clapped_again.size() > 4100
+			and peak_of(clapped) > 0.02 and difference(clapped, clapped_again) == 0.0,
+			"%d and %d frames, peak %.4f, %f apart" % [clapped.size(), clapped_again.size(), peak_of(clapped), difference(clapped, clapped_again) if mini(clapped.size(), clapped_again.size()) > 4100 else -1.0])
 	player.free()
 	await process_frame
 	AudioServer.remove_bus(index)

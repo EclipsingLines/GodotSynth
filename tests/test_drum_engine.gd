@@ -1,6 +1,7 @@
 extends SceneTree
 # Drum engine: pitch and sweep, decay, levels, aliasing, determinism, sample rates,
-# one-shot ending, stealing, extreme values, control by name, saving, layers and baking.
+# one-shot ending, mono and legato, the shot seed, stealing, extreme values, control by
+# name, saving, layers and baking.
 # Run: Godot --headless --audio-driver Dummy --path project -s ../tests/test_drum_engine.gd
 # Exits with code 0 when every check passes, 1 otherwise.
 
@@ -651,6 +652,182 @@ func test_not_a_gate() -> void:
 		back = maxf(back, absf(out[i].x))
 	check("an added envelope is no gate", silent < 0.001 and back > 0.1, "%.4f, then %.3f" % [silent, back])
 
+const DRUMS := "res://addons/godot_synth/presets/drums/"
+
+func chained(sound: SynthConfiguration, effect: SynthAudioEffect) -> SynthConfiguration:
+	var chain := EffectChain.new()
+	chain.add_effect(effect)
+	sound.effect_chain = chain
+	return sound
+
+# In mono and legato, a hit that ends by itself ends the notes held under it too:
+# nothing is struck again, also not while a voice effect rings on.
+func test_mono_hits() -> void:
+	for mode: int in [SynthConfiguration.VOICE_MONO, SynthConfiguration.VOICE_LEGATO]:
+		for effect: String in ["", "HighPassFilter", "LowPassFilter"]:
+			for entry: Array in [["open_hat", 60, 8], ["tom", 45, 2]]:
+				var sound: SynthConfiguration = load(DRUMS + entry[0] + ".tres").duplicate(true)
+				sound.voice_mode = mode
+				if effect != "":
+					chained(sound, ClassDB.instantiate(effect))
+				var mixer := make_mixer(sound)
+				for i: int in entry[2]:
+					mixer.schedule_note(0, entry[1], 0.9, i * 5512, -1)
+				var out := mixer.render(int(7.0 * SR))
+				# The last hit is over 1.5 times its decay after it started.
+				var over := int((entry[2] - 1) * 5512 + (1.5 * sound.decay + 0.3) * SR)
+				var after := 0.0
+				for i in range(over, out.size()):
+					after = maxf(after, absf(out[i].x))
+				check("%s %s %s: no hit nobody played" % ["mono" if mode == SynthConfiguration.VOICE_MONO else "legato",
+						entry[0], effect], after < 0.001, "%.5f after %.2f s" % [after, over / SR])
+
+# Renders two hits of `sound`, a second apart, with a seed control each (-1: none).
+func two_hits(sound: SynthConfiguration, note: int, first: int, second: int, polyphony := 1) -> Array[PackedVector2Array]:
+	var mixer := make_mixer(sound, polyphony)
+	for i in 2:
+		var hit_seed: int = [first, second][i]
+		mixer.schedule_note(0, note, 1.0, i * int(SR), i * int(SR) + 100, {"seed": hit_seed} if hit_seed >= 0 else {})
+	var out := mixer.render(int(2.0 * SR))
+	return [out.slice(0, int(SR)), out.slice(int(SR))]
+
+func apart(a: PackedVector2Array, b: PackedVector2Array) -> float:
+	var largest := 0.0
+	for i in mini(a.size(), b.size()):
+		largest = maxf(largest, absf(a[i].x - b[i].x))
+	return largest
+
+func layered(layers: int) -> SynthLayeredConfiguration:
+	var list: Array[SynthLayer] = []
+	for i in layers:
+		var layer := SynthLayer.new()
+		layer.configuration = make(1, {"snap": 1.0, "decay": 0.3})
+		list.append(layer)
+	var sound := SynthLayeredConfiguration.new()
+	sound.layers = list
+	return sound
+
+func test_seed() -> void:
+	for model: int in [0, 1, 4]:
+		for polyphony: int in [1, 4]:
+			var same := two_hits(make(model), NOTES[model], 7, 7, polyphony)
+			check("%s: a seed repeats the hit, %d voices" % [MODELS[model], polyphony],
+					peak(render(make(model), NOTES[model], 0.1)) > 0.1 and same[0] == same[1], "%.5f apart" % apart(same[0], same[1]))
+		var other := two_hits(make(model), NOTES[model], 7, 8)
+		check(MODELS[model] + ": another seed, another hit", apart(other[0], other[1]) > 0.01, "%.4f apart" % apart(other[0], other[1]))
+	# A control stays on its voice until it is set again, as on virtual analog.
+	var off := two_hits(make(4), 60, 7, 0)
+	check("a seed of 0 turns it off", apart(off[0], off[1]) > 0.05, "%.3f apart" % apart(off[0], off[1]))
+
+	var mono := make(4)
+	mono.voice_mode = SynthConfiguration.VOICE_MONO
+	var held := two_hits(mono, 60, 7, 7)
+	check("a seed in mono", held[0] == held[1] and held[0] == two_hits(make(4), 60, 7, 7)[0], "%.5f apart" % apart(held[0], held[1]))
+
+	var source := SynthRandomModSource.new()
+	source.min_value = -12.0
+	source.max_value = 12.0
+	var wandering := make(5)
+	var bend: ModulatedParameter = wandering.pitch_modulation
+	bend.source = source
+	bend.mod_amount = 1.0
+	var drawn := two_hits(wandering, 45, 7, 7)
+	check("a seed repeats a random source", drawn[0] == drawn[1], "%.5f apart" % apart(drawn[0], drawn[1]))
+
+	for hit_seed: int in [7, -1]:
+		var alone := two_hits(layered(1), 48, hit_seed, hit_seed)
+		var both := two_hits(layered(2), 48, hit_seed, hit_seed)
+		var doubled := 0.0
+		for i in 4410:
+			doubled = maxf(doubled, absf(both[0][i].x - 2.0 * alone[0][i].x))
+		check("two layers draw their own noise, %s" % ("seed 7" if hit_seed > 0 else "no seed"), doubled > 0.05, "%.3f from one layer doubled" % doubled)
+		if hit_seed > 0:
+			check("a seed repeats a layered hit", both[0] == both[1], "%.5f apart" % apart(both[0], both[1]))
+
+	for name: String in ["clap", "snare_tight", "kick_punch"]:
+		var recipe := SynthSfxRecipe.new()
+		recipe.configuration = load(DRUMS + name + ".tres")
+		recipe.note = 48
+		check(name + " recipe: the same seed, the same samples", recipe.render(7) == recipe.render(7), "two renders")
+		check(name + " recipe: another seed differs", recipe.render(1) != recipe.render(2), "seeds 1 and 2")
+
+	var bake := SynthBake.new()
+	bake.source = load(DRUMS + "clap.tres")
+	bake.notes = PackedInt32Array([60])
+	bake.takes = 3
+	var folder := "res://drum_takes_test_%d" % OS.get_process_id()
+	DirAccess.make_dir_recursive_absolute(folder)
+	bake.set("output_path", folder.path_join("clap.wav"))
+	var error := bake.bake()
+	var takes: Array[PackedByteArray] = []
+	for file: String in bake.get_baked_files():
+		if file.ends_with(".wav"):
+			takes.append(AudioStreamWAV.load_from_file(file).data)
+	check("three takes are three claps", error == OK and takes.size() == 3 and takes[0] != takes[1]
+			and takes[0] != takes[2] and takes[1] != takes[2], "error %d, %d files" % [error, takes.size()])
+	for file in DirAccess.get_files_at(folder):
+		DirAccess.remove_absolute(folder.path_join(file))
+	DirAccess.remove_absolute(folder)
+
+# When the oscillator has gone through its first cycle.
+func first_cycle(s: PackedFloat32Array) -> float:
+	for i in range(1, s.size()):
+		if s[i - 1] < 0.0 and s[i] >= 0.0:
+			return i / SR
+	return 0.0
+
+func test_voicing() -> void:
+	# 6 times the pitch above it, gone 60 dB in 0.1 s: the first cycle takes 3.1 ms.
+	var kick := render(make(0, {"tone": 0.0, "snap": 0.0, "sweep": 1.0, "drive": 0.0}), 36, 0.05)
+	var cycle := first_cycle(kick)
+	check("the depth of the kick's sweep", absf(cycle / 0.0031 - 1.0) < 0.15, "first cycle %.2f ms" % (cycle * 1000.0))
+
+	var snare := render(make(1, {"decay": 2.0, "snap": 0.0, "sweep": 0.0}), 48, 0.6)
+	var tuned := 0.0
+	var loudest := 0.0
+	for f in range(160, 211):
+		var level := partial(snare, f, SR, 200, 22000)
+		if level > loudest:
+			loudest = level
+			tuned = f
+	check("the snare's natural pitch", absf(tuned - 180.0) <= 2.0, "%d Hz" % int(tuned))
+
+	for model: int in [1, 4, 8]:
+		var hard := brightness(render(make(model), NOTES[model], 0.3))
+		var soft := brightness(render(make(model), NOTES[model], 0.3, 0.2))
+		check(MODELS[model] + ": a soft hit is darker", soft < hard * 0.97, "brightness %.4f, %.4f soft" % [hard, soft])
+
+	# A released hit 60 dB down gives its voice away without counting as stolen.
+	for entry: Array in [["quiet", 4.5, 0], ["loud", 1.0, 1]]:
+		var mixer := make_mixer(make(5, {"decay": 4.0}), 1)
+		mixer.schedule_note(0, 45, 1.0, 0, 100)
+		mixer.schedule_note(0, 45, 1.0, int(entry[1] * SR), int(entry[1] * SR) + 100)
+		mixer.render(int(5.0 * SR))
+		check("a %s released hit: stolen notes" % entry[0], mixer.get_stolen_note_count() == entry[2],
+				"%d" % mixer.get_stolen_note_count())
+
+# A hit that ends inside a block leaves its note released, not finished, while a
+# voice effect can still ring.
+func test_tail() -> void:
+	for echoing: bool in [true, false]:
+		var sound := make(5, {"decay": 0.05})
+		if echoing:
+			var echo := DelayEffect.new()
+			echo.delay_time = 0.4
+			chained(sound, echo)
+		var engine: AudioStreamGeneratorEngine = sound.create_engine()
+		var context := SynthNoteContext.new()
+		context.note_on(45, 1.0)
+		engine.process_block(int(0.25 * SR), context, true)
+		if echoing:
+			check("the note waits for the effect's tail", context.is_note_released() and not context.is_note_finished(),
+					context.get_note_state_name())
+			var out := render(sound, 45, 1.0)
+			check("the echo sounds after the hit", peak(out, int(0.4 * SR), int(0.5 * SR)) > 0.05,
+					"%.3f" % peak(out, int(0.4 * SR), int(0.5 * SR)))
+		else:
+			check("without effects the note is finished", context.is_note_finished(), context.get_note_state_name())
+
 func _initialize() -> void:
 	test_envelopes()
 	test_arrival()
@@ -671,5 +848,9 @@ func _initialize() -> void:
 	test_voices()
 	test_resource()
 	test_layers_and_bake()
+	test_mono_hits()
+	test_seed()
+	test_voicing()
+	test_tail()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
 	quit(0 if failures.is_empty() else 1)

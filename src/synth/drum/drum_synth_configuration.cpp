@@ -98,6 +98,10 @@ Ref<AudioStreamGeneratorEngine> SynthDrumConfiguration::create_engine() const {
 		const Ref<ModulatedParameter> param = get_parameter(DRUM_PARAMS[i].name);
 		engine->set_parameter(DRUM_PARAMS[i].name, param.is_valid() ? param->duplicate() : make_parameter(i, DRUM_PARAMS[i].def));
 	}
+	// On every voice, so that a note can set it as a control.
+	Ref<ModulatedParameter> seed = memnew(ModulatedParameter);
+	seed->set_mod_max(16777215.0f);
+	engine->set_parameter("seed", seed);
 	if (get_effect_chain().is_valid()) {
 		engine->set_effect_chain(get_effect_chain()->duplicate());
 	}

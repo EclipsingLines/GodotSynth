@@ -124,6 +124,9 @@ void SynthDrumEngine::set_model(Model p_model) {
 void SynthDrumEngine::set_parameter(const String &p_name, const Ref<ModulatedParameter> &p_param) {
 	parameters[p_name] = p_param;
 	refresh_note_start_params(parameters);
+	if (p_name == "seed") {
+		param_seed = p_param.ptr();
+	}
 	for (int i = 0; i < DRUM_PARAM_COUNT; i++) {
 		if (p_name == DRUM_PARAMS[i].name) {
 			params[i] = p_param.is_valid() ? p_param.ptr() : nullptr;
@@ -212,14 +215,23 @@ void SynthDrumEngine::strike(const Ref<SynthNoteContext> &p_context) {
 	dc_coefficient = 1.0f - std::exp(-TAU_F * 10.0f / sample_rate);
 	noise_scale = std::sqrt(sample_rate / 44100.0f);
 
-	// The same voice and hit number give the same noise, so offline renders
-	// repeat; the next hit of the voice differs.
-	uint32_t seed = ((uint32_t)ctx->get_voice_id() * 2654435761u) ^ (hits * 40503u + 0x9e3779b9u);
+	// A "seed" control repeats a hit, whatever voice plays it. Without one the
+	// same voice and hit number give the same noise, so offline renders repeat,
+	// and the next hit of the voice differs.
+	const float wanted = param_seed ? param_seed->get_base_value() : 0.0f;
+	const bool seeded = wanted >= 1.0f;
+	// The layers of a layered sound share a voice, but not this id.
+	const uint64_t id = (uint64_t)(ctx->value_id != 0 ? ctx->value_id : ctx->get_voice_id());
+	uint32_t seed = seeded
+			? (uint32_t)MIN(wanted, 16777215.0f) + 0x9e3779b9u
+			: ((uint32_t)id * 2654435761u) ^ ((uint32_t)(id >> 32) * 2246822519u) ^ (hits * 40503u + 0x9e3779b9u);
 	seed ^= seed >> 16;
 	seed *= 0x85ebca6bu;
 	seed ^= seed >> 13;
 	noise_state = seed != 0 ? seed : 1;
 	hits++;
+	// Random modulation sources repeat with the noise.
+	ctx->note_seed = seeded ? noise_state : 0u;
 
 	const float struck = ctx->get_velocity();
 	velocity = struck > 0.0f ? MIN(struck, 1.0f) : 0.0f;
@@ -499,7 +511,9 @@ float SynthDrumEngine::next_sample() {
 void SynthDrumEngine::finish_note(SynthNoteContext *p_context) {
 	sounding = false;
 	if (p_context->get_is_note_on()) {
-		p_context->start_release(p_context->get_absolute_time());
+		// Not a release: in mono and legato the held notes end with the hit,
+		// rather than being played again while its effects ring.
+		p_context->end_note();
 	}
 	// The voice sets this once per block; a note ending inside a block must not
 	// skip its effect tail.
@@ -554,7 +568,8 @@ void SynthDrumEngine::render(float *out, int frames, const Ref<SynthNoteContext>
 		if (sounding) {
 			if (samples % mod_update_rate == 0) {
 				update_controls(context, note, use_fast_pitch, samples == 0);
-				// Voice stealing takes the quietest released note first.
+				// A released hit more than 60 dB down counts as ringing out: a new
+				// note takes its voice first, and it is not counted as stolen.
 				ctx->update_amplitude(envelope);
 			}
 			sample = next_sample();

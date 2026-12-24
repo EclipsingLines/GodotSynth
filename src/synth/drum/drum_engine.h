@@ -97,6 +97,7 @@ private:
 	ModulatedParameter *params[DRUM_PARAM_COUNT] = {};
 	// Set where a parameter's source is an envelope.
 	const ModulationSource *envelopes[DRUM_PARAM_COUNT] = {};
+	ModulatedParameter *param_seed = nullptr; // Not part of the sound.
 
 	// Note state.
 	bool sounding = false;

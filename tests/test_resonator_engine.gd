@@ -109,6 +109,30 @@ func brightness_of(s: PackedFloat32Array, count: int) -> float:
 		high += (s[i] - s[i - 1]) * (s[i] - s[i - 1])
 	return high / maxf(all, 1e-12)
 
+# In mono and legato, a note that rings out while a later one is held under it
+# takes it along, also while a voice effect rings on: nothing is played again.
+func test_mono_ring_out() -> void:
+	for voice_mode: int in [SynthConfiguration.VOICE_MONO, SynthConfiguration.VOICE_LEGATO]:
+		for effect: bool in [false, true]:
+			var sound := make(MODAL, {"decay": 0.3})
+			sound.voice_mode = voice_mode
+			if effect:
+				var chain := EffectChain.new()
+				chain.add_effect(HighPassFilter.new())
+				sound.effect_chain = chain
+			var mixer := SynthOfflineMixer.new()
+			mixer.init(44100)
+			mixer.add_track(sound, 8)
+			mixer.schedule_note(0, 60, 1.0, 0, -1)
+			mixer.schedule_note(0, 64, 1.0, 4410, -1)
+			var out := mixer.render(44100 * 4)
+			var after := 0.0
+			# The second note is over by then.
+			for i in range(26460, out.size()):
+				after = maxf(after, absf(out[i].x))
+			check("a note that rang out stays out, mode %d, effect %s" % [voice_mode, effect], after < 0.001,
+					"%.5f after 0.6 s" % after)
+
 func _initialize() -> void:
 	test_tuning()
 	test_short_decay_tuning()
@@ -125,6 +149,7 @@ func _initialize() -> void:
 	test_timbre()
 	test_stability()
 	test_note_end()
+	test_mono_ring_out()
 	test_persistence_and_determinism()
 	test_presets()
 	test_preset_attack_and_velocity()
