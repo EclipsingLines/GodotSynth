@@ -9,10 +9,15 @@ extends RefCounted
 const VERSION := 1
 ## The furthest position that is taken, in bars: at 120 BPM more than three weeks.
 const MAX_BARS := 1_000_000.0
+## The slowest tempo of saved data, in BPM. CuePlayer.set_tempo() takes slower ones, at which the
+## music stands as good as still; they are saved as this.
+const MIN_TEMPO_BPM := 1.0
 
 const _KEYS: Array[String] = ["version", "cue", "state", "section", "position", "bar", "entry",
-		"origin", "intro_from", "params", "layers", "to", "seed", "tempo", "key"]
+		"origin", "intro_from", "params", "layers", "to", "switch", "seed", "tempo", "key"]
 const _EPS := 1.0e-6
+# More than prebuffer() reaches ahead at any tempo.
+const _AHEAD_BARS := 64
 # The largest whole number a JSON number keeps.
 const _EXACT := 9007199254740992
 
@@ -27,8 +32,9 @@ static func describe(conductor: CueConductor, source: String, heard: float, file
 	if span.is_empty():
 		return {}
 	var state: String = span["state"]
+	var ahead := conductor.heard_switch(heard)
 	var section := "body"
-	if span["last"] and conductor.in_outro(heard):
+	if ahead["outro"]:
 		section = "outro"
 	elif heard < float(span["origin"]) and float(span["intro_from"]) < float(span["origin"]):
 		section = "intro"
@@ -57,8 +63,10 @@ static func describe(conductor: CueConductor, source: String, heard: float, file
 		to = ""
 	if to != "":
 		out["to"] = to
+		if ahead["due"] >= 0.0:
+			out["switch"] = ahead["due"]
 	if not is_equal_approx(conductor.file_bpm, file_bpm):
-		out["tempo"] = conductor.file_bpm
+		out["tempo"] = maxf(MIN_TEMPO_BPM, conductor.file_bpm)
 	if key != "":
 		out["key"] = key
 	return out
@@ -150,11 +158,24 @@ static func read(data: Dictionary, compiled: Dictionary, source: String, max_cps
 			return _error("\"layers\" is not a list of the cue's layers")
 		layers.append(group)
 
+	var to := String(data.get("to", ""))
+	var due := -1.0
+	if data.has("switch"):
+		var value: Variant = data["switch"]
+		# No switch is further off than one period of its transition and what is scheduled ahead.
+		var quant: Dictionary = CueLib.find_rule(compiled["transitions"], state, to).get("quant", {})
+		if to == "" or not (value is float or value is int) \
+				or not (value >= 0 and value <= position + maxi(1, int(quant.get("count", 1))) + _AHEAD_BARS):
+			return _error("\"switch\" is not the bar at which the switch to \"to\" is due")
+		due = float(value)
+	# Asking for the state one is in does nothing, unless it is to enter anew after its outro.
+	if to == state and (due < 0.0 or not (compiled.get("sections", {}) as Dictionary).get(state, {}).has("outro")):
+		to = ""
 	var tempo := 0.0
 	if data.has("tempo"):
 		var value: Variant = data["tempo"]
-		if not (value is float or value is int) or not (value > 0 and value <= 1000):
-			return _error("\"tempo\" is not a tempo above 0 and at most 1000")
+		if not (value is float or value is int) or not (value >= MIN_TEMPO_BPM and value <= CuePlayer.MAX_TEMPO_BPM):
+			return _error("\"tempo\" is not a tempo from %d to %d" % [int(MIN_TEMPO_BPM), int(CuePlayer.MAX_TEMPO_BPM)])
 		tempo = float(value)
 		if compiled.get("tempo_bind") != null:
 			return _error("\"tempo\" is given, but the cue's tempo follows a param")
@@ -182,7 +203,8 @@ static func read(data: Dictionary, compiled: Dictionary, source: String, max_cps
 		"intro_from": intro_from,
 		"params": params,
 		"layers": layers,
-		"to": String(data.get("to", "")),
+		"to": to,
+		"switch": due,
 		"tempo": tempo,
 		"key": key,
 		"seed": seed_value,

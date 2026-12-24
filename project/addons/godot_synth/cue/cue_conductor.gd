@@ -158,7 +158,8 @@ func start(initial: String = "") -> void:
 ## patterns count from "origin" (its intro from "intro_from"), so that random choices and all
 ## that depends on the cycle are as they were. Crossfades and glides are over. "params" are set,
 ## "layers" are the layer groups that were on, and "to" is the state a switch was waiting for
-## ("" none), asked for at the cycle "asked". cycle_to_frame has to give 0 for "at".
+## ("" none), asked for at the cycle "asked" and due at "switch" (below "asked": worked out anew).
+## cycle_to_frame has to give 0 for "at".
 func start_at(p: Dictionary) -> void:
 	_reset()
 	var at: float = p["at"]
@@ -180,7 +181,8 @@ func start_at(p: Dictionary) -> void:
 	_record_section(at, "intro" if _body_due else "body")
 	_started = true
 	if p["to"] != "":
-		_request(p["to"], maxf(at, p["asked"]), -1)
+		var due: float = p["switch"]
+		_request(p["to"], maxf(at, p["asked"]), -1, _on_beat(due) if due >= float(p["asked"]) - ON_BEAT else -1.0)
 
 func _reset() -> void:
 	_current = ""
@@ -243,9 +245,11 @@ func set_state(name: String) -> bool:
 	return true
 
 # Makes `name` the pending state, as asked at cycle `at` by the "when" rule `by`, -1 for the game.
-func _request(name: String, at: float, by: int) -> void:
+func _request(name: String, at: float, by: int, due: float = -1.0) -> void:
 	var rule := _find_rule(_current, name)
 	var t_sw: float = _pending["t_sw"] if _outro else _on_beat(CueScheduler.next_boundary(at, rule["quant"], beats_per_bar))
+	if due >= 0.0:
+		t_sw = due
 	_pending = {"to": name, "t_sw": t_sw, "rule": rule, "by": by}
 	var entry := {
 		"type": "request",
@@ -707,11 +711,29 @@ func heard_span(cycle: float) -> Dictionary:
 		i -= 1
 	var out: Dictionary = _spans[i].duplicate()
 	out["last"] = i == _spans.size() - 1
+	out["index"] = i
 	return out
 
-## Whether the current state's outro plays at `cycle`.
-func in_outro(cycle: float) -> bool:
-	return _outro and cycle + ON_BEAT >= _outro_from
+## The switch ahead of what is heard at `cycle`, scheduled or waiting: {"due": the cycle where it
+## is to happen, the start of the outro if the state plays one, -1 without a switch, "outro": whether
+## that outro plays at `cycle`}.
+func heard_switch(cycle: float) -> Dictionary:
+	var span := heard_span(cycle)
+	var due := -1.0
+	var outro := false
+	if not span.is_empty() and not span["last"]:
+		var next: Dictionary = _spans[int(span["index"]) + 1]
+		var bars := 0
+		if not _find_rule(span["state"], next["state"]).get("skip_outro", false):
+			bars = int(_section(span["state"], "outro").get("bars", 0))
+		due = _on_beat(float(next["at"]) - bars)
+		outro = bars > 0
+	elif _outro:
+		due = _outro_from
+		outro = true
+	elif not _pending.is_empty():
+		due = float(_pending["t_sw"])
+	return {"due": due, "outro": outro and cycle + ON_BEAT >= due}
 
 ## The layer groups that are on, in the order of the cue.
 func get_layers_on() -> PackedStringArray:

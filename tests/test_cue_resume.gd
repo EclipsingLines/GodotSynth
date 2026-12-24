@@ -7,6 +7,7 @@ const PlayerScript = preload("res://addons/godot_synth/cue/cue_player.gd")
 
 const SR := 22050
 const RATE := 44100
+const DIR := "res://_tmp_cue_resume"
 
 # Random operators, a state with intro and outro, a layer, a key with chords, a duck and a second
 # state to come from.
@@ -175,10 +176,19 @@ func _process(_delta: float) -> bool:
 	_test_tempos()
 	_test_by_hand()
 	_test_rules()
+	_test_late_first_frame()
+	_test_fade_heard()
+	_test_switch_point()
+	_test_held_of_synced()
+	_test_synced_effects()
 	_test_refused()
 	_test_fuzz()
 	_test_old_behaviour()
 	cp.free()
+	if DirAccess.dir_exists_absolute(DIR):
+		for name: String in DirAccess.get_files_at(DIR):
+			DirAccess.remove_absolute(DIR + "/" + name)
+		DirAccess.remove_absolute(DIR)
 	print("ALL PASS" if failures == 0 else "FAILED: %d" % failures)
 	quit(0 if failures == 0 else 1)
 	return true
@@ -281,6 +291,9 @@ func _test_play_from() -> void:
 	_make(CUE)
 	cp.play_from(data)
 	check("tempo and key come back", is_equal_approx(cp.get_tempo(), 90.0) and cp.key == "D:major", "%f %s" % [cp.get_tempo(), cp.key])
+	cp.set_tempo(0.001)
+	data = cp.get_position_data()
+	check("a tempo too slow to mean anything is saved as the slowest", data["tempo"] == CueResume.MIN_TEMPO_BPM and cp.play_from(data), str(data.get("tempo")))
 	cp.play_from(_play_and_save(1.0))
 	check("saved data without them gives the cue's own", is_equal_approx(cp.get_tempo(), 120.0) and cp.key == "")
 	# A preset written while stopped stays, unless the data says otherwise.
@@ -400,6 +413,196 @@ func _test_rules() -> void:
 	_run_to_cycle(9.0)
 	check("\"hold\" counts from where the state was entered", held == "b" and cp.get_state() == "a", "%s %s" % [held, cp.get_state()])
 
+func _test_late_first_frame() -> void:
+	for late: float in [0.0, 0.2, 0.6, 1.0]:
+		_make(PAD)
+		cp.play_from({"bar": 2}, 0.5)
+		clock = roundi(late * RATE)
+		cp._process(0.0)
+		var origin: int = cp.transport.origin_frame
+		while clock < origin + RATE:
+			clock += 1000
+			cp._process(0.0)
+		var starts: Array = cp._deck._sent_starts
+		var end: int = origin + roundi(0.5 * RATE)
+		check("first frame %.1f s late: the fade rises from the first note" % late, origin >= clock - 2 * RATE and cp._deck._fade_in_from == origin
+				and starts.size() == 17 and int(starts[0]) < origin and starts[1] == origin and int(starts[16]) < end
+				and int(starts[16]) >= end - roundi(0.5 * RATE) / 16 - 1, "origin %d, ramps %s" % [origin, starts])
+
+# What a real player mixes on a bus of its own, from play_from() with the frame after it blocked.
+func _capture(source: String, data: Dictionary, fade: float, blocked_msec: int, seconds: float, own: CueCatalog = null) -> Dictionary:
+	var bus := AudioServer.bus_count
+	AudioServer.add_bus()
+	AudioServer.set_bus_name(bus, "resume_capture")
+	var capture := AudioEffectCapture.new()
+	capture.buffer_length = 10.0
+	AudioServer.add_bus_effect(bus, capture)
+	var player: CuePlayer = PlayerScript.new()
+	player.set_process(false)
+	root.add_child(player)
+	player.set_process(false)
+	if own != null:
+		player.catalog = own
+	player.load_source(source)
+	player.bus = &"resume_capture"
+	capture.clear_buffer()
+	player.play_from(data, fade)
+	OS.delay_msec(blocked_msec)
+	var until := Time.get_ticks_msec() + int(seconds * 1000.0) + 300
+	while Time.get_ticks_msec() < until:
+		player._process(0.0)
+		OS.delay_msec(10)
+	var frames := capture.get_buffer(capture.get_frames_available())
+	var late := player.get_late_event_count()
+	player.stop()
+	player.free()
+	AudioServer.remove_bus(bus)
+	var onset := 0
+	while onset < frames.size() and absf(frames[onset].x) < 1.0e-4:
+		onset += 1
+	return {"frames": frames, "onset": onset, "late": late}
+
+func _rms(captured: Dictionary, from_sec: float, to_sec: float) -> float:
+	var rate := AudioServer.get_mix_rate()
+	var frames: PackedVector2Array = captured["frames"]
+	var from: int = int(captured["onset"]) + int(from_sec * rate)
+	var to := mini(frames.size(), int(captured["onset"]) + int(to_sec * rate))
+	var sum := 0.0
+	for i in range(from, to):
+		sum += frames[i].x * frames[i].x
+	return sqrt(sum / maxi(1, to - from))
+
+func _test_fade_heard() -> void:
+	var cue := "state a:\n  note(\"c4\").s(\"lead\").slow(4)\n"
+	var plain := _capture(cue, {}, 0.0, 0, 0.8)
+	for blocked: int in [200, 600, 1000]:
+		var faded := _capture(cue, {}, 0.5, blocked, 0.8)
+		var ratios: Array = []
+		for quarter in 4:
+			ratios.append(_rms(faded, quarter * 0.125, (quarter + 1) * 0.125) / maxf(1.0e-9, _rms(plain, quarter * 0.125, (quarter + 1) * 0.125)))
+		check("heard after a frame of %d ms: the fade rises with the music" % blocked, ratios[0] < 0.5 and ratios[0] < ratios[1]
+				and ratios[1] < ratios[2] and ratios[3] > 0.85 and faded["late"] == 0, "%s, %d late" % [ratios, faded["late"]])
+
+func _test_switch_point() -> void:
+	var cue := "tempo 240\nstate a:\n  s(\"kick\")\nstate b:\n  s(\"hat\")\ntransition a -> b on 8 bars\n"
+	_make(cue)
+	cp.play()
+	_run_to_cycle(7.89)
+	cp.set_state("b")
+	_run_to_cycle(7.9)
+	var data: Dictionary = cp.get_position_data()
+	check("the switch point is saved", data.get("to") == "b" and data.get("switch") == 16.0 and data["position"] < 8.0, str(data))
+	_make(cue)
+	cp.play_from(data)
+	check("and kept", cp.conductor.get_pending_cycle() == 16.0, str(cp.conductor.get_pending_cycle()))
+	# The outro is heard while the state after it is scheduled already.
+	_make(CUE)
+	cp.play_from({"state": "fight", "bar": 6})
+	cp.lookahead = 0.5
+	_run_to_cycle(6.5)
+	cp.set_state("calm")
+	_run_to_cycle(7.9)
+	data = cp.get_position_data()
+	check("an outro heard with the next state scheduled", cp.get_state() == "calm" and data["state"] == "fight" and data["section"] == "outro"
+			and data["to"] == "calm" and data["switch"] == 7.0, str(data))
+	cp.lookahead = 0.15
+	check("\"to\" equal to the state does nothing", cp.play_from({"state": "fight", "to": "fight", "bar": 4}) and cp.get_pending_state() == "", cp.get_pending_state())
+	for bad: Variant in [-1, NAN, INF, 1.0e9, "8", [], null]:
+		if cp.play_from({"state": "calm", "to": "fight", "switch": bad}):
+			check("a bad switch point is refused", false, str(bad))
+	check("a switch point without a switch is refused", not cp.play_from({"switch": 1}))
+	# A rule's waiting switch is left to the rule.
+	var ruled := "tempo 240\nparam d 0..1 = 0\nstate a:\n  s(\"kick\")\nstate b:\n  s(\"hat\")\ntransition a -> b on 4 bars\nwhen d > 0.5: a -> b\n"
+	_make(ruled)
+	cp.play()
+	_run_to_cycle(0.5)
+	cp.set_param("d", 0.9)
+	_run_to_cycle(1.5)
+	data = cp.get_position_data()
+	check("a rule's waiting switch is not saved", cp.get_pending_state() == "b" and not data.has("to") and not data.has("switch"), str(data))
+	_make(ruled)
+	cp.play_from(data)
+	_run_to_cycle(1.6)
+	var by_rule: bool = cp.get_pending_state() == "b" and cp.conductor.is_pending_by_rule()
+	cp.set_param("d", 0.0)
+	_run_to_cycle(2.0)
+	check("the rule asks again and can take it back", by_rule and cp.get_pending_state() == "", cp.get_pending_state())
+
+# A synced state counts from before it was entered: nothing that began then has ever sounded.
+func _test_held_of_synced() -> void:
+	var cue := "state a:\n  s(\"hat\")\nstate b:\n  note(\"c3\").s(\"pad\").slow(4)\n  s(\"hat*2\")\ntransition a -> b on bar sync\n"
+	var full := _render(cue, {"duration_cycles": 6, "sample_rate": SR, "tail_sec": 0.0, "events": [{"at": 1.5, "set_state": "b"}]})
+	var data := {"state": "b", "position": 3.0, "entry": 2.0, "origin": 0.0, "intro_from": 0.0}
+	var part := _render(cue, {"duration_cycles": 3, "sample_rate": SR, "tail_sec": 0.0, "from": data})
+	var differs := _compare(full["events"], part["events"], 3 * SR * 2)
+	check("a synced state starts no note from before its entry", differs == "" and not _notes(part["events"]).any(func(e: Dictionary) -> bool:
+			return e["track"] == "b/pad" and e["on_frame"] == 0), differs)
+
+# A catalog with one sound whose loudness follows the position of the music, `beats` to a period.
+func _wobble(beats: float) -> CueCatalog:
+	var lfo := LFO.new()
+	lfo.sync = LFO.SYNC_SONG
+	lfo.beats = beats
+	lfo.set("wave_type", 1) # square
+	var still := ModulatedParameter.new()
+	still.base_value = 0.0
+	var width := ModulatedParameter.new()
+	width.base_value = 0.5
+	var amplitude := ModulatedParameter.new()
+	amplitude.base_value = 0.5
+	amplitude.source = lfo
+	amplitude.mod_amount = 0.4
+	var config := VASynthConfiguration.new()
+	config.waveform_modulation = still
+	config.pitch_modulation = still.duplicate()
+	config.pulse_width_modulation = width
+	config.amplitude_modulation = amplitude
+	config.top_waveform = 0
+	config.middle_waveform = 0
+	config.bottom_waveform = 0
+	DirAccess.make_dir_recursive_absolute(DIR)
+	var path := DIR + "/wobble_%d.tres" % int(beats)
+	ResourceSaver.save(config, path)
+	return CueCatalog.from_dict({"version": 1, "instruments": {"wobble": {"config": path, "role": "lead"}}})
+
+# An LFO that follows the position of the music gets the cue's beat, not one counted from the resume.
+func _test_synced_effects() -> void:
+	var cue := "state a:\n  note(\"c4*4\").s(\"wobble\")\n"
+	var seven := _wobble(7.0)
+	var full: Dictionary = CueRenderer.render(cue, {"duration_cycles": 4, "sample_rate": SR, "tail_sec": 0.0}, seven)
+	var part: Dictionary = CueRenderer.render(cue, {"duration_cycles": 2, "sample_rate": SR, "tail_sec": 0.0, "from": {"bar": 2}}, seven)
+	# By loudness over a tenth of a second: the oscillator's own phase is that of its voice.
+	var worst := 0.0
+	var loudest := 0.0
+	var quietest := INF
+	for at in range(SR / 10, part["frames"].size() - SR / 10, SR / 10):
+		var mine := 0.0
+		var theirs := 0.0
+		for i in range(at, at + SR / 10):
+			mine += part["frames"][i].x * part["frames"][i].x
+			theirs += full["frames"][2 * SR * 2 + i].x * full["frames"][2 * SR * 2 + i].x
+		mine = sqrt(mine / (SR / 10))
+		theirs = sqrt(theirs / (SR / 10))
+		worst = maxf(worst, absf(mine - theirs))
+		loudest = maxf(loudest, theirs)
+		quietest = minf(quietest, theirs)
+	check("offline, a synced LFO is in phase with the full render", worst < 0.05 * loudest and quietest < 0.3 * loudest,
+			"%f of %f to %f" % [worst, quietest, loudest])
+	# Live: a square of two bars is in its other half at bar 1 from where it is at bar 2.
+	var eight := _wobble(8.0)
+	var offline: Array = []
+	var live: Array = []
+	for bar: int in [1, 2]:
+		var out: Dictionary = CueRenderer.render(cue, {"duration_cycles": 1, "sample_rate": SR, "tail_sec": 0.0, "from": {"bar": bar}}, eight)
+		var sum := 0.0
+		for i in range(SR / 10, SR / 2):
+			sum += out["frames"][i].x * out["frames"][i].x
+		offline.append(sqrt(sum / (SR * 0.4)))
+		live.append(_rms(_capture(cue, {"bar": bar}, 0.0, 0, 0.6, eight), 0.1, 0.45))
+	var want: float = offline[0] / offline[1]
+	var found: float = live[0] / maxf(1.0e-9, live[1])
+	check("live, a synced LFO is in phase too", absf(log(want)) > 1.0 and absf(log(found / want)) < 0.3, "offline %s, live %s" % [offline, live])
+
 func _test_refused() -> void:
 	var data := _play_and_save(7.6)
 	_make(CUE)
@@ -407,7 +610,7 @@ func _test_refused() -> void:
 	_run_to_cycle(1.0)
 	var junk: Array = [
 		{"cue": "0000"}, {"state": "nope"}, {"state": 3}, {"to": []}, {"bar": "8"}, {"bar": -1}, {"bar": NAN}, {"bar": INF},
-		{"bar": 1.0e12}, {"position": [1]}, {"bar": 1, "position": 1}, {"entry": 9, "bar": 2}, {"origin": 50, "bar": 60},
+		{"bar": 1.0e12}, {"position": [1]}, {"tempo": 1.0e-300}, {"tempo": 0.5}, {"bar": 1, "position": 1}, {"entry": 9, "bar": 2}, {"origin": 50, "bar": 60},
 		{"state": "fight", "intro_from": 3, "origin": 2, "bar": 6, "entry": 3}, {"params": 3}, {"params": {"nope": 1}},
 		{"params": {"danger": "x"}}, {"params": {"danger": NAN}}, {"params": {1: 1}}, {"layers": "fight#drums"}, {"layers": ["nope"]},
 		{"layers": [1]}, {"seed": 1.5}, {"seed": "x"}, {"seed": INF}, {"tempo": 0}, {"tempo": "120"}, {"tempo": 1.0e9}, {"tempo": NAN},
@@ -437,7 +640,7 @@ func _test_fuzz() -> void:
 			"body", "5", "99999999999999999999", "C:minor", [], [1], ["fight#drums"], ["fight#drums", "fight#drums"], {}, {"danger": 1}, {"danger": []},
 			Vector2.ZERO, PackedByteArray(), StringName("calm")]
 	var keys: Array = ["version", "cue", "state", "section", "position", "bar", "entry", "origin", "intro_from", "params", "layers", "to",
-			"seed", "tempo", "key", "nope"]
+			"seed", "tempo", "key", "switch", "nope"]
 	_make(CUE)
 	var started := 0
 	for i in 600:

@@ -888,7 +888,7 @@ func _start(from: Dictionary, fade_sec: float = 0.0) -> bool:
 		conductor.start_at(start)
 		conductor.scheduler.on_window = _music.add_window
 		if fade_sec > 0.0:
-			_deck.fade_in(_sink.origin_frame, roundi(fade_sec * float(transport.sample_rate)))
+			_deck.fade_in_at_start(roundi(fade_sec * float(transport.sample_rate)))
 	_state_preset = ""
 	_param_presets.clear()
 	_set_at = 0.0

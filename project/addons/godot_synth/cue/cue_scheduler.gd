@@ -25,7 +25,7 @@ var skip_empty_spans: bool = false
 const HELD_LOOKBACK := 16
 ## What is left of such a note has to be at least this long, in cycles: an eighth of a bar.
 const HELD_LEAST := 0.125
-## And at most this many notes are looked at for one source, so that a dense cue costs little.
+## And at most this many notes are looked at for one source. A dense cue takes a moment here.
 const HELD_WORK := 4096
 
 var _held: Array[Dictionary] = []   # entries of hold_over(), for the next window

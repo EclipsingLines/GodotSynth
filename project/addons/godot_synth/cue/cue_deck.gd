@@ -67,6 +67,7 @@ var _sent_frame: int = -1          # the start of the last fade ramp sent
 var _sent_starts: Array[int] = []  # and of every one sent
 var _fade_in_from: int = 0
 var _fade_in_length: int = 0
+var _fade_in_due: int = 0          # the length of a fade_in_at_start() that is not placed yet
 var _fade_from: int = -1           # where this deck's fade out begins
 var _fade_end: int = -1            # and ends
 var _fade_gain: float = 1.0        # from this gain
@@ -101,6 +102,7 @@ func rewind() -> void:
 	_fade_from = -1
 	_fade_end = -1
 	_fade_in_length = 0
+	_fade_in_due = 0
 	if sink != null:
 		sink.taken.clear()
 
@@ -115,6 +117,8 @@ func pump(at_least_sec: float = 0.0) -> void:
 		sink.origin_frame = transport.origin_frame
 	sink.flush()
 	schedule_window(at_least_sec)
+	if _fade_in_due > 0 and made_to > from_cycle:
+		_place_fade_in()
 	_send_ramps(at_least_sec)
 	if end_frame >= 0 and not _released and made_to >= cap:
 		_release()
@@ -193,6 +197,25 @@ func fade_in(from: int, length: int) -> void:
 	# A little ahead of the clock: a ramp for a frame that is over counts as a late event.
 	_ramps.append({"frame": clampi(transport.now_frame() + SOON_FRAMES, 0, maxi(0, from - 1)), "length": 0, "gain": 0.0})
 	_curve(from, length, 0.0, 1.0, true)
+
+## Like [method fade_in] for a deck whose clock has just started: silent from now on, then up over
+## `length` frames from the first note. Where that lies is only final once a window has been made
+## (a late first frame moves it), so the rise is placed then.
+func fade_in_at_start(length: int) -> void:
+	_fade_in_due = length
+	_take_stage(0, 9223372036854775807)
+	_ramps.clear()
+	_ramps.append({"frame": transport.now_frame() + SOON_FRAMES, "length": 0, "gain": 0.0})
+	_send_ramps(0.0)
+
+func _place_fade_in() -> void:
+	var from := maxi(transport.origin_frame, transport.now_frame() + SOON_FRAMES)
+	_fade_in_from = from
+	_fade_in_length = _fade_in_due
+	_fade_in_due = 0
+	sink.taken.clear()
+	_take_stage(0, from + _fade_in_length)
+	_curve(from, _fade_in_length, 0.0, 1.0, true)
 
 ## Down to silence over `length` frames from `from`, from the gain the deck has there.
 func fade_out(from: int, length: int) -> void:

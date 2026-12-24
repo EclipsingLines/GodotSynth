@@ -352,7 +352,7 @@ The limits:
 
 - Data from a cue whose text has changed since, comments included, is refused. `play_from()` then returns false with a warning and nothing changes. So is data with a wrong value in it.
 - A crossfade or a tempo glide that was under way is over. Stingers, fills and `play_quantized` notes are not restored, and neither is a `change_cue()` that was waiting: save the cue you want to load.
-- Saved during an outro, the state plays its lines to the next switch point and then the outro again. A switch that was waiting is asked for again.
+- Saved during an outro, the state plays its lines to the next switch point and then the outro again. A switch that was waiting is asked for again and comes on the bar it was due (after the replayed outro, for a state with one). One that a `when` rule had waiting is left to the rule.
 - A long note that still sounds at the start, such as a pad in its third bar, is played anew with what is left of its length, so its attack is heard again. Drums are not, nor notes with less than an eighth of a bar left, nor notes that began more than 16 bars back. Echoes and reverb tails begin empty, and so does a duck that was under way.
 - `hold` counts from where the state was entered. The `for` of a `when` rule counts anew.
 - A position is at most 1000000 bars.
