@@ -105,6 +105,12 @@ func scan(line: String) -> Array:
 
 
 static func _words_here(line: String) -> PackedStringArray:
+	for word: String in CueReference.SETTINGS:
+		var after_word := line.trim_prefix("  ").trim_prefix(word)
+		# The setting, at the top of a file or in a state, not a let of that name.
+		if (line.begins_with(word + " ") or line.begins_with("  " + word + " ")) \
+				and after_word.strip_edges() != "" and not after_word.strip_edges().begins_with("//"):
+			return [word]
 	if line.begins_with("transition "):
 		return ["sync", "skip", "outro"]
 	for word: String in ["intro", "outro"]:

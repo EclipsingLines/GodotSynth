@@ -49,7 +49,7 @@ bind pad.lpf <- danger 400..4000
 - The language is line-oriented: a statement ends at a newline. The loader appends a final newline to the file and strips `\r`.
 - A comment starts with `//` and runs to the end of the line. There are no block comments.
 - Identifiers match `[a-zA-Z_][a-zA-Z0-9_]*`. Function names are camelCase (`degradeBy`), and user names (let, state, param, stinger) match `[a-z_][a-z0-9_]*` and must not be a keyword or a library function (`E_RESERVED`).
-- Keywords are `tempo seed let param state transition stinger bind on fade fill len now beat bar bars beats`. `layer`, `when`, `margin`, `sync`, `intro`, `outro` and `skip` mean something only where a layer header, a section header or a transition has them, and stay free as names.
+- Keywords are `tempo seed let param state transition stinger bind on fade fill len now beat bar bars beats`. `layer`, `when`, `margin`, `sync`, `intro`, `outro`, `skip`, `key` and `chords` mean something only where a layer header, a section header, a transition or a [key or chords line](#key-and-chords) has them, and stay free as names.
 - Numbers match `-?[0-9]+(\.[0-9]+)?`.
 - Strings are double-quoted, have no escapes and no newlines, and every string is mini-notation: a name such as `"danger"` or a scale such as `"C:minor"` is a one-atom mini sequence.
 - Whitespace between tokens is free, but newlines are only allowed inside `( ... )` and before a continuation line that starts with `.`.
@@ -61,6 +61,8 @@ bind pad.lpf <- danger 400..4000
 | `tempo` | `tempo 120` or `tempo 90 3/4` | BPM with an optional meter. One cycle is one bar, the default is `tempo 120 4/4`, and cps = bpm / 60 / beats per bar. The denominator is informational. At most one per file. |
 | `seed` | `seed 42` | Seed of every random function (default 0). At most one per file. |
 | `let` | `let name = expr` | Binds a pattern or a transform. Lets are resolved in file order, so a forward reference is an error (`E_UNKNOWN_IDENT`). |
+| `key` | `key D:minor` | The [key](#key-and-chords), written without quotes: at the start of a line for the file (at most one), or under a state's header for that state. |
+| `chords` | `chords "<0 5 3 4>"` | [Chords](#key-and-chords) as degrees of the key, for the file (at most one) or under a state's header, after its `key`. |
 | `param` | `param name lo..hi = default` or `param name = default` | A numeric game param. The range defaults to `0..1`, and the default must lie inside it (`E_RANGE`). |
 | `state` | `state name:` then lines, named layers, an intro and an outro | Each line is exactly two spaces and then an expression. Blank and comment lines may sit between lines. The state plays the `stack` of its lines. It may also hold named layers, one intro and one outro. A file needs at least one state (`E_NO_STATE`), and the first state declared is the initial one. |
 | `layer` | `layer name when param > number [margin M] [fade F]:` then lines | Inside a state, indented by two spaces; its lines are indented by four. Heard only while the condition holds. `<` works too. See [Layers](#layers). |
@@ -91,6 +93,8 @@ Every keyword, with the form it is written in:
 | `bar` | `on bar` | At the next bar line. |
 | `bars` | `on N bars` | At the next bar whose number is a multiple of N. |
 | `beats` | `on N beats` | At the next beat that is a multiple of N. |
+| `key` | `key root:mode` | The key of the cue, or under a state's header of that state: what scale() without an argument and the game's sound effects use. |
+| `chords` | `chords "degrees"` | The chords the game's sound effects can follow, as degrees of the key, at the top of the file or under a state's header. |
 <!-- END GENERATED: keywords -->
 
 Quantization `Q` is one of: `now` (the next scheduler window edge), `beat` (the next multiple of 1 / beats-per-bar cycle), `bar` (the next whole cycle), `N bars` (the next global cycle that is a multiple of N, counted from cue start), or `N beats`. Transitions default to `on bar` and stingers to `on beat`.
@@ -180,7 +184,7 @@ Patterned arguments: every numeric argument of a method accepts a number, a mini
 | `run` | constructor | `run(numeric)` | The numbers 0 to the count minus one, in one cycle. |
 | `s` | constructor, method | `s(string)` | Plays instruments of the catalog by name. |
 | `saw` | signal | `saw` | A rising ramp from 0 to 1, once per cycle. |
-| `scale` | method | `scale(string)` | Reads the numbers as degrees of a root:mode scale. |
+| `scale` | method | `scale([string])` | Reads the numbers as degrees of a root:mode scale, or with no argument of the state's key. |
 | `segment` | method | `segment(numeric)` | Samples the pattern this many times per cycle. |
 | `seq` | constructor | `seq(pattern...)` | Squeezes the patterns into one cycle, one after another. |
 | `silence` | constructor | `silence` | A pattern with no events. |
@@ -301,6 +305,33 @@ A layer plays all the time its state plays, in phase with it, at gain 0 while of
 
 A bound control takes its first value at once. After that a change of its param glides to the new value over the window being scheduled (a frame or so in a game, 1/32 cycle in `cue_render`), so sweeping a param makes no stepping noise. The new value is reached at the end of that window. A custom `CueSink` receives glides as `param_ramp()`, which calls `param()` unless it is overridden.
 
+### Key and chords
+
+A cue says its key once, and both its patterns and the game's sound effects use it.
+
+```cue
+key D:minor
+chords "<0 5 2 6>"
+
+let riff = n("0 2 4 7").scale().s("lead")
+
+state explore:
+  riff
+  n("0 ~ 0 ~").scale().s("bass")
+
+state victory:
+  key F:major
+  chords "<0 3 4 0>"
+  riff
+
+transition explore -> victory on bar
+```
+
+- `key` takes what `scale()` takes, `root[octave]:mode`, without quotes. A state's own `key` and `chords` stand directly under its header, `key` first, indented by two spaces; a state without them has the file's.
+- `scale()` with no argument reads the key of the state that plays it: `riff` sounds in D minor in `explore` and in F major in `victory`, with the same random choices. Its layers, intro and outro use the state's key too. A transition's fill uses the key of the state it leads to. A stinger uses the file's key, as it may play over any state. With no key where one is needed, the cue does not load (`E_NO_KEY`). `scale("C:minor")` works as before.
+- `chords` is [mini-notation](#4-mini-notation) of whole numbers, degrees of the key counted from 0, one chord at a time. The chord on degree `d` is the notes `d`, `d+2` and `d+4` of the key: `0` in D minor is D F A. It changes no pattern; the game reads it, see [sound effects](adaptive-music.html#9-sound-effects-in-key-and-on-the-beat). A rest (`~`) means no chord.
+- **At a switch** the new state's key and chords count from the switch point, at the start of a crossfade too. The chords count with the lines of the part that is playing: from the start of an intro, again from the start of the body, and on through an outro. With `sync` they count on as the patterns do.
+
 ## 7. Diagnostics
 
 Every diagnostic is `{code, message, line, col, severity}` with 1-based line and col.
@@ -314,7 +345,9 @@ Every diagnostic is `{code, message, line, col, severity}` with 1-based line and
 | `E_UNKNOWN_CONTROL` | A bind names a control that its instrument does not have. |
 | `E_UNKNOWN_STATE` | A transition or `set_state` names a state that is not declared. |
 | `E_UNKNOWN_PARAM` | `game()` or a bind names a param that is not declared. |
-| `E_UNKNOWN_SCALE` | A `scale()` string names an unknown scale. |
+| `E_UNKNOWN_SCALE` | A `scale()` string or a `key` names an unknown scale. |
+| `E_NO_KEY` | `chords`, or `scale()` without an argument, where there is no key. |
+| `E_CHORD` | Something in `chords` is not a whole number, or two chords at once. |
 | `E_ARITY` | A function is called with too few or too many arguments. |
 | `E_ARG_TYPE` | An argument has the wrong type, for example a number where a string is required. |
 | `E_KIND` | A pattern is used where a transform is required, or the other way round. |

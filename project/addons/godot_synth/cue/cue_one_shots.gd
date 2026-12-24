@@ -27,7 +27,7 @@ const MAX_DURATION_SEC := 30.0
 const MAX_BEAT_DIVISION := 64
 ## play_quantized()'s options, with their defaults.
 const OPTION_DEFAULTS := {"velocity": 0.8, "duration": 0.15, "max_wait": INF, "play_if_later": false, "snap": true}
-const _OPTION_HELP := "The options are velocity, duration, max_wait (numbers), play_if_later and snap (true or false)"
+const _OPTION_HELP := "The options are velocity, duration, max_wait (numbers), play_if_later (true or false) and snap (true, false or \"chord\")"
 ## The frames of one mix block of the AudioServer.
 const _MIX_BLOCK := 512
 ## A note played at once without the lock may start a block after its frame: it is at least this
@@ -72,7 +72,9 @@ func read_options(options: Dictionary) -> Dictionary:
 		var name := String(key)
 		var value: Variant = options[key]
 		var ok := false
-		if OPTION_DEFAULTS[name] is bool:
+		if name == "snap" and (value is String or value is StringName):
+			ok = String(value) == "chord"
+		elif OPTION_DEFAULTS[name] is bool:
 			ok = value is bool
 		elif value is float or value is int:
 			var number := float(value)
@@ -177,10 +179,11 @@ func ensure_player(owner: Node, from: CueCatalog, instrument: String) -> AudioSy
 
 ## Queues one note on the player of [param instrument]. [param transport] is the music's clock, or
 ## null without music, which plays at once. [param steps] is [method steps_per_bar].
-## Returns {reason, delay (frames), rate, frame (on the transport's clock, -1 without), on_grid};
-## reason is "" when queued, "merged" when the same note already waits for the same frame, and
+## [param snap], if valid, takes the cycle the note starts on and returns the note to play.
+## Returns {reason, delay (frames), rate, frame (on the transport's clock, -1 without), on_grid,
+## note}; reason is "" when queued, "merged" when the same note already waits for the same frame, and
 ## "too_late", "full" or "failed" when nothing was queued.
-func play(transport: SynthTransport, instrument: String, note: int, steps: int, options: Dictionary) -> Dictionary:
+func play(transport: SynthTransport, instrument: String, note: int, steps: int, options: Dictionary, snap: Callable = Callable()) -> Dictionary:
 	var player: AudioSynthPlayer = players[instrument]
 	if not player.playing and not player.stream_paused:
 		player.restart_stream() # stopped by stop()
@@ -188,11 +191,11 @@ func play(transport: SynthTransport, instrument: String, note: int, steps: int, 
 		_apart.erase(instrument)
 		dirty = true
 	var rate: int = transport.sample_rate if transport != null else roundi(AudioServer.get_mix_rate())
-	var request := {"instrument": instrument, "note": note, "steps": steps,
+	var request := {"instrument": instrument, "note": note, "steps": steps, "snap": snap,
 			"velocity": clampf(options["velocity"], 0.0, 1.0), "max_wait": float(options["max_wait"]),
 			"play_if_later": bool(options["play_if_later"]),
 			"length": maxi(1, roundi(minf(options["duration"], MAX_DURATION_SEC) * rate))}
-	var out := {"reason": "failed", "delay": 0, "rate": rate, "frame": -1, "on_grid": false}
+	var out := {"reason": "failed", "delay": 0, "rate": rate, "frame": -1, "on_grid": false, "note": note}
 	if transport == null:
 		_play_at_once(request, out)
 		return out
@@ -203,6 +206,7 @@ func play(transport: SynthTransport, instrument: String, note: int, steps: int, 
 		return out
 	if not bool(planned["on_grid"]):
 		out["frame"] = now
+		_snap(request, planned, out)
 		_play_at_once(request, out)
 		return out
 	var own := player.get_mixed_frames()
@@ -214,6 +218,7 @@ func play(transport: SynthTransport, instrument: String, note: int, steps: int, 
 		out["frame"] = planned["frame"]
 		out["on_grid"] = true
 		out["delay"] = delay
+		_snap(request, planned, out)
 		out["reason"] = _queue(request, own, own + delay, true)
 		return out
 	locked_calls += 1
@@ -237,7 +242,14 @@ func _play_locked(transport: SynthTransport, request: Dictionary, out: Dictionar
 	out["frame"] = planned["frame"]
 	out["on_grid"] = planned["on_grid"]
 	out["delay"] = int(planned["frame"]) - now
+	_snap(request, planned, out)
 	out["reason"] = _queue(request, own, own + int(out["delay"]), planned["on_grid"])
+
+func _snap(request: Dictionary, planned: Dictionary, out: Dictionary) -> void:
+	var snap: Callable = request["snap"]
+	if snap.is_valid():
+		request["note"] = snap.call(planned["cycle"])
+		out["note"] = request["note"]
 
 # The next block of the player's own clock. Needs no lock: if the mixer passes that frame before
 # the event arrives, the note starts in the block after, which is still at once.

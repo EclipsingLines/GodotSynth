@@ -319,6 +319,9 @@ public:
 	// playback up: every note it holds or has queued is dropped (its context
 	// reads as finished) and its voices are let go. The master chain rings on.
 	void abandon();
+	// Main thread, with AudioServer::lock() held, when another playback takes over
+	// this player's macro values. abandon() does it too.
+	void release_macros();
 	bool is_abandoned() const { return abandoned; }
 
 	// Main thread. p_hosted: a host plays this synth. p_gain: the player's volume,

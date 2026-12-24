@@ -85,6 +85,7 @@ var _lets: Array[String] = []
 var _transform_lets: Array[String] = []
 var _params: Array[String] = []
 var _states: Array[String] = []
+var _keyed: bool = false   # the program being made has a key in its file
 
 
 func _init(corpus_dir: String = "") -> void:
@@ -439,6 +440,11 @@ func _weighted() -> String:
 		out += "tempo %d\n" % _rng.randi_range(40, 200)
 	if _chance(0.2):
 		out += "seed %s\n" % _derive("int")
+	_keyed = _chance(0.3)
+	if _keyed:
+		out += "key%s%s%s\n" % [_derive("sp1"), _atom("scale"), _derive("sp")]
+	if _chance(0.15 if _keyed else 0.0):
+		out += "chords%s\"%s\"\n" % [_derive("sp1"), _chords()]
 	var params := _chance(0.3)
 	if params:
 		out += "param p0%s=%s0\n" % [_derive("sp"), _derive("sp")]
@@ -447,6 +453,10 @@ func _weighted() -> String:
 		states.append("st%d" % i)
 	for state: String in states:
 		out += "state %s%s:%s\n" % [state, _derive("sp"), _derive("sp")]
+		if _chance(0.2):
+			out += "  key%s%s%s\n" % [_derive("sp1"), _atom("scale"), _derive("sp")]
+		if _chance(0.15 if _keyed else 0.0):
+			out += "  chords%s\"%s\"%s\n" % [_derive("sp1"), _chords(), _derive("sp")]
 		for layer: int in range(_rng.randi_range(1, 3)):
 			out += "  " + _weighted_expr(1) + _derive("sp") + "\n"
 		if params and _chance(0.3):
@@ -483,7 +493,7 @@ func _derive_mini(kind: String) -> String:
 func _weighted_expr(depth: int) -> String:
 	var out := "s(\"%s\")" % _derive_mini("s")
 	if _chance(0.3):
-		out = "n(\"%s\").scale(\"%s\").s(\"%s\")" % [_derive_mini("num"), _atom("scale"), _instrument()]
+		out = "n(\"%s\").scale(%s).s(\"%s\")" % [_derive_mini("num"), _scale_arg(), _instrument()]
 	while _chance(0.5):
 		var link := _pick(["rev()", "degrade()", "palindrome()", "fast(%s)", "slow(%s)", "gain(%s)", "every(%s, rev())",
 			"off(%s, fast(2))", "sometimes(%s)", "struct(\"%s\")", "ply(%s)", "segment(%s)", "early(%s)"])
@@ -531,6 +541,11 @@ func _program() -> String:
 		else:
 			lines.append("param %s %s = %s" % [name, _pick(["0..1", "0..4", "1..8", "-2..2"]), _pick(["1", "0.5", "1.5"])])
 		_params.append(name)
+	_keyed = _chance(0.3)
+	if _keyed:
+		lines.append("key " + _atom("scale"))
+	if _chance(0.15 if _keyed else 0.0):
+		lines.append("chords \"%s\"" % _chords())
 	for i: int in range(_rng.randi_range(0, 3)):
 		var name := "v%d" % i
 		if _chance(0.25):
@@ -545,6 +560,10 @@ func _program() -> String:
 		_states.append("st%d" % i)
 	for state: String in _states:
 		lines.append("state %s:" % state)
+		if _chance(0.2):
+			lines.append("  key " + _atom("scale"))
+		if _chance(0.15 if _keyed else 0.0):
+			lines.append("  chords \"%s\"" % _chords())
 		for layer: int in range(_rng.randi_range(1, 3)):
 			lines.append("  " + _pattern(3))
 		if _chance(0.04):
@@ -636,6 +655,17 @@ func _number() -> String:
 	return _pick(["1", "2", "3", "4", "8", "0.5", "0.25", "1.5", "0.125", "-1", "0", "7", "16"])
 
 
+# The argument of scale(): none now and then, which needs a key.
+func _scale_arg() -> String:
+	return "" if _chance(0.2 if _keyed else 0.0) else "\"%s\"" % _atom("scale")
+
+
+func _chords() -> String:
+	if _chance(0.04):
+		return _pick(["0,4", "1.5", "c", "0*999999999", "[0 0 0 0]*300", "0:1"])
+	return _pick(["0", "<0 5 3 4>", "0 4", "[0 3] <4 -1>", "<0 ~ 4>", "0*2 3", "<0 1>/2", "0?", "0|4"])
+
+
 func _instrument() -> String:
 	return _pick(["arp", "bass", "hat", "kick", "lead", "pad", "snare"])
 
@@ -724,7 +754,7 @@ func _source(depth: int) -> String:
 		0:
 			return "s(\"%s\")" % _mini("s", 2)
 		1:
-			return "n(\"%s\").scale(\"%s\").s(\"%s\")" % [_mini("num", 1), _atom("scale"), _instrument()]
+			return "n(\"%s\").scale(%s).s(\"%s\")" % [_mini("num", 1), _scale_arg(), _instrument()]
 		2:
 			return "note(\"%s\").s(\"%s\")" % [_mini("note", 1), _instrument()]
 		3:
