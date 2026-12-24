@@ -51,6 +51,7 @@ This builds the debug DLL with SCons, imports the project headlessly, and runs `
 - `src/synth/ext/`: vendored third-party headers (`qoa.h`). Don't reformat them.
 - `project/addons/godot_synth/`:
   - the editor plugin (`synth_plugin.gd`) and the custom inspectors
+  - `bake/`: `SynthBake`, sounds written to WAV files (`bake_all.gd` for the command line)
   - the `keyboard/` test scene
   - the `music_engine/` GDScript sketches (arpeggio, motif, rhythms; not load-bearing)
 - `docs/` is the Jekyll GitHub Pages site. Anything added there is published.

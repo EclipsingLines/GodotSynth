@@ -173,10 +173,18 @@ func roll(shot_seed: int, amount: float = 1.0, pitch: float = 0.0, gain_db: floa
 
 ## Renders a shot to stereo samples (x left, y right), through the same path as
 ## live playback, trimmed where it has died away. Empty if there is nothing to
-## play. [param options] are those of [method SynthSfxPlayer.play].
-func render(shot_seed: int = 0, options: Dictionary = {}, sample_rate: int = DEFAULT_RATE) -> PackedVector2Array:
+## play. [param options] are those of [method SynthSfxPlayer.play], [param info] that of
+## [method render_shot].
+func render(shot_seed: int = 0, options: Dictionary = {}, sample_rate: int = DEFAULT_RATE, info: Dictionary = {}) -> PackedVector2Array:
 	var chosen := read_options(options)
 	var shot := roll(shot_seed, chosen.get("variation", 1.0), chosen.get("pitch", 0.0), chosen.get("volume_db", 0.0))
+	return render_shot(shot, sample_rate, MAX_SECONDS, 0.25, info)
+
+
+## What [method render] does with a shot as [method roll] gives it, with other limits:
+## the longest render in seconds, and how long a silence after the last note-off ends it.
+## [param info], if given, gets [code]cut[/code]: whether the limit cut the sound.
+static func render_shot(shot: Array[Dictionary], sample_rate: int = DEFAULT_RATE, max_seconds: float = MAX_SECONDS, quiet_seconds: float = 0.25, info: Dictionary = {}) -> PackedVector2Array:
 	var mixer := SynthOfflineMixer.new()
 	if shot.is_empty() or not mixer.init(sample_rate):
 		return PackedVector2Array()
@@ -190,8 +198,9 @@ func render(shot_seed: int = 0, options: Dictionary = {}, sample_rate: int = DEF
 		mixer.schedule_note(track, part.note, part.velocity, on, off, part.controls)
 		earliest_end = maxi(earliest_end, off)
 	var out := PackedVector2Array()
-	var limit := int(MAX_SECONDS * sample_rate)
+	var limit := int(max_seconds * sample_rate)
 	var quiet := 0
+	var enough := int(quiet_seconds * sample_rate)
 	while out.size() < limit:
 		var block := mixer.render(4096)
 		out.append_array(block)
@@ -201,10 +210,11 @@ func render(shot_seed: int = 0, options: Dictionary = {}, sample_rate: int = DEF
 				loud = true
 				break
 		quiet = 0 if loud else quiet + block.size()
-		# A quarter second of silence after the note-off: nothing more is coming.
-		if out.size() > earliest_end and quiet >= sample_rate / 4:
+		# Silence for long enough after the note-off: nothing more is coming.
+		if out.size() > earliest_end and quiet >= enough:
 			break
-	var cut := quiet < sample_rate / 4
+	var cut := quiet < enough
+	info["cut"] = cut
 	var end := mini(out.size(), limit)
 	while end > 0 and absf(out[end - 1].x) < _SILENCE and absf(out[end - 1].y) < _SILENCE:
 		end -= 1
@@ -224,6 +234,11 @@ func bake(shot_seed: int = 0, stereo: bool = false, options: Dictionary = {}, sa
 	var frames := render(shot_seed, options, sample_rate)
 	if frames.is_empty():
 		return null
+	return to_wav(frames, stereo, sample_rate)
+
+
+## Frames as a 16 bit sample. Without [param stereo] the two sides are averaged.
+static func to_wav(frames: PackedVector2Array, stereo: bool, sample_rate: int = DEFAULT_RATE) -> AudioStreamWAV:
 	var channels := 2 if stereo else 1
 	var data := PackedByteArray()
 	data.resize(frames.size() * channels * 2)

@@ -98,7 +98,7 @@ Categories: `coin`, `jump`, `laser`, `hit`, `explosion`, `footstep`, `blip`, `po
 
 ## Baking
 
-For weak devices, or to use a sound in another player:
+To have a sound as files in your project, see [Bake to files](#bake-to-files). From code, for weak devices or to use a sound in another player:
 
 ```gdscript
 var wav: AudioStreamWAV = recipe.bake(7)        # seed 7, mono
@@ -106,3 +106,55 @@ var wide: AudioStreamWAV = recipe.bake(7, true) # stereo
 ```
 
 A baked sample is the live sound without the player's volume, sample for sample when it is rendered at the mix rate (`bake()`'s last argument; 44100 unless you give `AudioServer.get_mix_rate()`). Bake a few seeds and pick one at random to keep the variety.
+
+## Bake to files
+
+A sound can be written to WAV files that a game plays as ordinary samples. They cost next to nothing at run time and need no synth on the target platform. The patch stays the thing you edit: after a change, bake again.
+
+1. Select a saved sound (a configuration or a `SynthSfxRecipe`) and press **Bake to WAV...** at the top of the inspector. This makes `<sound>_bake.tres`, a `SynthBake`, beside it and shows it. For a sound built into a scene, or one of the addon's, you are asked where to save it. The bake of a built-in sound holds a copy of it, so save the sound as a file first if you mean to go on editing it.
+2. Set what you want and press **Bake**, then **Play**.
+
+`coin_bake.tres` writes `coin_baked.wav` beside itself. With several `takes` it writes `coin_baked_1.wav`, `coin_baked_2.wav`, ... and `coin_baked.tres`, an `AudioStreamRandomizer` that plays one of them at random, never the same twice in a row. With several `notes` the note is in the name (`coin_baked_c4_1.wav`), and there is a randomizer for each note. Use either as any other stream:
+
+```gdscript
+$AudioStreamPlayer.stream = load("res://sounds/coin_baked.tres")
+$AudioStreamPlayer.play()
+```
+
+| Setting | Meaning |
+|---|---|
+| `source` | A `SynthConfiguration` or a `SynthSfxRecipe`. |
+| `notes`, `velocity`, `length` | What to play on a configuration: MIDI notes (empty: the sound's `synth_note`, or 60), velocity, seconds to note-off. A recipe has its own. |
+| `takes`, `seed` | How many versions, 1 to 16. A recipe's takes are `recipe.bake(seed)`, `recipe.bake(seed + 1)`, ... |
+| `variations` | For a configuration: what differs from take to take, as in a recipe. |
+| `sample_rate` | 44100, 22050 or 48000. |
+| `stereo` | `Auto` writes stereo only if the two sides differ. |
+| `normalize`, `peak_db` | Off by default: the sounds already share a loudness. On, the loudest file of the bake peaks at `peak_db`, and all the others get the same gain. |
+| `output_path` | Folder and base name, such as `res://sounds/coin`. |
+
+The same from code:
+
+```gdscript
+var bake := SynthBake.new()
+bake.source = load("res://addons/godot_synth/presets/synth/bass.tres")
+bake.notes = PackedInt32Array([36, 43])
+bake.takes = 2
+bake.output_path = "res://sounds/bass"
+if bake.bake() != OK:
+    push_error(bake.last_message)
+```
+
+**What is in a file.** The sound as `SynthOfflineMixer` renders it, with the voice effects and the `master_effect_chain` and their tails, as 16 bit. The silent end is cut off, the start is never trimmed. A configuration's sound can be up to 30 seconds (a `length` of up to 20) and ends after 2 seconds of silence; a recipe ends at 6 seconds, as `recipe.bake()` does. A sound still heard at the limit is faded out. Sounds are not looped. Noise is the same in every bake for `VASynthConfiguration`; other engines and an `LFO` with the noise wave do not repeat.
+
+**Nothing of yours is overwritten.** `<output>.baked.cfg` lists the files a bake wrote. Only those are ever replaced, and any other file in the way stops the bake with its name. No file is deleted: after fewer takes or another note, the message names the files that are no longer used. A failed bake leaves the old files. A copy of a `SynthBake` with the same `output_path` is refused; after moving or renaming one, it carries on. Import settings you have changed for a WAV stay, and so does the uid of a randomizer and its `playback_mode`, `random_pitch` and volume offset. Keep the `.baked.cfg` in version control with the files.
+
+**Keeping them up to date.** The inspector says when the sound, the bake's settings or the addon's version have changed since the last bake. **Project > Tools > Bake synth sounds** bakes every saved `SynthBake` that needs it. From the command line, for a build or a CI job:
+
+```bash
+godot --headless --path my_game --import    # once for a fresh clone
+godot --headless --path my_game -s res://addons/godot_synth/bake/bake_all.gd -- --check
+```
+
+`--check` writes nothing and exits with 1 if something is not up to date. Without it the stale sounds are baked; `--force` bakes all of them. Files or folders after the options limit the search. Files baked outside the editor are imported the next time the editor or `--import` runs.
+
+An export needs only the WAVs and randomizers. In the export mode for all resources the `SynthBake` resources come along too, which does no harm. Streams that are loaded only by a path built at run time have to be in the export preset's include filter, as with any other file.

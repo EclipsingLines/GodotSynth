@@ -3,11 +3,13 @@ extends EditorPlugin
 
 const RELEASES_URL: String = "https://github.com/EclipsingLines/GodotSynth/releases"
 const BUILD_URL: String = "https://github.com/EclipsingLines/GodotSynth#building-from-source"
+const BAKE_MENU: String = "Bake synth sounds"
 
 var modulated_parameter_inspector: EditorInspectorPlugin
 var lfo_inspector: EditorInspectorPlugin
 var adsr_inspector: EditorInspectorPlugin
 var sfx_inspector: EditorInspectorPlugin
+var bake_inspector: EditorInspectorPlugin
 var missing_library_dialog: AcceptDialog
 var cue_check
 var cue_export
@@ -18,6 +20,7 @@ var cue_audition_player
 var instrument_rack
 var missing_library_dock: EditorDock
 var sound_thumbnails: EditorResourcePreviewGenerator
+var _baking: bool = false
 
 
 func _enter_tree() -> void:
@@ -46,6 +49,10 @@ func _enter_tree() -> void:
 	
 	sfx_inspector = load("res://addons/godot_synth/sfx/synth_sfx_recipe_inspector.gd").new()
 	add_inspector_plugin(sfx_inspector)
+	
+	bake_inspector = load("res://addons/godot_synth/bake/bake_inspector_plugin.gd").new()
+	add_inspector_plugin(bake_inspector)
+	add_tool_menu_item(BAKE_MENU, _bake_all)
 	
 	load("res://addons/godot_synth/cue/cue_catalog.gd").register_project_setting()
 	
@@ -122,8 +129,10 @@ func _exit_tree() -> void:
 	cue_check = null
 
 	_remove_audition()
+	if bake_inspector != null:
+		remove_tool_menu_item(BAKE_MENU)
 
-	for inspector: EditorInspectorPlugin in [modulated_parameter_inspector, lfo_inspector, adsr_inspector, sfx_inspector]:
+	for inspector: EditorInspectorPlugin in [modulated_parameter_inspector, lfo_inspector, adsr_inspector, sfx_inspector, bake_inspector]:
 		if inspector != null:
 			remove_inspector_plugin(inspector)
 
@@ -131,6 +140,7 @@ func _exit_tree() -> void:
 	lfo_inspector = null
 	adsr_inspector = null
 	sfx_inspector = null
+	bake_inspector = null
 
 	if missing_library_dialog != null:
 		missing_library_dialog.queue_free()
@@ -226,6 +236,28 @@ func _make_link(text: String, url: String) -> LinkButton:
 	link.uri = url
 	link.tooltip_text = url
 	return link
+
+
+# Project > Tools: every saved SynthBake that is not up to date, a frame between them.
+func _bake_all() -> void:
+	if _baking:
+		return
+	_baking = true
+	var run: GDScript = load("res://addons/godot_synth/bake/bake_run.gd")
+	var files: PackedStringArray = load("res://addons/godot_synth/bake/synth_bake.gd").find_all()
+	var baked := 0
+	var failed := 0
+	for path: String in files:
+		await get_tree().process_frame
+		var done: Dictionary = run.one(path, false, false)
+		if done.result == run.Result.FAILED:
+			failed += 1
+			push_error("Bake: " + done.line)
+		elif done.result == run.Result.BAKED:
+			baked += 1
+			print("Bake: " + done.line)
+	print("Bake: %d found, %d baked, %d failed" % [files.size(), baked, failed])
+	_baking = false
 
 
 # The play strip on top of a SynthConfiguration, and the one player behind it.
