@@ -117,6 +117,16 @@ func test_offline() -> void:
 		playback.queue_note(make_config(SINE, 1.0), 60, 1.0)
 	playback.render_offline(22050)
 	var totals := SynthStats.get_totals()
+	# More events than the queue takes: refusals count as late, before any render.
+	var unrendered := SynthAudioStreamPlayback.new()
+	for i in 5000:
+		unrendered.release_all()
+	var refused := unrendered.get_late_event_count()
+	check("a playback not yet rendered is not in the totals", refused > 0 and SynthStats.get_totals() == before,
+			"refused %d, totals %s" % [refused, SynthStats.get_totals()])
+	unrendered.render_offline(64)
+	unrendered = null
+	check("freeing an offline playback adds nothing", SynthStats.get_totals() == before, str(SynthStats.get_totals()))
 	check("offline render has no load", playback.get_dsp_load() == 0.0 and playback.get_dsp_load_peak() == 0.0,
 			"load %f" % playback.get_dsp_load())
 	check("offline voices are still counted by the playback", playback.get_active_voice_count() == 8, str(playback.get_active_voice_count()))
@@ -137,18 +147,81 @@ func test_voices_and_load() -> void:
 	var heavy := synth.get_stats()
 	check("32 held notes", heavy["voices"] == 32, str(heavy["voices"]))
 	check("32 voices cost more than one", heavy["dsp_load"] > light["dsp_load"] * 3.0, "%f against %f" % [heavy["dsp_load"], light["dsp_load"]])
+	# The scale: the same notes rendered offline, timed here. Both runs are on this
+	# machine at about the same moment, so only the unit has to match.
+	var share := offline_share(sound, 32)
+	# The peak is one block, which a busy machine can stall: the lowest of a few
+	# readings, each from other blocks, and a wider factor above.
+	var peak: float = heavy["dsp_load_peak"]
+	for i in 3:
+		await wait(int(1.2 * AudioServer.get_mix_rate() / BLOCK))
+		peak = minf(peak, synth.get_dsp_load_peak())
+	check("a load of 1 is all of the time there is", heavy["dsp_load"] > share / 5.0 and heavy["dsp_load"] < share * 5.0,
+			"live %f, offline %f" % [heavy["dsp_load"], share])
+	check("the peak is on the same scale", peak > share / 5.0 and peak < share * 20.0, "peak %f, offline %f" % [peak, share])
 	AudioServer.lock()
 	var first := synth.get_stats()
 	var second := synth.get_stats()
 	AudioServer.unlock()
 	check("reading the peak does not reset it", first["dsp_load_peak"] == second["dsp_load_peak"] and first["dsp_load_peak"] > 0.0,
 			"%f, %f" % [first["dsp_load_peak"], second["dsp_load_peak"]])
-	for context in one + many:
-		context.note_off(context.get_absolute_time())
-	await wait(64)
-	check("released notes are gone", synth.get_active_voice_count() == 0, str(synth.get_active_voice_count()))
+	var before := synth.get_stats()
+	var released_at := reference.get_mixed_frames()
+	release(one + many)
+	await wait_for_silence(synth)
+	# A block without voices has been mixed, and the load has only begun to fall.
+	await wait(2)
+	AudioServer.lock()
+	var after := synth.get_stats()
+	var seconds := float(reference.get_mixed_frames() - released_at) / AudioServer.get_mix_rate()
+	AudioServer.unlock()
+	check("released notes are gone", after["voices"] == 0, str(after["voices"]))
+	var floor_load: float = before["dsp_load"] * 0.5 * exp(-seconds / 0.3)
+	check("the load is smoothed", after["dsp_load"] > floor_load,
+			"%f, %.3f s after %f" % [after["dsp_load"], seconds, before["dsp_load"]])
+	# Two seconds of audio later both windows of the peak have rolled over. A busy
+	# machine can stall a silent block, so a later reading counts too.
+	await wait(int(2.0 * AudioServer.get_mix_rate() / BLOCK))
+	var deadline := Time.get_ticks_msec() + 8000
+	while synth.get_dsp_load_peak() >= before["dsp_load_peak"] * 0.3 and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check("the peak falls again", synth.get_dsp_load_peak() < before["dsp_load_peak"] * 0.3,
+			"%f after %f" % [synth.get_dsp_load_peak(), before["dsp_load_peak"]])
+
+	# Paused while the meter still remembers the heavy blocks: they are forgotten.
+	var again := hold(synth, 32)
+	await wait(130)
+	var busy := synth.get_dsp_load()
+	release(again)
+	await wait_for_silence(synth)
+	synth.stream_paused = true
+	await wait_msec(800)
+	synth.stream_paused = false
+	await wait(4)
+	check("after a pause the load starts over", synth.get_dsp_load() > 0.0 and synth.get_dsp_load() < busy * 0.1,
+			"%f, before the pause %f" % [synth.get_dsp_load(), busy])
 	synth.queue_free()
 	await wait(8)
+
+func release(held: Array[SynthNoteContext]) -> void:
+	for context in held:
+		context.note_off(context.get_absolute_time())
+
+func wait_for_silence(synth: AudioSynthPlayer) -> void:
+	var deadline := Time.get_ticks_msec() + 20000
+	while synth.get_active_voice_count() > 0 and Time.get_ticks_msec() < deadline:
+		await process_frame
+
+# The time p_notes of a sound take to render offline, as a share of their length.
+func offline_share(sound: VASynthConfiguration, p_notes: int) -> float:
+	var playback := SynthAudioStreamPlayback.new()
+	playback.sample_rate = AudioServer.get_mix_rate()
+	for i in p_notes:
+		playback.queue_note(sound, 40 + i, 1.0)
+	playback.render_offline(BLOCK)
+	var began := Time.get_ticks_usec()
+	playback.render_offline(int(AudioServer.get_mix_rate()))
+	return float(Time.get_ticks_usec() - began) / 1e6
 
 # The sums the totals have to be, read while the audio thread stands still.
 func compare_totals(synths: Array[AudioSynthPlayer], freed: Dictionary) -> String:
@@ -273,6 +346,11 @@ func test_monitors() -> void:
 	check("monitors read the totals", voices == 2.0 and load_percent > 0.0
 			and Performance.get_custom_monitor(SynthMonitors.STOLEN_NOTES) == float(SynthStats.get_totals()["stolen_notes"]),
 			"voices %f, load %f %%" % [voices, load_percent])
+	AudioServer.lock()
+	var shown: float = Performance.get_custom_monitor(SynthMonitors.DSP_LOAD)
+	var total: float = SynthStats.get_totals()["dsp_load"]
+	AudioServer.unlock()
+	check("the load monitor is in percent", total > 0.0 and is_equal_approx(shown, total * 100.0), "%f for a load of %f" % [shown, total])
 	SynthMonitors.remove()
 	SynthMonitors.remove()
 	check("monitors are removed", ids.all(func(id: StringName) -> bool: return not Performance.has_custom_monitor(id)), "")
@@ -294,13 +372,38 @@ func test_overlay() -> void:
 	overlay.warning_load = 0.0
 	overlay.refresh()
 	check("overlay warns above the limit", overlay.is_warning(), overlay.get_text())
-	hold(synth, 1)
+	# The synth plays on while the tree is paused, so that there is news to show.
+	synth.process_mode = Node.PROCESS_MODE_ALWAYS
 	paused = true
+	hold(synth, 1)
 	await wait_msec(800)
+	check("overlay updates in a paused tree", overlay.get_text().contains("voices 4"), overlay.get_text())
 	paused = false
-	await wait(32)
-	await wait_msec(600)
-	check("overlay updates by itself", overlay.get_text().contains("voices 4"), overlay.get_text())
+	synth.process_mode = Node.PROCESS_MODE_INHERIT
+	for scale: float in [0.0, 0.1]:
+		Engine.time_scale = scale
+		var expected := "voices %d" % (5 if scale == 0.0 else 6)
+		hold(synth, 1)
+		await wait_msec(800)
+		check("overlay updates at time_scale %s" % scale, overlay.get_text().contains(expected), overlay.get_text())
+	Engine.time_scale = 1.0
+	var draws: Array[int] = [0]
+	overlay.draw.connect(func() -> void: draws[0] += 1)
+	overlay.updates_per_second = 0.5
+	overlay.refresh()
+	for property: String in ["text_color", "warning_color", "background_color"]:
+		await process_frame
+		await process_frame
+		# The load changes the text now and then, so a refresh may redraw as well.
+		var drawn := draws[0]
+		overlay.set(property, Color.GREEN)
+		await process_frame
+		await process_frame
+		check("a new %s is drawn" % property, draws[0] > drawn, "%d draws" % draws[0])
+	var large := overlay.size
+	overlay.font_size = 8
+	await process_frame
+	check("a smaller font shrinks the panel", overlay.size.x < large.x and overlay.size.y < large.y, "%s from %s" % [overlay.size, large])
 	overlay.hide()
 	check("hidden overlay does not process", not overlay.is_processing(), str(overlay.is_processing()))
 	var text := overlay.get_text()
@@ -308,7 +411,7 @@ func test_overlay() -> void:
 	await wait(32)
 	check("hidden overlay does not read", overlay.get_text() == text, overlay.get_text())
 	overlay.show()
-	check("shown overlay reads at once", overlay.is_processing() and overlay.get_text().contains("voices 5"), overlay.get_text())
+	check("shown overlay reads at once", overlay.is_processing() and overlay.get_text().contains("voices 7"), overlay.get_text())
 	overlay.queue_free()
 	synth.queue_free()
 	await wait(8)

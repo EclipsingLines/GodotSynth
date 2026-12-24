@@ -53,6 +53,9 @@ public:
 		rendered_at.store(p_end_nsec, std::memory_order_relaxed);
 	}
 
+	// Any thread. Whether a block has ever been timed.
+	bool has_rendered() const { return rendered_at.load(std::memory_order_relaxed) != 0; }
+
 	// Any thread. p_now: now_nsec().
 	bool is_live(int64_t p_now) const {
 		const int64_t last = rendered_at.load(std::memory_order_relaxed);

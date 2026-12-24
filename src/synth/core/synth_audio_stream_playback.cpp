@@ -60,7 +60,7 @@ SynthAudioStreamPlayback::SynthAudioStreamPlayback() :
 
 SynthAudioStreamPlayback::~SynthAudioStreamPlayback() {
 	std::lock_guard<std::mutex> lock(live_playbacks_mutex);
-	if (!offline.load(std::memory_order_relaxed)) {
+	if (load_meter.has_rendered()) {
 		freed_totals.add_counters(*this);
 	}
 	live_playbacks.erase(std::remove(live_playbacks.begin(), live_playbacks.end(), this), live_playbacks.end());
@@ -91,7 +91,9 @@ SynthAudioStreamPlayback::Totals SynthAudioStreamPlayback::get_totals() {
 	Totals totals = freed_totals;
 	const int64_t now = SynthLoadMeter::now_nsec();
 	for (const SynthAudioStreamPlayback *playback : live_playbacks) {
-		if (playback->offline.load(std::memory_order_relaxed)) {
+		// Only what has been mixed live: never an offline playback, also not
+		// before its first render_offline(). The mark stays, so nothing falls.
+		if (!playback->load_meter.has_rendered()) {
 			continue;
 		}
 		totals.add_counters(*playback);
@@ -1281,7 +1283,7 @@ std::shared_ptr<SynthParameterSet> SynthAudioStreamPlayback::master_parameter_se
 }
 
 int SynthAudioStreamPlayback::get_active_voice_count() const {
-	return active_voice_count;
+	return voices_published.load(std::memory_order_relaxed);
 }
 
 } // namespace godot

@@ -130,7 +130,7 @@ private:
 	std::atomic<int> voices_published{ 0 }; // Copy of active_voice_count for other threads
 
 	SynthLoadMeter load_meter;
-	// Set by render_offline(): no load, and no part in the totals.
+	// Set by render_offline(): its blocks are not timed, so no load and no totals.
 	std::atomic<bool> offline{ false };
 
 	// Note event ring buffer. Multiple producers (serialised by

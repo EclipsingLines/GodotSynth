@@ -15,16 +15,25 @@ extends Control
 @export_range(8, 64) var font_size: int = 14:
 	set(value):
 		font_size = value
-		_layout()
-@export var text_color: Color = Color.WHITE
-@export var warning_color: Color = Color(1.0, 0.55, 0.2)
-@export var background_color: Color = Color(0.0, 0.0, 0.0, 0.7)
+		_refit()
+@export var text_color: Color = Color.WHITE:
+	set(value):
+		text_color = value
+		queue_redraw()
+@export var warning_color: Color = Color(1.0, 0.55, 0.2):
+	set(value):
+		warning_color = value
+		queue_redraw()
+@export var background_color: Color = Color(0.0, 0.0, 0.0, 0.7):
+	set(value):
+		background_color = value
+		queue_redraw()
 
 const _PADDING: float = 6.0
 
 var _lines: PackedStringArray = PackedStringArray()
 var _warning: bool = false
-var _wait: float = 0.0
+var _next_msec: int = 0
 
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -40,16 +49,16 @@ func _notification(what: int) -> void:
 	elif what == NOTIFICATION_EXIT_TREE:
 		set_process(false)
 	elif what == NOTIFICATION_THEME_CHANGED:
-		_layout()
+		_refit()
 
-func _process(delta: float) -> void:
-	_wait -= delta
-	if _wait <= 0.0:
+# By the clock, not by delta: Engine.time_scale must not slow it down or stop it.
+func _process(_delta: float) -> void:
+	if Time.get_ticks_msec() >= _next_msec:
 		refresh()
 
 ## Reads the numbers now instead of at the next update.
 func refresh() -> void:
-	_wait = 1.0 / maxf(updates_per_second, 0.5)
+	_next_msec = Time.get_ticks_msec() + int(1000.0 / maxf(updates_per_second, 0.5))
 	var stats: Dictionary = SynthStats.get_totals()
 	var load_now: float = stats["dsp_load"]
 	var load_peak: float = stats["dsp_load_peak"]
@@ -72,7 +81,15 @@ func get_text() -> String:
 func is_warning() -> bool:
 	return _warning
 
-# Grows to fit and never shrinks on its own, so that it does not jitter.
+# The text got smaller or larger as a whole: fits the panel to it again.
+func _refit() -> void:
+	if _lines.is_empty():
+		return
+	custom_minimum_size = Vector2.ZERO
+	_layout()
+	reset_size()
+
+# While the numbers change it only grows, so that it does not jitter.
 func _layout() -> void:
 	if _lines.is_empty():
 		return
