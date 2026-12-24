@@ -1,13 +1,6 @@
 extends "res://addons/godot_synth/cue/cue_catalog.gd"
 ## A catalog whose configurations are made beforehand, on the main thread: making one loads saved
 ## patches and creates a node, which a render on a worker thread must not do.
-##
-## [member cancelled] also makes a running render finish soon: every instrument then counts as
-## silent, so no more notes are made.
-
-var cancelled: bool = false
-
-var _to_make: int = 0
 
 var _ready_made: Dictionary = {}   # name -> Array of SynthConfiguration or null
 var _why: Dictionary = {}          # name -> last_error of a configuration that could not be made
@@ -27,12 +20,6 @@ func prepare(base: CueCatalog, scan: Dictionary) -> void:
 			if made == null:
 				_why[name] = last_error
 			(_ready_made.get_or_add(name, []) as Array).append(made)
-			_to_make += 1
-
-
-func is_silent(name: String) -> bool:
-	# Not before the players are made: a mixer without any cannot render.
-	return (cancelled and _to_make == 0) or super.is_silent(name)
 
 
 func create_configuration(name: String) -> SynthConfiguration:
@@ -41,5 +28,4 @@ func create_configuration(name: String) -> SynthConfiguration:
 	if made.is_empty():
 		last_error = name + ": no configuration was made"
 		return null
-	_to_make -= 1
 	return made.pop_back()

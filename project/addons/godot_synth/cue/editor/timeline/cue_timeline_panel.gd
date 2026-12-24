@@ -11,6 +11,7 @@ const ViewScript = preload("res://addons/godot_synth/cue/editor/timeline/cue_tim
 const ModelScript = preload("res://addons/godot_synth/cue/editor/timeline/cue_timeline_model.gd")
 const TaskScript = preload("res://addons/godot_synth/cue/editor/timeline/cue_timeline_task.gd")
 const TimelineCatalogScript = preload("res://addons/godot_synth/cue/editor/timeline/cue_timeline_catalog.gd")
+const RendererScript = preload("res://addons/godot_synth/cue/cue_renderer.gd")
 const CatalogScript = preload("res://addons/godot_synth/cue/cue_catalog.gd")
 const ParserScript = preload("res://addons/godot_synth/cue/cue_parser.gd")
 const ValidatorScript = preload("res://addons/godot_synth/cue/cue_validator.gd")
@@ -34,6 +35,8 @@ class State:
 	var pixels_per_cycle: float = 0.0
 	var scroll := Vector2.ZERO
 	var playhead: float = 0.0
+	## The loudness lines of the last export, "" once closed.
+	var summary: String = ""
 
 
 var view: ViewScript
@@ -135,7 +138,7 @@ func _init(cue_panel: PanelScript, audition: AuditionScript = null) -> void:
 		if summary_text.get_theme_color("font_readonly_color") != color:
 			summary_text.add_theme_color_override("font_readonly_color", color))
 	summary_box.add_child(summary_text)
-	_button(summary_box, "Close summary", func() -> void: summary_box.visible = false, "").size_flags_horizontal = Control.SIZE_SHRINK_END
+	_button(summary_box, "Close summary", _close_summary, "").size_flags_horizontal = Control.SIZE_SHRINK_END
 
 	speaker = AudioStreamPlayer.new()
 	speaker.finished.connect(_on_finished)
@@ -179,10 +182,14 @@ func preview() -> void:
 		_refresh()
 		return
 	_note = ""
-	summary_box.visible = false
+	_close_summary()
 	var source := _entry.editor.get_text()
 	var catalog := CatalogScript.load_project()
 	if not _compile(source, catalog):
+		# An older render must not put its picture over the error.
+		if _rendering == _state:
+			_render.cancel()
+			_rendering = null
 		stop()
 		_state.model = {}
 		_state.result = {}
@@ -204,6 +211,8 @@ func preview() -> void:
 			if not catalog.role(name).is_empty():
 				_state.roles[name] = catalog.role(name)
 	job.set_meta("rendered", _key(source, scenario))
+	if _rendering != null and _rendering != _state:
+		_rendering.error = "Its render gave way to another tab's: press Preview again."
 	_rendering = _state
 	_render.request(job)
 	set_process(true)
@@ -242,6 +251,7 @@ func current_scenario() -> Dictionary:
 func copy_scenario() -> void:
 	if _state == null:
 		return
+	_compile(_entry.editor.get_text(), CatalogScript.load_project(), true)
 	DisplayServer.clipboard_set(JSON.stringify(current_scenario(), "\t", false))
 	_note = "The scenario is on the clipboard."
 	_refresh()
@@ -318,6 +328,12 @@ func is_playing() -> bool:
 	return speaker.playing
 
 
+## The bar that is heard `seconds` into the preview.
+func cycle_at_seconds(seconds: float) -> float:
+	var rate: int = _state.result["sample_rate"]
+	return ModelScript.frame_to_cycle(_state.result["tempo_map"], rate, int(maxf(0.0, seconds) * rate))
+
+
 ## Moves the playhead, and what plays with it.
 func seek(cycle: float) -> void:
 	if _state == null:
@@ -337,6 +353,7 @@ func export_wav(path: String) -> void:
 	var job := TaskScript.Export.new()
 	job.path = path
 	job.cue_name = _entry.doc.path
+	job.set_meta("state", _state)
 	job.wav = _state.wav
 	job.result = _state.result
 	job.roles = _state.roles
@@ -362,8 +379,7 @@ func _process(_delta: float) -> void:
 	_export.poll()
 	if speaker.playing and _state != null and not _state.result.is_empty():
 		var heard := speaker.get_playback_position() + AudioServer.get_time_since_last_mix() - AudioServer.get_output_latency()
-		var rate: int = _state.result["sample_rate"]
-		_state.playhead = ModelScript.frame_to_cycle(_state.result["tempo_map"], rate, int(maxf(0.0, heard) * rate))
+		_state.playhead = cycle_at_seconds(heard)
 		view.playhead = _state.playhead
 		var x := view.x_of(_state.playhead)
 		if x > view.size.x - 8.0 or x < view.gutter():
@@ -378,7 +394,8 @@ static func _key(source: String, scenario: Dictionary) -> String:
 
 
 # Parses as CueRenderer.render does, keeping what the events can name. False with _state.error set.
-func _compile(source: String, catalog: CueCatalog) -> bool:
+# With `quiet` an error is not shown: nobody asked for a picture.
+func _compile(source: String, catalog: CueCatalog, quiet: bool = false) -> bool:
 	var parsed: Dictionary = ParserScript.parse(source)
 	var errors: Array = []
 	if not bool(parsed.get("ok", false)):
@@ -392,7 +409,8 @@ func _compile(source: String, catalog: CueCatalog) -> bool:
 		compiled = LibScript.compile(parsed["ast"], 0)
 		errors = compiled.get("errors", [])
 	if not errors.is_empty():
-		_state.error = _first_error(errors)
+		if not quiet:
+			_state.error = _first_error(errors)
 		return false
 	_state.error = ""
 	_state.compiled = compiled
@@ -400,6 +418,18 @@ func _compile(source: String, catalog: CueCatalog) -> bool:
 		_default_markers()
 	_update_markers()
 	return true
+
+
+# The renderer counts in frames; here it is bars that can be changed.
+static func _render_error(state: State, diagnostics: Array) -> String:
+	var message := _first_error(diagnostics)
+	if not message.begins_with("render too long") or state.compiled.is_empty():
+		return message
+	var tempo: Dictionary = state.compiled["tempo"]
+	var seconds := float(RendererScript.MAX_FRAMES) / float(RendererScript.default_scenario()["sample_rate"])
+	var most := floori((seconds - 2.0) * float(tempo["bpm"]) / 60.0 / float(tempo["beats"]))
+	return "%d bars are too long to preview at this tempo: the limit is %d minutes, about %d bars. Set Bars lower." \
+			% [state.bars, floori(seconds / 60.0), most]
 
 
 static func _first_error(diagnostics: Array) -> String:
@@ -420,6 +450,8 @@ func _update_markers() -> void:
 		problems.append("" if _state.compiled.is_empty()
 				else ModelScript.marker_problem(marker, _state.compiled, float(_state.bars)))
 	view.bars = _state.bars
+	if not _state.compiled.is_empty():
+		view.beats = int(_state.compiled["tempo"]["beats"])
 	view.set_markers(_state.markers, problems)
 	_refresh()
 
@@ -436,7 +468,6 @@ func _on_cues_refreshed() -> void:
 	_entry = entry
 	_state = null
 	_note = ""
-	summary_box.visible = false
 	if entry != null:
 		if not _states.has(entry):
 			_states[entry] = State.new()
@@ -444,6 +475,7 @@ func _on_cues_refreshed() -> void:
 		_state = _states[entry]
 		bars_box.set_value_no_signal(_state.bars)
 	_show()
+	_read_cue()
 
 
 # Puts the current tab's picture into the view.
@@ -451,6 +483,7 @@ func _show() -> void:
 	if _state == null:
 		view.set_model({})
 		view.set_markers([], PackedStringArray())
+		_show_summary()
 		_refresh()
 		return
 	view.bars = _state.bars
@@ -459,7 +492,19 @@ func _show() -> void:
 	view.scroll = _state.scroll
 	view.playhead = _state.playhead
 	view.selected = -1
+	_show_summary()
 	_update_markers()
+
+
+func _show_summary() -> void:
+	summary_text.text = _state.summary if _state != null else ""
+	summary_box.visible = summary_text.text != ""
+
+
+func _close_summary() -> void:
+	if _state != null:
+		_state.summary = ""
+	_show_summary()
 
 
 func _on_text_changed() -> void:
@@ -474,7 +519,7 @@ func _on_entry_closed(entry: PanelScript.Entry) -> void:
 	var state: State = _states.get(entry)
 	_states.erase(entry)
 	if state != null and state == _rendering:
-		_render.stop()
+		_render.cancel()
 		_rendering = null
 	if entry == _entry:
 		stop()
@@ -490,7 +535,7 @@ func _on_rendered(job: TaskScript.Job) -> void:
 	if state == null:
 		return
 	if not done.result.get("ok", false):
-		state.error = _first_error(done.result.get("diagnostics", []))
+		state.error = _render_error(state, done.result.get("diagnostics", []))
 		state.model = {}
 		state.result = {}
 		state.wav = null
@@ -510,13 +555,16 @@ func _on_rendered(job: TaskScript.Job) -> void:
 
 func _on_exported(job: TaskScript.Job) -> void:
 	var done := job as TaskScript.Export
+	var state: State = done.get_meta("state")
 	_exporting = false
 	if done.error != OK:
 		_note = "Cannot write %s: %s" % [done.path, error_string(done.error)]
 	else:
-		_note = "Written: " + done.path
-		summary_text.text = "\n".join(PackedStringArray(done.summary))
-		summary_box.visible = true
+		state.summary = "%s, written to %s\n%s" % [done.cue_name.get_file(), done.path,
+				"\n".join(PackedStringArray(done.summary))]
+		if state == _state:
+			_note = "Written: " + done.path
+			_show_summary()
 	_refresh()
 
 
@@ -557,6 +605,8 @@ func _refresh() -> void:
 			color = "error_color"
 		elif _state.model.is_empty():
 			message = "Press Preview to see what this cue plays."
+		elif _state.wav == null:
+			message = "Nothing to hear: the cue plays no sound in this preview."
 		elif is_out_of_date():
 			message = "Out of date: press Preview."
 			color = "warning_color"
@@ -581,7 +631,7 @@ func _fill(menu: PopupMenu) -> void:
 	menu.clear()
 	var catalog := CatalogScript.load_project()
 	# The text as it is now; with errors, what was last understood.
-	_compile(_entry.editor.get_text(), catalog)
+	_compile(_entry.editor.get_text(), catalog, true)
 	for entry: Array in [["set_state", "states", "Go to %s"], ["stinger", "stingers", "Stinger %s"], ["set_param", "params", "Set %s..."]]:
 		for name: String in _state.compiled.get(entry[1], {}):
 			menu.add_item(entry[2] % name)
@@ -686,6 +736,14 @@ func _ask_export() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_VISIBILITY_CHANGED or what == NOTIFICATION_EXIT_TREE:
 		_stop_if_hidden.call_deferred()
+		if what == NOTIFICATION_VISIBILITY_CHANGED:
+			_read_cue.call_deferred()
+
+
+# The meter, to snap events to its beats, and the default events, before the first Preview.
+func _read_cue() -> void:
+	if _state != null and is_visible_in_tree() and ClassDB.class_exists("AudioSynthPlayer"):
+		_compile(_entry.editor.get_text(), CatalogScript.load_project(), true)
 
 
 func _stop_if_hidden() -> void:

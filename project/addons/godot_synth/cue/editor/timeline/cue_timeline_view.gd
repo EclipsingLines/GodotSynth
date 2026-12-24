@@ -43,8 +43,9 @@ var playhead: float = 0.0:
 			playhead = value
 			_head.queue_redraw()
 var selected: int = -1
-## How many notes the last draw made, for tests.
-var drawn_notes: int = 0
+## What the last draw made, for tests: a {lane, note, rect, outlined} per note and the state names.
+var drawn: Array[Dictionary] = []
+var drawn_states: PackedStringArray = []
 
 var _head := Control.new()
 var _lanes: Array = []   # [top, height] per lane, before scrolling
@@ -191,16 +192,17 @@ static func _lane_color(index: int, dark: bool) -> Color:
 	return Color.from_hsv(fposmod(0.09 + 0.17 * index, 1.0), 0.55 if dark else 0.85, 0.95 if dark else 0.62)
 
 
-func _text(at: Vector2, text: String, color: Color, width: float = -1.0) -> void:
-	if width >= 0.0 and width < 8.0:
+func _text(at: Vector2, text: String, color: Color, width: float = INF) -> void:
+	if width < 8.0:
 		return
 	var font := get_theme_default_font()
 	var font_size := roundi(11 * scale_factor())
-	draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, width, font_size, color)
+	draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1.0 if is_inf(width) else width, font_size, color)
 
 
 func _draw() -> void:
-	drawn_notes = 0
+	drawn.clear()
+	drawn_states.clear()
 	var colors := _colors()
 	var factor := scale_factor()
 	_fix_scroll()
@@ -225,16 +227,23 @@ func _draw() -> void:
 	draw_rect(Rect2(left, 0, size.x - left, RULER * factor), colors["header"])
 	_draw_ruler(colors, from, to)
 	for section: Dictionary in sections:
-		var x := maxf(left, x_of(section["start"]))
+		if section["end"] <= from or section["start"] >= to:
+			continue
+		var start := x_of(section["start"])
+		var x := maxf(left, start)
+		var room := x_of(section["end"]) - x - 4.0
 		var title: String = section["state"]
 		if section["part"] != "body":
 			title += " " + String(section["part"])
 			# A short intro has room for that word only.
 			if get_theme_default_font().get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1,
-					roundi(11 * factor)).x > x_of(section["end"]) - x - 4:
+					roundi(11 * factor)).x > room:
 				title = section["part"]
-		draw_line(Vector2(x_of(section["start"]), RULER * factor), Vector2(x_of(section["start"]), size.y), Color(colors["text"], 0.45))
-		_text(Vector2(x + 3, (RULER + STATES - 4) * factor), title, colors["text"], x_of(section["end"]) - x - 4)
+		if start >= left:
+			draw_line(Vector2(start, RULER * factor), Vector2(start, size.y), Color(colors["text"], 0.45))
+		if room >= 8.0:
+			drawn_states.append(title)
+			_text(Vector2(x + 3, (RULER + STATES - 4) * factor), title, colors["text"], room)
 	_draw_fades(colors)
 	_draw_events(colors, from, to)
 	_draw_markers(colors)
@@ -308,19 +317,32 @@ func _draw_notes(colors: Dictionary, from: float, to: float) -> void:
 		var found := ModelScript.visible_range(lane, from, to)
 		# Looked up once: asking the theme for every note is slow.
 		var place := _placement(i)
-		var last := Rect2()
+		# Zoomed far out, notes can fall on the very same pixels: one of them stands for all.
+		var taken: Dictionary = {}
+		# How far the notes of each row have got, to mark one that begins inside another.
+		var reached: Dictionary = {}
 		for n: int in range(found.x, found.y):
 			var note: Dictionary = notes[n]
 			var rect := _rect(place, note)
-			# Zoomed far out, many notes fall on the same pixels.
-			if rect.end.x < place.left or (rect.position.y == last.position.y and rect.end.x - last.end.x < 0.5):
+			if rect.end.x < place.left:
 				continue
-			last = rect
-			drawn_notes += 1
-			if note["muted"]:   # a layer that is off
-				draw_rect(rect, Color(color, 0.35), false)
-			else:
-				draw_rect(rect, Color(color, 0.45 + 0.55 * clampf(note["velocity"], 0.0, 1.0)))
+			var outlined: bool = note["muted"]   # a layer that is off
+			var row := Vector2i(roundi(rect.position.y), int(outlined))
+			var pixels := Vector4i(floori(rect.position.x), floori(rect.end.x), row.x, row.y)
+			if taken.has(pixels):
+				continue
+			taken[pixels] = true
+			drawn.append({"lane": i, "note": note, "rect": rect, "outlined": outlined})
+			if outlined:
+				draw_rect(rect, Color(color, 0.6), false)
+				continue
+			draw_rect(rect, Color(color, 0.45 + 0.55 * clampf(note["velocity"], 0.0, 1.0)))
+			# The start stands out from a longer note under it, and from the one before.
+			draw_rect(Rect2(rect.position, Vector2(1, rect.size.y)), colors["background"])
+			var end: float = reached.get(row, -INF)
+			if rect.end.x < end - 0.5:
+				draw_rect(Rect2(rect.end.x - 1, rect.position.y, 1, rect.size.y), colors["background"])
+			reached[row] = maxf(end, rect.end.x)
 
 
 ## Where a note of lane `index` is drawn, with the present zoom and scroll.

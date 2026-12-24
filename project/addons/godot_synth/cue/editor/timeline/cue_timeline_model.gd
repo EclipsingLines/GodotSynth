@@ -79,6 +79,10 @@ static func build(result: Dictionary, instruments: Dictionary) -> Dictionary:
 		length = maxf(length, float(note["end"]))
 		(lanes[name]["notes"] as Array).append(note)
 
+	for entry: Dictionary in result.get("log", []):
+		if entry.get("type", "") == "switch" and float(entry.get("fade", 0.0)) > 0.0 and entry["from"] != entry["to"]:
+			_cut_at_fade_end(lanes, String(entry["from"]), float(entry["cycle"]) + float(entry["fade"]))
+
 	var ordered: Array = lanes.values()
 	for lane: Dictionary in ordered:
 		_finish_lane(lane)
@@ -191,6 +195,14 @@ static func marker_label(marker: Dictionary) -> String:
 		"stinger":
 			return "! " + String(marker["name"])
 	return "%s = %s" % [marker["name"], String.num(float(marker["value"]), 2)]
+
+
+# A state that has faded out is silent, however long its notes are written.
+static func _cut_at_fade_end(lanes: Dictionary, state: String, at: float) -> void:
+	for lane: Dictionary in lanes.values():
+		for note: Dictionary in lane["notes"]:
+			if String(note["group"]).get_slice("#", 0) == state and note["start"] < at - 1e-4 and note["end"] > at:
+				note["end"] = at
 
 
 static func _lane(name: String, info: Dictionary) -> Dictionary:

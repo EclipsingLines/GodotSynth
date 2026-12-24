@@ -14,6 +14,9 @@ class Job:
 	func cancel() -> void:
 		cancelled = true
 
+	func is_cancelled() -> bool:
+		return cancelled
+
 	func run() -> void:
 		pass
 
@@ -34,18 +37,16 @@ class Render:
 	var model: Dictionary
 	var wav: AudioStreamWAV
 
-	func cancel() -> void:
-		super.cancel()
-		catalog.cancelled = true
-
 	func run() -> void:
 		if cancelled:
 			return
-		result = RendererScript.render(source, scenario, catalog)
+		result = RendererScript.render(source, scenario, catalog, is_cancelled)
 		if cancelled or not result["ok"]:
 			return
 		model = ModelScript.build(result, instruments)
 		var frames: PackedVector2Array = result["frames"]
+		if frames.is_empty():
+			return   # nothing to hear: no WAV
 		var data := PackedByteArray()
 		for from: int in range(0, frames.size(), CHUNK):
 			if cancelled:
@@ -112,7 +113,15 @@ func poll() -> void:
 		finished.emit(done)
 
 
-## Forgets the waiting job, cancels the running one and waits for it.
+## Forgets the waiting job and cancels the running one without waiting: poll() collects it.
+func cancel() -> void:
+	_waiting = null
+	if _task != -1:
+		_running.cancel()
+
+
+## Forgets the waiting job, cancels the running one and waits for it. A render looks at the flag
+## every few thousand frames, so the wait is short.
 func stop() -> void:
 	_waiting = null
 	if _task != -1:
