@@ -47,6 +47,19 @@ float limit(float p_value) {
 	return p_value > 0.0f ? held : -held;
 }
 
+// sin(2 pi p) for a phase of 0..1: a parabola with one correction, within 0.1 %.
+float fast_sine(float p_phase) {
+	const float x = 1.0f - 2.0f * p_phase;
+	const float y = 4.0f * x * (1.0f - std::fabs(x));
+	return y + 0.225f * (y * std::fabs(y) - y);
+}
+
+// tanh by its continued fraction, held to 1 where that reaches it.
+float fast_tanh(float p_value) {
+	const float x = CLAMP(p_value, -3.0f, 3.0f);
+	return x * (27.0f + x * x) / (27.0f + 9.0f * x * x);
+}
+
 // The polynomial correction of a step of a square wave (polyBLEP).
 float blep(float p_phase, float p_increment) {
 	if (p_phase < p_increment) {
@@ -192,6 +205,7 @@ void SynthDrumEngine::strike(const Ref<SynthNoteContext> &p_context) {
 	samples = 0;
 	time_origin = ctx->get_note_on_time();
 	declick_coefficient = std::exp(-1.0f / (DECLICK_SECONDS * sample_rate));
+	level_smoothing = 1.0f - std::exp(-(float)mod_update_rate / (DECLICK_SECONDS * sample_rate));
 	dc_coefficient = 1.0f - std::exp(-TAU_F * 10.0f / sample_rate);
 	noise_scale = std::sqrt(sample_rate / 44100.0f);
 
@@ -222,10 +236,32 @@ void SynthDrumEngine::update_controls(const Ref<SynthNoteContext> &p_context, fl
 	const float drive = read_parameter(DRUM_DRIVE, p_context);
 	drive_gain = drive > 0.001f ? 6.0f * drive : 0.0f;
 	// Full scale stays full scale.
-	drive_scale = drive_gain > 0.0f ? 1.0f / std::tanh(drive_gain) : 1.0f;
+	drive_scale = drive_gain > 0.0f ? 1.0f / fast_tanh(drive_gain) : 1.0f;
 
 	const float semitones = p_note - info.note + pitch_offset + read_parameter(DRUM_PITCH, p_context);
-	const float ratio = p_fast_pitch ? PitchHelper::fast_pitch_extended(semitones) : std::pow(2.0f, semitones / 12.0f);
+
+	// Nothing to recompute for a hit that is not being modulated.
+	const float key[4] = { semitones, decay, tone, sweep_amount };
+	if (p_first || !std::equal(key, key + 4, coefficient_key)) {
+		std::copy(key, key + 4, coefficient_key);
+		compute_coefficients(semitones, decay, sweep_amount, p_fast_pitch);
+	}
+
+	const float target = read_parameter(DRUM_AMPLITUDE, p_context) * velocity * info.gain;
+	if (p_first) {
+		level = level_goal = target;
+		level_step = 0.0f;
+	} else {
+		// Over about 2 ms, against clicks.
+		level = level_goal;
+		level_goal += level_smoothing * (target - level_goal);
+		level_step = (level_goal - level) / (float)mod_update_rate;
+	}
+}
+
+void SynthDrumEngine::compute_coefficients(float p_semitones, float p_decay, float p_sweep, bool p_fast_pitch) {
+	const ModelInfo &info = MODELS[model];
+	const float ratio = p_fast_pitch ? PitchHelper::fast_pitch_extended(p_semitones) : std::pow(2.0f, p_semitones / 12.0f);
 	for (int i = 0; i < OSCILLATORS; i++) {
 		increment[i] = CLAMP(info.ratios[i] * ratio / sample_rate, 0.0f, 0.45f);
 	}
@@ -233,7 +269,7 @@ void SynthDrumEngine::update_controls(const Ref<SynthNoteContext> &p_context, fl
 	const auto factor = [this](float p_seconds) {
 		return (float)std::exp(-LN_1000 / ((double)p_seconds * (double)sample_rate));
 	};
-	envelope_factor = factor(decay);
+	envelope_factor = factor(p_decay);
 	body_factor = envelope_factor;
 	click_factor = factor(0.008f);
 	sweep_factor = factor(0.1f);
@@ -242,17 +278,17 @@ void SynthDrumEngine::update_controls(const Ref<SynthNoteContext> &p_context, fl
 
 	switch (model) {
 		case MODEL_KICK:
-			sweep_depth = 6.0f * sweep_amount;
+			sweep_depth = 6.0f * p_sweep;
 			break;
 		case MODEL_TOM:
-			sweep_depth = 1.2f * sweep_amount;
+			sweep_depth = 1.2f * p_sweep;
 			sweep_factor = factor(0.25f);
 			click_factor = factor(0.03f);
 			break;
 		case MODEL_SNARE:
-			sweep_depth = 0.8f * sweep_amount;
+			sweep_depth = 0.8f * p_sweep;
 			sweep_factor = factor(0.05f);
-			body_factor = factor(0.6f * decay);
+			body_factor = factor(0.6f * p_decay);
 			band_filter.set(1800.0f * std::pow(2.0f, 2.0f * tone), 0.6f, sample_rate);
 			high_filter.set(900.0f, 0.7f, sample_rate);
 			break;
@@ -263,7 +299,7 @@ void SynthDrumEngine::update_controls(const Ref<SynthNoteContext> &p_context, fl
 			high_filter.set(0.75f * centre, 0.7f, sample_rate);
 		} break;
 		case MODEL_CYMBAL:
-			body_factor = factor(0.35f * decay);
+			body_factor = factor(0.35f * p_decay);
 			band_filter.set(3000.0f * std::pow(2.0f, 1.2f * tone), 0.8f, sample_rate);
 			high_filter.set(2500.0f, 0.7f, sample_rate);
 			air_filter.set(7000.0f * std::pow(2.0f, tone), 0.7f, sample_rate);
@@ -283,17 +319,6 @@ void SynthDrumEngine::update_controls(const Ref<SynthNoteContext> &p_context, fl
 			break;
 	}
 	click_coefficient = 1.0f - std::exp(-TAU_F * MIN(click_hertz, 0.45f * sample_rate) / sample_rate);
-
-	const float target = read_parameter(DRUM_AMPLITUDE, p_context) * velocity * info.gain;
-	if (p_first) {
-		level = level_goal = target;
-		level_step = 0.0f;
-	} else {
-		// Over about 2 ms, against clicks.
-		level = level_goal;
-		level_goal += (1.0f - std::exp(-(float)mod_update_rate / (DECLICK_SECONDS * sample_rate))) * (target - level_goal);
-		level_step = (level_goal - level) / (float)mod_update_rate;
-	}
 }
 
 float SynthDrumEngine::next_noise() {
@@ -317,7 +342,7 @@ float SynthDrumEngine::square(int p_index) {
 }
 
 float SynthDrumEngine::sine(int p_index, float p_bend) {
-	const float value = std::sin(TAU_F * (float)phase[p_index]);
+	const float value = fast_sine((float)phase[p_index]);
 	phase[p_index] += MIN(increment[p_index] * p_bend, 0.45f);
 	if (phase[p_index] >= 1.0) {
 		phase[p_index] -= 1.0;
@@ -327,7 +352,7 @@ float SynthDrumEngine::sine(int p_index, float p_bend) {
 
 // Soft drive of a source, before its envelope, so that it leaves the decay alone.
 float SynthDrumEngine::driven(float p_value) const {
-	return drive_gain > 0.0f ? std::tanh(drive_gain * p_value) * drive_scale : p_value;
+	return drive_gain > 0.0f ? fast_tanh(drive_gain * p_value) * drive_scale : p_value;
 }
 
 float SynthDrumEngine::next_sample() {

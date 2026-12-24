@@ -89,6 +89,9 @@ private:
 	float sweep_depth = 0.0f;
 	float drive_gain = 0.0f; // 0: off.
 	float drive_scale = 1.0f;
+	float level_smoothing = 1.0f;
+	// What the coefficients were last computed from: pitch, decay, tone, sweep.
+	float coefficient_key[4] = {};
 
 	float last_output = 0.0f;
 	float declick = 0.0f; // Fades out what a restarted voice was still playing.
@@ -98,6 +101,7 @@ private:
 	void clear_state();
 	void strike(const Ref<SynthNoteContext> &p_context);
 	void update_controls(const Ref<SynthNoteContext> &p_context, float p_note, bool p_fast_pitch, bool p_first);
+	void compute_coefficients(float p_semitones, float p_decay, float p_sweep, bool p_fast_pitch);
 	void finish_note(SynthNoteContext *p_context);
 	float next_noise();
 	float square(int p_index);
