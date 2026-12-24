@@ -269,6 +269,9 @@ public:
 	void play_note_on_context(const Ref<SynthNoteContext> &p_context, float p_note, float p_velocity);
 	void play_note_off_context(const Ref<SynthNoteContext> &p_context);
 	void stop_all_notes();
+	// Releases every voice from p_frame on (-1: now), also with a host, where
+	// get_stream_playback() is not the synth's own. False when the queue is full.
+	bool schedule_release_all(int64_t p_frame = -1);
 
 	void set_parameter(const String &p_name, float p_value);
 
