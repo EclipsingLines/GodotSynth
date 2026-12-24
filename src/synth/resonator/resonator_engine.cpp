@@ -623,7 +623,7 @@ void ResonatorEngine::finish_note(SynthNoteContext *p_context) {
 	std::fill(mode_x, mode_x + RESONATOR_MODES, 0.0f);
 	std::fill(mode_y, mode_y + RESONATOR_MODES, 0.0f);
 	if (p_context->get_is_note_on()) {
-		p_context->start_release(p_context->get_absolute_time());
+		p_context->end_note(); // Not a release: mono's held notes end with it.
 	}
 	// The voice sets this once per block; a note ending inside a block must not
 	// skip its effect tail.

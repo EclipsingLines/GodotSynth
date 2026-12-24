@@ -90,11 +90,17 @@
 #include "resonator/resonator_synth_configuration.h"
 #include "resonator/resonator_synth_preset.h"
 
+// Include drum synth classes
+#include "drum/drum_engine.h"
+#include "drum/drum_synth_configuration.h"
+#include "drum/drum_synth_preset.h"
+
 // Include layered sounds
 #include "layers/synth_layered_configuration.h"
 #include "layers/synth_layered_engine.h"
 
 // Include wave helper
+#include "core/synth_stats.h"
 #include "core/wave_helper.h"
 
 #include "time/bpm_manager.h"
@@ -125,6 +131,7 @@ void register_core_classes() {
 	GDREGISTER_INTERNAL_CLASS(SynthSpeakerPlayback);
 	GDREGISTER_INTERNAL_CLASS(SynthDriverPlayback);
 	GDREGISTER_CLASS(AudioSynthPlayer);
+	GDREGISTER_ABSTRACT_CLASS(SynthStats);
 }
 
 void register_filters() {
@@ -250,6 +257,23 @@ void register_resonator_classes() {
 	GDREGISTER_CLASS(GlassPreset);
 }
 
+void register_drum_classes() {
+	GDREGISTER_CLASS(SynthDrumEngine);
+	GDREGISTER_CLASS(SynthDrumConfigurationPrototype);
+	GDREGISTER_CLASS(SynthDrumConfiguration);
+	GDREGISTER_ABSTRACT_CLASS(SynthDrumPreset);
+	GDREGISTER_CLASS(SynthKickDeepPreset);
+	GDREGISTER_CLASS(SynthKickPunchPreset);
+	GDREGISTER_CLASS(SynthSnareTightPreset);
+	GDREGISTER_CLASS(SynthClosedHatPreset);
+	GDREGISTER_CLASS(SynthOpenHatPreset);
+	GDREGISTER_CLASS(SynthClapPreset);
+	GDREGISTER_CLASS(SynthTomPreset);
+	GDREGISTER_CLASS(SynthRimshotPreset);
+	GDREGISTER_CLASS(SynthCowbellPreset);
+	GDREGISTER_CLASS(SynthCymbalPreset);
+}
+
 void register_sequencer() {
 	GDREGISTER_CLASS(BPMManager);
 	GDREGISTER_CLASS(BPMEvent);
@@ -275,6 +299,8 @@ void initialize_gdextension_types(ModuleInitializationLevel p_level) {
 
 		// Register the resonator engine
 		register_resonator_classes();
+
+		register_drum_classes();
 
 		GDREGISTER_CLASS(SynthLayer);
 		GDREGISTER_CLASS(SynthLayeredConfiguration);
