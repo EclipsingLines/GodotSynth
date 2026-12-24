@@ -78,7 +78,7 @@ func _ready() -> void:
 - **Level.** The loudness stays within about 1 dB of the single oscillator. Peaks are higher, up to the square root of the count (2.6 times, or 8.5 dB, for 7 copies) and more for a narrow pulse: lower `amplitude` or set `headroom_db` if they clip. With `unison_detune` at 0 the copies do not beat, and the timbre is a fixed blend of their starting phases.
 - **Waveforms.** Noise and Super Saw are not copied: there is one of each, in the middle.
 - **Stereo and effects.** With `unison` above 1 the voice is stereo and its effect chain processes both sides, so a `PingPongDelay` on the voice bounces. `pan` shifts the balance between the two sides. A positional player and `SynthOfflineRenderer.render_note` get the mean of the sides.
-- **Cost.** Grows with the count, and the effects of a unison voice run twice. See the change log for measured numbers.
+- **Cost.** It grows with the count, and the effects of a unison voice run twice. In one measurement, 16 held voices took 2.9 % of real time with 1 copy, 7.8 % with 3 and 13 % with 7 (release build, no effects); a low-pass filter added 1.5, 3.5 and 3 points. The spread makes no difference.
 
 The preset files `synth/wide_pad` and `synth/unison_lead` use it.
 
