@@ -1,0 +1,147 @@
+[gd_resource type="Resource" script_class="SynthSfxRecipe" format=3]
+
+[ext_resource type="Script" path="res://addons/godot_synth/sfx/synth_sfx_recipe.gd" id="1_r03rs"]
+[ext_resource type="Script" path="res://addons/godot_synth/sfx/synth_sfx_variation.gd" id="2_vuwv3"]
+
+[sub_resource type="ADSR" id="ADSR_31roe"]
+attack = 0.001
+decay = 0.07
+sustain_level = 0.0
+release = 0.03
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_lrr55"]
+mod_amount = 1.0
+source = SubResource("ADSR_31roe")
+mod_type = 2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_f8wqe"]
+base_value = 3200.0
+mod_min = 20.0
+mod_max = 20000.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_nxlq0"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_06rkx"]
+base_value = 0.1
+
+[sub_resource type="LowPassFilter" id="LowPassFilter_2ev0j"]
+cutoff_base_value = 3200.0
+cutoff_parameter = SubResource("ModulatedParameter_f8wqe")
+resonance_base_value = 0.1
+resonance_parameter = SubResource("ModulatedParameter_06rkx")
+gain_parameter = SubResource("ModulatedParameter_nxlq0")
+
+[sub_resource type="EffectChain" id="EffectChain_63emo"]
+effects = Array[SynthAudioEffect]([SubResource("LowPassFilter_2ev0j")])
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_wyo85"]
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_3ywb7"]
+base_value = 0.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_tthq7"]
+mod_min = -48.0
+mod_max = 48.0
+
+[sub_resource type="VASynthConfiguration" id="VASynthConfiguration_8t177"]
+bottom_waveform = 7
+middle_waveform = 7
+waveform = 0.0
+waveform_modulation = SubResource("ModulatedParameter_wyo85")
+amplitude_modulation = SubResource("ModulatedParameter_lrr55")
+pitch_modulation = SubResource("ModulatedParameter_tthq7")
+pulse_width_modulation = SubResource("ModulatedParameter_3ywb7")
+effect_chain = SubResource("EffectChain_63emo")
+reset_phase_on_note = true
+parameters = {
+"amplitude": SubResource("ModulatedParameter_lrr55"),
+"pitch": SubResource("ModulatedParameter_tthq7"),
+"pulse_width": SubResource("ModulatedParameter_3ywb7"),
+"waveform": SubResource("ModulatedParameter_wyo85")
+}
+
+[sub_resource type="ADSR" id="ADSR_h51x2"]
+attack = 0.001
+decay = 0.14
+sustain_level = 0.0
+release = 0.03
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_wdrwe"]
+mod_amount = 1.0
+source = SubResource("ADSR_h51x2")
+mod_type = 2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_m7ku2"]
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_itcre"]
+base_value = 0.5
+
+[sub_resource type="NoteDurationModSource" id="NoteDurationModSource_it5ku"]
+attack_time = 0.09
+max_time = 0.09
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_oghd6"]
+mod_amount = -14.0
+mod_min = -48.0
+mod_max = 48.0
+source = SubResource("NoteDurationModSource_it5ku")
+
+[sub_resource type="VASynthConfiguration" id="VASynthConfiguration_xlhxw"]
+bottom_waveform = 2
+top_waveform = 2
+waveform = 0.0
+waveform_modulation = SubResource("ModulatedParameter_m7ku2")
+amplitude_modulation = SubResource("ModulatedParameter_wdrwe")
+pitch_modulation = SubResource("ModulatedParameter_oghd6")
+pulse_width_modulation = SubResource("ModulatedParameter_itcre")
+reset_phase_on_note = true
+parameters = {
+"amplitude": SubResource("ModulatedParameter_wdrwe"),
+"pitch": SubResource("ModulatedParameter_oghd6"),
+"pulse_width": SubResource("ModulatedParameter_itcre"),
+"waveform": SubResource("ModulatedParameter_m7ku2")
+}
+
+[sub_resource type="Resource" id="Resource_6f6kt"]
+script = ExtResource("2_vuwv3")
+low = -0.6
+high = 0.6
+spread = 1
+
+[sub_resource type="Resource" id="Resource_4nygw"]
+script = ExtResource("2_vuwv3")
+parameter = "volume_db"
+low = -1.5
+spread = 1
+
+[sub_resource type="Resource" id="Resource_apkhc"]
+script = ExtResource("1_r03rs")
+configuration = SubResource("VASynthConfiguration_xlhxw")
+note = 55.0
+length = 0.16
+volume_db = -8.0
+variations = Array[ExtResource("2_vuwv3")]([SubResource("Resource_6f6kt"), SubResource("Resource_4nygw")])
+
+[sub_resource type="Resource" id="Resource_65o3h"]
+script = ExtResource("2_vuwv3")
+parameter = "volume_db"
+low = -2.0
+spread = 1
+
+[sub_resource type="Resource" id="Resource_38737"]
+script = ExtResource("2_vuwv3")
+parameter = "fx0.cutoff"
+low = -700.0
+high = 700.0
+spread = 1
+
+[resource]
+resource_name = "hit"
+script = ExtResource("1_r03rs")
+configuration = SubResource("VASynthConfiguration_8t177")
+length = 0.12
+volume_db = -10.0
+variations = Array[ExtResource("2_vuwv3")]([SubResource("Resource_65o3h"), SubResource("Resource_38737")])
+layer = SubResource("Resource_apkhc")

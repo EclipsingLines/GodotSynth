@@ -16,6 +16,7 @@ const char *VASynthConfiguration::PARAM_WAVEFORM = "waveform";
 const char *VASynthConfiguration::PARAM_AMPLITUDE = "amplitude";
 const char *VASynthConfiguration::PARAM_PITCH = "pitch";
 const char *VASynthConfiguration::PARAM_PULSE_WIDTH = "pulse_width";
+const char *VASynthConfiguration::PARAM_SEED = "seed";
 
 void VASynthConfiguration::_bind_methods() {
 	// Bind waveform properties
@@ -159,6 +160,14 @@ Ref<AudioStreamGeneratorEngine> VASynthConfiguration::create_engine() const {
 		if (param.is_valid()) {
 			engine->set_parameter(name, param->duplicate());
 		}
+	}
+
+	// "seed" exists on every voice, so that a note can set it as a control. It is
+	// not part of the sound, so the resource does not save it.
+	if (!params.has(PARAM_SEED)) {
+		Ref<ModulatedParameter> seed = memnew(ModulatedParameter);
+		seed->set_mod_max(16777215.0f); // The largest step-1 range a float holds
+		engine->set_parameter(PARAM_SEED, seed);
 	}
 
 	// Set effect chain if available

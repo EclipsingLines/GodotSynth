@@ -48,6 +48,7 @@ On Linux, MIDI needs an ALSA sound device (`/dev/snd`).
 - **Preset System**: Create and save your own sound presets
 - **Positional Audio**: hear a synth, or one instrument of the music, through an `AudioStreamPlayer2D` or `3D`: an engine hum on a car, a radio in a room. See [Positional Audio](docs/positional-audio.md)
 - **Babbling Characters**: `BabbleVoice` gives dialogue cheerful gibberish, one sound per syllable, while the text appears. See [Babbling Characters](docs/babble-voices.md)
+- **Sound Effects**: `SynthSfxPlayer` plays coins, footsteps, lasers and more from one line, never quite the same twice, from recipes you can edit, generate or bake. See [Sound Effects](docs/sound-effects.md)
 
 ## Adaptive Music
 

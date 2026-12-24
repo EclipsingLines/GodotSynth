@@ -35,7 +35,7 @@ Pulse width controls the length of the pulse or square wave.
 
 ### Oscillator Phase
 
-A configuration's `reset_phase_on_note` property (off by default) restarts the oscillators at the same phase on every note, so repeated hits, such as a kick drum, begin the same way. When it is off, a reused voice's oscillators carry on from where they stopped. `KickDrumPreset` turns it on. Noise is random either way, and effects keep their state across notes. A player passes a change on to the voices it already has.
+A configuration's `reset_phase_on_note` property (off by default) restarts the oscillators at the same phase on every note, so repeated hits, such as a kick drum, begin the same way. When it is off, a reused voice's oscillators carry on from where they stopped. `KickDrumPreset` turns it on. Noise is random either way, and effects keep their state across notes, unless a note is sent with a `seed` control (see [Sound Effects](sound-effects.html)). A player passes a change on to the voices it already has.
 
 ### Available Waveforms
 

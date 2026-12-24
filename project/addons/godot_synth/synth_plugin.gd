@@ -7,6 +7,7 @@ const BUILD_URL: String = "https://github.com/EclipsingLines/GodotSynth#building
 var modulated_parameter_inspector: EditorInspectorPlugin
 var lfo_inspector: EditorInspectorPlugin
 var adsr_inspector: EditorInspectorPlugin
+var sfx_inspector: EditorInspectorPlugin
 var missing_library_dialog: AcceptDialog
 var cue_check
 var cue_export
@@ -42,6 +43,9 @@ func _enter_tree() -> void:
 	EditorInterface.get_resource_previewer().add_preview_generator(sound_thumbnails)
 	
 	_add_audition()
+	
+	sfx_inspector = load("res://addons/godot_synth/sfx/synth_sfx_recipe_inspector.gd").new()
+	add_inspector_plugin(sfx_inspector)
 	
 	load("res://addons/godot_synth/cue/cue_catalog.gd").register_project_setting()
 	
@@ -119,13 +123,14 @@ func _exit_tree() -> void:
 
 	_remove_audition()
 
-	for inspector: EditorInspectorPlugin in [modulated_parameter_inspector, lfo_inspector, adsr_inspector]:
+	for inspector: EditorInspectorPlugin in [modulated_parameter_inspector, lfo_inspector, adsr_inspector, sfx_inspector]:
 		if inspector != null:
 			remove_inspector_plugin(inspector)
 
 	modulated_parameter_inspector = null
 	lfo_inspector = null
 	adsr_inspector = null
+	sfx_inspector = null
 
 	if missing_library_dialog != null:
 		missing_library_dialog.queue_free()
