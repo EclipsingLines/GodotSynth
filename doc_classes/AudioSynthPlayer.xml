@@ -15,6 +15,13 @@
 	<tutorials>
 	</tutorials>
 	<methods>
+		<method name="get_band_level" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="band" type="int" enum="AudioSynthPlayer.MeterBand" />
+			<description>
+				Like [method get_level], for one band of the mono sum: [constant BAND_LOW] below about 200 Hz, [constant BAND_MID] between, [constant BAND_HIGH] above about 2.5 kHz. The bands are cut with simple filters (12 dB per octave), so a tone near an edge shows in both. Each call reads one value by itself: two calls can fall on either side of an update.
+			</description>
+		</method>
 		<method name="get_clipped_sample_count" qualifiers="const">
 			<return type="int" />
 			<description>
@@ -45,6 +52,12 @@
 				Number of events that were applied after their frame, or refused because too many were waiting (a refused note counts all of its events). Starts at 0 with each new stream playback.
 			</description>
 		</method>
+		<method name="get_level" qualifiers="const">
+			<return type="float" />
+			<description>
+				Level of the synth's output: the RMS of the louder channel as linear amplitude, 0 to 1 (a full-scale sine reads 0.71). Use [method @GlobalScope.linear_to_db] for decibels. It rises at once and falls with [member meter_release_ms], so a low note, whose period is longer than a window of the meter, can read above its RMS (a 30 Hz sine by up to a third at 96 kHz; from 200 Hz up it is within 4 %). Measured after the master chain, headroom, gain ramps and limiter, before [member AudioStreamPlayer.volume_db] and the bus, and whatever the distance of a host. 0 while [member meter_enabled] is off, after [method AudioStreamPlayer.stop] and while paused. It is the sound being mixed: it is heard the output latency later.
+			</description>
+		</method>
 		<method name="get_macro" qualifiers="const">
 			<return type="float" />
 			<param index="0" name="name" type="String" />
@@ -68,6 +81,12 @@
 			<return type="int" />
 			<description>
 				Number of bad samples silenced: NaN, infinity and, in a voice, anything above 100,000,000, which means an effect has run away. A bad voice sample counts once, a bad master chain sample once per channel. Starts at 0 with each new stream playback.
+			</description>
+		</method>
+		<method name="get_peak" qualifiers="const">
+			<return type="float" />
+			<description>
+				Like [method get_level], for the largest sample of either channel.
 			</description>
 		</method>
 		<method name="get_ramp_overflow_count" qualifiers="const">
@@ -214,6 +233,12 @@
 			The synth puts its stream on that node and plays it; a stream the node had is given back, not playing, when the synth leaves it. Notes, scheduling, parameters, effects and the frame clock of [method get_mixed_frames] stay with the player and do not depend on the host: a host that is out of range, paused or out of the tree is only silent. While a host is set the player is never heard without position, so with a missing or freed host it is silent.
 			The host's [code]bus[/code], volume, distance settings, area overrides and process mode apply, and the player's [code]volume_db[/code] on top; the player's [code]bus[/code] is not used. The host's [code]pitch_scale[/code] and Doppler tracking change the pitch of the voices, not their envelopes, LFOs or effects. The sound reaches the host mixed to mono. Several players can share one host (up to 16). Stop and pause the player, not the host.
 		</member>
+		<member name="meter_enabled" type="bool" setter="set_meter_enabled" getter="is_meter_enabled" default="false">
+			Measures the level of the output for [method get_level], [method get_peak] and [method get_band_level]. Off by default. The sound is the same either way. It is measured in windows of 512 frames: about 12 ms at 44.1 kHz, 5 ms at 96 kHz, 23 ms at 22.05 kHz.
+		</member>
+		<member name="meter_release_ms" type="float" setter="set_meter_release_ms" getter="get_meter_release_ms" default="150.0">
+			How fast the levels fall: the time in which a level drops to about a third (e to the -1). 0 shows each window as it is. It runs on the audio clock, so how often the game reads makes no difference.
+		</member>
 		<member name="polyphony" type="int" setter="set_polyphony" getter="get_polyphony" default="8">
 			Number of voices, 1 to 32. Default 8. Assigning it rebuilds the voices without releasing held notes, so release them first. Notes already scheduled play on the voices built before.
 		</member>
@@ -230,6 +255,15 @@
 		</constant>
 		<constant name="STEAL_DROP_NEW" value="2" enum="StealPolicy">
 			Cut no note off: the new note is not played. Its context reads as finished from the frame it would have started on. A released note keeps its voice busy until its release is over, so notes that follow each other directly need a voice more than sound at once.
+		</constant>
+		<constant name="BAND_LOW" value="0" enum="MeterBand">
+			Below about 200 Hz.
+		</constant>
+		<constant name="BAND_MID" value="1" enum="MeterBand">
+			About 200 Hz to 2.5 kHz.
+		</constant>
+		<constant name="BAND_HIGH" value="2" enum="MeterBand">
+			Above about 2.5 kHz.
 		</constant>
 	</constants>
 </class>

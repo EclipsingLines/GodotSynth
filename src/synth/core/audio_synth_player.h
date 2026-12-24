@@ -23,6 +23,11 @@ public:
 		STEAL_OLDEST = SynthVoicePool::STEAL_OLDEST,
 		STEAL_DROP_NEW = SynthVoicePool::STEAL_DROP_NEW,
 	};
+	enum MeterBand {
+		BAND_LOW,
+		BAND_MID,
+		BAND_HIGH,
+	};
 
 private:
 	Ref<SynthConfiguration> configuration;
@@ -39,6 +44,21 @@ private:
 	// The macro values: one block for the player's life, so that a value stays
 	// across playbacks and configurations.
 	std::shared_ptr<SynthMacroBlock> macro_block = std::make_shared<SynthMacroBlock>();
+	// The voice mix level SynthLevelModSources read: one per playback, with the
+	// pools made for it, as two playbacks cannot share a clock.
+	std::shared_ptr<SynthLevelTap> level_tap = std::make_shared<SynthLevelTap>();
+	bool warned_level_tap_full = false;
+	// A tap with no slot taken, for the voices of the pool and those to come.
+	// Only while no playback holds a voice of the pool.
+	void renew_level_tap();
+	void warn_if_level_tap_full();
+	// The synth of the node's newest stream playback, or null.
+	const SynthAudioStreamPlayback *stream_synth() const;
+	bool meter_enabled = false;
+	float meter_release_ms = SynthMeter::DEFAULT_RELEASE_MS;
+	void sync_meter();
+	// A meter value of the playback that is heard now, else 0.
+	float read_meter(int p_value) const;
 	// The slot of a macro the configuration has, or -1 after a warning.
 	int find_macro(const String &p_name, const char *p_what);
 
@@ -132,6 +152,15 @@ protected:
 	bool _set(const StringName &p_name, const Variant &p_value);
 
 public:
+	// The level of the synth's output, before the node's volume and bus.
+	void set_meter_enabled(bool p_enabled);
+	bool is_meter_enabled() const { return meter_enabled; }
+	void set_meter_release_ms(float p_ms);
+	float get_meter_release_ms() const { return meter_release_ms; }
+	float get_level() const { return read_meter(SynthMeter::LEVEL); }
+	float get_peak() const { return read_meter(SynthMeter::PEAK); }
+	float get_band_level(MeterBand p_band) const;
+
 	AudioSynthPlayer();
 	~AudioSynthPlayer();
 
@@ -232,3 +261,4 @@ public:
 } // namespace godot
 
 VARIANT_ENUM_CAST(AudioSynthPlayer::StealPolicy);
+VARIANT_ENUM_CAST(AudioSynthPlayer::MeterBand);

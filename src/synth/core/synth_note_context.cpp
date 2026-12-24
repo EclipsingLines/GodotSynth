@@ -407,6 +407,8 @@ void SynthNoteContext::reset() {
 	// Reset amplitude tracking
 	current_amplitude = 1.0f;
 	release_level = 0.0f;
+
+	restarts.fetch_add(1, std::memory_order_release); // After the time is back at 0
 }
 
 } // namespace godot

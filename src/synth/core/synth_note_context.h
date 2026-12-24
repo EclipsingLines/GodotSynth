@@ -1,4 +1,6 @@
 #pragma once
+#include <atomic>
+#include <cstdint>
 #include <godot_cpp/classes/resource.hpp>
 
 namespace godot {
@@ -63,6 +65,20 @@ protected:
 	static void _bind_methods();
 
 public:
+	// Audio thread: where this context's time stands on the playback's frame
+	// clock, for sources that read what happened at a frame. Set by whatever
+	// renders it, the only writer; frame -1: nothing has.
+	struct FrameMap {
+		int64_t frame = -1;
+		double time = 0.0; // get_absolute_time() at `frame`
+		float rate = 44100.0f;
+		uint32_t restart = 0; // `restarts` when the map was made
+	};
+	FrameMap level_map;
+	// Counts reset(), after which the time starts over and level_map is out of
+	// date. note_on() may run on the main thread: it only bumps this.
+	std::atomic<uint32_t> restarts{ 0 };
+
 	/**
 	 * @brief Constructor for SynthNoteContext.
 	 *

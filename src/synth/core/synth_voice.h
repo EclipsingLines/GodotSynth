@@ -140,6 +140,8 @@ public:
 	Ref<SynthNoteContext> get_current_context() const {
 		return context;
 	}
+	// Audio thread: the same without taking a reference.
+	SynthNoteContext *get_context_ptr() const { return context.ptr(); }
 
 	// Clear the context reference
 	void clear_context() {
