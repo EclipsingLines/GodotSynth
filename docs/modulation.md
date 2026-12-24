@@ -215,6 +215,8 @@ All three follow the note's own time, so every note starts them again. A source 
 - `seed` 0: each note of a player differs from the one before. The same series comes again after a restart, and on another player with the same sound: that is what lets a render (`SynthOfflineMixer`, `SynthOfflineRenderer`) play exactly what the game plays. For different series, give each player its own sound with another `seed` (the next point), or send a `seed` control with the notes (virtual analog). A note sent with a `seed` control repeats by that seed; the resonator takes none.
 - `seed` 1 or more: every note has the same values, on every player. Two sources with the same seed and rate move together.
 
+On a mono voice a new note with a new attack has its own values; a legato note that takes over keeps those of the sounding note, so the sound does not jump.
+
 Two sources with `seed` 0 on one note also move together. Give one of them a seed to part them. This source is the repeatable replacement for an LFO with the noise wave.
 
 **After note-off** a curve or a sequence on the amplitude parameter runs on if its own last value is 0 (without `loop`). This looks at the source, not at the resulting volume, so `invert_mod` or a base value do not change the rule: a drum-like hit is played to its end, however short the key press. One that loops or ends above 0 is faded out over 8 ms, and so is a random value. A held note whose one-pass curve or sequence has ended at silence is over, like an ADSR at sustain 0. The 5 second limit below applies. This is the virtual analog engine. The resonator shapes its level with these sources, but ends its notes by its own rules (only an `ADSR` there changes them).

@@ -441,6 +441,27 @@ func test_ids_and_limits() -> void:
 	var sound := gained(step_source([0.2, 1.0], 10.0))
 	check("glide set by name is held to 1", _mixed(sound, "fx0.output_gain.source.glide", 10.0) == _mixed(sound, "fx0.output_gain.source.glide", 1.0))
 
+# The levels of one note and of the one that takes over from it, with a random
+# value on the volume.
+func _overlap(mode: int) -> Array[float]:
+	var sound := patch(param(0.0, random_source(), 0.5))
+	sound.voice_mode = mode
+	var mixer := SynthOfflineMixer.new()
+	mixer.init(SR)
+	var track := mixer.add_track(sound)
+	mixer.schedule_note(track, 57.0, 1.0, 0, SR / 2)
+	mixer.schedule_note(track, 57.0, 1.0, SR / 4, SR)
+	var out := PackedFloat32Array()
+	for frame: Vector2 in mixer.render(SR):
+		out.append(frame.x)
+	return [peak(out, 0.05, 0.2), peak(out, 0.35, 0.45)]
+
+func test_take_over() -> void:
+	var legato := _overlap(SynthConfiguration.VOICE_LEGATO)
+	check("random: a legato note keeps the value", absf(legato[0] - legato[1]) < 0.001, str(legato))
+	var mono := _overlap(SynthConfiguration.VOICE_MONO)
+	check("random: a mono note with a new attack has its own", absf(mono[0] - mono[1]) > 0.01, str(mono))
+
 func test_sfx_recipes() -> void:
 	for resonator: bool in [false, true]:
 		for seed_value: int in [0, 4]:
@@ -616,6 +637,7 @@ func _initialize() -> void:
 	test_script_copies()
 	test_own_values_end()
 	test_ids_and_limits()
+	test_take_over()
 	test_sfx_recipes()
 	test_steps()
 	test_random_values()

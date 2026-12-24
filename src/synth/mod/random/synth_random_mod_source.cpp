@@ -49,7 +49,7 @@ float SynthRandomModSource::get_value(const Ref<SynthNoteContext> &context) cons
 	const int64_t index = (int64_t)position;
 	// A source with a seed is the same on every note. Without one, a note that
 	// was sent with a "seed" control repeats, and any other note has its own.
-	const uint64_t note = context->note_seed != 0 ? (1ull << 63) | context->note_seed : (uint64_t)context->get_voice_id();
+	const uint64_t note = context->note_seed != 0 ? (1ull << 63) | context->note_seed : (uint64_t)(context->value_id != 0 ? context->value_id : context->get_voice_id());
 	const uint64_t key = seed != 0 ? mix(mix((uint64_t)seed)) : mix(note);
 	float value = number(key, index);
 	if (smooth) {

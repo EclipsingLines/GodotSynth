@@ -4,7 +4,7 @@
 		Random values: one per note, or several per second.
 	</brief_description>
 	<description>
-		Every value between [member min_value] and [member max_value] is worked out from [member seed], the note and the number of the value, so no random generator is used and a render can be repeated. A jump to a new value on a volume clicks; [member smooth] avoids it.
+		Every value between [member min_value] and [member max_value] is worked out from [member seed], the note and the number of the value, so no random generator is used and a render can be repeated. A legato note that takes over a voice keeps the values of the note before it. A jump to a new value on a volume clicks; [member smooth] avoids it.
 		On the virtual analog engine a note sent with a [code]seed[/code] control repeats its values.
 	</description>
 	<tutorials>
