@@ -190,6 +190,7 @@ var _loaded: bool = false
 var _playing: bool = false
 var _log_seen: int = 0
 var _max_cps: float = INF              # past it the loaded cue costs more than the work limit
+var _set_at: float = 0.0               # the bar line the last set_tempo() counts from
 var _state_preset: String = ""        # "state" written while stopped
 var _param_presets: Dictionary = {}   # "params/<name>" written while stopped
 var _announce: Array[Dictionary] = []    # {cycle, from, to}: switches the clock has not passed yet
@@ -306,6 +307,11 @@ func load_source(source: String) -> Array[Dictionary]:
 	transport.reset_tempo(float(tempo["bpm"]) / 60.0 / float(tempo["beats"]))
 	conductor = CueConductor.new(compiled, catalog, _sink, transport.cycle_to_frame, pairs)
 	conductor.rules_enabled = rules_enabled
+	if conductor.has_tempo_changes():
+		conductor.set_cps_at = transport.set_cps_at
+		conductor.cps_at = transport.get_cps_at
+		transport.manual_tempo_send = true
+		transport.reset_tempo(conductor.start_bpm() / 60.0 / float(tempo["beats"]))
 	_max_cps = CueCost.measure(parsed["ast"])["max_cps"]
 	_loaded = true
 	diagnostics = validated
@@ -450,6 +456,7 @@ func play() -> bool:
 	_state_preset = ""
 	_param_presets.clear()
 	_log_seen = 0
+	_set_at = 0.0
 	_announce.clear()
 	_one_shots.dropped = 0
 	_playing = true
@@ -564,6 +571,10 @@ func get_param(name: String) -> float:
 
 ## Changes the tempo, in beats per minute of the cue's own time signature. It takes effect at the
 ## next bar line after what has already been scheduled, and lasts until the next load.
+##
+## Where states have tempos of their own, it takes effect in the same way and also takes the place
+## of the cue's [code]tempo[/code] line for the states without one: the next switch to a state with
+## its own tempo plays that. A cue whose tempo is bound to a param refuses it, with a warning.
 ## Refuses values that are not above 0 and at most MAX_TEMPO_BPM, and tempos at which the loaded
 ## cue would pass CueValidator.MAX_WORK_PER_SECOND.
 func set_tempo(bpm: float) -> bool:
@@ -573,6 +584,9 @@ func set_tempo(bpm: float) -> bool:
 	if not (bpm > 0.0 and bpm <= MAX_TEMPO_BPM):   # also false for NaN
 		push_warning("CuePlayer: tempo must be above 0 and at most %d, got %f" % [int(MAX_TEMPO_BPM), bpm])
 		return false
+	if conductor.has_bound_tempo():
+		push_warning("CuePlayer: this cue's tempo follows a param (bind tempo): set that param instead")
+		return false
 	var cps := bpm / 60.0 / float(conductor.beats_per_bar)
 	if cps > _max_cps:
 		push_warning("CuePlayer: this cue is too heavy to play above %d bpm, got %f" % [
@@ -581,13 +595,23 @@ func set_tempo(bpm: float) -> bool:
 	if not is_equal_approx(cps, transport.get_cps()):
 		_upcoming_void = true
 	transport.set_cps(cps)
+	conductor.file_bpm = bpm
+	_set_at = ceilf(conductor.get_scheduled_to()) if _playing else 0.0
 	return true
 
-## The tempo last set, by the cue or set_tempo(), in beats per minute. 0 with nothing loaded.
+## The tempo in beats per minute, 0 with nothing loaded. That last set, by the cue or
+## set_tempo(). For a cue with state tempos or a bound tempo, the tempo at the end of what is
+## scheduled (or from the bar line a set_tempo() waits for), and while stopped the one
+## [method play] would start at.
 func get_tempo() -> float:
 	if not is_instance_valid(transport) or conductor == null:
 		return 0.0
-	return transport.get_cps() * 60.0 * float(conductor.beats_per_bar)
+	var cps := transport.get_cps()
+	if conductor.has_tempo_changes():
+		if not _playing:
+			return conductor.start_bpm(_state_preset, _param_presets)
+		cps = transport.get_cps_at(maxf(conductor.get_scheduled_to(), _set_at))
+	return cps * 60.0 * float(conductor.beats_per_bar)
 
 ## Position of the audio clock in cycles (bars) of the cue.
 func get_current_cycle() -> float:
@@ -1054,6 +1078,18 @@ func _pump(at_least_sec: float = 0.0) -> void:
 
 ## Schedules up to the lookahead horizon, or `at_least_sec` ahead if that is further.
 func _schedule_window(at_least_sec: float = 0.0) -> void:
+	if not conductor.has_tempo_changes():
+		_schedule_next(at_least_sec)
+		return
+	# A tempo that went up inside a window leaves it short of the horizon: ask again. The players
+	# are told once the window is scheduled, when the tempo up to its end is final.
+	for i in 4:
+		if not _schedule_next(at_least_sec):
+			break
+		transport.send_tempo()
+
+# One window from the transport; false if there was none.
+func _schedule_next(at_least_sec: float) -> bool:
 	var w := transport.poll_window(at_least_sec)
 	if not w.is_empty():
 		conductor.process_window(w.from_cycle, w.to_cycle)
@@ -1076,6 +1112,7 @@ func _schedule_window(at_least_sec: float = 0.0) -> void:
 				_announce.append({"cycle": e["cycle"], "state": e["state"], "section": e["section"]})
 				_upcoming_void = true
 		_log_seen = dropped + log.size()
+	return not w.is_empty()
 
 func _process(_delta: float) -> void:
 	# What stop() told at once counts for this frame: the next telling waits one.

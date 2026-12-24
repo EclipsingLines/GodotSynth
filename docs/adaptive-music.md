@@ -292,6 +292,8 @@ music.set_tempo(120.0)   # from the next bar line, until the next load; at most 
 
 Random choices in a cue (`?`, `choose` and the like) come from its `seed` line. To get another variation, set `override_seed` and `seed_override` before loading.
 
+**Tempo from the cue.** A cue can set the tempo itself: `state combat tempo 140:`, a glide with `transition explore -> combat on bar tempo 2`, or `bind tempo <- danger 90..140`, which follows `set_param`. Signals, `get_time_to_next()` and `judge()` follow the changes. See [Tempo](cue-language.md#tempo).
+
 ## 6. Bus and volume
 
 ```gdscript
@@ -387,7 +389,7 @@ An unknown option or a value of the wrong type is warned about once and plays no
 - **Many at once.** No more notes of an instrument can wait for their grid point than it has voices (`reason = "full"`, counted by `get_dropped_one_shot_count()`), and the same note asked for twice on the same frame plays once. Notes waiting for the grid do not keep a `"now"` note from playing.
 - **First frame.** A grid call in the frame of `play()` schedules the start of the cue right away, so that a long first frame cannot separate the sound from the music. What you call later in that same frame applies from after that start: `set_param` about a quarter of a second in, `set_state`, `stinger` and `set_tempo` at their next quant point or bar line. Call them before the first grid sound to have them from the first note.
 - **Where to call `prepare_one_shots`.** Not from the `_ready()` of a child of the `CuePlayer`: Godot does not let the node add its players then.
-- **Tempo changes.** `set_tempo` takes effect at a bar line, and a one-shot already waiting for that bar line stays on it.
+- **Tempo changes.** `set_tempo` takes effect at a bar line, and a one-shot already waiting for that bar line stays on it. That is not so where the cue changes the tempo itself, at a switch or from a bound param: see [A sound that waits](cue-language.md#tempo).
 - **Mix.** One-shots follow `bus` and `volume_db`. Set `one_shot_bus` to give them their own bus.
 
 **When not to quantize.** A grid adds delay. Feedback that answers the player's hand, such as a button press, a footstep, a hit or a shot, has to feel instant: use `"now"` (still in key), or a `max_wait` of a few tens of milliseconds with `play_if_later`. Quantize rewards and ambience that may arrive a moment later: pickups, level-ups, combo counters.

@@ -56,6 +56,10 @@ var _at: Dictionary = {}
 var _failed: bool = false
 ## Cycles per second the work limit is applied at.
 var _cps: float = 0.0
+## state -> the cycles per second it can play at, where the states have tempos of their own.
+var _state_cps: Dictionary = {}
+## The fastest the music can go: what a stinger is costed at.
+var _top_cps: float = 0.0
 var _playing_figures: Dictionary = {}
 ## Set for a function that has no rule: a test fails on it.
 var _unknown: Array[String] = []
@@ -72,7 +76,7 @@ static func check(ast: Dictionary) -> Array[Dictionary]:
 ## program of {events, pieces, work, window_work, load, size, resolution,
 ## depth, players, max_cps (the fastest tempo, in cycles per second, at which
 ## the work per second stays inside its limit)}, and under "patterns" {events, pieces, work, window_work}
-## of each "state x", "stinger y" and "fill i".
+## of each "state x", "stinger y" and "fill i", and the "cps" it is costed at.
 static func measure(ast: Dictionary) -> Dictionary:
 	var run := CueCost.new()
 	return run._run(ast)
@@ -115,13 +119,21 @@ func _run(ast: Dictionary) -> Dictionary:
 		elif item["type"] == "tempo":
 			bpm = float(item["bpm"])
 			beats = int(item["beats"])
+	for item: Dictionary in items:
+		if item["type"] == "tempo_bind":
+			# The bind drives the tempo: its upper end is what counts.
+			bpm = maxf(float(item["lo"]), float(item["hi"]))
 	_cps = maxf(bpm / 60.0 / _bar_beats(beats), CueValidator.MIN_CHARGED_CPS)
+	_top_cps = _cps
+	_tempos_of_states(items, bpm, _bar_beats(beats))
+	var file_cps := _cps
 	var fills := 0
 	for item: Dictionary in items:
 		if _failed:
 			break
 		_at = item
 		_statement_numbers(item)
+		_cps = file_cps
 		match String(item["type"]):
 			"chords":
 				_chord_cost(item, "chords", peak)
@@ -129,9 +141,14 @@ func _run(ast: Dictionary) -> Dictionary:
 				if float(item["bpm"]) > CueValidator.MAX_BPM or int(item["beats"]) > CueValidator.MAX_BEATS:
 					_report("E_LIMIT_TEMPO", "tempo is above %d bpm or %d beats per bar" % [
 						CueValidator.MAX_BPM, CueValidator.MAX_BEATS])
+			"tempo_bind":
+				_check_bpm(maxf(float(item["lo"]), float(item["hi"])))
 			"let":
 				_lets[item["name"]] = _eval(item["expr"])
 			"state":
+				if item.has("tempo"):
+					_check_bpm(float(item["tempo"]))
+				_cps = _state_cps.get(item["name"], file_cps)
 				if item.has("chords"):
 					_chord_cost(item["chords"], "chords of " + String(item["name"]), peak)
 				var layers: Array = []
@@ -158,10 +175,12 @@ func _run(ast: Dictionary) -> Dictionary:
 					_playing("%s %s" % [section["kind"], item["name"]], _stack(parts), parts, section["lines"], peak)
 			"stinger":
 				var sum := _pattern(_eval(item["expr"]))
+				_cps = _top_cps
 				_playing("stinger " + String(item["name"]), sum, [sum], [item["expr"]], peak)
 			"transition":
 				if item["fill"] != null:
 					var sum := _pattern(_eval(item["fill"]))
+					_cps = _top_cps
 					_playing("fill %d" % fills, sum, [sum], [item["fill"]], peak)
 				fills += 1
 	if not _failed:
@@ -169,6 +188,82 @@ func _run(ast: Dictionary) -> Dictionary:
 	peak["size"] = _built
 	peak["patterns"] = _playing_figures
 	return peak
+
+
+func _check_bpm(bpm: float) -> void:
+	if bpm > CueValidator.MAX_BPM:
+		_report("E_LIMIT_TEMPO", "tempo is above %d bpm" % CueValidator.MAX_BPM)
+
+
+# What each state can play at. One that can be left with a fade plays on under whatever comes
+# after, and after that: set_state() reaches every state, so that is the fastest of the cue. Any
+# other plays at its own tempo (or the file's), or one it can glide from, through other states too.
+# Fills and stingers outlast switches, and are costed at the fastest. Nothing to work out where no
+# state has a tempo of its own.
+func _tempos_of_states(items: Array, file_bpm: float, beats: float) -> void:
+	var names: Array = []
+	var rules: Array = []
+	var own := false
+	for item: Dictionary in items:
+		if item["type"] == "state":
+			names.append(item["name"])
+			own = own or item.has("tempo")
+			var bpm := float(item.get("tempo", file_bpm))
+			_state_cps[item["name"]] = maxf(bpm / 60.0 / beats, CueValidator.MIN_CHARGED_CPS)
+			_top_cps = maxf(_top_cps, _state_cps[item["name"]])
+		elif item["type"] == "transition":
+			rules.append(item)
+	if not own:
+		_state_cps.clear()
+		_top_cps = _cps
+		return
+	# Read off the rules and not off every pair of states, of which a hostile file has millions.
+	var glides: Dictionary = {}   # state -> those that can start at its tempo
+	var fades: Dictionary = {}   # state -> true: it can be left with a fade
+	var written: Dictionary = {}   # "from to" -> a rule names the pair itself
+	var any: Dictionary = {}   # to -> the first rule from "*"
+	for rule: Dictionary in rules:
+		if rule["from"] == "*":
+			any.get_or_add(rule["to"], rule)
+		elif not written.has(rule["from"] + " " + rule["to"]):
+			written[rule["from"] + " " + rule["to"]] = true
+			_link(glides, fades, rule["from"], rule["to"], rule)
+	for to: String in any:
+		for from: String in names:
+			if not written.has(from + " " + to):
+				_link(glides, fades, from, to, any[to])
+	# From the fastest down, so that each state is raised once.
+	var order := names.duplicate()
+	order.sort_custom(func(a: String, b: String) -> bool: return _state_cps[a] > _state_cps[b])
+	var seen: Dictionary = {}
+	for first: String in order:
+		if seen.has(first):
+			continue
+		var waiting: Array = [first]
+		seen[first] = true
+		while not waiting.is_empty():
+			for other: String in glides.get(waiting.pop_back(), []):
+				if not seen.has(other) and _state_cps.has(other):
+					seen[other] = true
+					_state_cps[other] = maxf(_state_cps[other], _state_cps[first])
+					waiting.append(other)
+	for name: String in fades:
+		if _state_cps.has(name):
+			_state_cps[name] = _top_cps
+
+
+# What the rule for `from` -> `to` lets happen to the tempo of the two.
+static func _link(glides: Dictionary, fades: Dictionary, from: String, to: String, rule: Dictionary) -> void:
+	if from == to:
+		return
+	if _num_or(rule.get("fade")) > 0.0:
+		fades[from] = true
+	if _num_or(rule.get("glide")) > 0.0:
+		glides.get_or_add(from, []).append(to)
+
+
+static func _num_or(value: Variant) -> float:
+	return 0.0 if value == null else float(value)
 
 
 # A chord is looked up on the main thread, a cycle at a time: it is held to the same limits.
@@ -206,7 +301,7 @@ func _players(ast: Dictionary) -> int:
 ## The numbers that sit in a statement rather than in an expression.
 func _statement_numbers(item: Dictionary) -> void:
 	var values: Array = []
-	for key: String in ["lo", "hi", "default", "fade", "len"]:
+	for key: String in ["lo", "hi", "default", "fade", "len", "glide", "tempo"]:
 		if item.get(key) != null:
 			values.append(float(item[key]))
 	if item.get("quant") != null:
@@ -230,7 +325,7 @@ func _playing(label: String, sum: Dictionary, layers: Array, nodes: Array, peak:
 	# The scheduler also handles every onset.
 	var work: float = sum["w"] + sum["e"]
 	var load: float = work * _cps + sum["pw"] * CueValidator.WINDOWS_PER_SECOND
-	_playing_figures[label] = {"events": sum["e"], "pieces": sum["h"], "work": work, "window_work": sum["pw"]}
+	_playing_figures[label] = {"events": sum["e"], "pieces": sum["h"], "work": work, "window_work": sum["pw"], "cps": _cps}
 	peak["events"] = maxf(peak["events"], sum["e"])
 	peak["pieces"] = maxf(peak["pieces"], sum["h"])
 	peak["work"] = maxf(peak["work"], work)

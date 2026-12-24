@@ -200,7 +200,8 @@ static func onset_density(events: Array, sections: Array) -> Array:
 ## earlier one: last request wins). On a "switch" entry: if pending exists and pending.get("to") == entry.get("to"),
 ## requested_cycle = float(pending.cycle) and quant = _quant_text(pending.get("quant")), else requested_cycle = the
 ## switch cycle and quant = "". Then pending = null. switch_cycle = float(entry.cycle);
-## switch_frame = roundi(switch_cycle / cps * float(sample_rate)); fade_end_cycle = switch_cycle + float(entry.get("fade", 0.0));
+## switch_frame = the entry's "frame" where it has one (a cue whose tempo changes), else
+## roundi(switch_cycle / cps * float(sample_rate)); fade_end_cycle = switch_cycle + float(entry.get("fade", 0.0));
 ## from/to = String(entry.get("from", "")) / String(entry.get("to", "")). Other log types are ignored.
 static func transitions(log: Array, cps: float, sample_rate: int) -> Array:
 	var result: Array = []
@@ -224,8 +225,8 @@ static func transitions(log: Array, cps: float, sample_rate: int) -> Array:
 			quant = _quant_text(pending.get("quant"))
 			when_line = int(pending.get("when_line", 0))
 		pending = {}
-		var switch_frame := 0
-		if cps > 0.0 and sample_rate > 0:
+		var switch_frame := int(item.get("frame", 0))   # said by the log where the tempo changes
+		if not item.has("frame") and cps > 0.0 and sample_rate > 0:
 			switch_frame = roundi(switch_cycle / cps * float(sample_rate))
 		result.append({
 			"from": String(item.get("from", "")),
