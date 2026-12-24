@@ -1,6 +1,6 @@
 #include "audio_synth_player.h"
-#include "../va/va_synth_configuration.h"
 #include "../effects/effect_chain.h"
+#include "../va/va_synth_configuration.h"
 #include "audio_stream_generator_engine.h"
 #include "engine_factory.h"
 #include "modulated_parameter.h"
@@ -762,12 +762,7 @@ void AudioSynthPlayer::schedule_gain_ramp(float p_gain, int64_t p_frame, int p_r
 }
 
 Ref<ModulatedParameter> AudioSynthPlayer::resolve_configuration_parameter(const String &p_name) const {
-	Ref<ModulatedParameter> param = configuration->get_parameter(p_name);
-	// The unison settings have no parameter until one is set.
-	VASynthConfiguration *va = Object::cast_to<VASynthConfiguration>(configuration.ptr());
-	if (param.is_null() && va != nullptr) {
-		param = va->require_unison_parameter(p_name);
-	}
+	const Ref<ModulatedParameter> param = configuration->get_parameter(p_name);
 	return param.is_valid() ? param : AudioStreamGeneratorEngine::resolve_effect_parameter(configuration->get_effect_chain(), p_name);
 }
 
@@ -920,6 +915,12 @@ void AudioSynthPlayer::set_parameter(const String &p_name, float p_value) {
 			write_configuration(target, p_value);
 		}
 	} else {
+		// The unison settings have no parameter until one is set. Only their own
+		// names make one: there is no modulation to reach on a new one.
+		VASynthConfiguration *va = Object::cast_to<VASynthConfiguration>(configuration.ptr());
+		if (va != nullptr) {
+			va->require_unison_parameter(p_name);
+		}
 		const SynthTarget target = AudioStreamGeneratorEngine::resolve_target_in(
 				[this](const String &p_param) { return resolve_configuration_parameter(p_param); }, p_name);
 		if (target.is_valid()) {

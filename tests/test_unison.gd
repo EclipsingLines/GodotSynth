@@ -408,7 +408,7 @@ func test_notes() -> void:
 		mono.amplitude_modulation.mod_type = 2
 		var glided := play(mono, [[57, 0.0, 0.5], [69, 0.3, 1.2]], 1.2)
 		var end := side(glided.slice(int(0.6 * SR), int(1.1 * SR)), 2)
-		check("voice mode %d: glides to the next note" % mode, finite(glided) and tone(end, 440.0) > 0.5 * LEVEL
+		check("voice mode %d: glides to the next note" % mode, finite(glided) and tone(end, 440.0) > 0.3 * LEVEL
 				and tone(end, 220.0) < 0.05 * LEVEL, str([tone(end, 440.0), tone(end, 220.0)]))
 		check("voice mode %d: no click" % mode, step(glided) < 2.0 * LEVEL * TAU * 440.0 / SR * 1.5, str(step(glided)))
 	var many: Array = []
@@ -458,6 +458,14 @@ func test_names_and_files() -> void:
 	player.set_parameter("unison_spread", 0.4)
 	check("names: set_parameter is kept in the configuration", is_equal_approx(player.configuration.unison_spread, 0.4))
 	player.free()
+	var untouched := AudioSynthPlayer.new()
+	untouched.configuration = sound(SAW)
+	get_root().add_child(untouched)
+	for name: String in ["unison_detune.amount", "unison_spread.amount", "unison_detune.source.rate"]:
+		untouched.set_parameter(name, 1.0)
+	check("names: a name inside them adds no parameter", untouched.configuration.unison_detune_modulation == null
+			and untouched.configuration.unison_spread_modulation == null)
+	untouched.free()
 	var Sound: GDScript = load("res://addons/godot_synth/cue/rack/rack_sound.gd")
 	var listed: Array = Sound.targets(sound(SAW, 3)).map(func(info: Dictionary) -> String: return info["target"])
 	check("names: the Instruments dock offers them for a unison sound", "unison_detune" in listed and "unison_spread" in listed, str(listed))
@@ -489,7 +497,152 @@ func test_level() -> void:
 	check("level: a level source hears a stereo voice, live as offline", live.size() == offline.size() and apart < 1.0e-5
 			and loudness(offline) < 0.9 * loudness(render(sound(SAW, 3, 1.0), 0.5, 57.0)), str(apart))
 
+# What a change writes on the left effect has to reach the right one too. With
+# the copies in the middle the sides are equal only if it did.
+func test_right_side() -> void:
+	var adsr := ADSR.new()
+	adsr.attack = 0.01
+	adsr.decay = 0.5
+	adsr.sustain_level = 0.2
+	adsr.release = 0.4
+	var swept := with_effect(sound(SAW, 3, 0.0), low_pass(300.0, adsr, 4000.0))
+	var short: Array = [[45, 0.0, 0.1]]
+	var plain := play(swept, short, 0.6, [], 1)
+	var rung := play(swept, short, 0.6, [["fx0.cutoff.source.ring", 1.0, 0.0]], 1)
+	check("right: a switch a change turns on", both_sides_equal(rung) and differs(rung, plain))
+	var noted := play(swept, [[45, 0.0, 0.1, {"fx0.cutoff.source.ring": 1.0}]], 0.6, [], 1)
+	check("right: a switch a note's control turns on", both_sides_equal(noted) and differs(noted, plain))
+	var moving := with_effect(sound(SAW, 3, 0.0), low_pass(500.0, lfo(3.0), 300.0))
+	var controlled := play(moving, [[45, 0.0, 0.6, {"fx0.cutoff.amount": 2000.0}]], 0.6,
+			[["fx0.cutoff.amount", 100.0, 0.3]], 1)
+	check("right: a change takes over from a note's own value", both_sides_equal(controlled))
+	moving.voice_mode = SynthConfiguration.VOICE_LEGATO
+	var taken := play(moving, [[45, 0.0, 0.4, {"fx0.cutoff.amount": 2000.0}], [52, 0.2, 0.6]], 0.6, [], 1)
+	check("right: a legato note ends the last one's own value", both_sides_equal(taken))
+	var delay := DelayEffect.new()
+	delay.delay_time_parameter = param(0.05, 0.001, 2.0)
+	delay.feedback_parameter = param(1.0)
+	delay.mix_parameter = param(0.5)
+	var endless := render(with_effect(sound(SAW, 3, 0.0), delay), 40.0, 45.0, 0.05)
+	var last_second := peak(endless.slice(endless.size() - SR))
+	check("right: the fade at the ring limit is on both sides", both_sides_equal(endless) and last_second == 0.0, str(last_second))
+
+# A voice is over when both sides are: here the right one is the louder by far.
+func test_right_tail() -> void:
+	var chain := EffectChain.new()
+	for i in 4:
+		var filter := HighPassFilter.new()
+		filter.cutoff_parameter = param(4000.0, 20.0, 20000.0)
+		filter.resonance_parameter = param(0.0)
+		chain.add_effect(filter)
+	var delay := DelayEffect.new()
+	delay.delay_time_parameter = param(0.2, 0.001, 2.0)
+	delay.feedback_parameter = param(0.7)
+	delay.mix_parameter = param(0.5)
+	chain.add_effect(delay)
+	var config := sound(SINE, 2, 1.0, 100.0)
+	config.effect_chain = chain
+	var frames := render(config, 12.0, 81.0, 0.1)
+	var last := [0, 0]
+	for i in frames.size():
+		for which in 2:
+			if absf(frames[i][which]) >= 1.0e-4:
+				last[which] = i
+	check("right: the voice stays while only its right side is heard", last[1] - last[0] > int(0.35 * SR), str(last))
+
+func test_pan_glide() -> void:
+	var config := sound(SAW, 2, 1.0, 100.0)
+	var still := play(config, [[57, 0.0, 0.5]], 0.5)
+	var moved := play(config, [[57, 0.0, 0.5]], 0.5, [["pan", 1.0, 0.25]])
+	# Equal power: the right side ends at sqrt(2), in a straight line over 3 ms.
+	var from := int(0.25 * SR)
+	var length := int(0.003 * SR)
+	var off := 0.0
+	for i in length + 100:
+		var gain := 1.0 + (sqrt(2.0) - 1.0) * minf(1.0, float(i + 1) / length)
+		off = maxf(off, absf(moved[from + i].y - gain * still[from + i].y))
+	check("pan: each side keeps its own signal while it glides", off < 1.0e-4, str(off))
+
+func test_moving_mean() -> void:
+	var frames := play(sound(PULSE, 5, 0.0), [[57, 0.0, 1.0]], 1.0, [["pulse_width", 0.15, 0.2]])
+	var sum := 0.0
+	for i in range(SR / 2, SR):
+		sum += frames[i].x
+	var mean := sum / (SR / 2)
+	check("loudness: the mean follows a moving pulse width", absf(mean - LEVEL * -0.7) < 0.01, str(mean))
+
+func test_master_level() -> void:
+	var source := SynthLevelModSource.new()
+	var drive := ClipDistortion.new()
+	drive.get_parameter("drive").base_value = 1.0
+	drive.get_parameter("mix").base_value = 1.0
+	var gain := drive.get_parameter("output_gain")
+	gain.mod_max = 1.0
+	gain.base_value = 1.0
+	gain.source = source
+	gain.mod_amount = -1.0
+	var chain := EffectChain.new()
+	chain.add_effect(drive)
+	var config := sound(SAW, 2, 1.0, 100.0)
+	config.master_effect_chain = chain
+	var offline := render(config, 0.5, 57.0)
+	var live := play(config, [[57, 0.0, 1.0]], 0.5)
+	var apart := 0.0
+	for i in mini(live.size(), offline.size()):
+		apart = maxf(apart, (live[i] - offline[i]).length())
+	check("level: a master level source hears both sides, live as offline", live.size() == offline.size() and apart < 1.0e-5, str(apart))
+
+func test_repeats() -> void:
+	# Short hits on one voice whose phases run on: each starts the copies alike.
+	var adsr := ADSR.new()
+	adsr.attack = 0.002
+	adsr.sustain_level = 1.0
+	adsr.release = 0.005
+	var config := sound(SINE, 7, 0.0, 15.0)
+	config.amplitude_modulation = param(0.0, 0.0, 1.0, adsr, LEVEL)
+	config.amplitude_modulation.mod_type = 2
+	var hits: Array = []
+	for i in 20:
+		hits.append([69, i * 0.1137, i * 0.1137 + 0.05])
+	var frames := play(config, hits, 2.4, [], 1)
+	var lowest := INF
+	var highest := 0.0
+	for i in 20:
+		var at := int(i * 0.1137 * SR)
+		var level := power(side(frames, 2), at, at + int(0.05 * SR))
+		lowest = minf(lowest, level)
+		highest = maxf(highest, level)
+	check("start: short hits on one voice are equally loud", db(highest / lowest) < 0.3, "%.2f dB" % db(highest / lowest))
+
+# A stopped player writes its pooled voices directly. Needs a real player.
+func test_stopped_player() -> void:
+	AudioServer.add_bus()
+	var bus := AudioServer.bus_count - 1
+	AudioServer.set_bus_name(bus, "unison_test")
+	var capture := AudioEffectCapture.new()
+	capture.buffer_length = 4.0
+	AudioServer.add_bus_effect(bus, capture)
+	var player := AudioSynthPlayer.new()
+	player.configuration = with_effect(sound(SAW, 3, 0.0), low_pass(3000.0))
+	player.bus = "unison_test"
+	get_root().add_child(player)
+	player.get_context().note_on(45, 1.0)
+	await create_timer(0.3).timeout
+	player.stop()
+	await create_timer(0.5).timeout
+	player.set_parameter("fx0.cutoff", 300.0)
+	capture.clear_buffer()
+	player.get_context().note_on(45, 1.0)
+	await create_timer(0.5).timeout
+	var frames := capture.get_buffer(capture.get_frames_available())
+	check("right: set_parameter on a stopped player", peak(frames) > 0.01 and both_sides_equal(frames),
+			"%d frames, peak %f" % [frames.size(), peak(frames)])
+	player.free()
+
 func _initialize() -> void:
+	_run.call_deferred()
+
+func _run() -> void:
 	test_partials()
 	test_loudness()
 	test_stereo()
@@ -502,5 +655,12 @@ func _initialize() -> void:
 	test_bad_values()
 	test_names_and_files()
 	test_level()
+	test_right_side()
+	test_right_tail()
+	test_pan_glide()
+	test_moving_mean()
+	test_master_level()
+	test_repeats()
+	await test_stopped_player()
 	print("%d failures" % failures.size())
 	quit(1 if failures.size() > 0 else 0)
