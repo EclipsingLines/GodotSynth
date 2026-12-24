@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Bake sounds to WAV files from the editor: a `SynthBake` resource writes a `SynthConfiguration` or a `SynthSfxRecipe` to WAVs, with several takes in an `AudioStreamRandomizer`. **Bake to WAV...** on a sound, **Project > Tools > Bake synth sounds**, and `bake/bake_all.gd` (with `--check`) for the command line. See [Bake to files](docs/sound-effects.md#bake-to-files) (`tests/test_bake.gd`).
+- `SynthSfxRecipe.render_shot()` and `SynthSfxRecipe.to_wav()`.
 - Positional sound: `AudioSynthPlayer.host_path` (or `set_host()`) plays the synth through an `AudioStreamPlayer2D` or `AudioStreamPlayer3D`, with notes, scheduling and the frame clock unchanged. The host's `pitch_scale` and Doppler change the pitch of the voices; the host gets a mono mix. See [Positional Audio](docs/positional-audio.md) (`tests/test_positional.gd`).
 - `CuePlayer.set_track_emitter(instrument, node)` lets one instrument of a cue be heard from a 2D or 3D player, in time with the rest.
 - A demo, `positional/positional_demo.tscn`.
