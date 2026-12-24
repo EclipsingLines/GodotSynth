@@ -232,6 +232,7 @@ void AudioSynthPlayer::follow_play() {
 	}
 	abandon_replaced(); // Two play() in a row
 	replaced_playback = playback;
+	replaced_playback->retire(); // Or the totals count the player twice
 	replaced_at_msec = Time::get_singleton()->get_ticks_msec();
 	// It goes on feeding and reading the tap it has.
 	level_tap = std::make_shared<SynthLevelTap>();

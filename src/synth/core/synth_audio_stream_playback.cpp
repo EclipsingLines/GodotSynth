@@ -97,7 +97,7 @@ SynthAudioStreamPlayback::Totals SynthAudioStreamPlayback::get_totals() {
 			continue;
 		}
 		totals.add_counters(*playback);
-		if (playback->load_meter.is_live(now)) {
+		if (playback->load_meter.is_live(now) && !playback->retired.load(std::memory_order_relaxed)) {
 			totals.playbacks++;
 			totals.dsp_load += playback->load_meter.get_load(now);
 			totals.dsp_load_peak += playback->load_meter.get_peak(now);

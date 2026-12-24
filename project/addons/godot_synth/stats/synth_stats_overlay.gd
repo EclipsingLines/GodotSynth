@@ -14,7 +14,7 @@ extends Control
 ## Size of the text, before the scale of the window or canvas.
 @export_range(8, 64) var font_size: int = 14:
 	set(value):
-		font_size = value
+		font_size = maxi(value, 1) # the range only guards the inspector
 		_refit()
 @export var text_color: Color = Color.WHITE:
 	set(value):
@@ -48,6 +48,9 @@ func _notification(what: int) -> void:
 		set_process(shown)
 		if shown:
 			refresh()
+	elif what == NOTIFICATION_READY:
+		# Godot has just turned processing on, also for a hidden overlay.
+		set_process(is_visible_in_tree())
 	elif what == NOTIFICATION_EXIT_TREE:
 		set_process(false)
 	elif what == NOTIFICATION_THEME_CHANGED:

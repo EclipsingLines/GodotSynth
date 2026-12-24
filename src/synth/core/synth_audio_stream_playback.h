@@ -132,6 +132,7 @@ private:
 	SynthLoadMeter load_meter;
 	// Set by render_offline(): its blocks are not timed, so no load and no totals.
 	std::atomic<bool> offline{ false };
+	std::atomic<bool> retired{ false }; // See retire()
 
 	// Note event ring buffer. Multiple producers (serialised by
 	// `producer_mutex`, never taken on the audio thread), single lock-free
@@ -366,6 +367,9 @@ public:
 	// Main thread, with AudioServer::lock() held, when another playback takes over
 	// this player's macro values. abandon() does it too.
 	void release_macros();
+	// The player has started another one (play() again): this one fades out and
+	// leaves the live values of the totals. Its counters stay in them.
+	void retire() { retired.store(true, std::memory_order_relaxed); }
 	bool is_abandoned() const { return abandoned; }
 
 	// Main thread. p_hosted: a host plays this synth. p_gain: the player's volume,

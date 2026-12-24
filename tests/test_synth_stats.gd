@@ -13,6 +13,14 @@ var failures: Array[String] = []
 var reference: AudioSynthPlayer # the audio clock: a player that plays no note
 var wall_start := 0
 
+# Engine errors and warnings while it is added.
+class ErrorCounter extends Logger:
+	var errors: Array[String] = []
+
+	func _log_error(_function: String, _file: String, _line: int, code: String, rationale: String,
+			_editor_notify: bool, _error_type: int, _backtraces: Array[ScriptBacktrace]) -> void:
+		errors.append(rationale if rationale != "" else code)
+
 func check(name: String, ok: bool, detail: String) -> void:
 	print(("PASS " if ok else "FAIL ") + name + ": " + detail)
 	if not ok:
@@ -88,11 +96,13 @@ func _run() -> void:
 	await test_voices_and_load()
 	await test_totals_and_counters()
 	await test_pause_and_stop()
+	await test_play_again()
 	await test_counters_of_idle_players()
 	await test_positional()
 	await test_monitors()
 	await test_overlay()
 	await test_overlay_layout()
+	await test_overlay_hidden_from_start()
 	# Left in place on purpose: quitting with monitors added must be quiet.
 	SynthMonitors.add()
 	reference.queue_free()
@@ -184,11 +194,20 @@ func test_voices_and_load() -> void:
 	# Two seconds of audio later both windows of the peak have rolled over. A busy
 	# machine can stall a silent block, so a later reading counts too.
 	await wait(int(2.0 * AudioServer.get_mix_rate() / BLOCK))
+	# 0.3 s of smoothing leaves next to nothing, 3 s half. The lowest of some
+	# readings, as a busy machine can stall a silent block.
+	var rest := synth.get_dsp_load()
+	for i in 8:
+		await wait(1)
+		rest = minf(rest, synth.get_dsp_load())
+	check("the load is gone 2 s after the voices", rest < before["dsp_load"] * 0.2, "%f after %f" % [rest, before["dsp_load"]])
 	var deadline := Time.get_ticks_msec() + 8000
 	while synth.get_dsp_load_peak() >= before["dsp_load_peak"] * 0.3 and Time.get_ticks_msec() < deadline:
 		await process_frame
 	check("the peak falls again", synth.get_dsp_load_peak() < before["dsp_load_peak"] * 0.3,
 			"%f after %f" % [synth.get_dsp_load_peak(), before["dsp_load_peak"]])
+
+	await test_peak_holds(synth)
 
 	# Paused while the meter still remembers the heavy blocks: they are forgotten.
 	var again := hold(synth, 32)
@@ -204,6 +223,31 @@ func test_voices_and_load() -> void:
 			"%f, before the pause %f" % [synth.get_dsp_load(), busy])
 	synth.queue_free()
 	await wait(8)
+
+# The peak is more than the last block: read within half a second of audio after
+# the voices end, it still shows what they cost, while the last blocks are silent.
+func test_peak_holds(synth: AudioSynthPlayer) -> void:
+	var rate := AudioServer.get_mix_rate()
+	var busy := 0.0
+	var held_peak := 0.0
+	var age := INF # seconds of audio from the release to the reading
+	# A busy machine can bring the reading too late to say anything: again then.
+	for attempt in 10:
+		var held := hold(synth, 32)
+		await wait(130)
+		busy = synth.get_dsp_load()
+		var released_at := reference.get_mixed_frames()
+		release(held)
+		await wait_for_silence(synth)
+		await wait(2) # blocks without voices have been mixed
+		AudioServer.lock()
+		held_peak = synth.get_dsp_load_peak()
+		age = float(reference.get_mixed_frames() - released_at) / rate
+		AudioServer.unlock()
+		if age <= 0.45:
+			break
+	check("the peak holds a load that is over", age <= 0.45 and held_peak > busy * 0.25,
+			"peak %f, %.3f s after a load of %f" % [held_peak, age, busy])
 
 func release(held: Array[SynthNoteContext]) -> void:
 	for context in held:
@@ -257,6 +301,7 @@ func test_totals_and_counters() -> void:
 	hold(a, 5) # 3 stolen
 	hold(b, 8) # loud enough to clip
 	b.schedule_note(72, 0.5, 0, -1) # frame 0 is long past: late
+	b.schedule_note(74, 0.5, b.get_mixed_frames() + 10000000, -1) # waits
 	await wait(32)
 	var stats_a := a.get_stats()
 	var stats_b := b.get_stats()
@@ -269,6 +314,8 @@ func test_totals_and_counters() -> void:
 	var synths: Array[AudioSynthPlayer] = [reference, a, b]
 	var wrong := compare_totals(synths, freed)
 	check("totals are the sum of the players", wrong.is_empty(), wrong)
+	var waiting: int = SynthStats.get_totals()["pending_events"]
+	check("totals count the pending events", waiting > 0, str(waiting))
 
 	var before := SynthStats.get_totals()
 	a.queue_free()
@@ -302,6 +349,21 @@ func test_pause_and_stop() -> void:
 	await wait_msec(800)
 	totals = SynthStats.get_totals()
 	check("stopped: the totals read 0 for it", totals["voices"] == 0 and totals["playbacks"] == 1, str(totals))
+	synth.queue_free()
+	await wait(8)
+
+# The playback that play() replaces fades out: the totals count the new one only.
+func test_play_again() -> void:
+	var synth := make_synth(make_config())
+	await wait(8)
+	hold(synth, 8)
+	await wait(32)
+	synth.play()
+	await wait(4)
+	hold(synth, 8)
+	await wait(4)
+	var totals := SynthStats.get_totals()
+	check("after play() again the player counts once", totals["playbacks"] == 2 and totals["voices"] == 8, str(totals))
 	synth.queue_free()
 	await wait(8)
 
@@ -355,8 +417,14 @@ func test_positional() -> void:
 
 func test_monitors() -> void:
 	SynthMonitors.remove() # nothing there yet
+	var counter := ErrorCounter.new()
+	OS.add_logger(counter)
 	SynthMonitors.add()
 	SynthMonitors.add()
+	OS.remove_logger(counter)
+	var names := Performance.get_custom_monitor_names().size()
+	check("monitors added twice are one set, without errors", counter.errors.is_empty() and names == 5,
+			"%d monitors, errors %s" % [names, counter.errors])
 	var synth := make_synth(make_config())
 	await wait(8)
 	hold(synth, 2)
@@ -396,6 +464,7 @@ func test_overlay() -> void:
 	overlay.warning_load = 0.0
 	overlay.refresh()
 	check("overlay warns above the limit", overlay.is_warning(), overlay.get_text())
+	await check_warning_uses_peak(overlay, synth)
 	# The synth plays on while the tree is paused, so that there is news to show.
 	synth.process_mode = Node.PROCESS_MODE_ALWAYS
 	paused = true
@@ -428,6 +497,15 @@ func test_overlay() -> void:
 	overlay.font_size = 8
 	await process_frame
 	check("a smaller font shrinks the panel", overlay.size.x < large.x and overlay.size.y < large.y, "%s from %s" % [overlay.size, large])
+	var counter := ErrorCounter.new()
+	OS.add_logger(counter)
+	overlay.font_size = 0
+	await process_frame
+	await process_frame
+	OS.remove_logger(counter)
+	check("a font size of 0 is clamped, without errors", overlay.font_size == 1 and counter.errors.is_empty(),
+			"size %d, errors %s" % [overlay.font_size, counter.errors])
+	overlay.font_size = 8
 	overlay.hide()
 	check("hidden overlay does not process", not overlay.is_processing(), str(overlay.is_processing()))
 	var text := overlay.get_text()
@@ -439,6 +517,55 @@ func test_overlay() -> void:
 	overlay.queue_free()
 	synth.queue_free()
 	await wait(8)
+
+# A limit between the load and the peak: only the peak is above it.
+func check_warning_uses_peak(overlay: SynthStatsOverlay, synth: AudioSynthPlayer) -> void:
+	var load_now := 0.0
+	var peak := 0.0
+	var warned := false
+	var deadline := Time.get_ticks_msec() + 8000
+	while peak <= load_now and Time.get_ticks_msec() < deadline:
+		await wait(4)
+		AudioServer.lock()
+		var totals := SynthStats.get_totals()
+		load_now = totals["dsp_load"]
+		peak = totals["dsp_load_peak"]
+		overlay.warning_load = (load_now + peak) / 2.0
+		overlay.refresh()
+		warned = overlay.is_warning()
+		AudioServer.unlock()
+	overlay.warning_load = 0.0
+	check("overlay warns on the peak", peak > load_now and warned, "load %f, peak %f" % [load_now, peak])
+
+# An overlay that enters the tree hidden does nothing until it is shown.
+func test_overlay_hidden_from_start() -> void:
+	var own := SynthStatsOverlay.new()
+	own.visible = false
+	var hidden_parent := Control.new()
+	hidden_parent.visible = false
+	var hidden_layer := CanvasLayer.new()
+	hidden_layer.visible = false
+	root.add_child(hidden_parent)
+	root.add_child(hidden_layer)
+	var child := SynthStatsOverlay.new()
+	var layered := SynthStatsOverlay.new()
+	root.add_child(own)
+	hidden_parent.add_child(child)
+	hidden_layer.add_child(layered)
+	await process_frame
+	var idle := func(o: SynthStatsOverlay) -> bool: return not o.is_processing() and o.get_text().is_empty()
+	var overlays: Array[SynthStatsOverlay] = [own, child, layered]
+	check("an overlay hidden from the start does nothing", overlays.all(idle),
+			str(overlays.map(func(o: SynthStatsOverlay) -> bool: return o.is_processing())))
+	own.show()
+	hidden_parent.show()
+	hidden_layer.show()
+	check("and starts when shown", overlays.all(func(o: SynthStatsOverlay) -> bool: return o.is_processing() and not o.get_text().is_empty()),
+			str(overlays.map(func(o: SynthStatsOverlay) -> bool: return o.is_processing())))
+	own.queue_free()
+	hidden_parent.queue_free()
+	hidden_layer.queue_free()
+	await process_frame
 
 # The size and layout the user gives the overlay are left as they are.
 func test_overlay_layout() -> void:
