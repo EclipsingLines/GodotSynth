@@ -25,6 +25,9 @@ var sent_notes: int = 0
 ## The last SynthNoteContext returned per track by schedule_note (diagnostics and tests).
 var last_contexts: Dictionary = {}
 
+## Gain stages a fade has taken over: player -> Array of {stage, from, until}, in clock frames.
+var taken: Dictionary = {}
+
 var _warned: Dictionary = {}
 var _held: Array[Dictionary] = []   # {player, cost, frame, is_note, send, key, keep}
 var _blocked: Dictionary = {}       # players with something in _held: later events queue behind it
@@ -121,9 +124,24 @@ func _group_ramp(group: String, gain: float, frame: int, ramp_frames: int, stage
 
 # Held ramps are counted per stage, so that a sweep of one cannot push out another's.
 func _gain_stage(player: AudioSynthPlayer, gain: float, frame: int, ramp_frames: int, stage: int) -> void:
+	for span: Dictionary in taken.get(player, []):
+		if span["stage"] == stage and origin_frame + frame >= int(span["from"]) and origin_frame + frame < int(span["until"]):
+			return
 	_submit(player, 1, origin_frame + frame, false,
 			player.schedule_gain_ramp.bind(gain, maxi(origin_frame + frame, 0), ramp_frames, stage),
 			"gain%d" % stage, MAX_HELD_DUCKS if stage == 3 else MAX_HELD_RAMPS)
+
+## Leaves out the ramps of [param stage] of [param player] that start from clock frame
+## [param from] up to [param until]: a fade between cues uses it.
+func take_stage(player: AudioSynthPlayer, stage: int, from: int, until: int) -> void:
+	if not taken.has(player):
+		taken[player] = []
+	taken[player].append({"stage": stage, "from": from, "until": until})
+
+## A ramp of a fade between cues, on the player's own clock ([param at], not relative to cycle 0).
+func fade_ramp(player: AudioSynthPlayer, gain: float, at: int, ramp_frames: int, stage: int) -> void:
+	_submit(player, 1, at, false, player.schedule_gain_ramp.bind(gain, at, ramp_frames, stage),
+			"fade", MAX_HELD_DUCKS + 1)
 
 ## Sends what has been held back, as far as the players have room. Held notes whose start has
 ## passed in the meantime are skipped like any other late note.
