@@ -461,8 +461,12 @@ class _Parser:
 		var tail := pos
 		_end_of_line()
 		if not error.is_empty():
-			var word := text.substr(tail, text.find("\n", tail) - tail).strip_edges().get_slice(" ", 0)
-			if word in ["on", "fade", "sync", "skip", "fill"]:
+			var word := text.substr(tail, text.find("\n", tail) - tail).strip_edges().replace("\t", " ").get_slice(" ", 0)
+			if word == "for":
+				error["message"] += ": for comes before the colon, as in when %s %s 0.5 for 2: %s -> %s" % [condition["param"], ">" if condition["above"] else "<", from, to]
+			elif word == "hold":
+				error["message"] += ": hold goes in the state's header, as in state %s hold 2:" % to
+			elif word in ["on", "fade", "sync", "skip", "fill"]:
 				error["message"] += ": a rule takes no %s; the switch is that of the transition, as in transition %s -> %s on bar" % [word, from, to]
 			return null
 		condition.merge({
@@ -658,7 +662,7 @@ class _Parser:
 	func _parse_state_line(indent: String, out: Array) -> bool:
 		var header := _nested_header(pos) if indent == "    " else ""
 		var setting := _at_setting(pos) if indent == "  " else ""
-		var rule := _at_rule(pos)
+		var rule := _peek() in [" ", "\t"] and _at_rule(pos)   # at column 0 it is where it should be
 		_expect(indent)
 		var line: Variant = parse_expr() if error.is_empty() else null
 		if line != null:

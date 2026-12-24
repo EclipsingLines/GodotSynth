@@ -311,8 +311,6 @@ func _due(i: int) -> float:
 		due = maxf(due, _entry + 1.0 / beats_per_bar)
 	return _on_beat(due)
 
-# `binds_to` is where the binds glide to, below 0 to send none.
-
 ## The most recent entries, oldest first. See log_limit.
 func get_log() -> Array[Dictionary]:
 	return _log

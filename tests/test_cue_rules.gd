@@ -173,10 +173,25 @@ func test_diagnostics() -> void:
 		"when d > 0.5 for 2 bars: a -> b": "as in for 2:",
 		"when d > 0.5: a -> b on bar": "as in transition a -> b on bar",
 		"when d > 0.5: * -> b fade 1": "as in transition * -> b on bar",
+		"when d > 0.5: a -> b\tfade\t1": "as in transition a -> b on bar",
+		"when d > 0.5: a -> b for 2": "as in when d > 0.5 for 2: a -> b",
+		"when d > 0.5: a -> b hold 2": "as in state b hold 2:",
 	}
 	for text: String in hints:
 		var said: Array = diagnose(head + text + "\n")
 		check("hint for " + text.c_escape(), said.size() == 1 and said[0]["message"].contains(hints[text]), str(said))
+
+	# A rule where it belongs, below a part that has no lines yet: the message is about that part.
+	var unfinished := {
+		"state c:": "expected '  '",
+		"state c:\n  intro 2:": "needs at least one line",
+		"state c:\n  s(\"pad\")\n  outro 1:": "needs at least one line",
+		"state c:\n  layer x when d > 0.5:": "indented by four spaces",
+	}
+	for text: String in unfinished:
+		var said: Array = diagnose(head + text + "\nwhen d > 0.5: a -> b\n")
+		check("a rule at column 0 is not called indented after " + text.c_escape(), said.size() == 1
+				and said[0]["message"].contains(unfinished[text]) and not said[0]["message"].contains("a rule goes"), str(said))
 
 # --- the conductor --------------------------------------------------------------------------
 
@@ -315,6 +330,13 @@ func test_turning_off_and_edges() -> void:
 	c.set_state("combat")
 	c.rules_enabled = false
 	check("turning off leaves the game's request", c.get_pending_state() == "combat", c.get_pending_state())
+	# A window that holds a switch and the end of the intro it leads into records both.
+	c = make("state a:\n  s(\"pad\")\nstate b:\n  intro 1:\n    s(\"snare\")\n  s(\"kick\")\n")
+	c.set_state("b")
+	c.process_window(0.0, 4.0)
+	var parts: Array = c.get_log().filter(func(e: Dictionary) -> bool: return e["type"] == "section").map(
+			func(e: Dictionary) -> String: return "%s %s" % [e["state"], e["section"]])
+	check("the body after a switch is recorded in the same window", parts.slice(1) == ["b intro", "b body"], str(parts))
 	# start() forgets since when a condition has held.
 	c = make()
 	run(c, 5.0)
