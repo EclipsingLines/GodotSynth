@@ -142,6 +142,24 @@ PackedVector2Array SynthAudioStreamPlayback::render_offline(int p_frames) {
 	return output;
 }
 
+void SynthAudioStreamPlayback::set_macro_block(const std::shared_ptr<SynthMacroBlock> &p_block) {
+	if (macro_owner == p_block || !p_block) {
+		return;
+	}
+	ERR_FAIL_COND_MSG(macro_owner != nullptr, "SynthAudioStreamPlayback: the macro values cannot be replaced.");
+	macro_owner = p_block;
+	macros.store(p_block.get(), std::memory_order_release);
+}
+
+// Glides are dated on this playback's clock, so they end here. The voices and the
+// master chain go on reading the values that the next playback advances.
+void SynthAudioStreamPlayback::release_macros() {
+	if (macros.load(std::memory_order_relaxed) != nullptr) {
+		macro_owner->finish_all();
+		macros.store(nullptr, std::memory_order_release);
+	}
+}
+
 // Main thread. Builds the same voice/context pair SynthOfflineRenderer does, but
 // feeds it through the event queue so _mix itself plays it.
 Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity) {
@@ -154,6 +172,8 @@ Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note(const Ref<SynthConfig
 	Ref<AudioStreamGeneratorEngine> engine = EngineFactory::create_engine_from_config(p_config);
 	ERR_FAIL_COND_V_MSG(engine.is_null(), Ref<SynthNoteContext>(), "SynthAudioStreamPlayback: the configuration produced no engine.");
 	engine->set_sample_rate(sample_rate);
+	// No player sets a macro here: the voice plays the defaults.
+	synth_bind_macros(engine, synth_default_macros(p_config));
 
 	Ref<SynthVoice> voice;
 	voice.instantiate();
@@ -189,6 +209,8 @@ Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note_at(const Ref<SynthCon
 	Ref<AudioStreamGeneratorEngine> engine = EngineFactory::create_engine_from_config(p_config);
 	ERR_FAIL_COND_V_MSG(engine.is_null(), Ref<SynthNoteContext>(), "SynthAudioStreamPlayback: the configuration produced no engine.");
 	engine->set_sample_rate(sample_rate);
+	// No player sets a macro here: the voice plays the defaults.
+	synth_bind_macros(engine, synth_default_macros(p_config));
 
 	Ref<SynthVoice> voice;
 	voice.instantiate();
@@ -436,6 +458,13 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 				ramp_overflows.fetch_add(1, std::memory_order_relaxed);
 			}
 		} break;
+		case SynthNoteEvent::SET_MACRO:
+			// Not after release_macros(): the values follow the next playback's clock.
+			if (macros.load(std::memory_order_acquire) != nullptr && !OutputStage::is_non_finite(p_event.value)) {
+				macro_owner->set_target(p_event.macro, CLAMP(p_event.value, 0.0f, 1.0f), p_event.frame, p_event.ramp_frames, sample_rate);
+				macro_owner->keep_value(p_event.macro);
+			}
+			break;
 		case SynthNoteEvent::SET_MASTER_CHAIN:
 			// Applied in process_events and never queued as pending.
 			break;
@@ -497,6 +526,7 @@ void SynthAudioStreamPlayback::abandon() {
 	outstanding_events.store(0, std::memory_order_release);
 	// Changes under way arrive: the voices and their values are used again.
 	parameter_ramps.finish_all();
+	release_macros();
 
 	while (active_voice_count > 0) {
 		const Ref<SynthNoteContext> context = active_voices[active_voice_count - 1]->get_current_context();
@@ -526,6 +556,8 @@ void SynthAudioStreamPlayback::process_events(int64_t p_block_start) {
 			// so it is released by the next push into this slot, not on this thread.
 			master_bus.swap_chain(event.chain, event.value, sample_rate);
 			master_chain_number = event.chain_number;
+			// The tail was measured before the chain's macros were connected.
+			master_changed = master_changed || macros.load(std::memory_order_acquire) != nullptr;
 			parameter_ramps.drop_master();
 			event.voice.unref();
 			event.context.unref();
@@ -546,7 +578,7 @@ void SynthAudioStreamPlayback::process_events(int64_t p_block_start) {
 		}
 		// A late ramp still ends on its frame: the ramp after it starts from there.
 		// A gain keeps a few milliseconds of it, or the rest of the way would click.
-		if (late && (event.type == SynthNoteEvent::RAMP_PARAMETER || event.type == SynthNoteEvent::GAIN_RAMP)) {
+		if (late && (event.type == SynthNoteEvent::RAMP_PARAMETER || event.type == SynthNoteEvent::GAIN_RAMP || event.type == SynthNoteEvent::SET_MACRO)) {
 			const int32_t shortest = event.type == SynthNoteEvent::GAIN_RAMP ? MIN(event.ramp_frames, LATE_GAIN_RAMP_FRAMES) : 0;
 			event.ramp_frames = (int32_t)MAX((int64_t)shortest, event.ramp_frames - (p_block_start - event.frame));
 		}
@@ -757,9 +789,21 @@ void SynthAudioStreamPlayback::render(AudioFrame *p_buffer, float p_rate_scale, 
 	scale = scale > 0.0 ? CLAMP(scale, 1.0 / 16.0, 16.0) : 1.0; // NaN lands on 1
 	pitch_target = scale == 1.0 ? 0.0f : (float)(12.0 * std::log2(scale));
 
+	SynthMacroBlock *values = macros.load(std::memory_order_acquire);
+	if (values != nullptr && values->is_empty()) {
+		values = nullptr;
+	}
+	if (values != nullptr) {
+		values->take_changes(block_start, sample_rate);
+	}
+
 	int done = 0;
 	while (done < p_frames) {
 		const int64_t position = block_start + done;
+		// Asked before this frame's events: with a voice in the mix, or within a
+		// master tail of the last sample one put out, a macro glides. Counted in
+		// samples, so that the answer does not depend on how the mix is cut up.
+		const bool heard = active_voice_count > 0 || (sounded_until > 0 && position - sounded_until < master_bus.get_tail_frames());
 		apply_pending_until(position);
 		int frames = MIN(MIX_CHUNK, p_frames - done);
 		if (pending_count > 0) {
@@ -783,6 +827,13 @@ void SynthAudioStreamPlayback::render(AudioFrame *p_buffer, float p_rate_scale, 
 				frames = (int)MIN((int64_t)frames, parameter_ramps.frames_until_change(position));
 			}
 		}
+		if (values != nullptr) {
+			const SynthMacroBlock::Change change = values->update(position, !heard);
+			// A macro can lengthen a tail, and is measured as a ramp is.
+			measure_tail = measure_tail || change == SynthMacroBlock::ARRIVED ||
+					(change == SynthMacroBlock::MOVING && (position % SynthParameterRamps::TAIL_FRAMES == 0 || master_bus.is_tail_running_out(2 * SynthMacroBlock::GRID)));
+			frames = (int)MIN((int64_t)frames, values->frames_until_change(position));
+		}
 		if (measure_tail) {
 			master_bus.parameters_moved(sample_rate);
 		}
@@ -792,7 +843,17 @@ void SynthAudioStreamPlayback::render(AudioFrame *p_buffer, float p_rate_scale, 
 				break;
 			}
 		}
+		const bool voiced = active_voice_count > 0;
 		mix_chunk(p_buffer + done, frames);
+		if (values != nullptr && voiced) {
+			int last = frames - 1;
+			while (last >= 0 && mono_mix[last] == 0.0f && !(mixed_sides && (side_left[last] != 0.0f || side_right[last] != 0.0f))) {
+				last--;
+			}
+			if (last >= 0) {
+				sounded_until = position + last + 1;
+			}
+		}
 		done += frames;
 	}
 	// Every frame this call mixed, silent or not. Kept out of mix_chunk, which
@@ -875,6 +936,8 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames) {
 	if (flush_master) {
 		master_bus.flush();
 	}
+
+	mixed_sides = panned;
 
 	// Master effect chain (or a plain copy to both sides), then the output stage.
 	non_finite += master_bus.process(mono_mix, out_left, out_right, p_frames, start, time_per_frame, voices_playing,
@@ -980,6 +1043,7 @@ bool SynthAudioStreamPlayback::set_master_effect_chain(const Ref<EffectChain> &p
 	float tail_seconds = 0.0f;
 	event.chain = SynthMasterBus::prepare_chain(p_source, sample_rate, tail_seconds);
 	event.value = tail_seconds;
+	synth_bind_macros(event.chain, macro_owner);
 
 	std::unique_lock<std::mutex> lock = lock_producers();
 	if (get_free_ring_slots() - RELEASE_RESERVE < 1) {

@@ -3,6 +3,7 @@
 
 #include "../effects/effect_chain.h"
 #include "modulated_parameter.h"
+#include "synth_macros.h"
 #include "synth_master_bus.h"
 #include "synth_note_context.h"
 #include "synth_parameter_ramps.h"
@@ -49,6 +50,7 @@ struct SynthNoteEvent {
 		RAMP_PARAMETER, ///< Ramp the parameters of `targets` to `value` over `ramp_frames` frames, starting at `frame`.
 		SET_MASTER_CHAIN, ///< Install `chain` as the master chain (`value` = its tail in seconds).
 		GAIN_RAMP, ///< Ramp the output gain of stage `gain_stage` to `value` over `ramp_frames` frames, starting at `frame`.
+		SET_MACRO, ///< Send macro `macro` to `value`, over its smoothing time or `ramp_frames` if longer, from `frame` on.
 	};
 
 	Type type = START_VOICE;
@@ -67,6 +69,7 @@ struct SynthNoteEvent {
 	float value = 0.0f;
 	uint32_t chain_number = 0; // SET_MASTER_CHAIN
 	uint8_t gain_stage = 0; // GAIN_RAMP
+	uint8_t macro = 0; // SET_MACRO: the slot
 	union {
 		int32_t ramp_frames = 0; // GAIN_RAMP, RAMP_PARAMETER
 		int32_t slot; // SET_NOTE_PARAMETER
@@ -154,6 +157,7 @@ private:
 	float mono_mix[MIX_CHUNK];
 	float side_left[MIX_CHUNK]; // Voices away from the centre
 	float side_right[MIX_CHUNK];
+	bool mixed_sides = false; // The last chunk with a voice wrote them
 	float out_left[MIX_CHUNK];
 	float out_right[MIX_CHUNK];
 
@@ -165,6 +169,13 @@ private:
 	Ref<EffectChain> queued_chain;
 	uint32_t queued_chain_number = 0;
 	std::vector<std::pair<String, std::shared_ptr<SynthParameterSet>>> master_sets;
+
+	// The player's (or mixer track's) macro values, null without. The pointer is
+	// what the audio thread reads.
+	std::shared_ptr<SynthMacroBlock> macro_owner;
+	std::atomic<SynthMacroBlock *> macros{ nullptr };
+	// Audio thread, with macros: the frame after the last sample a voice put out.
+	int64_t sounded_until = 0;
 
 	// Audio thread.
 	SynthParameterRamps parameter_ramps;
@@ -290,6 +301,9 @@ public:
 	// playback up: every note it holds or has queued is dropped (its context
 	// reads as finished) and its voices are let go. The master chain rings on.
 	void abandon();
+	// Main thread, with AudioServer::lock() held, when another playback takes over
+	// this player's macro values. abandon() does it too.
+	void release_macros();
 	bool is_abandoned() const { return abandoned; }
 
 	// Main thread. p_hosted: a host plays this synth. p_gain: the player's volume,
@@ -373,6 +387,10 @@ public:
 			master_bus.parameters_moved(sample_rate);
 		}
 	}
+
+	// Main thread: the macro values this playback advances and its master chain
+	// reads. Set before the master chain, and only once per playback.
+	void set_macro_block(const std::shared_ptr<SynthMacroBlock> &p_block);
 
 	// Main thread: queues a new master effect chain (a private copy of
 	// p_source; null or empty removes it). Returns false if the queue is full.

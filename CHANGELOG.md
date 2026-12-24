@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cue catalog entries can name a saved patch (`config`: a saved `VASynthConfiguration` or `ResonatorSynthConfiguration`) instead of a built-in `preset`.
 - Project setting `godot_synth/cue/project_catalog`: your own catalog, merged over the default one. Exports with selected scenes or resources include it and its patches.
 - `detune` control (cents) on the `arp`, `bass`, `lead` and `pad` instruments.
+- Macros: one game value that moves many settings of a sound. `SynthMacro` entries in `SynthConfiguration.macros`, a modulation source `SynthMacroModSource` for any parameter (engine, voice and master effects), `set_macro`, `get_macro`, `has_macro`, `get_macro_names` and `schedule_macro` on `AudioSynthPlayer`, `schedule_macro` on `SynthOfflineMixer`, and `macro.<name>` as a parameter name, also as a cue catalog target. Changes glide, for notes that are already sounding too (`tests/test_macros.gd`).
 - `CuePlayer.play_quantized(instrument, note, quant, options)`: single sound effects on the music's beat grid (`"now"`, `"beat"`, `"bar"`, `"beat/N"`), each instrument on its own player, with a longest wait, and `prepare_one_shots()`, `one_shot_bus` and `get_dropped_one_shot_count()`.
 - `CuePlayer.key` with `snap_note()` and `scale_note()`, to keep those effects in the key of the music.
 - The cue demo has a "Pick up coin" button.
