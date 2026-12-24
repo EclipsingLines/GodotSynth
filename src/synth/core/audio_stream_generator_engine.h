@@ -36,6 +36,8 @@ protected:
 	std::atomic<bool> reset_phase_on_note{ false };
 
 	void refresh_note_start_params(const Dictionary &p_parameters);
+	// Main thread: gets the effect chain of a stereo engine ready for two sides.
+	void prepare_voice_chain();
 
 public:
 	AudioStreamGeneratorEngine();
@@ -48,6 +50,10 @@ public:
 	// process_block() and copies, which allocates, for engines that only
 	// implement process_block().
 	virtual void render(float *out, int frames, const Ref<SynthNoteContext> &context, bool use_fast_pitch);
+	// Whether the voice has two sides of its own. Fixed once the engine plays.
+	virtual bool is_stereo() const { return false; }
+	// Audio thread: render() into two sides, for an engine that is_stereo().
+	virtual void render_stereo(float *left, float *right, int frames, const Ref<SynthNoteContext> &context, bool use_fast_pitch);
 	virtual void reset();
 	// Audio thread: clears the DSP state after the voice produced NaN/inf, so
 	// it can play again. Allocates nothing.

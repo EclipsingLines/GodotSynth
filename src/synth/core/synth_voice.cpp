@@ -137,14 +137,26 @@ PackedFloat32Array SynthVoice::process_block(int buffer_size, double p_time) {
 		return output_buffer;
 	}
 	output_buffer.resize(buffer_size);
-	render(output_buffer.ptrw(), buffer_size, p_time);
+	if (!is_stereo()) {
+		render(output_buffer.ptrw(), buffer_size, p_time);
+		return output_buffer;
+	}
+	// The mean of the two sides.
+	PackedFloat32Array right;
+	right.resize(buffer_size);
+	float *out = output_buffer.ptrw();
+	render(out, buffer_size, p_time, right.ptrw());
+	for (int i = 0; i < buffer_size; i++) {
+		out[i] = 0.5f * (out[i] + right[i]);
+	}
 	return output_buffer;
 }
 
-void SynthVoice::render(float *out, int frames, double p_time) {
+void SynthVoice::render(float *out, int frames, double p_time, float *right) {
 	if (!active || !engine.is_valid() || !context.is_valid()) {
-		for (int i = 0; i < frames; i++) {
-			out[i] = 0.0f;
+		std::memset(out, 0, sizeof(float) * frames);
+		if (right != nullptr) {
+			std::memset(right, 0, sizeof(float) * frames);
 		}
 		return;
 	}
@@ -157,12 +169,16 @@ void SynthVoice::render(float *out, int frames, double p_time) {
 	// With effects the note stays RELEASED until follow_tail() has heard them out.
 	context->set_has_active_tail(engine->has_effects());
 
-	engine->render(out, frames, context, fast);
+	if (right != nullptr) {
+		engine->render_stereo(out, right, frames, context, fast);
+	} else {
+		engine->render(out, frames, context, fast);
+	}
 
-	follow_tail(out, frames);
+	follow_tail(out, right, frames);
 }
 
-void SynthVoice::follow_tail(float *out, int frames) {
+void SynthVoice::follow_tail(float *out, float *right, int frames) {
 	const bool over = context->get_note_state() >= SynthNoteContext::NOTE_STATE_RELEASED;
 	if (!engine->has_effects()) {
 		// Not while the sound of a note it was taken from is still fading.
@@ -174,7 +190,7 @@ void SynthVoice::follow_tail(float *out, int frames) {
 
 	// NaN is not audible: screen() silences it.
 	int last = frames - 1;
-	while (last >= 0 && !(Math::abs(out[last]) >= SILENT_OUTPUT)) {
+	while (last >= 0 && !(Math::abs(out[last]) >= SILENT_OUTPUT || (right != nullptr && Math::abs(right[last]) >= SILENT_OUTPUT))) {
 		last--;
 	}
 	silent_frames = last < 0 ? silent_frames + frames : frames - 1 - last;
@@ -218,6 +234,9 @@ void SynthVoice::follow_tail(float *out, int frames) {
 	if (quiet >= hold) {
 		const int64_t after = MIN(quiet - hold, (int64_t)frames);
 		std::memset(out + frames - after, 0, sizeof(float) * after);
+		if (right != nullptr) {
+			std::memset(right + frames - after, 0, sizeof(float) * after);
+		}
 		leave();
 		return;
 	}
@@ -229,7 +248,11 @@ void SynthVoice::follow_tail(float *out, int frames) {
 	if (since_end > limit - fade) {
 		for (int i = 0; i < frames; i++) {
 			const int64_t left = limit - (since_end - frames + i);
-			out[i] *= (float)CLAMP((double)left / (double)fade, 0.0, 1.0);
+			const float gain = (float)CLAMP((double)left / (double)fade, 0.0, 1.0);
+			out[i] *= gain;
+			if (right != nullptr) {
+				right[i] *= gain;
+			}
 		}
 		if (since_end >= limit) {
 			// Or the next note would start in the middle of the oscillation.
@@ -246,12 +269,23 @@ void SynthVoice::leave() {
 	active = false;
 }
 
-int SynthVoice::screen(float *out, int frames, bool &r_flush_master) {
+int SynthVoice::screen(float *out, int frames, bool &r_flush_master, float *right) {
 	r_flush_master = flush_pending;
 	flush_pending = false;
 	bool runaway = false;
 	float peak = 0.0f;
 	int bad = OutputStage::silence_bad(out, frames, runaway, peak);
+	if (right != nullptr) {
+		bool right_runaway = false;
+		float right_peak = 0.0f;
+		bad = MAX(bad, OutputStage::silence_bad(right, frames, right_runaway, right_peak));
+		peak = MAX(peak, right_peak);
+		if (runaway || right_runaway) {
+			runaway = true;
+			std::memset(out, 0, sizeof(float) * frames);
+			std::memset(right, 0, sizeof(float) * frames);
+		}
+	}
 
 	// Read before reset_realtime() clears them.
 	const EffectChain::Levels levels = engine.is_valid() ? engine->take_effect_levels() : EffectChain::Levels();
@@ -261,6 +295,9 @@ int SynthVoice::screen(float *out, int frames, bool &r_flush_master) {
 		runaway = runaway || levels.runaway;
 		bad = bad > 0 ? bad : frames;
 		std::memset(out, 0, sizeof(float) * frames);
+		if (right != nullptr) {
+			std::memset(right, 0, sizeof(float) * frames);
+		}
 	}
 
 	if (bad > 0) {
@@ -293,6 +330,9 @@ int SynthVoice::screen(float *out, int frames, bool &r_flush_master) {
 
 	if (muted) {
 		std::memset(out, 0, sizeof(float) * frames);
+		if (right != nullptr) {
+			std::memset(right, 0, sizeof(float) * frames);
+		}
 		last_peak = 0.0f;
 	}
 
@@ -301,6 +341,9 @@ int SynthVoice::screen(float *out, int frames, bool &r_flush_master) {
 	float loudness = level;
 	for (int i = 0; i < frames; i++) {
 		loudness = MAX(Math::abs(out[i]), loudness * keep);
+		if (right != nullptr) {
+			loudness = MAX(Math::abs(right[i]), loudness);
+		}
 	}
 	// Flushed, to stay clear of denormals where no guard does.
 	level = loudness > 1.0e-9f ? loudness : 0.0f;

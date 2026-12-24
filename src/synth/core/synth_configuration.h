@@ -51,6 +51,8 @@ protected:
 	// Called before the parameters are read.
 	virtual void ensure_parameters() const {}
 	bool has_parameters() const { return !parameters.is_empty(); }
+	// Without ensure_parameters().
+	const Dictionary &raw_parameters() const { return parameters; }
 	static void _bind_methods();
 	void _validate_property(PropertyInfo &property) const;
 

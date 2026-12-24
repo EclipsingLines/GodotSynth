@@ -1017,13 +1017,15 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames, int
 					}
 				}
 			}
-			voice->render(voice_buffer, p_frames, now);
+			float *right = voice->is_stereo() ? voice_right : nullptr;
+			voice->render(voice_buffer, p_frames, now, right);
 			// Before the sum: one bad voice must not reach the master chain.
 			bool flush = false;
-			non_finite += voice->screen(voice_buffer, p_frames, flush);
+			non_finite += voice->screen(voice_buffer, p_frames, flush, right);
 			flush_master = flush_master || flush;
 			SynthPan &pan = voice->get_pan();
-			if (pan.is_centred(sample_rate)) {
+			const bool centred = pan.is_centred(sample_rate);
+			if (centred && right == nullptr) {
 				for (int j = 0; j < p_frames; j++) {
 					mono_mix[j] += voice_buffer[j];
 				}
@@ -1035,7 +1037,16 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames, int
 						side_right[j] = 0.0f;
 					}
 				}
-				pan.mix(voice_buffer, side_left, side_right, p_frames);
+				if (right == nullptr) {
+					pan.mix(voice_buffer, side_left, side_right, p_frames);
+				} else if (centred) {
+					for (int j = 0; j < p_frames; j++) {
+						side_left[j] += voice_buffer[j];
+						side_right[j] += right[j];
+					}
+				} else {
+					pan.mix_sides(voice_buffer, right, side_left, side_right, p_frames);
+				}
 			}
 
 			// Keep the voice while it is playing or ringing out

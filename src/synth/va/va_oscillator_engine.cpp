@@ -3,6 +3,7 @@
 #include "../core/output_stage.h"
 #include "../core/pitch_helper.h"
 #include "../core/synth_note_context.h"
+#include "../core/synth_pan.h"
 #include "va_synth_configuration.h"
 #include <cmath>
 #include <godot_cpp/core/class_db.hpp>
@@ -11,6 +12,19 @@
 #include <limits>
 
 namespace godot {
+
+namespace {
+
+inline void write_sides(float *r_out, float *r_right, int p_at, float p_left, float p_right) {
+	if (r_right != nullptr) {
+		r_out[p_at] = p_left;
+		r_right[p_at] = p_right;
+	} else {
+		r_out[p_at] = 0.5f * (p_left + p_right);
+	}
+}
+
+} // namespace
 
 void VAOscillatorEngine::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_bottom_waveform", "type"), &VAOscillatorEngine::set_bottom_waveform);
@@ -56,6 +70,159 @@ void VAOscillatorEngine::reset_phases() {
 	for (int i = 0; i < WaveHelper::SUPER_SAW_VOICES; i++) {
 		super_phases[i] = WaveHelper::get_super_saw_start_phase(i);
 	}
+	if (unison) {
+		// Quadratic phases (a Gauss sum): at the start the fundamentals of the
+		// copies add up as unrelated ones do, neither to a peak nor to a hole.
+		const int period = unison->count % 2 == 1 ? unison->count : 2 * unison->count;
+		for (int i = 0; i < unison->count; i++) {
+			unison->phase[i] = (float)((i * i) % period) / (float)period;
+			unison->sub_phase[i] = unison->phase[i];
+		}
+	}
+}
+
+void VAOscillatorEngine::set_unison(int p_count) {
+	const int count = CLAMP(p_count, 1, (int)Unison::MAX_COPIES);
+	if (count == 1) {
+		unison.reset();
+		return;
+	}
+	unison = std::make_unique<Unison>();
+	unison->count = count;
+	reset_phases();
+	prepare_voice_chain();
+}
+
+void VAOscillatorEngine::update_unison(const Ref<SynthNoteContext> &context) {
+	Unison &u = *unison;
+	float detune = param_unison_detune ? param_unison_detune->get_value(context) : VASynthConfiguration::DEFAULT_UNISON_DETUNE;
+	float spread = param_unison_spread ? param_unison_spread->get_value(context) : 0.0f;
+	u.bad = OutputStage::is_non_finite(detune) || OutputStage::is_non_finite(spread);
+	if (u.bad) {
+		return;
+	}
+	detune = CLAMP(detune, 0.0f, 100.0f);
+	spread = CLAMP(spread, 0.0f, 1.0f);
+	const float span = 2.0f / (float)(u.count - 1);
+	if (u.fresh || detune != u.detune) {
+		u.detune = detune;
+		for (int i = 0; i < u.count; i++) {
+			// -1 for the lowest copy, 1 for the highest, evenly between.
+			u.ratio[i] = std::pow(2.0f, detune * (-1.0f + span * (float)i) / 1200.0f);
+		}
+	}
+	if (u.fresh || spread != u.spread) {
+		u.spread = spread;
+		const float share = 1.0f / std::sqrt((float)u.count);
+		// A new spread is reached over a few milliseconds, not in one step.
+		u.steps = u.fresh ? 0 : MAX(1, (int)(SynthPan::GLIDE_SECONDS * sample_rate));
+		for (int i = 0; i < u.count; i++) {
+			// Equal power, both sides 1 in the centre, as a voice's pan.
+			const float position = (-1.0f + span * (float)i) * spread;
+			const float angle = (position + 1.0f) * (float)(Math::PI * 0.25);
+			u.left_goal[i] = position == 0.0f ? share : (float)Math::SQRT2 * std::cos(angle) * share;
+			u.right_goal[i] = position == 0.0f ? share : (float)Math::SQRT2 * std::sin(angle) * share;
+			if (u.fresh) {
+				u.left[i] = u.left_goal[i];
+				u.right[i] = u.right_goal[i];
+			} else {
+				u.left_step[i] = (u.left_goal[i] - u.left[i]) / (float)u.steps;
+				u.right_step[i] = (u.right_goal[i] - u.right[i]) / (float)u.steps;
+			}
+		}
+	}
+	// A mean that all copies share would add up to more than one has, so it is
+	// taken out of the copies and added once.
+	if (u.fresh || cached_morph_position != u.dc_morph || cached_pulse_width != u.dc_pulse_width) {
+		u.dc_morph = cached_morph_position;
+		u.dc_pulse_width = cached_pulse_width;
+		const bool lower = cached_morph_position <= 0.5f;
+		const float t = lower ? cached_morph_position * 2.0f : (cached_morph_position - 0.5f) * 2.0f;
+		const float weights[3] = { lower ? 1.0f - t : 0.0f, lower ? t : 1.0f - t, lower ? 0.0f : t };
+		const WaveHelper::WaveType types[3] = { bottom_waveform, middle_waveform, top_waveform };
+		u.dc = 0.0f;
+		for (int k = 0; k < 3; k++) {
+			if (weights[k] != 0.0f) {
+				u.dc += weights[k] * WaveHelper::get_wave_mean(types[k], cached_pulse_width);
+			}
+		}
+	}
+	u.fresh = false;
+}
+
+void VAOscillatorEngine::unison_sample(float morph_position, float pulse_width, float &r_left, float &r_right) {
+	Unison &u = *unison;
+	const bool lower = morph_position <= 0.5f;
+	const float t = lower ? morph_position * 2.0f : (morph_position - 0.5f) * 2.0f;
+	const float weights[3] = { lower ? 1.0f - t : 0.0f, lower ? t : 1.0f - t, lower ? 0.0f : t };
+	const WaveHelper::WaveType types[3] = { bottom_waveform, middle_waveform, top_waveform };
+	// Noise has no pitch and the super saw is a stack already: one of each, in
+	// the middle. The others are the copies'.
+	float single = 0.0f;
+	bool copied[3];
+	for (int k = 0; k < 3; k++) {
+		copied[k] = false;
+		if (types[k] == WaveHelper::NOISE) {
+			const float noise = noise_state != 0 ? next_seeded_noise() : get_wave_sample(types[k], pulse_width);
+			single += weights[k] * noise;
+		} else if (weights[k] != 0.0f) {
+			if (types[k] == WaveHelper::SUPER_SAW) {
+				single += weights[k] * get_wave_sample(types[k], pulse_width);
+			} else {
+				copied[k] = true;
+			}
+		}
+	}
+	if (u.steps > 0) {
+		u.steps--;
+		for (int i = 0; i < u.count; i++) {
+			u.left[i] = u.steps == 0 ? u.left_goal[i] : u.left[i] + u.left_step[i];
+			u.right[i] = u.steps == 0 ? u.right_goal[i] : u.right[i] + u.right_step[i];
+		}
+	}
+	float left = 0.0f;
+	float right = 0.0f;
+	for (int i = 0; i < u.count; i++) {
+		const float dt = phase_dt * u.ratio[i];
+		float sample = 0.0f;
+		for (int k = 0; k < 3; k++) {
+			if (!copied[k]) {
+				continue;
+			}
+			sample += weights[k] * (types[k] == WaveHelper::SUB_SQUARE
+									? WaveHelper::get_wave_sample_bl(u.sub_phase[i], types[k], pulse_width, dt * 0.5f)
+									: WaveHelper::get_wave_sample_bl(u.phase[i], types[k], pulse_width, dt));
+		}
+		sample -= u.dc;
+		left += sample * u.left[i];
+		right += sample * u.right[i];
+	}
+	r_left = left + u.dc + single;
+	r_right = right + u.dc + single;
+}
+
+void VAOscillatorEngine::advance_unison(float phase_increment) {
+	Unison &u = *unison;
+	for (int i = 0; i < u.count; i++) {
+		const float step = phase_increment * u.ratio[i];
+		u.phase[i] += step;
+		if (u.phase[i] >= 1.0f) {
+			u.phase[i] -= std::floor(u.phase[i]);
+		}
+		u.sub_phase[i] += step * 0.5f;
+		if (u.sub_phase[i] >= 1.0f) {
+			u.sub_phase[i] -= std::floor(u.sub_phase[i]);
+		}
+	}
+}
+
+void VAOscillatorEngine::next_fade_stereo(float &r_left, float &r_right) {
+	r_right = 0.0f;
+	if (fade_frames > 0) {
+		r_right = unison->fade_right[fade_start];
+		unison->fade_right[fade_start] = 0.0f;
+	}
+	r_left = next_fade_sample();
 }
 
 void VAOscillatorEngine::advance_phases(float phase_increment) {
@@ -155,6 +322,10 @@ void VAOscillatorEngine::set_parameter(const String &name, const Ref<ModulatedPa
 		param_pulse_width = ptr;
 	} else if (name == VASynthConfiguration::PARAM_SEED) {
 		param_seed = ptr;
+	} else if (name == VASynthConfiguration::PARAM_UNISON_DETUNE) {
+		param_unison_detune = ptr;
+	} else if (name == VASynthConfiguration::PARAM_UNISON_SPREAD) {
+		param_unison_spread = ptr;
 	}
 }
 
@@ -180,9 +351,30 @@ PackedFloat32Array VAOscillatorEngine::process_block(int buffer_size, const Ref<
 	return output_buffer;
 }
 
-void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNoteContext> &context, bool use_fast_pitch) {
+void VAOscillatorEngine::render(float *out, int frames, const Ref<SynthNoteContext> &context, bool use_fast_pitch) {
+	if (unison) {
+		render_block<true>(out, nullptr, frames, context, use_fast_pitch);
+	} else {
+		render_block<false>(out, nullptr, frames, context, use_fast_pitch);
+	}
+}
+
+void VAOscillatorEngine::render_stereo(float *left, float *right, int frames, const Ref<SynthNoteContext> &context, bool use_fast_pitch) {
+	if (unison) {
+		render_block<true>(left, right, frames, context, use_fast_pitch);
+	} else {
+		render_block<false>(left, nullptr, frames, context, use_fast_pitch);
+		std::copy(left, left + frames, right);
+	}
+}
+
+template <bool UNISON>
+void VAOscillatorEngine::render_block(float *out, float *right, int buffer_size, const Ref<SynthNoteContext> &context, bool use_fast_pitch) {
 	if (!context.is_valid()) {
 		std::fill(out, out + buffer_size, 0.0f);
+		if (right != nullptr) {
+			std::fill(right, right + buffer_size, 0.0f);
+		}
 		return;
 	}
 	SynthNoteContext *ctx = context.ptr();
@@ -231,6 +423,16 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 		update_now = update_now || bases[k] != mod_bases[k];
 		mod_bases[k] = bases[k];
 	}
+	if constexpr (UNISON) {
+		const float wanted[2] = {
+			param_unison_detune ? param_unison_detune->get_base_value() : 0.0f,
+			param_unison_spread ? param_unison_spread->get_base_value() : 0.0f,
+		};
+		for (int k = 0; k < 2; k++) {
+			update_now = update_now || wanted[k] != unison->bases[k];
+			unison->bases[k] = wanted[k];
+		}
+	}
 
 	// One test in the loop for what a plain note never does: a bad pitch, or the
 	// noise of a seed. A test of its own for the seed measured slower.
@@ -265,6 +467,9 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 				phase_increment = bad_pitch ? 0.0f : phase_dt;
 				unusual = bad_pitch || seeded || glide_frames > 0;
 			}
+			if constexpr (UNISON) {
+				update_unison(context);
+			}
 			ending.judge(ctx, param_amplitude, param_amplitude ? cached_amplitude : 0.0f, sample_rate);
 		}
 		mod_counter = mod_counter + 1 < mod_update_rate ? mod_counter + 1 : 0;
@@ -273,8 +478,18 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 		// After the note only the effects run. The phases stop where it ended.
 		if (ending.is_ended()) {
 			last_gain = 0.0f;
-			const float fading = next_fade_sample();
-			out[i] = chain ? chain->process_sample(fading, context) : fading;
+			if constexpr (UNISON) {
+				float l = 0.0f;
+				float r = 0.0f;
+				next_fade_stereo(l, r);
+				if (chain) {
+					chain->process_stereo(l, r, context);
+				}
+				write_sides(out, right, i, l, r);
+			} else {
+				const float fading = next_fade_sample();
+				out[i] = chain ? chain->process_sample(fading, context) : fading;
+			}
 			current_time += time_increment;
 			continue;
 		}
@@ -283,8 +498,12 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 		// -1 that the output check cannot see. Write NaN instead, so the voice
 		// guard silences and counts it like any other bad sample. The effect
 		// chain is not fed.
-		float sample;
-		if (unlikely(unusual || OutputStage::is_non_finite(cached_pulse_width))) {
+		float sample = 0.0f;
+		bool bad_unison = false;
+		if constexpr (UNISON) {
+			bad_unison = unison->bad;
+		}
+		if (unlikely(unusual || OutputStage::is_non_finite(cached_pulse_width) || bad_unison)) {
 			// A glide moves the pitch every mod_update_rate samples, counted from
 			// its start, so that block sizes do not matter. Its end is exact.
 			if (glide_frames > 0) {
@@ -303,17 +522,45 @@ void VAOscillatorEngine::render(float *out, int buffer_size, const Ref<SynthNote
 				}
 				glide_pos++;
 			}
-			if (bad_pitch || OutputStage::is_non_finite(cached_pulse_width)) {
+			if (bad_pitch || OutputStage::is_non_finite(cached_pulse_width) || bad_unison) {
 				last_gain = 0.0f;
 				out[i] = std::numeric_limits<float>::quiet_NaN();
+				if constexpr (UNISON) {
+					if (right != nullptr) {
+						right[i] = out[i];
+					}
+					advance_unison(phase_increment);
+				}
 				advance_phases(phase_increment);
 				current_time += time_increment;
 				continue;
 			}
-			sample = seeded ? get_seeded_sample(cached_morph_position, cached_pulse_width)
-							: get_morphed_sample(cached_morph_position, cached_pulse_width);
-		} else {
+			if constexpr (!UNISON) {
+				sample = seeded ? get_seeded_sample(cached_morph_position, cached_pulse_width)
+								: get_morphed_sample(cached_morph_position, cached_pulse_width);
+			}
+		} else if constexpr (!UNISON) {
 			sample = get_morphed_sample(cached_morph_position, cached_pulse_width);
+		}
+
+		if constexpr (UNISON) {
+			float l = 0.0f;
+			float r = 0.0f;
+			unison_sample(cached_morph_position, cached_pulse_width, l, r);
+			last_gain = cached_amplitude * velocity * gain;
+			float fade_left = 0.0f;
+			float fade_right = 0.0f;
+			next_fade_stereo(fade_left, fade_right);
+			l = l * last_gain + fade_left;
+			r = r * last_gain + fade_right;
+			if (chain) {
+				chain->process_stereo(l, r, context);
+			}
+			write_sides(out, right, i, l, r);
+			advance_unison(phase_increment);
+			advance_phases(phase_increment);
+			current_time += time_increment;
+			continue;
 		}
 
 		// Apply amplitude (including ADSR envelope)
@@ -354,6 +601,11 @@ void VAOscillatorEngine::restart_note() {
 	cached_amplitude = 0.0f;
 	cached_pulse_width = 0.5f;
 	last_gain = 0.0f; // Nothing of this note has been heard
+	if (unison) {
+		unison->fresh = true;
+		unison->bad = false;
+		unison->steps = 0;
+	}
 }
 
 void VAOscillatorEngine::apply_seed() {
@@ -394,10 +646,22 @@ void VAOscillatorEngine::fade_out_note() {
 	const int length = CLAMP((int)(STEAL_FADE_SECONDS * sample_rate), 1, (int)STEAL_FADE_CAPACITY);
 	for (int i = 0; i < length; i++) {
 		const float weight = 0.5f + 0.5f * std::cos((float)Math::PI * (float)i / (float)length);
+		const int at = (fade_start + i) % STEAL_FADE_CAPACITY;
+		const float increment = OutputStage::is_non_finite(phase_dt) ? 0.0f : phase_dt;
+		if (unison) {
+			float l = 0.0f;
+			float r = 0.0f;
+			unison_sample(cached_morph_position, cached_pulse_width, l, r);
+			steal_fade[at] += l * last_gain * weight;
+			unison->fade_right[at] += r * last_gain * weight;
+			advance_unison(increment);
+			advance_phases(increment);
+			continue;
+		}
 		const float sample = noise_state == 0 ? get_morphed_sample(cached_morph_position, cached_pulse_width)
 											  : get_seeded_sample(cached_morph_position, cached_pulse_width);
-		steal_fade[(fade_start + i) % STEAL_FADE_CAPACITY] += sample * last_gain * weight;
-		advance_phases(OutputStage::is_non_finite(phase_dt) ? 0.0f : phase_dt);
+		steal_fade[at] += sample * last_gain * weight;
+		advance_phases(increment);
 	}
 	fade_frames = MAX(fade_frames, length);
 	last_gain = 0.0f;
@@ -405,6 +669,9 @@ void VAOscillatorEngine::fade_out_note() {
 
 void VAOscillatorEngine::forget_output() {
 	std::fill(steal_fade, steal_fade + STEAL_FADE_CAPACITY, 0.0f);
+	if (unison) {
+		std::fill(unison->fade_right, unison->fade_right + STEAL_FADE_CAPACITY, 0.0f);
+	}
 	fade_start = 0;
 	fade_frames = 0;
 	last_gain = 0.0f;
@@ -447,6 +714,7 @@ Ref<AudioStreamGeneratorEngine> VAOscillatorEngine::duplicate() const {
 
 	// Copy sample rate
 	new_engine->set_sample_rate(get_sample_rate());
+	new_engine->set_unison(get_unison());
 
 	// Copy parameters
 	Dictionary params = get_parameters();

@@ -10,6 +10,7 @@
 		The amplitude parameter normally has an [ADSR] source. Without one the level stays constant and a released note is faded out over 8 ms.
 		A [ModulatedParameter] clamps to 0..1 unless you change [member ModulatedParameter.mod_min] and [member ModulatedParameter.mod_max]; set them to about -24 and 24 on a pitch parameter.
 		Waveform values: 0 Sine, 1 Square, 2 Triangle, 3 Saw, 4 Log Saw, 5 Exp Saw, 6 Pulse, 7 Noise, 8 Super Saw, 9 Sub Square, 10 Pulse Train, 11 Sine Fold, 12 Additive, 13 Sync Saw.
+		[member unison] adds detuned copies of the oscillator for wide sounds.
 		Changes affect voices built afterwards. While notes play, use [method AudioSynthPlayer.set_parameter].
 		Every voice also takes a [code]seed[/code] control (1 to 16777215), which is not a setting of the sound and is not saved. A note with a seed starts from the same oscillator phases, draws the same noise and, unless it took the voice of a note still sounding, starts with empty effects, so it repeats sample for sample, wherever the mixer's blocks fall. For that, a seeded note reads a modulated pitch as often as its other modulated parameters instead of once per block, so its pitch sweeps are smooth. A random modulation source (an [LFO] with the noise wave) still differs every time. Like any control it stays on its voice until set again; 0 turns it off.
 	</description>
@@ -49,6 +50,23 @@
 		</member>
 		<member name="top_waveform" type="int" setter="set_top_waveform" getter="get_top_waveform" enum="WaveHelper.WaveType" default="7">
 			Waveform at position 1. Default Noise.
+		</member>
+		<member name="unison" type="int" setter="set_unison" getter="get_unison" default="1">
+			Copies of the oscillator, 1 to 7, detuned by [member unison_detune] and placed by [member unison_spread]. 1 is the plain oscillator. The [code]Noise[/code] and [code]Super Saw[/code] waveforms are not copied. A [code]Sub Square[/code] copy runs an octave below its note copy.
+			It is fixed when a voice is built: assign the configuration again to change it on a player.
+			Each copy has 1/sqrt(count) of the level, so the loudness stays about that of one oscillator, while peaks can be up to sqrt(count) times higher (7 copies: 2.6 times, 8.5 dB), and more for a lopsided wave such as a narrow pulse. A voice with more than one copy is stereo: its effect chain runs on two channels, so it costs more, also at a spread of 0.
+		</member>
+		<member name="unison_detune" type="float" setter="set_unison_detune" getter="get_unison_detune" default="15.0">
+			Distance in cents, 0 to 100, of the outermost copies from the note. The other copies are evenly between, symmetric around the note; an odd [member unison] has one exactly on it. Default 15. Name for live changes: [code]unison_detune[/code].
+		</member>
+		<member name="unison_detune_modulation" type="ModulatedParameter" setter="set_unison_detune_parameter" getter="get_unison_detune_parameter">
+			Modulation of [member unison_detune], in cents. Set [member ModulatedParameter.mod_max] to 100: a new [ModulatedParameter] stops at 1. [code]null[/code] until this or a detune other than the default is set.
+		</member>
+		<member name="unison_spread" type="float" setter="set_unison_spread" getter="get_unison_spread" default="0.0">
+			How far the copies are spread from left to right, 0 to 1. At 0 both sides are the same; at 1 the lowest copy is hard left and the highest hard right, the others evenly between. The power of the two sides together is the same at every spread. A mono mix (a positional host, [method SynthOfflineRenderer.render_note]) is the mean of the sides, which is up to 3 dB quieter at 1. Name for live changes: [code]unison_spread[/code].
+		</member>
+		<member name="unison_spread_modulation" type="ModulatedParameter" setter="set_unison_spread_parameter" getter="get_unison_spread_parameter">
+			Modulation of [member unison_spread], 0 to 1. [code]null[/code] until this or a spread above 0 is set.
 		</member>
 		<member name="waveform" type="float" setter="set_waveform_base_value" getter="get_waveform_base_value" default="0.5">
 			Base value of [member waveform_modulation]: the morph position, 0 bottom, 0.5 middle, 1 top. Default 0.5.

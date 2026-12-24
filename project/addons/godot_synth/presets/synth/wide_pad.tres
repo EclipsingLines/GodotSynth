@@ -1,0 +1,78 @@
+[gd_resource type="VASynthConfiguration" format=3 uid="uid://cia11btmcg5wm"]
+
+[sub_resource type="ADSR" id="ADSR_4npin"]
+attack = 0.4
+decay = 0.5
+sustain_level = 0.8
+release = 0.9
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_e2n2q"]
+mod_amount = 0.6
+source = SubResource("ADSR_4npin")
+mod_type = 2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_myexe"]
+base_value = 2400.0
+mod_min = 20.0
+mod_max = 20000.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_uyn71"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_qpuel"]
+base_value = 0.2
+
+[sub_resource type="LowPassFilter" id="LowPassFilter_iesi0"]
+cutoff_base_value = 2400.0
+cutoff_parameter = SubResource("ModulatedParameter_myexe")
+resonance_base_value = 0.2
+resonance_parameter = SubResource("ModulatedParameter_qpuel")
+gain_parameter = SubResource("ModulatedParameter_uyn71")
+
+[sub_resource type="EffectChain" id="EffectChain_0rccu"]
+effects = Array[SynthAudioEffect]([SubResource("LowPassFilter_iesi0")])
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_wvtlm"]
+base_value = 0.3
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_r2w0n"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_cp678"]
+base_value = 0.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_qip56"]
+base_value = 18.0
+mod_max = 100.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_525pk"]
+base_value = 0.9
+
+[resource]
+bottom_waveform = 3
+middle_waveform = 3
+top_waveform = 6
+waveform = 0.3
+waveform_modulation = SubResource("ModulatedParameter_wvtlm")
+amplitude_modulation = SubResource("ModulatedParameter_e2n2q")
+pitch_modulation = SubResource("ModulatedParameter_r2w0n")
+pulse_width_modulation = SubResource("ModulatedParameter_cp678")
+unison = 7
+unison_detune = 18.0
+unison_detune_modulation = SubResource("ModulatedParameter_qip56")
+unison_spread = 0.9
+unison_spread_modulation = SubResource("ModulatedParameter_525pk")
+effect_chain = SubResource("EffectChain_0rccu")
+headroom_db = 11.6
+parameters = {
+"amplitude": SubResource("ModulatedParameter_e2n2q"),
+"pitch": SubResource("ModulatedParameter_r2w0n"),
+"pulse_width": SubResource("ModulatedParameter_cp678"),
+"unison_detune": SubResource("ModulatedParameter_qip56"),
+"unison_spread": SubResource("ModulatedParameter_525pk"),
+"waveform": SubResource("ModulatedParameter_wvtlm")
+}
+metadata/synth_note = 60
+metadata/synth_tags = PackedStringArray("synth", "pad", "wide", "sustained")

@@ -58,13 +58,15 @@ All of them follow the note you play. The note below is the one each file is lev
 | `synth/lead_synth` | 72 | Bright lead with vibrato and delay |
 | `synth/pad_synth` | 60 | Slow soft pad |
 | `synth/arpeggiator` | 72 | Plucky voice with delay |
+| `synth/wide_pad` | 60 | Slow pad of seven saws, spread wide |
+| `synth/unison_lead` | 69 | Lead of five detuned voices with a filter sweep |
 | `struck/nylon_string` | 52 | Plucked nylon string |
 | `struck/harp` | 60 | Harp string |
 | `struck/marimba` | 60 | Marimba bar |
 | `struck/bell` | 72 | Long ringing bell |
 | `struck/glass` | 72 | Struck glass |
 
-Each is the same sound as the class of its name (`synth/bass` is `BassPreset`), turned down with `headroom_db` to a common level: held sounds (`pad`, `bass`, `lead`, `wind`) to -19 LUFS, all others to a peak of -10 dBFS. `ui_error`, `laser_beam` and `wind` are a little below that already and are left as they are. The classes are not turned down, so `preset = BassPreset.new()` is louder than the file. How loud a sound is in your game is up to you.
+`wide_pad` and `unison_lead` have no class. Each of the others is the same sound as the class of its name (`synth/bass` is `BassPreset`), turned down with `headroom_db` to a common level: held sounds (`pad`, `bass`, `lead`, `wind`) to -19 LUFS, all others to a peak of -10 dBFS. `ui_error`, `laser_beam` and `wind` are a little below that already and are left as they are. The classes are not turned down, so `preset = BassPreset.new()` is louder than the file. How loud a sound is in your game is up to you.
 
 A project that exports all resources includes these files (about 70 KB). One that exports only selected scenes or resources includes the ones you refer to; add any that you load by a path built in code to the include filter.
 

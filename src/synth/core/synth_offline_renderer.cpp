@@ -23,7 +23,7 @@ std::atomic<int64_t> offline_non_finite_samples{ 0 };
 // Renders one voice into a new buffer. With r_master_flushes, the voice is
 // screened block by block as the live mix does, and the start of every block in
 // which the live mix would flush the master effects is appended to it.
-PackedFloat32Array render_voice(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity, double p_duration, double p_release_at, float p_sample_rate, int p_block_size, double p_tempo, std::vector<int64_t> *r_master_flushes);
+PackedFloat32Array render_voice(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity, double p_duration, double p_release_at, float p_sample_rate, int p_block_size, double p_tempo, std::vector<int64_t> *r_master_flushes, PackedFloat32Array *r_right = nullptr);
 
 } // namespace
 
@@ -48,7 +48,8 @@ PackedVector2Array SynthOfflineRenderer::render_note_stereo(const Ref<SynthConfi
 	ERR_FAIL_COND_V_MSG(!SynthTempo::is_valid(p_tempo), output, "SynthOfflineRenderer: tempo must be between 1 and 1000 BPM.");
 	// The guards count blocks, so render no longer ones than the live mix does.
 	p_block_size = MIN(p_block_size, (int)SynthAudioStreamPlayback::MIX_CHUNK);
-	PackedFloat32Array mono = render_voice(p_config, p_note, p_velocity, p_duration, p_release_at, p_sample_rate, p_block_size, p_tempo, &master_flushes);
+	PackedFloat32Array right_side;
+	PackedFloat32Array mono = render_voice(p_config, p_note, p_velocity, p_duration, p_release_at, p_sample_rate, p_block_size, p_tempo, &master_flushes, &right_side);
 	if (mono.is_empty()) {
 		return output;
 	}
@@ -70,6 +71,16 @@ PackedVector2Array SynthOfflineRenderer::render_note_stereo(const Ref<SynthConfi
 	output.resize(total);
 	Vector2 *dst = output.ptrw();
 	const float *src = mono.ptr();
+	// A stereo voice reaches the bus as two sides beside a silent mono mix, as
+	// in the playback.
+	const float *side_left = nullptr;
+	const float *side_right = nullptr;
+	std::vector<float> silence;
+	if (!right_side.is_empty()) {
+		silence.assign(p_block_size, 0.0f);
+		side_left = src;
+		side_right = right_side.ptr();
+	}
 	std::vector<float> left(p_block_size);
 	std::vector<float> right(p_block_size);
 	const double seconds_per_sample = 1.0 / (double)p_sample_rate;
@@ -90,10 +101,15 @@ PackedVector2Array SynthOfflineRenderer::render_note_stereo(const Ref<SynthConfi
 		}
 		bus.follow_tempo({ tempo, (double)done * seconds_per_sample, done, p_sample_rate });
 		if (!levels->is_empty()) {
-			levels->feed(src + done, nullptr, nullptr, frames, done, p_sample_rate);
+			if (side_left != nullptr) {
+				levels->feed(silence.data(), side_left + done, side_right + done, frames, done, p_sample_rate);
+			} else {
+				levels->feed(src + done, nullptr, nullptr, frames, done, p_sample_rate);
+			}
 			bus.get_context_ptr()->level_map = { done, (double)done * seconds_per_sample, p_sample_rate };
 		}
-		const int bad = bus.process(src + done, left.data(), right.data(), frames, (double)done * seconds_per_sample, seconds_per_sample, true);
+		const int bad = bus.process(side_left != nullptr ? silence.data() : src + done, left.data(), right.data(), frames, (double)done * seconds_per_sample, seconds_per_sample, true,
+				side_left != nullptr ? side_left + done : nullptr, side_right != nullptr ? side_right + done : nullptr);
 		if (bad > 0) {
 			offline_non_finite_samples.fetch_add(bad, std::memory_order_relaxed);
 		}
@@ -121,7 +137,7 @@ PackedFloat32Array SynthOfflineRenderer::render_note(const Ref<SynthConfiguratio
 
 namespace {
 
-PackedFloat32Array render_voice(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity, double p_duration, double p_release_at, float p_sample_rate, int p_block_size, double p_tempo, std::vector<int64_t> *r_master_flushes) {
+PackedFloat32Array render_voice(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity, double p_duration, double p_release_at, float p_sample_rate, int p_block_size, double p_tempo, std::vector<int64_t> *r_master_flushes, PackedFloat32Array *r_right) {
 	PackedFloat32Array output;
 	ERR_FAIL_COND_V_MSG(p_config.is_null(), output, "SynthOfflineRenderer: config is null.");
 	ERR_FAIL_COND_V_MSG(p_sample_rate <= 0.0f, output, "SynthOfflineRenderer: sample_rate must be positive.");
@@ -153,6 +169,14 @@ PackedFloat32Array render_voice(const Ref<SynthConfiguration> &p_config, float p
 	const int64_t total = (int64_t)(p_duration * (double)p_sample_rate);
 	output.resize(total);
 	float *dst = output.ptrw();
+	// The right side of a stereo voice. Without r_right the mean of the two comes out.
+	PackedFloat32Array own_right;
+	PackedFloat32Array *right_side = r_right != nullptr ? r_right : &own_right;
+	float *right = nullptr;
+	if (voice->is_stereo()) {
+		right_side->resize(total);
+		right = right_side->ptrw();
+	}
 
 	const double seconds_per_sample = 1.0 / (double)p_sample_rate;
 	// The first sample at or after release_at, as the mixer's note-off frame.
@@ -176,18 +200,10 @@ PackedFloat32Array render_voice(const Ref<SynthConfiguration> &p_config, float p
 		}
 
 		voice->follow_tempo(tempo, written, p_sample_rate);
-		PackedFloat32Array block = voice->process_block(frames, block_start);
-		const float *src = block.ptr();
-		const int count = MIN(frames, (int)block.size());
-		for (int i = 0; i < count; i++) {
-			dst[written + i] = src[i];
-		}
-		for (int i = count; i < frames; i++) {
-			dst[written + i] = 0.0f;
-		}
+		voice->render(dst + written, frames, block_start, right != nullptr ? right + written : nullptr);
 		if (r_master_flushes) {
 			bool flush = false;
-			const int bad = voice->screen(dst + written, frames, flush);
+			const int bad = voice->screen(dst + written, frames, flush, right != nullptr ? right + written : nullptr);
 			if (flush) {
 				r_master_flushes->push_back(written);
 			}
@@ -196,11 +212,21 @@ PackedFloat32Array render_voice(const Ref<SynthConfiguration> &p_config, float p
 			}
 		}
 		if (!levels->is_empty()) {
-			levels->feed(dst + written, nullptr, nullptr, frames, written, p_sample_rate);
+			if (right != nullptr) {
+				const std::vector<float> silence(frames, 0.0f);
+				levels->feed(silence.data(), dst + written, right + written, frames, written, p_sample_rate);
+			} else {
+				levels->feed(dst + written, nullptr, nullptr, frames, written, p_sample_rate);
+			}
 		}
 		written += frames;
 	}
 
+	if (right != nullptr && r_right == nullptr) {
+		for (int64_t i = 0; i < total; i++) {
+			dst[i] = 0.5f * (dst[i] + right[i]);
+		}
+	}
 	return output;
 }
 
