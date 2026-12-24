@@ -71,13 +71,19 @@ void VAOscillatorEngine::reset_phases() {
 		super_phases[i] = WaveHelper::get_super_saw_start_phase(i);
 	}
 	if (unison) {
-		// Quadratic phases (a Gauss sum): at the start the fundamentals of the
-		// copies add up as unrelated ones do, neither to a peak nor to a hole.
-		const int period = unison->count % 2 == 1 ? unison->count : 2 * unison->count;
-		for (int i = 0; i < unison->count; i++) {
-			unison->phase[i] = (float)((i * i) % period) / (float)period;
-			unison->sub_phase[i] = unison->phase[i];
-		}
+		reset_copy_phases();
+	}
+}
+
+void VAOscillatorEngine::reset_copy_phases() {
+	// Quadratic phases (a Gauss sum): at the start the fundamentals of the
+	// copies add up as unrelated ones do, neither to a peak nor to a hole. Set
+	// relative to the oscillator's own phases, which may have run on.
+	const int period = unison->count % 2 == 1 ? unison->count : 2 * unison->count;
+	for (int i = 0; i < unison->count; i++) {
+		const float offset = (float)((i * i) % period) / (float)period;
+		unison->phase[i] = WaveHelper::wrap_phase(phase + offset);
+		unison->sub_phase[i] = WaveHelper::wrap_phase(sub_phase + offset);
 	}
 }
 
@@ -189,9 +195,7 @@ void VAOscillatorEngine::unison_sample(float morph_position, float pulse_width, 
 			if (!copied[k]) {
 				continue;
 			}
-			sample += weights[k] * (types[k] == WaveHelper::SUB_SQUARE
-									? WaveHelper::get_wave_sample_bl(u.sub_phase[i], types[k], pulse_width, dt * 0.5f)
-									: WaveHelper::get_wave_sample_bl(u.phase[i], types[k], pulse_width, dt));
+			sample += weights[k] * (types[k] == WaveHelper::SUB_SQUARE ? WaveHelper::get_wave_sample_bl(u.sub_phase[i], types[k], pulse_width, dt * 0.5f) : WaveHelper::get_wave_sample_bl(u.phase[i], types[k], pulse_width, dt));
 		}
 		sample -= u.dc;
 		left += sample * u.left[i];
@@ -697,6 +701,11 @@ void VAOscillatorEngine::reset_realtime() {
 void VAOscillatorEngine::note_start() {
 	if (reset_phase_on_note) {
 		reset_phases();
+	} else if (unison) {
+		// Or each note would start wherever the copies had drifted to, louder or
+		// thinner than the last. No click: what still sounds of the note before
+		// has been rendered ahead (fade_out_note).
+		reset_copy_phases();
 	}
 	restart_note();
 	AudioStreamGeneratorEngine::note_start();
