@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SynthStringResonator`, an effect that makes the oscillator the exciter of a string tuned to the note (Karplus-Strong), with `decay`, `damping`, `transpose`, `fine`, `position` and `mix`. It follows glide, pitch modulation and `pitch_scale`. See [String resonator](docs/effects.md#string-resonator) (`tests/test_string_resonator.gd`).
+- `key_tracking` on the filters with a cutoff (all but `FormantFilter`): the cutoff follows the keyboard, at 1 in octaves. Off by default.
+- `SynthNoteContext.get_sounding_note()`: the pitch a note is sounding.
+- Three preset files for the resonator: `synth/plucked_string`, `struck/mallet` and `synth/bowed_string`.
 - Cues: `duck pad by kick to 0.4 over 0.25` dips an instrument on every hit of another and lets it swell back, with no compressor or side-chain bus. The dips are on the exact frame and the same live and rendered offline. `AudioSynthPlayer.schedule_gain_ramp` has a fourth stage (3) for it.
 - A **Sounds** dock in the editor: every synth sound and sound effect recipe of the project with its waveform and tags, to search, filter, hear with one click, drag onto a player and copy out of the addon in one step. The ready-made recipes have tags now. See [The Sounds dock](docs/presets.md#the-sounds-dock) (`tests/test_sound_browser.gd`).
 - Layered sounds: a `SynthLayeredConfiguration` plays up to four sounds (`SynthLayer`: virtual analog or resonator, with key and velocity ranges, `transpose`, `detune`, `volume_db`) as one instrument, with an effect chain on their sum and their parameters as `layer<i>.<name>`. Three preset files: `drums/click_kick`, `synth/sub_pad` and `struck/bell_string`. See [Layered Sounds](docs/engines.md#layered-sounds) `AudioStreamGeneratorEngine` gained `resolve_parameter()` and `duplicate_engine()` (`tests/test_layers.gd`).
