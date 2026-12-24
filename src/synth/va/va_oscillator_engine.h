@@ -5,6 +5,14 @@
 #include "../core/wave_helper.h"
 #include <memory>
 
+// Kept out of line and apart from the code of a plain voice, which measured
+// slower when this code lay among it.
+#if defined(__GNUC__)
+#define SYNTH_COLD __attribute__((noinline, cold))
+#else
+#define SYNTH_COLD
+#endif
+
 namespace godot {
 
 class VAOscillatorEngine : public AudioStreamGeneratorEngine {
@@ -110,6 +118,13 @@ private:
 		float bases[4] = {};
 		bool bad = false; // One of them is NaN or infinite
 
+		// What the unison copies share besides A's mean, taken out of each and
+		// added once: the mean of B as it is played and of A times B; and what
+		// they were worked out from.
+		float mean_b = 0.0f;
+		float mean_ab = 0.0f;
+		float mean_from[5] = { -1.0f, -1.0f, -1.0f, -1.0f, -1.0f };
+
 		float phase[MAX_COPIES] = {};
 		float pending[MAX_COPIES] = {}; // PolyBLEP left for the next sample
 		float last_shift[MAX_COPIES] = {}; // A's phase modulation a sample ago
@@ -118,13 +133,14 @@ private:
 	};
 	// Main thread: makes or drops `extra` as the settings need.
 	void refresh_extra();
-	void update_extra(const Ref<SynthNoteContext> &context);
+	SYNTH_COLD void update_extra(const Ref<SynthNoteContext> &context);
 	void reset_extra_phases();
+	SYNTH_COLD void update_shared_means();
 	void seed_extra();
-	float next_colour(Extra::Noise &p_noise, WaveHelper::WaveType p_type, float p_increment);
-	float next_osc_b(int p_copy, float p_phase_a, float p_increment_a, float p_pulse_width);
+	SYNTH_COLD float next_colour(Extra::Noise &p_noise, WaveHelper::WaveType p_type, float p_increment);
+	SYNTH_COLD float next_osc_b(int p_copy, float p_phase_a, float p_increment_a, float p_pulse_width);
 	// One sample of the oscillators of all copies; moves B on, not A.
-	void extra_sample(float morph_position, float pulse_width, float phase_increment, float &r_left, float &r_right);
+	SYNTH_COLD void extra_sample(float morph_position, float pulse_width, float phase_increment, float &r_left, float &r_right);
 
 	// The render loop. UNISON: two sides into `out` and `right`, or their mean into
 	// `out` when `right` is null. EXTRA: oscillator B or voice noise.

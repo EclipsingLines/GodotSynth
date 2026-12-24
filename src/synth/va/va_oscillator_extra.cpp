@@ -84,12 +84,7 @@ void VAOscillatorEngine::reset_extra_phases() {
 		x.phase[i] = 0.0f;
 		x.pending[i] = 0.0f;
 	}
-	if (unison) {
-		// Each copy's B starts where its A does.
-		for (int i = 0; i < unison->count; i++) {
-			x.phase[i] = unison->phase[i];
-		}
-	}
+	// The copies of a unison voice get theirs with the first sample.
 	x.fresh_phase = true;
 }
 
@@ -137,6 +132,111 @@ void VAOscillatorEngine::update_extra(const Ref<SynthNoteContext> &context) {
 	x.mix = CLAMP(mix, 0.0f, 1.0f);
 	x.ring = CLAMP(ring, 0.0f, 1.0f);
 	x.depth = CLAMP(fm, 0.0f, VASynthConfiguration::MAX_OSC_B_FM) / (float)Math::TAU;
+	if (unison) {
+		update_shared_means();
+	}
+}
+
+// The means of B and of A times B over A's cycle. A synced B is cut off in the
+// middle of its own, and at a whole ratio A times B has a mean that the two
+// means do not give. Integrated between the corners and steps of both waves, so
+// that it follows a sweep smoothly.
+void VAOscillatorEngine::update_shared_means() {
+	Extra &x = *extra;
+	const float pulse_width = CLAMP(cached_pulse_width, 0.01f, 0.99f);
+	const float morph = cached_morph_position;
+	if (OutputStage::is_non_finite(pulse_width) || OutputStage::is_non_finite(morph)) {
+		return;
+	}
+	const float from[5] = { x.ratio, pulse_width, morph, x.ring > 0.0f ? 1.0f : 0.0f, x.mix > 0.0f ? 1.0f : 0.0f };
+	bool same = true;
+	for (int k = 0; k < 5; k++) {
+		same = same && from[k] == x.mean_from[k];
+		x.mean_from[k] = from[k];
+	}
+	if (same) {
+		return;
+	}
+	x.mean_b = 0.0f;
+	x.mean_ab = 0.0f;
+	if (is_any_noise(x.wave) || (x.mix <= 0.0f && x.ring <= 0.0f)) {
+		return;
+	}
+	const WaveHelper::WaveType shape = x.wave == WaveHelper::SUPER_SAW ? WaveHelper::SAW : (x.wave == WaveHelper::SUB_SQUARE ? WaveHelper::SQUARE : x.wave);
+	const float ratio = x.ratio * (x.wave == WaveHelper::SUB_SQUARE ? 0.5f : 1.0f);
+	const float free_b = WaveHelper::get_wave_mean(shape, pulse_width);
+	const float free_ab = unison->dc * free_b;
+
+	// A free B only keeps a relation to A at a whole (or, over two cycles of A,
+	// half) ratio. Close to one, the two means are blended.
+	float at_ratio = ratio;
+	float weight = 1.0f;
+	if (!x.sync) {
+		at_ratio = std::round(ratio * 2.0f) * 0.5f;
+		weight = at_ratio > 0.0f ? MAX(0.0f, 1.0f - std::fabs(ratio - at_ratio) / 0.005f) : 0.0f;
+	}
+	if (weight == 0.0f) {
+		x.mean_b = free_b;
+		x.mean_ab = free_ab;
+		return;
+	}
+
+	const bool lower = morph <= 0.5f;
+	const float t = lower ? morph * 2.0f : (morph - 0.5f) * 2.0f;
+	const float weights[3] = { lower ? 1.0f - t : 0.0f, lower ? t : 1.0f - t, lower ? 0.0f : t };
+	const WaveHelper::WaveType types[3] = { bottom_waveform, middle_waveform, top_waveform };
+	bool sub_a = false;
+	for (int k = 0; k < 3; k++) {
+		sub_a = sub_a || (weights[k] != 0.0f && types[k] == WaveHelper::SUB_SQUARE);
+	}
+	const bool half = !x.sync && std::fabs(at_ratio - std::round(at_ratio)) > 0.25f;
+	const float end = sub_a || half ? 2.0f : 1.0f;
+
+	// The first corner or step after `at` of a wave with this period.
+	const auto corner = [pulse_width](float p_at, float p_period) {
+		const float cycle = std::floor(p_at / p_period);
+		const float width = (cycle + pulse_width) * p_period;
+		return width > p_at + 1.0e-6f ? width : (cycle + 1.0f) * p_period;
+	};
+	static const float nodes[3] = { 0.1127017f, 0.5f, 0.8872983f }; // Gauss-Legendre
+	static const float shares[3] = { 5.0f / 18.0f, 8.0f / 18.0f, 5.0f / 18.0f };
+	float sum_b = 0.0f;
+	float sum_ab = 0.0f;
+	float at = 0.0f;
+	for (int segment = 0; segment < 256 && at < end - 1.0e-6f; segment++) {
+		float to = MIN(MIN(end, at + 0.125f), corner(at, 1.0f));
+		if (sub_a) {
+			to = MIN(to, corner(at, 2.0f));
+		}
+		const float start = x.sync ? std::floor(at + 1.0e-6f) : 0.0f; // Of B's run
+		const float next = start + corner(at - start, 1.0f / at_ratio);
+		if (next > at + 1.0e-6f) {
+			to = MIN(to, next);
+		}
+		if (to <= at) {
+			to = at + 1.0e-4f;
+		}
+		for (int n = 0; n < 3; n++) {
+			const float p = at + (to - at) * nodes[n];
+			const float b = WaveHelper::get_wave_sample((p - start) * at_ratio, shape, pulse_width);
+			const float area = (to - at) * shares[n];
+			sum_b += area * b;
+			if (x.ring <= 0.0f) {
+				continue;
+			}
+			float a = 0.0f;
+			for (int k = 0; k < 3; k++) {
+				if (weights[k] == 0.0f || types[k] == WaveHelper::SUPER_SAW || is_any_noise(types[k])) {
+					continue;
+				}
+				a += weights[k] * (types[k] == WaveHelper::SUB_SQUARE ? WaveHelper::get_wave_sample(p * 0.5f, WaveHelper::SQUARE, pulse_width) : WaveHelper::get_wave_sample(p, types[k], pulse_width));
+			}
+			sum_ab += area * a * b;
+		}
+		at = to;
+	}
+	x.mean_b = free_b + weight * (sum_b / end - free_b);
+	x.mean_ab = free_ab + weight * (sum_ab / end - free_ab);
 }
 
 float VAOscillatorEngine::next_colour(Extra::Noise &p_noise, WaveHelper::WaveType p_type, float p_increment) {
@@ -300,11 +400,21 @@ void VAOscillatorEngine::extra_sample(float morph_position, float pulse_width, f
 
 	const float mix = x.mix;
 	const float ring = x.ring;
-	// The mean the copies share, taken out of each and added once (see update_unison).
+	// The mean the copies share, taken out of each and added once (see
+	// update_unison and update_shared_means).
 	float dc = 0.0f;
+	// Noise of A times noise of B is one for all copies too.
+	float noise_product = 0.0f;
 	if (u != nullptr) {
-		const float dc_b = x.osc_b && mix > 0.0f && !noise_b && x.wave != WaveHelper::SUPER_SAW ? WaveHelper::get_wave_mean(x.wave, pulse_width) : 0.0f;
-		dc = (1.0f - ring) * ((1.0f - mix) * u->dc + mix * dc_b);
+		dc = (1.0f - ring) * ((1.0f - mix) * u->dc + mix * x.mean_b) + ring * x.mean_ab;
+		noise_product = single_a * single_b;
+		if (x.fresh_phase && x.osc_b) {
+			// Each copy's B starts where it would be had it run along with its A.
+			const float ratio = x.ratio * (x.wave == WaveHelper::SUB_SQUARE ? 0.5f : 1.0f);
+			for (int i = 0; i < count; i++) {
+				x.phase[i] = WaveHelper::wrap_phase(u->phase[i] * ratio);
+			}
+		}
 	}
 	float left = 0.0f;
 	float right = 0.0f;
@@ -348,7 +458,7 @@ void VAOscillatorEngine::extra_sample(float morph_position, float pulse_width, f
 		// The crossfade from A to B, then towards A times B.
 		float sample = (1.0f - ring) * ((1.0f - mix) * a + mix * b);
 		if (ring != 0.0f) {
-			sample += ring * (a + single_a) * (b + single_b);
+			sample += ring * ((a + single_a) * (b + single_b) - noise_product);
 		}
 		if (u != nullptr) {
 			sample -= dc;
@@ -361,7 +471,7 @@ void VAOscillatorEngine::extra_sample(float morph_position, float pulse_width, f
 	}
 	x.fresh_phase = false;
 	x.fresh_shift = false;
-	const float singles = dc + (1.0f - ring) * ((1.0f - mix) * single_a + mix * single_b);
+	const float singles = dc + (1.0f - ring) * ((1.0f - mix) * single_a + mix * single_b) + ring * noise_product;
 	r_left = left + singles;
 	r_right = right + singles;
 }

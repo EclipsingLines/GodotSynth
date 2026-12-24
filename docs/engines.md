@@ -130,7 +130,7 @@ func _ready() -> void:
 
 - **FM.** Sines, `osc_b_mix` 0 and `osc_b_fm` above 0 make a two-operator FM voice; `osc_b_pitch` sets the ratio (12 is 2:1, 19.02 is 3:1). B is the modulator as it sounds, whatever the mix. The smoothing of A's saw and square steps follows the speed of the modulated phase; the FM spectrum itself can still alias at high indexes and notes. Super Saw with unison is not modulated.
 - **Sync.** The restart is smoothed, which lowers aliasing by 12 to 18 dB against a plain reset in measurements at notes near 1 and 2 kHz. A high B on a high note still aliases.
-- **Waveforms.** `pulse_width` shapes B as well. Super Saw on B is one saw, Sub Square is a square an octave below B, and noise has no phase to sync.
+- **Waveforms.** `pulse_width` shapes B as well. Super Saw on B is one saw, Sub Square is a square an octave below B, and noise has no phase to sync. With sync and B at A's pitch or below, B does not get through its cycle: much of what is left is a constant offset, and a Sub Square never falls, which leaves only the offset.
 - **Unison.** Each copy has its own A and B, so a synced or FM sound can be stacked. Noise (of A or B) is not copied.
 - **Cost.** B is computed for every unison copy, so the cost grows with the count.
 

@@ -37,6 +37,25 @@ func lfo(rate: float) -> LFO:
 	source.rate = rate
 	return source
 
+# The inspector strips a group's prefix from the names; nothing may be left empty.
+func test_labels() -> void:
+	var prefix := ""
+	var groups := 0
+	var bad: Array[String] = []
+	for info: Dictionary in VASynthConfiguration.new().get_property_list():
+		if info.usage & PROPERTY_USAGE_GROUP:
+			prefix = info.hint_string
+			groups += int(info.name in ["Unison", "Oscillator B"])
+		elif info.usage & PROPERTY_USAGE_CATEGORY:
+			prefix = ""
+		elif not prefix.is_empty():
+			var name: String = info.name
+			if not name.begins_with(prefix) and not prefix.begins_with(name):
+				prefix = "" # The group ends here
+			elif name.trim_prefix(prefix).is_empty():
+				bad.append(name)
+	check("inspector: every property of the two groups has a label", groups == 2 and bad.is_empty(), "%d groups, %s" % [groups, bad])
+
 # A sound with `wave` in all three slots.
 func sound(wave: int) -> VASynthConfiguration:
 	var config := VASynthConfiguration.new()
@@ -228,8 +247,9 @@ func test_off_and_alone() -> void:
 			"%f %f" % [tone(both, 440.0), tone(both, 880.0)])
 	var sub := render(dual(SINE, SUB_SQUARE, {"osc_b_mix": 1.0}))
 	check("B: a sub square is an octave down", tone(sub, 220.0) > 0.4 and tone(sub, 440.0) < 0.02)
+	# At half the sample rate a sine that starts at 0 is sampled at its zeros only.
 	var top := render(dual(SINE, SINE, {"osc_b_mix": 1.0, "osc_b_pitch": 48.0}), 0.2, 108.0)
-	check("B: above half the sample rate it stays finite", finite(top) and rms(top) <= LEVEL * 1.01, str(rms(top)))
+	check("B: stops at half the sample rate", finite(top) and rms(top) < 0.01, str(rms(top)))
 
 func test_sync() -> void:
 	for ratio: float in [2.3, 6.7]:
@@ -278,10 +298,47 @@ func test_ring_and_fm() -> void:
 			found.append(level)
 			ok = ok and absf(level - bessel[k]) < 0.015
 	check("fm: the sidebands of index 2", ok, str(found))
+	check("ring: A's noise is in it", rms(render(dual(NOISE, SINE, {"osc_b_ring": 1.0}))) > 0.1)
 	for wave: int in [SAW, SQUARE, SUB_SQUARE, SUPER_SAW, TRIANGLE]:
 		var deep := render(dual(wave, SINE, {"osc_b_mix": 0.0, "osc_b_fm": 12.0, "osc_b_pitch": 19.0}), 0.3, 96.0)
 		check("fm: wave %d at index 12 stays in range" % wave, finite(deep) and step(deep) <= 6.0 * LEVEL and rms(deep) > 0.01 and rms(deep) < 2.0 * LEVEL,
 				"%f %f" % [step(deep), rms(deep)])
+
+func test_fm_smoothing() -> void:
+	# Both at one pitch, so every sideband is a harmonic and the rest is aliasing.
+	# With a step width that ignores the modulation it is above -15 dB.
+	for wave: int in [SAW, SQUARE]:
+		var config := tuned(dual(wave, SINE, {"osc_b_mix": 0.0, "osc_b_fm": 5.0}), 446.0)
+		var level := aliasing(render(config), 446.0)
+		print("  fm on wave %d: aliasing %.1f dB" % [wave, level])
+		check("fm: the steps of wave %d are smoothed at the speed of the read phase" % wave, level < -20.0, str(level))
+
+# 1 copy against 2 to 7: the mean stays, and so does the level.
+func test_unison_mean() -> void:
+	var cases: Array = [
+		["synced saw +7", SINE, SAW, {"osc_b_mix": 1.0, "osc_b_sync": true, "osc_b_pitch": 7.0}],
+		["synced square +7", SINE, SQUARE, {"osc_b_mix": 1.0, "osc_b_sync": true, "osc_b_pitch": 7.0}],
+		["synced sine -12", SINE, SINE, {"osc_b_mix": 1.0, "osc_b_sync": true, "osc_b_pitch": -12.0}],
+		["synced sub square +17", SINE, SUB_SQUARE, {"osc_b_mix": 1.0, "osc_b_sync": true, "osc_b_pitch": 17.0}],
+		["ring of sines at 0", SINE, SINE, {"osc_b_ring": 1.0}],
+		["ring of saws at an octave", SAW, SAW, {"osc_b_ring": 1.0, "osc_b_pitch": 12.0}],
+		["ring of squares, synced +7", SQUARE, SQUARE, {"osc_b_ring": 1.0, "osc_b_sync": true, "osc_b_pitch": 7.0}],
+		["saws an octave apart", SAW, SAW, {"osc_b_pitch": 12.0}],
+		["ring of noise and noise", NOISE, PINK, {"osc_b_ring": 1.0}],
+	]
+	for entry: Array in cases:
+		var one := render(dual(entry[1], entry[2], entry[3]), 2.0, 57.0)
+		var means: Array[float] = []
+		var levels: Array[float] = []
+		var ok := true
+		for count in range(2, 8):
+			var settings: Dictionary = (entry[3] as Dictionary).duplicate()
+			settings["unison"] = count
+			var out := render(dual(entry[1], entry[2], settings), 2.0, 57.0)
+			means.append(snappedf((mean(out) - mean(one)) / LEVEL, 0.001))
+			levels.append(snappedf(20.0 * log(rms(out) / rms(one)) / log(10.0), 0.01))
+			ok = ok and absf(means.back()) < 0.05 and absf(levels.back()) < 1.0
+		check("unison: %s keeps its mean and level" % entry[0], ok, "mean %s, dB %s" % [means, levels])
 
 func test_unison_and_glide() -> void:
 	var config := dual(SINE, SINE, {"osc_b_mix": 1.0, "osc_b_pitch": 12.0, "unison": 3, "unison_detune": 100.0})
@@ -344,6 +401,8 @@ func test_seed_and_voices() -> void:
 	check("seed: without one every note differs", render(sound(PINK), 0.1) != render(sound(PINK), 0.1))
 	check("seed: block sizes agree without a seed too", render(dual(SAW, SAW, {"osc_b_sync": true, "osc_b_pitch": 9.0}), 0.3, 50.0, 0.2, 64)
 			== render(dual(SAW, SAW, {"osc_b_sync": true, "osc_b_pitch": 9.0}), 0.3, 50.0, 0.2, 733))
+
+	check("seed: B has noise of its own", play(dual(PINK, PINK, {"osc_b_mix": 1.0}), seeded, 0.3) != one)
 
 	# A single voice is taken over: the old note fades out under the new one.
 	var calm := dual(SINE, SINE, {"osc_b_pitch": 7.0})
@@ -475,8 +534,9 @@ func slope(samples: PackedFloat32Array) -> float:
 		sum_xx += band * band
 	return (6.0 * sum_xy - sum_x * sum_y) / (6.0 * sum_xx - sum_x * sum_x)
 
-func noise(wave: int, seconds: float, note := 60.0) -> PackedFloat32Array:
-	var config := sound(wave)
+func noise(wave: int, seconds: float, note := 60.0, config: VASynthConfiguration = null) -> PackedFloat32Array:
+	if config == null:
+		config = sound(wave)
 	config.amplitude_modulation = param(1.0)
 	var out := PackedFloat32Array()
 	for frame in play(config, [[note, 0.0, seconds, {"seed": 5}]], seconds):
@@ -485,8 +545,8 @@ func noise(wave: int, seconds: float, note := 60.0) -> PackedFloat32Array:
 
 # Samples each value of the pitched noise is held. A held random value's
 # autocorrelation falls by 1 / length for every sample of lag.
-func held(note: float) -> float:
-	var samples := noise(PITCHED, 4.0, note)
+func held(note: float, config: VASynthConfiguration = null) -> float:
+	var samples := noise(PITCHED, 4.0, note, config)
 	var correlation: Array[float] = []
 	for lag: int in [3, 7]:
 		var sum := 0.0
@@ -511,6 +571,10 @@ func test_noise() -> void:
 	var high := held(57.0)
 	print("  pitched: held %.1f samples at note 45, %.1f at note 57" % [low, high])
 	check("noise: pitched holds a sixteenth of the note's period", absf(low - 25.0) < 3.0 and absf(high - 12.5) < 1.5, "%f %f" % [low, high])
+	var spans: Array[float] = []
+	for pitch: float in [0.0, 12.0]:
+		spans.append(held(45.0, dual(SINE, PITCHED, {"osc_b_mix": 1.0, "osc_b_pitch": pitch})))
+	check("noise: pitched noise on B follows B's pitch", absf(spans[0] - 25.0) < 3.0 and absf(spans[1] - 12.5) < 1.5, str(spans))
 	var pitched := 20.0 * log(rms(noise(PITCHED, 2.0, 57.0)) / white) / log(10.0)
 	check("noise: pitched is about as loud as white", absf(pitched) < 2.0, str(pitched))
 	check("noise: B can be pitched noise", rms(render(dual(SINE, PITCHED, {"osc_b_mix": 1.0}), 0.2)) > 0.15)
@@ -524,9 +588,12 @@ func test_noise() -> void:
 		check("noise: an LFO of wave %d steps the same each time" % wave, finite(out) and out == render(config, 1.0))
 
 func _initialize() -> void:
+	test_labels()
 	test_off_and_alone()
 	test_sync()
 	test_ring_and_fm()
+	test_fm_smoothing()
+	test_unison_mean()
 	test_unison_and_glide()
 	test_seed_and_voices()
 	test_block_invariance()

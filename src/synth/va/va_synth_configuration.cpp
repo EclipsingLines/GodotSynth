@@ -83,7 +83,9 @@ void VASynthConfiguration::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "pulse_width_modulation", PROPERTY_HINT_RESOURCE_TYPE, "ModulatedParameter"),
 			"set_pulse_width_parameter", "get_pulse_width_parameter");
 
-	ADD_GROUP("Unison", "unison");
+	// The prefixes end in "_": a property that is the prefix itself would have no
+	// label in the inspector.
+	ADD_GROUP("Unison", "unison_");
 	ClassDB::bind_method(D_METHOD("set_unison", "count"), &VASynthConfiguration::set_unison);
 	ClassDB::bind_method(D_METHOD("get_unison"), &VASynthConfiguration::get_unison);
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "unison", PROPERTY_HINT_RANGE, "1,7,1"), "set_unison", "get_unison");
@@ -101,7 +103,7 @@ void VASynthConfiguration::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_unison_spread_parameter"), &VASynthConfiguration::get_unison_spread_parameter);
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "unison_spread_modulation", PROPERTY_HINT_RESOURCE_TYPE, "ModulatedParameter"),
 			"set_unison_spread_parameter", "get_unison_spread_parameter");
-	ADD_GROUP("Oscillator B", "osc_b");
+	ADD_GROUP("Oscillator B", "osc_b_");
 	ClassDB::bind_method(D_METHOD("set_osc_b", "enabled"), &VASynthConfiguration::set_osc_b);
 	ClassDB::bind_method(D_METHOD("get_osc_b"), &VASynthConfiguration::get_osc_b);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "osc_b"), "set_osc_b", "get_osc_b");
