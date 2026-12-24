@@ -301,6 +301,12 @@ func _queue(request: Dictionary, own: int, on_frame: int, grid: bool) -> String:
 	waiting.append({"frame": on_frame, "note": note, "grid": grid})
 	return ""
 
+## The music now runs on another clock: what was measured against the old one says nothing.
+## Notes that wait stay queued.
+func music_changed() -> void:
+	_apart.clear()
+	_tempo.clear()
+
 ## Stops every player, dropping the notes that wait.
 func stop() -> void:
 	drop_freed()
