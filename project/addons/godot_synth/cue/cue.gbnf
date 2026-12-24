@@ -2,7 +2,7 @@ root        ::= item*
 item        ::= blank | stmt-line | state-block
 blank       ::= sp comment? nl
 stmt-line   ::= stmt sp comment? nl
-stmt        ::= tempo | seed | let | param | transition | stinger | bind
+stmt        ::= tempo | seed | let | param | transition | stinger | bind | key | chords
 
 tempo       ::= "tempo" sp1 number (sp1 int "/" int)?
 seed        ::= "seed" sp1 int
@@ -11,10 +11,15 @@ param       ::= "param" sp1 ident (sp1 range)? sp "=" sp number
 transition  ::= "transition" sp1 (ident | "*") sp "->" sp ident (sp1 "on" sp1 quant)? (sp1 "fade" sp1 number)? (sp1 "sync")? (sp1 "skip" sp1 "outro")? (sp1 "fill" sp1 expr)?
 stinger     ::= "stinger" sp1 ident (sp1 "on" sp1 quant)? (sp1 "len" sp1 number)? sp ":" sp expr
 bind        ::= "bind" sp1 ident "." ident sp "<-" sp ident (sp1 range)?
+key         ::= "key" sp1 scalename
+chords      ::= "chords" sp1 string
+scalename   ::= [a-zA-Z] [a-zA-Z0-9#]* ":" [a-zA-Z]+
 range       ::= number ".." number
 quant       ::= "now" | "beat" | "bar" | int sp1 ("bars" | "beats")
 
-state-block ::= "state" sp1 ident sp ":" sp comment? nl entry (entry | blank)*
+state-block ::= "state" sp1 ident sp ":" sp comment? nl own-key? own-chords? entry (entry | blank)*
+own-key     ::= "  key" sp1 scalename sp comment? nl
+own-chords  ::= "  chords" sp1 string sp comment? nl
 entry       ::= layer | group | section
 layer       ::= "  " expr sp comment? nl
 group       ::= "  layer" sp1 ident sp1 "when" sp1 ident sp ("<" | ">") sp number (sp1 "margin" sp1 number)? (sp1 "fade" sp1 number)? sp ":" sp comment? nl member (member | blank)*

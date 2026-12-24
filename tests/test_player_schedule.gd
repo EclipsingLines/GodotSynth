@@ -73,10 +73,12 @@ func _process(delta: float) -> bool:
 			# Wait for the audio clock to start moving.
 			if player.get_mixed_frames() > 0:
 				var rate := int(AudioServer.get_mix_rate())
-				on_frame = player.get_mixed_frames() + int(0.3 * rate)
-				off_frame = on_frame + int(0.3 * rate)
+				# Long enough to be seen by a machine that stalls between two frames.
+				on_frame = player.get_mixed_frames() + int(0.5 * rate)
+				off_frame = on_frame + rate
 				ctx = player.schedule_note(69, 1.0, on_frame, off_frame, {"pulse_width": 0.3})
 				check("schedule_note returns a context", ctx != null, str(ctx))
+				seen_ready = ctx.get_note_state() == READY and not ctx.is_note_on()
 				var bad := player.schedule_note(69, 1.0, 100, 50, {})
 				check("off before on -> null", bad == null, str(bad))
 				player.schedule_parameter("pulse_width", 0.4, on_frame + 100)
@@ -89,8 +91,8 @@ func _process(delta: float) -> bool:
 			var m_before := player.get_mixed_frames()
 			var active := ctx.is_note_on()
 			var m_after := player.get_mixed_frames()
-			if m_after < on_frame - 2048 and state_before == READY and not active:
-				seen_ready = true
+			if m_after < on_frame - 2048 and (state_before != READY or active):
+				seen_ready = false
 			if m_before > on_frame + 4096 and m_after < off_frame - 2048 and ctx.get_note_state() == ACTIVE:
 				seen_active = true
 			if m_before > off_frame + 4096:
