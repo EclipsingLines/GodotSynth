@@ -88,11 +88,13 @@ func play(name: String, config: SynthConfiguration, rate: int, changes := {}) ->
 	store("%s_%d" % [name, rate], mixer.render(rate * 3 / 2).to_byte_array())
 
 func presets(rate: int) -> void:
-	for base: String in ["VASynthPreset", "ResonatorSynthPreset"]:
+	for base: String in ["VASynthPreset", "ResonatorSynthPreset", "SynthDrumPreset"]:
 		var classes := Array(ClassDB.get_inheriters_from_class(base))
 		classes.sort()
 		for cls: String in classes:
 			var config: SynthConfiguration = VASynthConfiguration.new() if base == "VASynthPreset" else ResonatorSynthConfiguration.new()
+			if base == "SynthDrumPreset":
+				config = SynthDrumConfiguration.new()
 			config.set_preset(ClassDB.instantiate(cls))
 			render("preset_%s" % cls, config, 60, rate, 2.0, 1.0)
 			play("preset_play_%s" % cls, config, rate)

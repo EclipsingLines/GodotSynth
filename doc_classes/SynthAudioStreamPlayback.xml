@@ -27,6 +27,18 @@
 				Number of output samples the clip stage has limited.
 			</description>
 		</method>
+		<method name="get_dsp_load" qualifiers="const">
+			<return type="float" />
+			<description>
+				The time rendering takes as a share of the time the sound lasts (see [method AudioSynthPlayer.get_dsp_load]). 0 when the playback has not rendered for half a second, and for one used with [method render_offline].
+			</description>
+		</method>
+		<method name="get_dsp_load_peak" qualifiers="const">
+			<return type="float" />
+			<description>
+				The largest load of one block over the last 0.5 to 1 s of sound. 0 under the same conditions as [method get_dsp_load].
+			</description>
+		</method>
 		<method name="get_late_event_count" qualifiers="const">
 			<return type="int" />
 			<description>

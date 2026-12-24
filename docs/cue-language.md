@@ -452,7 +452,7 @@ Every diagnostic is `{code, message, line, col, severity}` with 1-based line and
 | `W_OUTRO_NEVER` | An outro that cannot play: the cue has no other state, or every transition out of this one says `skip outro`. |
 | `W_CATALOG` | Given when a cue is loaded or rendered, not by `cue_check`: a control of an instrument it plays has a `target` the sound does not have, or a catalog of your own given as `CuePlayer.catalog` or `--catalog` has an unknown key or control name. |
 
-`tools/cue_check.gd` prints one JSON line per file, and `tools/cue_render.gd` renders a cue plus a scenario to WAV.
+`tools/cue_check.gd` prints one JSON line per file, and `tools/cue_render.gd` renders a cue plus a scenario to WAV, and with `--midi` writes what it played to a [MIDI file](midi.md).
 
 ## 8. Instruments
 

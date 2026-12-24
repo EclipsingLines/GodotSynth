@@ -436,7 +436,14 @@ func check_player() -> void:
 	check("ready-made recipes make no players before their first shot", player.get_child_count(true) == 0, str(player.get_child_count(true)))
 	var a := player.play("coin", {"seed": 8})
 	check("play returns the seed", a == 8, str(a))
-	check("a shot too soon is not played", player.play("coin") == -1 and player.get_active_shot_count("coin") == 1)
+	# With the longest interval there is: a slow machine can take longer than the ready-made 0.03 s for one shot.
+	var strict := new_player()
+	var sparse := SynthSfxRecipe.new()
+	sparse.configuration = VASynthConfiguration.new()
+	sparse.min_interval = 1.0
+	var first := strict.play(sparse)
+	check("a shot too soon is not played", first >= 0 and strict.play(sparse) == -1 and strict.get_active_shot_count(sparse) == 1, str(first))
+	strict.free()
 	check("another recipe is not held back", player.play("jump") >= 0)
 	var made := player.get_child_count(true)
 	check("a first shot makes that recipe's players only", made == 2, str(made))
@@ -637,7 +644,7 @@ func check_player_limits() -> void:
 	check("mutate with amount 0 is an exact copy", copied.is_empty(), copied)
 
 # Frames of one recipe's shot, taken from the bus it plays on.
-func capture_shot(player: SynthSfxPlayer, capture: AudioEffectCapture, name: String, shot_seed: int) -> PackedVector2Array:
+func capture_shot(player: SynthSfxPlayer, capture: AudioEffectCapture, name: Variant, shot_seed: int) -> PackedVector2Array:
 	capture.clear_buffer()
 	player.play(name, {"seed": shot_seed})
 	var frames := PackedVector2Array()
@@ -691,6 +698,23 @@ func check_live_playback() -> void:
 		baked.resize(SR / 2)
 		baked = from_first_sound(baked)
 		check("live playback is the baked sound", difference(first, baked) < 1.0e-6, str(difference(first, baked)))
+	# A drum's noise follows the shot's seed too, also on a voice used again, with
+	# what its chorus kept of the shot before.
+	var clap := SynthSfxRecipe.new()
+	clap.configuration = load("res://addons/godot_synth/presets/drums/clap.tres").duplicate(true)
+	var chain := EffectChain.new()
+	chain.add_effect(Chorus.new())
+	clap.configuration.effect_chain = chain
+	clap.max_shots = 1 # Four voices: the fifth shot takes the first one again.
+	var claps: Array[PackedVector2Array] = []
+	for shot in 6:
+		await create_timer(1.5).timeout # What sounded before is over.
+		claps.append(await capture_shot(player, capture, clap, 7))
+	var worst := 0.0
+	var whole := claps.all(func(c: PackedVector2Array) -> bool: return c.size() > 4100)
+	for shot in range(1, 6):
+		worst = maxf(worst, difference(claps[0], claps[shot]) if whole else INF)
+	check("live: a drum repeats its seed on used voices", whole and peak_of(claps[0]) > 0.02 and worst == 0.0, "%f apart" % worst)
 	player.free()
 	await process_frame
 	AudioServer.remove_bus(index)

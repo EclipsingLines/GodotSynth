@@ -212,7 +212,7 @@ All three follow the note's own time, so every note starts them again. A source 
 
 **Random.** `smooth` draws a soft line through the values instead of holding each one; without it, a jump on a volume clicks. The values come from `seed`, the note and the number of the value, not from a random generator:
 
-- `seed` 0: each note of a player differs from the one before. The same series comes again after a restart, and on another player with the same sound: that is what lets a render (`SynthOfflineMixer`, `SynthOfflineRenderer`) play exactly what the game plays. For different series, give each player its own sound with another `seed` (the next point), or send a `seed` control with the notes (virtual analog). A note sent with a `seed` control repeats by that seed; the resonator takes none.
+- `seed` 0: each note of a player differs from the one before. The same series comes again after a restart, and on another player with the same sound: that is what lets a render (`SynthOfflineMixer`, `SynthOfflineRenderer`) play exactly what the game plays. For different series, give each player its own sound with another `seed` (the next point), or send a `seed` control with the notes (virtual analog and drums). A note sent with a `seed` control repeats by that seed; the resonator takes none.
 - `seed` 1 or more: every note has the same values, on every player. Two sources with the same seed and rate move together.
 
 On a mono voice a new note with a new attack has its own values; a legato note that takes over keeps those of the sounding note, so the sound does not jump.
@@ -476,7 +476,7 @@ While the sounding note is released and others are held, the voice goes back to 
 
 A context that is released while another note is held is finished at once. Do not call `note_on()` on it again, it would not be heard: take a new one with `get_context()`.
 
-`stop_all_notes()` releases the sounding note and finishes the held ones. Mono and legato notes are never counted as stolen. `note_off()` called on such a note's context reads as done at once and is heard from the next mixed block, never from the middle of one. Only the virtual analog engine glides. Resonator voices can not take over without a new attack, since a plucked string or struck object can not be retuned cleanly. A note returned to starts from the sound's own settings: per-note controls it had are gone.
+`stop_all_notes()` releases the sounding note and finishes the held ones. Mono and legato notes are never counted as stolen. `note_off()` called on such a note's context reads as done at once and is heard from the next mixed block, never from the middle of one. Only the virtual analog engine glides. Resonator voices can not take over without a new attack, since a plucked string or struck object can not be retuned cleanly. Drum voices do not either: each note is a new hit, with its own attack. A note returned to starts from the sound's own settings: per-note controls it had are gone.
 
 ### Engines
 

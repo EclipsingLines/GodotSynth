@@ -29,6 +29,7 @@ Ref<SynthAudioEffect> LowPassFilter::duplicate() const {
         }
     }
     
+    new_filter->set_key_tracking(get_key_tracking());
     new_filter->set_sample_rate(sample_rate);
 
     return new_filter;

@@ -30,7 +30,7 @@ func check(name: String, ok: bool, detail: String = "") -> void:
 
 func preset_classes() -> Array[String]:
 	var found: Array[String] = []
-	for base: String in ["VASynthPreset", "ResonatorSynthPreset"]:
+	for base: String in ["VASynthPreset", "ResonatorSynthPreset", "SynthDrumPreset"]:
 		for type: String in ClassDB.get_inheriters_from_class(base):
 			# The plain default is what a new configuration holds, not a sound to pick.
 			if type != "VADefaultPreset":
@@ -49,7 +49,9 @@ func preset_files() -> Array[String]:
 
 func from_class(type: String) -> SynthConfiguration:
 	var config: SynthConfiguration
-	if ClassDB.is_parent_class(type, "ResonatorSynthPreset"):
+	if ClassDB.is_parent_class(type, "SynthDrumPreset"):
+		config = SynthDrumConfiguration.new()
+	elif ClassDB.is_parent_class(type, "ResonatorSynthPreset"):
 		config = ResonatorSynthConfiguration.new()
 	else:
 		config = VASynthConfiguration.new()
@@ -81,7 +83,7 @@ func comparisons() -> Array[Array]:
 	var found: Array[Array] = []
 	var files := preset_files()
 	for type: String in preset_classes():
-		var wanted := type.trim_suffix("Preset").to_snake_case() + ".tres"
+		var wanted := type.trim_prefix("Synth").trim_suffix("Preset").to_snake_case() + ".tres"
 		var matches := files.filter(func(path: String) -> bool: return path.get_file() == wanted)
 		if matches.size() == 1:
 			found.append([type, matches[0], int(load(matches[0]).get_meta("synth_note", 60))])

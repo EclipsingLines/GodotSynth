@@ -50,6 +50,8 @@ navbar_list:
     url: /effects
   - title: Positional Audio
     url: /positional-audio
+  - title: MIDI
+    url: /midi
   - title: GitHub
     url: https://github.com/EclipsingLines/GodotSynth
 

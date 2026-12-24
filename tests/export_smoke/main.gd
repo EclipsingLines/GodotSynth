@@ -12,7 +12,7 @@ const RATE := 44100.0
 const BY_PATH := "res://smoke/by_path.cue"
 const WATCHDOG_SEC := 60.0
 const CLASSES: Array[String] = ["AudioSynthPlayer", "SynthNoteContext", "SynthOfflineRenderer",
-		"VASynthConfiguration", "ResonatorSynthConfiguration", "ModulatedParameter", "ADSR", "LFO",
+		"VASynthConfiguration", "ResonatorSynthConfiguration", "SynthDrumConfiguration", "ModulatedParameter", "ADSR", "LFO",
 		"EffectChain", "LowPassFilter", "DelayEffect", "Chorus", "ClipDistortion", "Reverb"]
 ## Fewer ready presets than this means the class list is wrong, not that all of them work.
 const MIN_PRESETS := 20
@@ -118,7 +118,11 @@ func _check_presets() -> void:
 		if not ClassDB.is_parent_class(name, "SynthPreset") or not ClassDB.can_instantiate(name):
 			continue
 		var preset: Object = ClassDB.instantiate(name)
-		var kind := "ResonatorSynthConfiguration" if ClassDB.is_parent_class(name, "ResonatorSynthPreset") else "VASynthConfiguration"
+		var kind := "VASynthConfiguration"
+		if ClassDB.is_parent_class(name, "ResonatorSynthPreset"):
+			kind = "ResonatorSynthConfiguration"
+		elif ClassDB.is_parent_class(name, "SynthDrumPreset"):
+			kind = "SynthDrumConfiguration"
 		var config: Object = ClassDB.instantiate(kind)
 		if preset == null or config == null:
 			broken.append(name)

@@ -4,6 +4,7 @@
 #include "../effects/effect_chain.h"
 #include "modulated_parameter.h"
 #include "synth_level_tap.h"
+#include "synth_load_meter.h"
 #include "synth_macros.h"
 #include "synth_master_bus.h"
 #include "synth_meter.h"
@@ -100,6 +101,24 @@ public:
 	// A gain ramp that arrives late is shortened to end on time, but not below this.
 	static const int LATE_GAIN_RAMP_FRAMES = 256;
 
+	// The sum over the playbacks of the process (see SynthStats). The counters
+	// include those of playbacks that have been freed.
+	struct Totals {
+		double dsp_load = 0.0;
+		double dsp_load_peak = 0.0;
+		int64_t voices = 0;
+		int64_t playbacks = 0; // Rendering now
+		int64_t stolen_notes = 0;
+		int64_t late_events = 0;
+		int64_t clipped_samples = 0;
+		int64_t non_finite_samples = 0;
+		int64_t ramp_overflows = 0;
+		int64_t pending_events = 0;
+
+		void add_counters(const SynthAudioStreamPlayback &p_playback);
+	};
+	static Totals get_totals();
+
 private:
 	Ref<AudioStreamGenerator> generator;
 
@@ -108,6 +127,12 @@ private:
 	// Kept in start order (index 0 is the oldest), fixed size, no allocation.
 	Ref<SynthVoice> active_voices[MAX_ACTIVE_VOICES];
 	int active_voice_count = 0;
+	std::atomic<int> voices_published{ 0 }; // Copy of active_voice_count for other threads
+
+	SynthLoadMeter load_meter;
+	// Set by render_offline(): its blocks are not timed, so no load and no totals.
+	std::atomic<bool> offline{ false };
+	std::atomic<bool> retired{ false }; // See retire()
 
 	// Note event ring buffer. Multiple producers (serialised by
 	// `producer_mutex`, never taken on the audio thread), single lock-free
@@ -342,6 +367,9 @@ public:
 	// Main thread, with AudioServer::lock() held, when another playback takes over
 	// this player's macro values. abandon() does it too.
 	void release_macros();
+	// The player has started another one (play() again): this one fades out and
+	// leaves the live values of the totals. Its counters stay in them.
+	void retire() { retired.store(true, std::memory_order_relaxed); }
 	bool is_abandoned() const { return abandoned; }
 
 	// Main thread. p_hosted: a host plays this synth. p_gain: the player's volume,
@@ -454,6 +482,12 @@ public:
 	// p_source; null or empty removes it). Returns false if the queue is full.
 	bool set_master_effect_chain(const Ref<EffectChain> &p_source);
 	int get_active_voice_count() const;
+
+	// The cost of rendering (see SynthLoadMeter), and the voices: 0 once the
+	// playback has not rendered for a while, and for offline rendering.
+	float get_dsp_load() const { return load_meter.get_load(SynthLoadMeter::now_nsec()); }
+	float get_dsp_load_peak() const { return load_meter.get_peak(SynthLoadMeter::now_nsec()); }
+	int get_sounding_voice_count() const { return load_meter.is_live(SynthLoadMeter::now_nsec()) ? voices_published.load(std::memory_order_relaxed) : 0; }
 };
 
 } // namespace godot

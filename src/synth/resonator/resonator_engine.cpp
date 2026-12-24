@@ -623,7 +623,7 @@ void ResonatorEngine::finish_note(SynthNoteContext *p_context) {
 	std::fill(mode_x, mode_x + RESONATOR_MODES, 0.0f);
 	std::fill(mode_y, mode_y + RESONATOR_MODES, 0.0f);
 	if (p_context->get_is_note_on()) {
-		p_context->start_release(p_context->get_absolute_time());
+		p_context->end_note(); // Not a release: mono's held notes end with it.
 	}
 	// The voice sets this once per block; a note ending inside a block must not
 	// skip its effect tail.
@@ -680,6 +680,7 @@ void ResonatorEngine::render(float *out, int frames, const Ref<SynthNoteContext>
 				releasing = ctx->is_note_off();
 
 				const float semitones = note - 69.0f + pitch_offset + read_parameter(RESONATOR_PITCH, context);
+				ctx->set_sounding_note(semitones + 69.0f);
 				const float hertz = use_fast_pitch ? 440.0f * PitchHelper::fast_pitch_extended(semitones)
 												   : 440.0f * std::pow(2.0f, semitones / 12.0f);
 				// Range: see docs/engines.md.

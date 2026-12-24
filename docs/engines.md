@@ -35,7 +35,7 @@ Pulse width controls the length of the pulse or square wave.
 
 ### Oscillator Phase
 
-A configuration's `reset_phase_on_note` property (off by default) restarts the oscillators at the same phase on every note, so repeated hits, such as a kick drum, begin the same way. When it is off, a reused voice's oscillators carry on from where they stopped. `KickDrumPreset` turns it on. Noise is random either way, and effects keep their state across notes, unless a note is sent with a `seed` control (see [Sound Effects](sound-effects.html)). A player passes a change on to the voices it already has.
+A configuration's `reset_phase_on_note` property (off by default) restarts the oscillators at the same phase on every note, so repeated hits, such as a kick drum, begin the same way. When it is off, a reused voice's oscillators carry on from where they stopped. `KickDrumPreset` turns it on. Noise is random either way, and effects keep their state across notes, unless a note is sent with a `seed` control (virtual analog and [drums](#drum-engine); see [Sound Effects](sound-effects.html)). A player passes a change on to the voices it already has.
 
 ### Unison
 
@@ -155,13 +155,141 @@ func _ready() -> void:
 
 - **Ranges** are looked at when a note starts. A note that no layer plays is over at once and holds no voice. A layer that does not play costs nothing. In legato, a note that takes over keeps the layers of the note before, also across a split.
 - **What counts from where.** Each layer's own `effect_chain` runs on its voices, then the layered sound's `effect_chain` on their sum. `master_effect_chain`, `headroom_db`, `soft_clip`, `voice_mode`, `glide_time`, `glide_mode` and `output_bus` are read from the layered sound only: those of the layers' sounds are **ignored**. `mod_update_rate` and `reset_phase_on_note` are each layer's own.
-- **Names.** `layer0.pitch`, `layer1.fx0.cutoff`, `layer0.amplitude.source.release`, `layer1.decay.note` and so on; `layer<i>.volume` is `volume_db` as a linear gain: one value, so what `set_parameter()` sets is what `volume_db` reads and what is saved. `fx0.cutoff` is the outer chain. `pitch` bends all layers by semitones (it is not saved in the resource; a `SynthSfxRecipe` uses it). `seed` repeats the whole note, each layer with its own noise. `pan`, `glide`, `macro.<name>` and tempo work as for a plain sound. `set_parameter()` writes into the layer's resource, which a preset file shares with everyone who loads it.
+- **Names.** `layer0.pitch`, `layer1.fx0.cutoff`, `layer0.amplitude.source.release`, `layer1.decay.note` and so on; `layer<i>.volume` is `volume_db` as a linear gain: one value, so what `set_parameter()` sets is what `volume_db` reads and what is saved. `fx0.cutoff` is the outer chain. `pitch` bends all layers by semitones (it is not saved in the resource; a `SynthSfxRecipe` uses it). `seed` repeats the whole note, each layer with its own noise (virtual analog and drum layers; a resonator layer sounds the same without it). `pan`, `glide`, `macro.<name>` and tempo work as for a plain sound. `set_parameter()` writes into the layer's resource, which a preset file shares with everyone who loads it.
 - **A sounding note.** Changes of its `velocity` and `articulation` reach the layers as in a plain sound; which layers play was decided by the velocity it started with.
 - **Voices.** A voice holds all layers: polyphony counts notes, not layers, and CPU grows with the layers that play. A stolen voice fades every layer. A voice with a unison layer is stereo.
 - **Limits.** Glide needs every layer to be virtual analog, and with a resonator layer `VOICE_LEGATO` starts a new attack. Changes to a layer (ranges, transpose, `volume_db`, its sound) reach voices made afterwards: assign the configuration again. The inspector's play strip does that by itself.
 - **Cues.** A catalog `config` entry may be a layered sound. Name the targets yourself (`"target": "layer0.fx0.cutoff"`): the envelope controls that a plain patch gets on its own (`attack`, `release`, ...) are not added.
 
 The preset files `drums/click_kick`, `synth/sub_pad` and `struck/bell_string` are layered sounds.
+
+## Drum Engine
+
+`SynthDrumConfiguration` is a drum synth: pick a `model`, turn a few knobs, and give it to an `AudioSynthPlayer`, a layer or a [bake](sound-effects.html#bake-to-files).
+
+```gdscript
+var kick := SynthDrumConfiguration.new()
+kick.model = SynthDrumEngine.MODEL_KICK
+kick.decay = 0.5
+kick.drive = 0.3
+synth.configuration = kick
+synth.get_context().note_on_deferred(36, 0.9)  # no note-off needed
+```
+
+Or start from a preset (`kick.preset = SynthKickPunchPreset.new()`), or drop a file of `addons/godot_synth/presets/drums/` on a player.
+
+### A beat
+
+One player holds the whole kit as [layers](#layered-sounds), each on its own key, so every hit is on the same clock. Attach to a `Node` and run.
+
+```gdscript
+extends Node
+
+const BPM := 110.0
+const KIT := "res://addons/godot_synth/presets/drums/"
+# Key on the kit: preset file, its natural note, one bar of sixteenths.
+const BEAT := {
+	36: ["kick_punch", 36, "x.....x.x......."],
+	38: ["snare_tight", 48, "....x.......x..."],
+	42: ["closed_hat", 60, "x.x.x.x.x.x.x.x."],
+	39: ["clap", 60, "...............x"],
+}
+
+var player := AudioSynthPlayer.new()
+var next_bar := 0
+
+func _ready() -> void:
+	var layers: Array[SynthLayer] = []
+	for key: int in BEAT:
+		var layer := SynthLayer.new()
+		layer.configuration = load(KIT + BEAT[key][0] + ".tres")
+		layer.key_low = key
+		layer.key_high = key
+		layer.transpose = BEAT[key][1] - key
+		layers.append(layer)
+	var kit := SynthLayeredConfiguration.new()
+	kit.layers = layers
+	kit.headroom_db = 6.0
+	player.configuration = kit
+	add_child(player)
+
+func _process(_delta: float) -> void:
+	var rate := AudioServer.get_mix_rate()
+	var sixteenth := int(rate * 60.0 / BPM / 4.0)
+	var now := player.get_mixed_frames()
+	if next_bar < now:
+		next_bar = now + int(0.1 * rate)
+	# Each bar is scheduled a moment before it starts.
+	while next_bar < now + int(0.2 * rate):
+		for key: int in BEAT:
+			for step in 16:
+				if BEAT[key][2][step] == "x":
+					player.schedule_note(key, 0.9, next_bar + step * sixteenth, -1)
+		next_bar += 16 * sixteenth
+```
+
+### In a cue
+
+The built-in cue catalog keeps its own `kick`, `snare` and `hat`. Add the drum engine's sounds to [your project's catalog](cue-language.html), which also gets their files into an export:
+
+```json
+{
+	"version": 1,
+	"instruments": {
+		"clap": {
+			"config": "res://addons/godot_synth/presets/drums/clap.tres",
+			"role": "drums",
+			"default_note": 60,
+			"controls": {
+				"decay": {"target": "decay.note", "lo": 0.005, "hi": 6, "curve": "linear", "out_lo": 0.005, "out_hi": 6}
+			}
+		}
+	}
+}
+```
+
+### Parameters
+
+All models have the same names, each with a base value (`decay`) and a `ModulatedParameter` (`decay_modulation`), so `set_parameter()`, ramps, note controls, LFOs and macros reach them.
+
+| Parameter | Range | Meaning |
+|---|---|---|
+| `amplitude` | 0..1 | Output level. |
+| `decay` | 0.005..6 s | Time to fall by 60 dB. The hit ends at 1.5 times this, very short ones later (see below). |
+| `tone` | 0..1 | Darker to brighter. A soft hit is a little darker. |
+| `snap` | 0..1 | Share of click or noise. |
+| `sweep` | 0..1 | How far above its pitch a hit starts (kick, tom, snare). |
+| `pitch` | -24..24 | Semitones added to the note: the tuning knob. |
+| `drive` | 0..1 | Soft saturation; the decay time stays. |
+
+| Model | Natural note | `decay` | `tone` | `snap` | `sweep` | `pitch` |
+|---|---|---|---|---|---|---|
+| Kick | 36 (50 Hz) | body | click and overtone | click level | start of the drop, up to 7x | the drum |
+| Snare | 48 (180 Hz) | noise; the body is 0.6 times | noise band | noise against body | small drop | body modes |
+| Closed, open hat | 60 | ring | filters | noise against metal | - | metal |
+| Clap | 60 | tail after the bursts | noise band | bursts against tail | - | - |
+| Tom | 45 (110 Hz) | body | overtone and click | click level | gentle drop | the drum |
+| Rimshot | 60 | both modes | balance of the modes | click level | - | modes |
+| Cowbell | 60 (540, 800 Hz) | ring | band | attack accent | - | oscillators |
+| Cymbal | 60 | low band; the high band is 0.35 times | filters | noise against metal | - | metal |
+
+The kick follows the note from 50 Hz at 36, which is 4.7 semitones under the same note on a bass (65.4 Hz): to put a kick in the bass's tuning, set `pitch` to 4.65. The tom is at concert pitch.
+
+Changing `model` keeps the values; the presets hold values that suit each.
+
+### Behaviour
+
+- **One-shot.** A hit rings to its own end. Note-off does not cut it, so a short sequencer step cannot shorten a kick. The voice is free after 1.5 times `decay`, where the sound is 90 dB down. A very short hit takes about 0.1 s, however short its `decay`, while the filter that removes DC settles; `SynthOfflineRenderer` and baking hear the whole of it.
+- The note sets the pitch: an octave up from the natural note doubles it.
+- Kick and tom start at the same phase every time. Noise differs from hit to hit on one voice, and an offline render of the same sound is the same every time.
+- A `seed` control (1 to 16777215) picks the noise, and a [random source](modulation.html) with `seed` 0 follows it: the same seed repeats a hit sample for sample, on whatever voice: a seeded hit starts with empty voice effects. The exception is one that takes the voice of a hit still sounding, which keeps the effects as they are so that nothing clicks. Like any control it stays on its voice until set again; 0 turns it off. A `SynthSfxRecipe` and a bake with `takes` send one with every shot. The cowbell has no noise for a seed to change.
+- In mono and legato a hit that rings out ends the notes held under it too. A note-off while another note is held goes back to that note and strikes it, as with any sound.
+- A stolen voice fades what it played over a few milliseconds.
+- `amplitude`, `tone`, `snap` and `drive` can change while a hit rings: they move to the new value over a few milliseconds, without a click. A new hit starts at its values at once, and an `ADSR` on one of them is followed as it is.
+- An `ADSR` on `amplitude` can gate a hit. Once it has released to 0 the hit ends and the voice is free (with `mod_type` Absolute, `mod_min` 0 and not inverted).
+- The hats' peak level depends on the sample rate: against 44.1 kHz it is up to 6 dB lower at 22.05 kHz and up to 4.5 dB higher at 96 kHz.
+- Hats, cymbal and cowbell use band-limited (polyBLEP) squares. At 44.1 kHz the aliases of the closed hat are 37 dB or more under its strongest harmonic, those of the cowbell 66 dB.
+- There are no choke groups yet: a closed hat does not stop an open one.
 
 ## Physical Modelling: Strings and Struck Objects
 

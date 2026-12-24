@@ -10,6 +10,8 @@ func _ready() -> void:
 	synth = AudioSynthPlayer.new()
 	synth.configuration = sound
 	add_child(synth)
+	# A MIDI keyboard plays the same sound.
+	synth.add_child(SynthMidiInput.new())
 	for key in %HBoxContainer.get_children():
 		if key is PianoKey:
 			key.trigger_note.connect(play_note)

@@ -170,6 +170,8 @@ void SynthLayeredEngine::render_chunk(float *left, float *right, int frames, con
 	}
 
 	ctx->set_has_active_tail(sounding || has_effects());
+	// For the effects on the sum of the layers.
+	ctx->set_sounding_note(ctx->get_note() + pitch_offset + (param_pitch != nullptr ? param_pitch->get_base_value() : 0.0f) + glide_offset);
 	EffectChain *chain = effect_chain.is_valid() ? effect_chain.ptr() : nullptr;
 	const bool stereo_chain = right != nullptr;
 	double time = start;

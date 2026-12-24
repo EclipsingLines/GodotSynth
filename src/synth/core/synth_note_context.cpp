@@ -33,6 +33,7 @@ void SynthNoteContext::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_note", "note"), &SynthNoteContext::set_note);
 	ClassDB::bind_method(D_METHOD("get_note"), &SynthNoteContext::get_note);
+	ClassDB::bind_method(D_METHOD("get_sounding_note"), &SynthNoteContext::get_sounding_note);
 
 	ClassDB::bind_method(D_METHOD("set_velocity", "velocity"), &SynthNoteContext::set_velocity);
 	ClassDB::bind_method(D_METHOD("get_velocity"), &SynthNoteContext::get_velocity);
@@ -509,6 +510,7 @@ void SynthNoteContext::reset() {
 	is_note_triggered = false;
 	ended_held = false;
 	glide_offset = 0.0f;
+	sounding_note = NAN;
 	value_id = 0;
 
 	// Reset to READY state
