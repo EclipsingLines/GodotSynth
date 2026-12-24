@@ -321,9 +321,14 @@ func test_letting_go() -> void:
 	check("a freed node releases its notes", await released(note) and stopped == [60])
 	check("the other keeps its own", SynthMidiInput.get_user_count() == 1 and await held(player, twin))
 
+	stopped.clear()
 	paused = true
-	check("pausing the tree releases", await released(twin) and other.get_held_notes().is_empty())
+	await process_frame
+	check("pausing the tree releases", other.get_held_notes().is_empty() and stopped == [60], str(stopped))
 	paused = false
+	# A paused player may take the note off in only once it mixes again.
+	check("and its voice is released", await released(twin))
+	check("with nothing left sounding", await silent())
 
 	on(60)
 	note = voices(other)[60]
@@ -500,6 +505,14 @@ func test_mod_wheel() -> void:
 	config.macros = [macro] as Array[SynthMacro]
 	var player := make_player(config)
 	var input := make_input(player)
+	input.mod_wheel_target = &"brightness"
+	player.set_macro("brightness", 0.5)
+	cc(121, 0)
+	await process_frame
+	check("CC 121 leaves the target of an unused mod wheel", is_equal_approx(player.get_macro("brightness"), 0.5),
+			str(player.get_macro("brightness")))
+	player.set_macro("brightness", 0.0)
+	input.mod_wheel_target = &""
 	cc(1, 127)
 	await process_frame
 	check("no target, no change", player.get_macro("brightness") == 0.0)
@@ -510,6 +523,11 @@ func test_mod_wheel() -> void:
 	cc(1, 0)
 	await process_frame
 	check("and back", player.get_macro("brightness") == 0.0)
+	cc(1, 127)
+	await process_frame
+	cc(121, 0)
+	await process_frame
+	check("CC 121 puts the mod wheel back", player.get_macro("brightness") == 0.0, str(player.get_macro("brightness")))
 
 	# A parameter: it reaches the note that sounds and leaves the sound itself alone.
 	input.mod_wheel_target = &"amplitude"
