@@ -9,8 +9,11 @@
 // slower when this code lay among it.
 #if defined(__GNUC__)
 #define SYNTH_COLD __attribute__((noinline, cold))
+// What runs every sample: apart too, but not optimised for size.
+#define SYNTH_APART __attribute__((noinline))
 #else
 #define SYNTH_COLD
+#define SYNTH_APART
 #endif
 
 namespace godot {
@@ -137,10 +140,10 @@ private:
 	void reset_extra_phases();
 	SYNTH_COLD void update_shared_means();
 	void seed_extra();
-	SYNTH_COLD float next_colour(Extra::Noise &p_noise, WaveHelper::WaveType p_type, float p_increment);
-	SYNTH_COLD float next_osc_b(int p_copy, float p_phase_a, float p_increment_a, float p_pulse_width);
+	SYNTH_APART float next_colour(Extra::Noise &p_noise, WaveHelper::WaveType p_type, float p_increment);
+	SYNTH_APART float next_osc_b(int p_copy, float p_phase_a, float p_increment_a, float p_pulse_width);
 	// One sample of the oscillators of all copies; moves B on, not A.
-	SYNTH_COLD void extra_sample(float morph_position, float pulse_width, float phase_increment, float &r_left, float &r_right);
+	SYNTH_APART void extra_sample(float morph_position, float pulse_width, float phase_increment, float &r_left, float &r_right);
 
 	// The render loop. UNISON: two sides into `out` and `right`, or their mean into
 	// `out` when `right` is null. EXTRA: oscillator B or voice noise.

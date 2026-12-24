@@ -320,8 +320,9 @@ func test_unison_mean() -> void:
 		["synced square +7", SINE, SQUARE, {"osc_b_mix": 1.0, "osc_b_sync": true, "osc_b_pitch": 7.0}],
 		["synced sine -12", SINE, SINE, {"osc_b_mix": 1.0, "osc_b_sync": true, "osc_b_pitch": -12.0}],
 		["synced sub square +17", SINE, SUB_SQUARE, {"osc_b_mix": 1.0, "osc_b_sync": true, "osc_b_pitch": 17.0}],
-		["ring of sines at 0", SINE, SINE, {"osc_b_ring": 1.0}],
-		["ring of saws at an octave", SAW, SAW, {"osc_b_ring": 1.0, "osc_b_pitch": 12.0}],
+		["synced triangle +9", SINE, 2, {"osc_b_mix": 1.0, "osc_b_sync": true, "osc_b_pitch": 9.0}],
+		["ring of sines, synced at 0", SINE, SINE, {"osc_b_ring": 1.0, "osc_b_sync": true}],
+		["ring of saws, synced at an octave", SAW, SAW, {"osc_b_ring": 1.0, "osc_b_sync": true, "osc_b_pitch": 12.0}],
 		["ring of squares, synced +7", SQUARE, SQUARE, {"osc_b_ring": 1.0, "osc_b_sync": true, "osc_b_pitch": 7.0}],
 		["saws an octave apart", SAW, SAW, {"osc_b_pitch": 12.0}],
 		["ring of noise and noise", NOISE, PINK, {"osc_b_ring": 1.0}],
@@ -339,6 +340,63 @@ func test_unison_mean() -> void:
 			levels.append(snappedf(20.0 * log(rms(out) / rms(one)) / log(10.0), 0.01))
 			ok = ok and absf(means.back()) < 0.05 and absf(levels.back()) < 1.0
 		check("unison: %s keeps its mean and level" % entry[0], ok, "mean %s, dB %s" % [means, levels])
+
+# Pulse Train and Sync Saw have steps inside their cycle: synced too, their mean
+# is left as that of a whole cycle.
+func test_unison_many_steps() -> void:
+	for wave: int in [10, 13]:
+		for entry: Array in [[31.0, 0.5], [12.0, 0.8]]:
+			var means: Array[float] = []
+			for count: int in [1, 7]:
+				var config := dual(SINE, wave, {"osc_b_mix": 1.0, "osc_b_sync": true, "osc_b_pitch": entry[0], "unison": count})
+				config.pulse_width_modulation = param(entry[1])
+				means.append(mean(render(config, 2.0, 57.0)) / LEVEL)
+			check("unison: synced wave %d at %+.0f gains no offset" % [wave, entry[0]], absf(means[1] - means[0]) < 0.05, str(means))
+
+# Without sync nothing is predicted: 7 copies have at most the offset that
+# copies in step add up to.
+func test_unison_free_ring() -> void:
+	var cases: Array = [["ring after a change of pitch to 0", SINE, {"osc_b_pitch": 7.0}, [["osc_b_pitch", 0.0, 0.5]]]]
+	for wave: int in [SINE, SQUARE, SAW]:
+		cases.append(["ring with FM on wave %d" % wave, wave, {"osc_b_fm": 2.0}, []])
+	cases.append(["ring of sines 3 cents apart", SINE, {"osc_b_pitch": 0.03}, []])
+	cases.append(["ring of squares 3 cents apart", SQUARE, {"osc_b_pitch": 0.03}, []])
+	for entry: Array in cases:
+		var means: Array[float] = []
+		for count: int in [1, 7]:
+			var settings: Dictionary = (entry[2] as Dictionary).duplicate()
+			settings.merge({"osc_b_ring": 1.0, "unison": count})
+			var out := play(dual(entry[1], entry[1], settings), [[57, 0.0, 2.0]], 2.0, entry[3])
+			var sum := 0.0
+			for i in range(int(0.6 * SR), out.size()):
+				sum += 0.5 * (out[i].x + out[i].y)
+			means.append(sum / (out.size() - int(0.6 * SR)) / LEVEL)
+		check("unison: %s gains no offset" % entry[0], absf(means[1]) <= sqrt(7.0) * absf(means[0]) + 0.05, str(means))
+
+# The largest move of what is below about 60 Hz within 5 ms.
+func low_jump(samples: PackedFloat32Array) -> float:
+	var coefficient := 1.0 - exp(-TAU * 60.0 / SR)
+	var first := 0.0
+	var second := 0.0
+	var low := PackedFloat32Array()
+	for v in samples:
+		first += coefficient * (v - first)
+		second += coefficient * (first - second)
+		low.append(second)
+	var top := 0.0
+	for i in range(int(0.2 * SR), low.size()):
+		top = maxf(top, absf(low[i] - low[i - 220]))
+	return top
+
+func test_unison_synced_sweep() -> void:
+	for wave: int in [SAW, SQUARE, 10, 13]:
+		var jumps: Array[float] = []
+		for count: int in [1, 7]:
+			var config := dual(SINE, wave, {"osc_b_mix": 1.0, "osc_b_sync": true, "unison": count})
+			config.osc_b_pitch_modulation = param(13.0, -48.0, 48.0, lfo(1.0), 9.0)
+			jumps.append(low_jump(render(config, 1.5, 57.0)) / LEVEL)
+		print("  sweep of wave %d: low band moves %f with 1 copy, %f with 7" % [wave, jumps[0], jumps[1]])
+		check("unison: a sweep of synced wave %d makes no jumps in the low band" % wave, jumps[1] <= 1.5 * jumps[0] + 0.02, str(jumps))
 
 func test_unison_and_glide() -> void:
 	var config := dual(SINE, SINE, {"osc_b_mix": 1.0, "osc_b_pitch": 12.0, "unison": 3, "unison_detune": 100.0})
@@ -594,6 +652,9 @@ func _initialize() -> void:
 	test_ring_and_fm()
 	test_fm_smoothing()
 	test_unison_mean()
+	test_unison_many_steps()
+	test_unison_free_ring()
+	test_unison_synced_sweep()
 	test_unison_and_glide()
 	test_seed_and_voices()
 	test_block_invariance()

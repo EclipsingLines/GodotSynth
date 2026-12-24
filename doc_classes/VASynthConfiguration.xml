@@ -54,7 +54,7 @@
 			The [ModulatedParameter] behind [member osc_b_pitch]: an envelope or LFO here sweeps a sync lead. Set [member ModulatedParameter.mod_min] and [member ModulatedParameter.mod_max] to -48 and 48.
 		</member>
 		<member name="osc_b_ring" type="float" setter="set_osc_b_ring" getter="get_osc_b_ring" default="0.0">
-			Crossfade from the mix of A and B (0) to A times B (1), which holds the sums and differences of their frequencies. Default 0. Name for live changes: [code]osc_b_ring[/code].
+			Crossfade from the mix of A and B (0) to A times B (1), which holds the sums and differences of their frequencies. Default 0. In unison without [member osc_b_sync], ring at a whole ratio of the pitches can have a constant offset that adds up over the copies: put a [HighPassFilter] on the voice, or turn sync on. Name for live changes: [code]osc_b_ring[/code].
 		</member>
 		<member name="osc_b_ring_modulation" type="ModulatedParameter" setter="set_osc_b_ring_parameter" getter="get_osc_b_ring_parameter">
 			The [ModulatedParameter] behind [member osc_b_ring], with its modulation source and range.
