@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthDrumConfiguration" inherits="SynthConfiguration" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		A drum: kick, snare, hats, clap, tom, rimshot, cowbell or cymbal.
+	</brief_description>
+	<description>
+		Pick a [member model], turn the parameters and assign it to an [AudioSynthPlayer], or use it as a layer of a [SynthLayeredConfiguration]. Every parameter has a base value ([member decay]) and a [ModulatedParameter] ([member decay_modulation]), and its name works with [method AudioSynthPlayer.set_parameter], [method AudioSynthPlayer.schedule_parameter] and note controls.
+		A hit is a one-shot: it needs no note-off and a note-off does not shorten it. It ends by itself after 1.5 times [member decay]. A velocity of 0 ends at once.
+		The note sets the pitch. Each model has a natural note: kick 36, snare 48, tom 45, all others 60.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_base_value" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="index" type="int" />
+			<description>
+				Returns the base value of a parameter. It backs the number properties. The index is 0 pitch, 1 amplitude, 2 decay, 3 tone, 4 snap, 5 sweep, 6 drive.
+			</description>
+		</method>
+		<method name="get_modulation" qualifiers="const">
+			<return type="ModulatedParameter" />
+			<param index="0" name="index" type="int" />
+			<description>
+				Returns the [ModulatedParameter] of a parameter. It backs the [code]*_modulation[/code] properties. The index is 0 pitch, 1 amplitude, 2 decay, 3 tone, 4 snap, 5 sweep, 6 drive.
+			</description>
+		</method>
+		<method name="set_base_value">
+			<return type="void" />
+			<param index="0" name="index" type="int" />
+			<param index="1" name="value" type="float" />
+			<description>
+				Sets the base value of a parameter. The index is 0 pitch, 1 amplitude, 2 decay, 3 tone, 4 snap, 5 sweep, 6 drive.
+			</description>
+		</method>
+		<method name="set_modulation">
+			<return type="void" />
+			<param index="0" name="index" type="int" />
+			<param index="1" name="param" type="ModulatedParameter" />
+			<description>
+				Replaces the [ModulatedParameter] of a parameter. A null value is ignored. The index is 0 pitch, 1 amplitude, 2 decay, 3 tone, 4 snap, 5 sweep, 6 drive.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="amplitude" type="float" setter="set_base_value" getter="get_base_value" default="1.0">
+			Output level, 0 to 1.
+		</member>
+		<member name="amplitude_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] behind [member amplitude]: give it an LFO, a macro or another source.
+		</member>
+		<member name="decay" type="float" setter="set_base_value" getter="get_base_value" default="0.4">
+			Seconds for the hit to fall by 60 dB (0.005 to 6). The hit ends at 1.5 times this, at -90 dB; the clap counts from the end of its bursts. On the snare the drum body is shorter (0.6 times), on the cymbal the highest band (0.35 times).
+		</member>
+		<member name="decay_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] behind [member decay]: give it an LFO, a macro or another source.
+		</member>
+		<member name="drive" type="float" setter="set_base_value" getter="get_base_value" default="0.0">
+			Soft saturation of the sound, before its envelope, so the decay time stays. 0 is off.
+		</member>
+		<member name="drive_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] behind [member drive]: give it an LFO, a macro or another source.
+		</member>
+		<member name="effect_chain" type="EffectChain" setter="set_effect_chain" getter="get_effect_chain">
+			Effects on each voice.
+		</member>
+		<member name="model" type="int" setter="set_model" getter="get_model" enum="SynthDrumEngine.Model" default="0">
+			Which drum. It does not change the parameter values; the presets set values that suit each model. Set it before assigning the configuration to a player.
+		</member>
+		<member name="parameters" type="Dictionary" setter="" getter="get_parameters" overrides="SynthConfiguration" default="{}" />
+		<member name="pitch" type="float" setter="set_base_value" getter="get_base_value" default="0.0">
+			Semitones added to the note (-24 to 24). Every model except the clap has a pitch; on the hats and the cymbal it moves the metal oscillators, not their filters.
+		</member>
+		<member name="pitch_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] behind [member pitch]: give it an LFO, a macro or another source.
+		</member>
+		<member name="preset" type="SynthDrumPreset" setter="set_preset" getter="get_preset">
+			Assigning a [SynthDrumPreset] copies its model and values into this configuration and drops earlier modulation. It reads back as null.
+		</member>
+		<member name="snap" type="float" setter="set_base_value" getter="get_base_value" default="0.5">
+			The share of the attack or noise: click on kick, tom, rimshot and cowbell; noise against the drum body on the snare; noise against the metal on hats and cymbal; bursts against tail on the clap.
+		</member>
+		<member name="snap_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] behind [member snap]: give it an LFO, a macro or another source.
+		</member>
+		<member name="sweep" type="float" setter="set_base_value" getter="get_base_value" default="0.5">
+			Kick, tom and snare: how far above its pitch a hit starts before it drops. Other models ignore it.
+		</member>
+		<member name="sweep_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] behind [member sweep]: give it an LFO, a macro or another source.
+		</member>
+		<member name="tone" type="float" setter="set_base_value" getter="get_base_value" default="0.5">
+			Darker (0) to brighter (1): the click of a kick or tom and their overtone, the noise band of a snare or clap, the filters of the hats, cymbal and cowbell, the balance of a rimshot's two modes. A soft hit is a little darker.
+		</member>
+		<member name="tone_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] behind [member tone]: give it an LFO, a macro or another source.
+		</member>
+	</members>
+</class>

@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthDrumEngine" inherits="AudioStreamGeneratorEngine" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		The voice of a [SynthDrumConfiguration].
+	</brief_description>
+	<description>
+		Made by [method SynthOfflineRenderer.render_note], players and mixers from a [SynthDrumConfiguration]; you do not normally make one. A hit is timed from its note-on and ignores note-off.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="clone" qualifiers="const">
+			<return type="AudioStreamGeneratorEngine" />
+			<description>
+				Returns a copy of this engine with its own parameters and effects.
+			</description>
+		</method>
+		<method name="get_mod_update_rate" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns how many samples pass between reads of the parameters.
+			</description>
+		</method>
+		<method name="get_model" qualifiers="const">
+			<return type="int" enum="SynthDrumEngine.Model" />
+			<description>
+				Returns which drum this voice plays.
+			</description>
+		</method>
+		<method name="get_parameter" qualifiers="const">
+			<return type="ModulatedParameter" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Returns the parameter of this name, or null.
+			</description>
+		</method>
+		<method name="get_parameters" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns all parameters by name.
+			</description>
+		</method>
+		<method name="set_mod_update_rate">
+			<return type="void" />
+			<param index="0" name="rate" type="int" />
+			<description>
+				Sets how many samples pass between reads of the parameters, 1 to 64.
+			</description>
+		</method>
+		<method name="set_model">
+			<return type="void" />
+			<param index="0" name="model" type="int" enum="SynthDrumEngine.Model" />
+			<description>
+				Sets which drum this voice plays. A sounding hit stops.
+			</description>
+		</method>
+		<method name="set_parameter">
+			<return type="void" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="param" type="ModulatedParameter" />
+			<description>
+				Sets the parameter of this name.
+			</description>
+		</method>
+	</methods>
+	<constants>
+		<constant name="MODEL_KICK" value="0" enum="Model">
+			A sine that drops in pitch, with a click. Natural note 36 (50 Hz).
+		</constant>
+		<constant name="MODEL_SNARE" value="1" enum="Model">
+			Two drum modes and band-passed noise. Natural note 48 (180 Hz).
+		</constant>
+		<constant name="MODEL_CLOSED_HAT" value="2" enum="Model">
+			Six square oscillators at inharmonic ratios, filtered high. Natural note 60.
+		</constant>
+		<constant name="MODEL_OPEN_HAT" value="3" enum="Model">
+			The same sound source as the closed hat; its preset rings longer. Natural note 60.
+		</constant>
+		<constant name="MODEL_CLAP" value="4" enum="Model">
+			Three short noise bursts 10 ms apart, then a tail. Natural note 60.
+		</constant>
+		<constant name="MODEL_TOM" value="5" enum="Model">
+			A sine that drops gently in pitch, with a soft click. Natural note 45 (110 Hz).
+		</constant>
+		<constant name="MODEL_RIMSHOT" value="6" enum="Model">
+			Two short high modes with a click. Natural note 60.
+		</constant>
+		<constant name="MODEL_COWBELL" value="7" enum="Model">
+			Two square oscillators through a band-pass filter. Natural note 60 (540 and 800 Hz).
+		</constant>
+		<constant name="MODEL_CYMBAL" value="8" enum="Model">
+			Six square oscillators in two bands, the higher one shorter. Natural note 60.
+		</constant>
+	</constants>
+</class>
