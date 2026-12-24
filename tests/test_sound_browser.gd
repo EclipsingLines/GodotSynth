@@ -199,8 +199,14 @@ func test_shipped() -> void:
 	check("search finds by tag", paths(index.search("mallet")) == [ADDON + "/presets/struck/marimba.tres"], "")
 	check("search finds by path", paths(index.search("sfx/recipes/menu_")).size() == 3, str(paths(index.search("sfx/recipes/menu_"))))
 	check("no match is empty", index.search("bass zzz").is_empty(), "")
-	var sustained := paths(index.search("", PackedStringArray(["synth", "pad"])))
-	check("every chosen tag is needed", sustained.size() == 2 and ADDON + "/presets/synth/pad_synth.tres" in sustained, str(sustained))
+	var pads := paths(index.search("", PackedStringArray(["synth", "pad"])))
+	var tagged: Array[String] = []
+	for file: Dictionary in presets + recipes:
+		var tags := PackedStringArray(load(file["path"]).get_meta("synth_tags", []))
+		if "synth" in tags and "pad" in tags:
+			tagged.append(file["path"])
+	check("every chosen tag is needed", sorted(pads) == sorted(tagged) and ADDON + "/presets/synth/pad_synth.tres" in pads
+			and not BASS in pads, str(pads, " ", tagged))
 	check("tags listed once, sorted", index.all_tags().count("sfx") == 1 and "plucked" in index.all_tags()
 			and Array(index.all_tags()) == sorted(Array(index.all_tags())), str(index.all_tags()))
 
