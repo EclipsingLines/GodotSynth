@@ -1,7 +1,7 @@
 class_name CueConductor
 extends RefCounted
-## The cue state machine: initial state, quantized switches, crossfades, fills, layers, intros and
-## outros.
+## The cue state machine: initial state, quantized switches, crossfades, fills, layers, intros,
+## outros and the "when" rules that switch by themselves.
 ## Clock-agnostic.
 ##
 ## It drives a CueScheduler and a CueSink, so the live CuePlayer and the offline cue_render share
@@ -18,6 +18,16 @@ var beats_per_bar: int = 4
 ## Entries get_log() keeps at most; past it the oldest quarter is dropped, so a param set every
 ## frame cannot grow the log for as long as the game runs. 0 keeps everything (offline rendering).
 var log_limit: int = 1024
+## Off: the cue's "when" rules switch nothing, and a switch one of them has waiting is dropped
+## unless its outro has begun. Turned on again, "for" counts from then.
+var rules_enabled: bool = true:
+	set(value):
+		if value == rules_enabled:
+			return
+		rules_enabled = value
+		_since.fill(INF)
+		if not value and not _outro and is_pending_by_rule():
+			_drop_pending(_scheduled_to)
 var compiled: Dictionary
 var has_keys: bool = false             # the cue has a key, in the file or in a state
 var catalog: CueCatalog
@@ -31,6 +41,12 @@ const ON_BEAT := 1.0e-9
 const KEPT_SPANS := 256
 
 var _sectioned: bool = false           # the cue has intros or outros
+var _on_beats: bool = false            # positions are snapped to beats: it has those, or rules
+var _rules: Array = []                 # compiled "when" rules, in file order
+var _holds: Dictionary = {}            # state -> the bars it stays at least
+var _since: PackedFloat64Array = []    # per rule: since when its condition has held, INF if not
+var _entry: float = 0.0                # where the current state was entered, its intro included
+var _switched_in: bool = false         # it was entered by a switch, not by start()
 var _spans: Array[Dictionary] = []     # {at, state, origin, intro_from} of each state entered
 var _scales: Dictionary = {}           # key text -> CueTheory.parse_scale(text)
 var _pairs: Dictionary                 # {group: PackedStringArray} from CueScan; used by binds
@@ -48,7 +64,9 @@ var _latch: Dictionary = {}            # layer group -> bool: is the layer on
 var _layer_env: Dictionary = {}        # layer group -> {start, end, from, to}: its gain, in cycles
 var _moving: Dictionary = {}           # layer groups whose gain has still to be sent
 var _layers_started: bool = false
-var _pending: Dictionary = {}          # {to, t_sw, rule} or empty; t_sw moves to the outro's end once it begins
+# {to, t_sw, rule, by} or empty; t_sw moves to the outro's end once it begins. "rule" is the
+# transition rule, "by" the index of the "when" rule that asked, -1 for the game.
+var _pending: Dictionary = {}
 var _scheduled_to: float = 0.0
 var _live: Array[Dictionary] = []      # {id, state} for old instances that may still be fading
 var _ramps: Array[Dictionary] = []     # queued gain entries {group, gain, start, end}
@@ -66,6 +84,11 @@ func _init(p_compiled: Dictionary, p_catalog: CueCatalog, p_sink: CueSink, p_cyc
 	_pairs = p_pairs
 	beats_per_bar = maxi(1, int(compiled["tempo"]["beats"]))
 	_sectioned = not (compiled.get("sections", {}) as Dictionary).is_empty()
+	_rules = compiled.get("rules", [])
+	_holds = compiled.get("holds", {})
+	_on_beats = _sectioned or not _rules.is_empty()
+	_since.resize(_rules.size())
+	_since.fill(INF)
 	for text: String in (compiled.get("keys", {}) as Dictionary).values():
 		if text != "":
 			has_keys = true
@@ -87,6 +110,9 @@ func start(initial: String = "") -> void:
 	_moving = {}
 	_layers_started = false
 	_pending = {}
+	_since.fill(INF)
+	_entry = 0.0
+	_switched_in = false
 	_scheduled_to = 0.0
 	_live = []
 	_ramps = []
@@ -120,6 +146,10 @@ func set_state(name: String) -> bool:
 	if not states.has(name):
 		push_warning("CueConductor: unknown state '%s'" % name)
 		return false
+	# What a "when" rule has waiting becomes the game's: no rule drops it any more.
+	if is_pending_by_rule() and name == _pending["to"]:
+		_pending["by"] = -1
+		return true
 	# An outro that has begun is finished: a request then only changes where it leads, which may
 	# be back into the same state. Its boundary is the outro's end, so the rule's quant is moot.
 	if _outro:
@@ -130,12 +160,17 @@ func set_state(name: String) -> bool:
 			_pending = {}
 			_record({"type": "request", "cycle": _scheduled_to, "from": _current, "to": name, "cancelled": true})
 		return true
+	_request(name, _scheduled_to, -1)
+	return true
+
+# Makes `name` the pending state, as asked at cycle `at` by the "when" rule `by`, -1 for the game.
+func _request(name: String, at: float, by: int) -> void:
 	var rule := _find_rule(_current, name)
-	var t_sw: float = _pending["t_sw"] if _outro else _on_beat(CueScheduler.next_boundary(_scheduled_to, rule["quant"], beats_per_bar))
-	_pending = {"to": name, "t_sw": t_sw, "rule": rule}
-	_record({
+	var t_sw: float = _pending["t_sw"] if _outro else _on_beat(CueScheduler.next_boundary(at, rule["quant"], beats_per_bar))
+	_pending = {"to": name, "t_sw": t_sw, "rule": rule, "by": by}
+	var entry := {
 		"type": "request",
-		"cycle": _scheduled_to,
+		"cycle": at,
 		"from": _current,
 		"to": name,
 		"t_sw": t_sw,
@@ -144,8 +179,20 @@ func set_state(name: String) -> bool:
 		"has_fill": rule["fill"] != null,
 		"sync": rule.get("sync", false),
 		"cancelled": false,
-	})
-	return true
+	}
+	if by >= 0:
+		entry["when_line"] = int(_rules[by]["line"])
+	_record(entry)
+
+# Takes back a waiting switch of a "when" rule.
+func _drop_pending(at: float) -> void:
+	var line := int(_rules[_pending["by"]]["line"])
+	_pending = {}
+	_record({"type": "request", "cycle": at, "from": _current, "to": _current, "cancelled": true, "when_line": line})
+
+## Whether the pending switch was asked for by a "when" rule of the cue, not by set_state().
+func is_pending_by_rule() -> bool:
+	return not _pending.is_empty() and int(_pending["by"]) >= 0
 
 ## The state that is playing now (the old one until a pending switch is applied, so also during
 ## its outro).
@@ -181,6 +228,72 @@ func process_window(from_c: float, to_c: float) -> void:
 	to_c = _on_beat(to_c)
 	if to_c <= from_c:
 		return
+	if _rules.is_empty() or not rules_enabled or not _started:
+		_process_span(from_c, to_c, to_c)
+		return
+	# The window is cut wherever the rules have to be looked at again, so that what they do does
+	# not depend on how long the windows are. Binds glide over the whole window.
+	var at := from_c
+	while at < to_c:
+		var cut := minf(to_c, _apply_rules(at))
+		_process_span(at, cut, to_c if at == from_c else -1.0)
+		at = cut
+
+# Looks at the rules at cycle `at` and returns the next cycle at which to look again, INF if
+# nothing is coming.
+func _apply_rules(at: float) -> float:
+	var params: Dictionary = scheduler.controls["params"]
+	for i in range(_rules.size()):
+		var rule: Dictionary = _rules[i]
+		var value := float(params.get(rule["param"], 0.0))
+		if not (value > float(rule["threshold"]) if rule["above"] else value < float(rule["threshold"])):
+			_since[i] = INF
+		elif _since[i] == INF:
+			_since[i] = at
+	var next := INF
+	# An outro that has begun is finished, and what the game asked for is left to happen.
+	if not _outro and (_pending.is_empty() or is_pending_by_rule()):
+		if not _pending.is_empty() and _since[_pending["by"]] == INF:
+			_drop_pending(at)
+		for i in range(_rules.size()):
+			var rule: Dictionary = _rules[i]
+			if _since[i] == INF or (rule["from"] != "*" and rule["from"] != _current):
+				continue
+			var due := _due(i)
+			if due > at + ON_BEAT:
+				next = minf(next, due)
+				continue
+			# The first rule that applies decides, to stay included.
+			if rule["to"] == _current:
+				if not _pending.is_empty():
+					_drop_pending(at)
+			elif _pending.is_empty() or _pending["to"] != rule["to"]:
+				_request(rule["to"], at, i)
+			else:
+				_pending["by"] = i
+			break
+	if not _pending.is_empty():
+		# The rules of the state that comes are first due a beat after it is entered.
+		var entry := float(_pending["t_sw"])
+		if not _outro:
+			entry = _on_beat(entry + _outro_bars())
+		var first := _on_beat(entry + 1.0 / beats_per_bar)
+		if first > at + ON_BEAT:
+			next = minf(next, first)
+	return next
+
+# The cycle from which rule `i`, whose condition holds, applies to the current state.
+func _due(i: int) -> float:
+	var due := maxf(_since[i], _entry) + float(_rules[i]["for"])
+	due = maxf(due, _entry + float(_holds.get(_current, 0.0)))
+	# No state is left at the very place it was switched to, so that two rules whose conditions
+	# both hold take turns instead of switching without end.
+	if _switched_in:
+		due = maxf(due, _entry + 1.0 / beats_per_bar)
+	return _on_beat(due)
+
+# `binds_to` is where the binds glide to, below 0 to send none.
+func _process_span(from_c: float, to_c: float, binds_to: float) -> void:
 	var live: Array[Dictionary] = []
 	for entry in _live:
 		if scheduler.has_source(String(entry["id"])):
@@ -197,7 +310,8 @@ func process_window(from_c: float, to_c: float) -> void:
 		_reach_body(to_c)
 	_emit_ramps(to_c)
 	_emit_layers(from_c, to_c)
-	_emit_binds(from_c, to_c)
+	if binds_to >= 0.0:
+		_emit_binds(from_c, binds_to)
 	scheduler.process_window(from_c, to_c)
 	_scheduled_to = to_c
 
@@ -336,14 +450,14 @@ func _make_scheduler() -> void:
 	for name: String in params:
 		defaults[name] = float(params[name]["default"])
 	scheduler.controls = {"params": defaults, "read": {}}
-	scheduler.skip_empty_spans = _sectioned
+	scheduler.skip_empty_spans = _on_beats
 
 # A position worked out in one way can differ in the last bit from the same one worked out another
-# way: in 3/4, 2/3 + 1 is not 5/3. A cue with sections takes every position that lies on a beat as
-# the same number, window edges too, so that they compare as equal. A cue without sections is left
+# way: in 3/4, 2/3 + 1 is not 5/3. A cue with sections or rules takes every position that lies on a beat as
+# the same number, window edges too, so that they compare as equal. A cue without either is left
 # as it is, and its events with it.
 func _on_beat(c: float) -> float:
-	if not _sectioned:
+	if not _on_beats:
 		return c
 	var beat := roundf(c * beats_per_bar) / beats_per_bar
 	return beat if absf(c - beat) < ON_BEAT else c
@@ -593,6 +707,8 @@ func _apply_switch() -> void:
 	if to != old:
 		_crossfade(old, to, t, fade, to_sounding)
 	_current = to
+	_entry = t
+	_switched_in = true
 	_add_state(to, t, sync, count)
 	_note_span(t)
 	# Layers begin with the lines as their params stand, so no fade of the last visit runs on into

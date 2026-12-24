@@ -70,6 +70,15 @@ signal upcoming_notes_changed
 		lookahead = value
 		if transport != null:
 			transport.lookahead_sec = value
+## Whether the cue's "when" rules switch states by themselves as the params change. Off: only
+## [method set_state] does, and a switch a rule has waiting is dropped. Turned on again, the "for"
+## of a rule counts from then.
+@export var rules_enabled: bool = true:
+	set(value):
+		rules_enabled = value
+		if conductor != null:
+			conductor.rules_enabled = value
+			_upcoming_void = true
 ## Audio bus of every player of the cue. Empty: each instrument's configuration decides.
 @export var bus: StringName = &"":
 	set(value):
@@ -280,6 +289,7 @@ func load_source(source: String) -> Array[Dictionary]:
 	var tempo: Dictionary = compiled["tempo"]
 	transport.reset_tempo(float(tempo["bpm"]) / 60.0 / float(tempo["beats"]))
 	conductor = CueConductor.new(compiled, catalog, _sink, transport.cycle_to_frame, pairs)
+	conductor.rules_enabled = rules_enabled
 	_max_cps = CueCost.measure(parsed["ast"])["max_cps"]
 	_loaded = true
 	diagnostics = validated
@@ -981,7 +991,9 @@ func _schedule_window(at_least_sec: float = 0.0) -> void:
 		var dropped := conductor.get_log_dropped()
 		for i in range(maxi(0, _log_seen - dropped), log.size()):
 			var e: Dictionary = log[i]
-			if e["type"] == "layer":
+			if e["type"] == "request" and e.has("when_line"):
+				_upcoming_void = true
+			elif e["type"] == "layer":
 				_upcoming_void = true # its notes are now reported, or no longer
 			elif e["type"] == "switch":
 				# A state that was left and, the game changing its mind during the outro, is entered
@@ -1065,7 +1077,7 @@ func _write_state(name: String) -> void:
 		push_warning("CuePlayer: unknown state '%s'" % name)
 	elif not _playing:
 		_state_preset = name
-	elif name != conductor.get_pending_state():
+	elif name != conductor.get_pending_state() or conductor.is_pending_by_rule():
 		# An animation may write the same value every frame: asking again for the pending state
 		# would move its switch point each time.
 		_request_state(name)

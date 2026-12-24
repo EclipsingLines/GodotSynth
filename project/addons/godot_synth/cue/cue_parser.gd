@@ -91,7 +91,7 @@ class _Parser:
 		return program
 
 	func _parse_statement() -> Variant:
-		var keyword := _match_word(["tempo", "seed", "let", "param", "transition", "stinger", "bind", "state", "key", "chords"])
+		var keyword := _match_word(["tempo", "seed", "let", "param", "transition", "stinger", "bind", "state", "key", "chords", "when"])
 		if keyword == "":
 			# A layer header at column 0: the likeliest way to get here with these letters.
 			if not error.is_empty() and text.substr(pos, 6) == "layer ":
@@ -124,6 +124,8 @@ class _Parser:
 				return _parse_key(keyword_pos)
 			"chords":
 				return _parse_chords(keyword_pos)
+			"when":
+				return _parse_rule(keyword_pos)
 		return null
 
 	# key ROOT:MODE, without quotes. Whether it names a scale is CueValidator's to say.
@@ -413,11 +415,97 @@ class _Parser:
 			"hi": hi,
 		})
 
+	# when PARAM >|< NUMBER [for BARS]: FROM|* -> STATE
+	func _parse_rule(keyword_pos: int) -> Variant:
+		var condition := _parse_comparison("a rule")
+		if condition.is_empty():
+			return null
+		var bars: Variant = null
+		var bars_col := 0
+		if _try_clause("for"):
+			bars_col = _col_at(pos)
+			var bars_number := _number(true)
+			if not error.is_empty():
+				return null
+			bars = bars_number["value"]
+		_sp()
+		var rest := text.substr(pos, 4)
+		_expect(":")
+		if not error.is_empty():
+			if rest.begins_with("and ") or rest.begins_with("or ") or rest.begins_with("&&") or rest.begins_with("||"):
+				error["message"] += ": a rule has one condition, param > number or param < number"
+			return null
+		_sp()
+		var from_pos := pos
+		var from := "*"
+		if _peek() == "*":
+			pos += 1
+		else:
+			from = _ident()
+			if not error.is_empty():
+				return null
+		_sp()
+		_expect("->")
+		if not error.is_empty():
+			return null
+		_sp()
+		var to_pos := pos
+		var to := _ident()
+		if not error.is_empty():
+			return null
+		_end_of_line()
+		if not error.is_empty():
+			return null
+		condition.merge({
+			"for": bars,
+			"for_col": bars_col,
+			"from": from,
+			"from_col": _col_at(from_pos),
+			"to": to,
+			"to_col": _col_at(to_pos),
+		})
+		return _make_node("rule", keyword_pos, condition)
+
+	# PARAM >|< NUMBER, as layers and rules write their conditions; {} on an error.
+	func _parse_comparison(what: String) -> Dictionary:
+		var param_pos := pos
+		var param := _ident()
+		if not error.is_empty():
+			return {}
+		_sp()
+		var op := _peek()
+		if op != ">" and op != "<":
+			_fail(pos, "expected '>' or '<'")
+			return {}
+		pos += 1
+		var equals := _peek() == "="
+		_sp()
+		var threshold := _number(true)
+		if not error.is_empty():
+			if equals:
+				error["message"] += ": %s compares with > or <, not with >= or <=" % what
+			return {}
+		return {
+			"param": param,
+			"param_col": _col_at(param_pos),
+			"above": op == ">",
+			"threshold": threshold["value"],
+			"threshold_col": _col_at(threshold["start"]),
+		}
+
 	func _parse_state(keyword_pos: int) -> Variant:
 		var name_pos := pos
 		var name := _ident()
 		if not error.is_empty():
 			return null
+		var hold: Variant = null
+		var hold_col := 0
+		if _try_clause("hold"):
+			hold_col = _col_at(pos)
+			var hold_number := _number(true)
+			if not error.is_empty():
+				return null
+			hold = hold_number["value"]
 		_sp()
 		_expect(":")
 		if not error.is_empty():
@@ -482,6 +570,8 @@ class _Parser:
 			"sections": sections,
 		})
 		node.merge(settings)   # only what is written, so that other states read as before
+		if hold != null:
+			node.merge({"hold": hold, "hold_col": hold_col})
 		return node
 
 	# Passes over an empty line or a comment line inside a state.
@@ -627,22 +717,8 @@ class _Parser:
 		_sp1()
 		if not error.is_empty():
 			return null
-		var param_pos := pos
-		var param := _ident()
-		if not error.is_empty():
-			return null
-		_sp()
-		var op := _peek()
-		if op != ">" and op != "<":
-			_fail(pos, "expected '>' or '<'")
-			return null
-		pos += 1
-		var equals := _peek() == "="
-		_sp()
-		var threshold := _number(true)
-		if not error.is_empty():
-			if equals:
-				error["message"] += ": a layer compares with > or <, not with >= or <="
+		var condition := _parse_comparison("a layer")
+		if condition.is_empty():
 			return null
 		var margin: Variant = null
 		var fade: Variant = null
@@ -685,20 +761,16 @@ class _Parser:
 				break
 			if not _parse_state_line("    ", lines):
 				return null
-		return _make_node("block", keyword_pos, {
+		condition.merge({
 			"name": name,
 			"name_col": _col_at(name_pos),
-			"param": param,
-			"param_col": _col_at(param_pos),
-			"above": op == ">",
-			"threshold": threshold["value"],
-			"threshold_col": _col_at(threshold["start"]),
 			"margin": margin,
 			"margin_col": margin_col,
 			"fade": fade,
 			"fade_col": fade_col,
 			"lines": lines,
 		})
+		return _make_node("block", keyword_pos, condition)
 
 	func _parse_quant() -> Variant:
 		if _is_digit(_peek()):
