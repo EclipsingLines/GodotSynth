@@ -12,6 +12,11 @@ const FADE_SEGMENTS := 16
 ## can be sounding: a layer with no fade time, or a switch without fade back to a state that is
 ## fading.
 const DECLICK_FRAMES := 256
+## A tempo glide is steps of constant tempo, this many to a bar, but at least MIN_GLIDE_STEPS and
+## at most MAX_GLIDE_STEPS in all.
+const GLIDE_STEPS_PER_BAR := 16
+const MIN_GLIDE_STEPS := 4
+const MAX_GLIDE_STEPS := 256
 
 var scheduler: CueScheduler            # public: params and controls live here (GS-028)
 var beats_per_bar: int = 4
@@ -33,6 +38,14 @@ var has_keys: bool = false             # the cue has a key, in the file or in a 
 var catalog: CueCatalog
 var sink: CueSink
 var cycle_to_frame: Callable
+## Changes the tempo from a cycle on, as (cycle: float, cps: float), and reads it at one, as
+## (cycle: float) -> float: [method SynthTransport.set_cps_at] and
+## [method SynthTransport.get_cps_at]. Only called for a cue with state tempos or a bound tempo.
+var set_cps_at: Callable
+var cps_at: Callable
+## The tempo of the states that have none of their own, in BPM: that of the cue's tempo line,
+## until the player is given another.
+var file_bpm: float = 120.0
 
 ## How close to a beat a position of a cue with sections is taken to be on it, in cycles. Far above
 ## the rounding of a position after days of play, far below a frame.
@@ -40,6 +53,9 @@ const ON_BEAT := 1.0e-9
 ## Switches whose key and chords can still be asked for, at most. The oldest is dropped.
 const KEPT_SPANS := 256
 
+var _tempos: Dictionary = {}           # state -> its own tempo in BPM
+var _tempo_bind: Variant = null        # {param, lo, hi} where a param drives the tempo
+var _bound_beat: int = -1              # the last beat the bound tempo was read at
 var _sectioned: bool = false           # the cue has intros or outros
 var _on_beats: bool = false            # positions are snapped to beats: it has those, or rules
 var _rules: Array = []                 # compiled "when" rules, in file order
@@ -86,7 +102,10 @@ func _init(p_compiled: Dictionary, p_catalog: CueCatalog, p_sink: CueSink, p_cyc
 	_sectioned = not (compiled.get("sections", {}) as Dictionary).is_empty()
 	_rules = compiled.get("rules", [])
 	_holds = compiled.get("holds", {})
-	_on_beats = _sectioned or not _rules.is_empty()
+	_tempos = compiled.get("tempos", {})
+	_tempo_bind = compiled.get("tempo_bind")
+	file_bpm = float(compiled["tempo"]["bpm"])
+	_on_beats = _sectioned or not _rules.is_empty() or has_tempo_changes()
 	_since.resize(_rules.size())
 	_since.fill(INF)
 	for text: String in (compiled.get("keys", {}) as Dictionary).values():
@@ -94,6 +113,27 @@ func _init(p_compiled: Dictionary, p_catalog: CueCatalog, p_sink: CueSink, p_cyc
 			has_keys = true
 			_scales[text] = CueTheory.parse_scale(text)
 	_make_scheduler()
+
+## Whether the cue changes its own tempo: its states have tempos, or a param drives it.
+func has_tempo_changes() -> bool:
+	return not _tempos.is_empty() or _tempo_bind != null
+
+## Whether a param drives the tempo.
+func has_bound_tempo() -> bool:
+	return _tempo_bind != null
+
+## The tempo in BPM that start([param initial]) begins at, a bound one with the params as they
+## are by default or as [param params] has them.
+func start_bpm(initial: String = "", params: Dictionary = {}) -> float:
+	if _tempo_bind != null:
+		var name: String = _tempo_bind["param"]
+		var p: Dictionary = compiled["params"].get(name, {})
+		return _bound_bpm(clampf(float(params.get(name, p.get("default", 0.0))),
+				float(p.get("lo", 0.0)), float(p.get("hi", 1.0))))
+	var states: Dictionary = compiled["states"]
+	if states.is_empty():
+		return file_bpm
+	return float(_tempos.get(initial if states.has(initial) else String(states.keys()[0]), file_bpm))
 
 ## Resets all runtime state and starts `initial` (empty or unknown: the first state) at cycle 0.
 func start(initial: String = "") -> void:
@@ -123,12 +163,15 @@ func start(initial: String = "") -> void:
 	_counter = 0
 	_started = false
 	_spans = []
+	_bound_beat = -1
 	_make_scheduler()
 	var states: Dictionary = compiled["states"]
 	if states.is_empty():
 		push_error("CueConductor: no states to start")
 		return
 	_current = initial if states.has(initial) else String(states.keys()[0])
+	if has_tempo_changes() and set_cps_at.is_valid():
+		set_cps_at.call(0.0, _cps(start_bpm(_current)))
 	_add_state(_current, 0.0, false)
 	_note_span(0.0)
 	_record_section(0.0, "intro" if _body_due else "body")
@@ -236,6 +279,10 @@ func process_window(from_c: float, to_c: float) -> void:
 		var cut := window_end
 		if not _rules.is_empty() and rules_enabled and _started:
 			cut = minf(cut, _apply_rules(at))
+		# The tempo changes inside a window only where the window is cut: what is turned into frames
+		# before a change then does not depend on how long the windows are.
+		if has_tempo_changes() and _started:
+			cut = minf(cut, _tempo_cut(at))
 		var live: Array[Dictionary] = []
 		for entry in _live:
 			if scheduler.has_source(String(entry["id"])):
@@ -257,6 +304,52 @@ func process_window(from_c: float, to_c: float) -> void:
 		scheduler.process_window(at, cut)
 		_scheduled_to = cut
 		at = cut
+
+func _cps(bpm: float) -> float:
+	return bpm / 60.0 / float(beats_per_bar)
+
+func _bound_bpm(value: float) -> float:
+	var p: Dictionary = compiled["params"].get(_tempo_bind["param"], {})
+	var pmin := float(p.get("lo", 0.0))
+	var pmax := float(p.get("hi", 1.0))
+	var t := 0.0 if pmax == pmin else (value - pmin) / (pmax - pmin)
+	return lerpf(float(_tempo_bind["lo"]), float(_tempo_bind["hi"]), t)
+
+# Where the window has to end, at or after `at`, for the tempo: the next beat where a param
+# drives it, else where the pending switch brings the next state in. On a beat, the bound tempo
+# is read and glided to over that beat.
+func _tempo_cut(at: float) -> float:
+	if _tempo_bind == null:
+		if _pending.is_empty():
+			return INF
+		var entry := float(_pending["t_sw"])
+		if not _outro:
+			entry = _on_beat(entry + _outro_bars())
+		return entry if entry > at + ON_BEAT else INF
+	var beat := floori((at + ON_BEAT) * beats_per_bar)
+	if beat > _bound_beat and absf(at - float(beat) / beats_per_bar) <= ON_BEAT and set_cps_at.is_valid():
+		var value := float(scheduler.controls["params"].get(_tempo_bind["param"], 0.0))
+		var target := _cps(_bound_bpm(value))
+		if _bound_beat < 0:
+			set_cps_at.call(at, target)   # the first value counts at once
+		else:
+			_glide(at, 1.0 / beats_per_bar, target)
+		_bound_beat = beat
+	return float(beat + 1) / beats_per_bar
+
+# From the tempo there is at `from_c` to `target` over `length` cycles, linear in BPM. A glide
+# that was under way there is replaced.
+func _glide(from_c: float, length: float, target: float) -> void:
+	var from: float = cps_at.call(from_c)
+	if length <= 0.0 or is_equal_approx(from, target):
+		set_cps_at.call(from_c, target)
+		return
+	var steps := clampi(ceili(length * GLIDE_STEPS_PER_BAR - ON_BEAT), MIN_GLIDE_STEPS, MAX_GLIDE_STEPS)
+	for i in steps:
+		# The tempo in the middle of the step, so that the glide takes as long as a smooth one.
+		set_cps_at.call(from_c + length * float(i) / float(steps), lerpf(from, target, (float(i) + 0.5) / float(steps)))
+	# On the beat where it ends on one: a rounding step past it, that beat would read the last step.
+	set_cps_at.call(_on_beat(from_c + length), target)
 
 # Looks at the rules at cycle `at` and returns the next cycle at which to look again, INF if
 # nothing is coming.
@@ -613,14 +706,29 @@ func _set_layer(layer: Dictionary, at: float) -> void:
 	_moving[group] = true
 	scheduler.audible_until[group] = INF if target > 0.0 else at
 
+# Where a ramp from `at` has had the DECLICK_FRAMES that keep it from clicking.
+func _declick_end(at: float) -> float:
+	var f0 := int(cycle_to_frame.call(at))
+	# The frames a cycle takes, from a whole one, or where the tempo changes from the start of it.
+	var span := 1.0 / 64.0 if has_tempo_changes() else 1.0
+	var per_cycle := maxi(1, roundi(float(int(cycle_to_frame.call(at + span)) - f0) / span))
+	var length := float(DECLICK_FRAMES) / float(per_cycle)
+	if has_tempo_changes():
+		# The tempo can change within that cycle, as in a glide: count the frames there are.
+		for i in 8:
+			var got := int(cycle_to_frame.call(at + length)) - f0
+			if got >= DECLICK_FRAMES:
+				break
+			length *= float(DECLICK_FRAMES + 1) / float(maxi(1, got))
+	return at + length
+
 # Towards on or off at `rate` cycles from silent to full, from the gain it has: a fade that turns
 # around half way takes half as long back.
 func _fade_layer(layer: Dictionary, at: float, rate: float) -> void:
 	var group: String = layer["group"]
 	var target := 1.0 if _latch[group] else 0.0
 	var gain := _gain_of(_layer_env.get(group, {}), at)
-	var per_cycle := maxi(1, int(cycle_to_frame.call(at + 1.0)) - int(cycle_to_frame.call(at)))
-	var end := at + maxf(absf(target - gain) * rate, float(DECLICK_FRAMES) / float(per_cycle))
+	var end := maxf(at + absf(target - gain) * rate, _declick_end(at))
 	_layer_env[group] = {"start": at, "end": end, "from": gain, "to": target}
 	_moving[group] = true
 	# It is still heard while it fades, unless it has no fade.
@@ -689,6 +797,10 @@ func _apply_switch() -> void:
 	var left_at := _outro_from if _outro else t
 	var count := _origin if left_at > _origin else _intro_from
 	_outro = false
+	# First: what follows is turned into frames at the tempo that plays it. The tempo takes a fade
+	# with it, so the old state goes on under the new one.
+	if _tempo_bind == null and not _tempos.is_empty() and set_cps_at.is_valid():
+		_glide(t, float(rule.get("glide", 0.0)), _cps(float(_tempos.get(to, file_bpm))))
 	for id: String in _current_srcs:
 		scheduler.limit_source(id, old_end)
 		_live.append({"id": id, "state": old})
@@ -715,7 +827,10 @@ func _apply_switch() -> void:
 				_settle_layer(layer, to, t, t)
 	if rule["fill"] != null:
 		scheduler.add_source(_new_id("fill", to), "transitions", rule["fill"], t, t, t + maxf(1.0, fade))
-	_record({"type": "switch", "cycle": t, "from": old, "to": to, "fade": fade, "fill": rule["fill"] != null, "sync": sync})
+	var switched := {"type": "switch", "cycle": t, "from": old, "to": to, "fade": fade, "fill": rule["fill"] != null, "sync": sync}
+	if has_tempo_changes():
+		switched["frame"] = int(cycle_to_frame.call(t))   # no longer a matter of one tempo
+	_record(switched)
 	_record_section(t, "intro" if _body_due else "body")
 
 # The gain ramps of a switch at `t`.
@@ -755,9 +870,7 @@ func _crossfade(old: String, to: String, t: float, fade: float, to_sounding: boo
 			up_before = up
 			down_before = down
 	elif in_partial:
-		var f0 := int(cycle_to_frame.call(t))
-		var per_cycle := maxi(1, int(cycle_to_frame.call(t + 1.0)) - f0)
-		_ramp(to, in_gain, 1.0, t, t + float(DECLICK_FRAMES) / float(per_cycle))
+		_ramp(to, in_gain, 1.0, t, _declick_end(t))
 	else:
 		_ramp(to, 1.0, 1.0, t, t)
 

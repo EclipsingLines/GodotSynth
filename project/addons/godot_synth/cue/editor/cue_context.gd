@@ -291,7 +291,9 @@ func _read_place(source: TextEdit, line: int, column: int) -> Dictionary:
 				return out
 			"state":
 				if tokens.size() == 2:
-					_words(out, ["hold"])
+					_words(out, ["hold", "tempo"])
+				elif tokens.size() == 4 and tokens[3][0] == Tok.NUMBER and tokens[2][1] in ["hold", "tempo"]:
+					_words(out, ["tempo" if tokens[2][1] == "hold" else "hold"])
 				return out
 			_:
 				return out
@@ -343,7 +345,7 @@ static func _clauses(out: Dictionary, tokens: Array, used: int, order: Array) ->
 		_words(out, ["now", "beat", "bar"])
 	elif tokens[tokens.size() - 1][0] == Tok.NUMBER and tokens.size() > 1 and tokens[tokens.size() - 2][1] == "on":
 		_words(out, ["bars", "beats"])
-	elif last != "fade" and last != "len":
+	elif last != "fade" and last != "len" and last != "tempo":
 		var left: Array = order.duplicate()
 		for i: int in range(used, tokens.size()):
 			var at := left.find(tokens[i][1])
@@ -363,7 +365,7 @@ static func _transition(out: Dictionary, tokens: Array) -> void:
 		if tokens[tokens.size() - 1][1] == "skip":
 			_words(out, ["outro"])
 		else:
-			_clauses(out, tokens, arrow + 2, ["on", "fade", "sync", "skip", "fill"])
+			_clauses(out, tokens, arrow + 2, ["on", "fade", "tempo", "sync", "skip", "fill"])
 
 
 static func _rule(out: Dictionary, tokens: Array) -> void:
@@ -384,6 +386,9 @@ static func _bind(out: Dictionary, tokens: Array) -> void:
 	var size := tokens.size()
 	if size == 1:
 		out["place"] = "instrument"
+		out["words"] = PackedStringArray(["tempo"])
+	elif size == 3 and tokens[1][1] == "tempo" and tokens[2][1] == "<-":
+		out["place"] = "param"
 	elif size == 3 and tokens[2][1] == ".":
 		out["place"] = "control"
 		out["of"] = tokens[1][1]

@@ -22,6 +22,8 @@ func _ready() -> void:
 
 Select a file to hear it: the inspector's play strip starts at the note the sound is made for. The thumbnail of every saved sound, yours too, is the waveform of one note (without the master effect chain). Sounds with noise differ a little from one thumbnail to the next.
 
+To use a sound without the synth at run time, [bake it to WAV files](sound-effects.html#bake-to-files): **Bake to WAV...** is at the top of the inspector.
+
 ## Make your own copy
 
 A file is shared by everything that uses it. Change a preset in the inspector and save, or just save the scene, and the file inside `addons/` changes: every player that uses it sounds different, and updating the addon overwrites your work. So copy it first:
