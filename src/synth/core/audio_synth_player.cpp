@@ -129,7 +129,7 @@ void AudioSynthPlayer::_process(double delta) {
 	}
 
 	follow_play();
-	if (replaced_playback.is_valid() && Time::get_singleton()->get_ticks_msec() - replaced_at_msec >= STOP_GRACE_MSEC) {
+	if (replaced_playback.is_valid() && Time::get_singleton()->get_ticks_msec() - replaced_at_msec >= STOP_GRACE_MSEC && has_mixed_since(replaced_at_msec)) {
 		abandon_replaced();
 	}
 
@@ -139,7 +139,7 @@ void AudioSynthPlayer::_process(double delta) {
 		const uint64_t now = Time::get_singleton()->get_ticks_msec();
 		if (stopped_at_msec == 0) {
 			stopped_at_msec = now;
-		} else if (now - stopped_at_msec >= STOP_GRACE_MSEC) {
+		} else if (now - stopped_at_msec >= STOP_GRACE_MSEC && has_mixed_since(stopped_at_msec)) {
 			release_playback();
 		}
 	} else {
@@ -155,6 +155,14 @@ void AudioSynthPlayer::_process(double delta) {
 	if (has_host_setting()) {
 		update_host();
 	}
+}
+
+bool AudioSynthPlayer::has_mixed_since(uint64_t p_msec) {
+	// Read first: if this thread is held up in between, the answer is no, and is asked again.
+	const double passed_msec = (double)(Time::get_singleton()->get_ticks_msec() - p_msec);
+	const double since_mix_msec = AudioServer::get_singleton()->get_time_since_last_mix() * 1000.0;
+	// One less: the ticks are cut to whole milliseconds.
+	return since_mix_msec < passed_msec - 1.0;
 }
 
 void AudioSynthPlayer::release_playback() {

@@ -769,8 +769,10 @@ func _process(delta: float) -> bool:
 				next_step()
 		1: # Set on every frame of the game, with no event.
 			var free := player.get_free_event_slots()
+			AudioServer.lock() # A mix between two of these would rightly hear 0.9.
 			for i in 50:
 				player.set_macro("level", 0.9 if i < 49 else 0.0)
+			AudioServer.unlock()
 			check_once("live: set_macro queues nothing", player.get_free_event_slots() >= free, "%d, %d" % [free, player.get_free_event_slots()])
 			if wall > 0.5 and captured.size() > 4096:
 				check("live: the last value wins", peak(captured, captured.size() - 2048, captured.size()) == 0.0,

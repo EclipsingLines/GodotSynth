@@ -162,7 +162,9 @@ private:
 	std::atomic<int64_t> mixed_frames{ 0 };
 	float sample_rate = 44100.0f;
 	bool active = false;
-	bool abandoned = false; // Main thread only (see abandon())
+	// Written by abandon() on the main thread with AudioServer::lock() held, so
+	// the audio thread may read it.
+	bool abandoned = false;
 
 	// Audio thread scratch buffers (see MIX_CHUNK).
 	float voice_buffer[MIX_CHUNK];
