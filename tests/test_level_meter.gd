@@ -110,6 +110,14 @@ func test_meter() -> void:
 	run(p, 22050 + SR * 3)
 	check("meter: exactly 0 in the silence after the note", silent(p), str(readings(p)))
 
+	var fast := playback()
+	fast.sample_rate = 96000
+	fast.queue_note_at(patch(), 69.0, 1.0, 0, 48000)
+	run(fast, 47616)
+	var full := fast.get_level()
+	run(fast, 48000 + 14400)
+	check("meter: the release time holds at 96 kHz", fast.get_level() / full > 0.3 and fast.get_level() / full < 0.45, "%f" % (fast.get_level() / full))
+
 	var names := ["low", "mid", "high"]
 	var tones := [60.0, 800.0, 8000.0]
 	for i in 3:
@@ -407,6 +415,74 @@ func test_settings() -> void:
 	OS.remove_logger(warnings)
 	player.queue_free()
 
+func test_taps() -> void:
+	var warnings := Warnings.new()
+	OS.add_logger(warnings)
+	var player := make_player(setting(0))
+	player.meter_enabled = true
+	player.restart_stream()
+	var levels: Array[float] = []
+	for i in 3: # The pool takes its voices in turn
+		levels.append(await level_of(player))
+	check("settings: every voice is connected after restart_stream()", levels.min() > 0.4, str(levels))
+
+	for i in range(1, 40):
+		player.configuration = setting(i)
+	player.stop()
+	var level := await level_of(player)
+	check("settings: a full tap, stop(), then a note", level > 0.4, "%f" % level)
+	player.queue_free()
+
+	# Only the master chain has too many, and it is bound after the voices.
+	var effects: Array = []
+	for i in 33:
+		effects.append(gain_effect(1.0, own_gain(100.0 + i)))
+	var heavy := make_player(patch())
+	await process_frame
+	warnings.count = 0
+	heavy.stop()
+	heavy.configuration = patch([], effects)
+	heavy.restart_stream()
+	check("settings: a tap that the master chain fills warns", warnings.count == 1, str(warnings.count))
+	OS.remove_logger(warnings)
+	heavy.queue_free()
+
+# The tap starts over with a new clock: nothing is left of the level before.
+func test_new_clock() -> void:
+	var slow := follow(0.05, 1.0, 2.0)
+	slow.release_ms = 2000.0
+	var peaks: Array[float] = []
+	for effect: ClipDistortion in [gain_effect(1.0), gain_effect(1.0, slow)]:
+		var p := playback(false)
+		p.queue_note_at(patch([effect]), 69.0, 1.0, 0, 11025)
+		run(p, 22050)
+		p.sample_rate = 48000
+		p.queue_note_at(patch([effect]), 69.0, 0.02, 22050)
+		peaks.append(top(run(p, 33075), 2000, 11025)) # From frame 24050
+	var gain := peaks[1] / peaks[0]
+	check("source: nothing is left over on a new clock", gain < 0.2, "gain %f" % gain)
+
+# Echoes that the level raises are not cut while they are loud.
+func test_echo_tails() -> void:
+	for case: Array in [[ReverseDelay, "feedback", 0.0, 500.0], [MultiTapDelay, "decay", 0.1, 3000.0]]:
+		var delay: SynthAudioEffect = case[0].new()
+		var source := follow(0.0, 1.0, 4.0)
+		source.release_ms = case[3]
+		if delay is ReverseDelay:
+			delay.get_parameter("delay_time").base_value = 0.3
+		drive(delay.get_parameter(case[1]), source, 0.8, case[2])
+		var m := SynthOfflineMixer.new()
+		m.init(SR)
+		m.add_track(patch([], [delay]))
+		m.schedule_note(0, 69.0, 1.0, 0, 11025)
+		var out := m.render(SR * 30)
+		var last := out.size() - 1
+		while last > 0 and out[last] == Vector2.ZERO:
+			last -= 1
+		var at_end := top(out, last - 2205, last + 1)
+		check("source: %s echoes die away, not cut" % case[1], last < out.size() - 1 and at_end < 0.02,
+				"ends at %d, peak before that %f" % [last, at_end])
+
 # --- Panned, silent and bad input ------------------------------------------------
 
 # The peaks of both sides of a panned note.
@@ -505,6 +581,9 @@ func test_player() -> void:
 			and player.get_band_level(AudioSynthPlayer.BAND_MID) > player.get_band_level(AudioSynthPlayer.BAND_HIGH),
 			"%f %f" % [player.get_level(), player.get_peak()])
 	check("player: another player hears nothing of it", other.get_level() == 0.0, "%f" % other.get_level())
+	player.stream_paused = true
+	check("player: 0 while paused", player.get_level() == 0.0 and player.get_peak() == 0.0, "%f" % player.get_level())
+	player.stream_paused = false
 	player.volume_db = -40.0
 	await wait_frames(player, 8192)
 	check("player: measured before the node's volume", absf(player.get_level() - RMS) < 0.05 * RMS, "%f" % player.get_level())
@@ -647,6 +726,8 @@ func _initialize() -> void:
 	test_blocks()
 	test_sides()
 	test_held_tail()
+	test_new_clock()
+	test_echo_tails()
 	_live()
 
 func _live() -> void:
@@ -654,6 +735,7 @@ func _live() -> void:
 	await test_player()
 	await test_note_on_again()
 	await test_settings()
+	await test_taps()
 	await test_live_is_offline()
 	await test_cue()
 	await process_frame

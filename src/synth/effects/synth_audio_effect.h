@@ -72,6 +72,10 @@ protected:
 	// the name has been looked up.
 	float get_parameter_reach(const char *p_name, float p_fallback) const;
 
+	// The named parameter's get_held_value() for a tail length, or
+	// get_parameter_reach() if its source follows the sound. Audio thread.
+	float get_tail_value(const char *p_name, float p_fallback) const;
+
 	// Whether a modulation source moves the named parameter. Audio thread, like
 	// get_parameter_reach().
 	bool is_modulated(const char *p_name) const;

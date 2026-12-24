@@ -84,6 +84,15 @@ float SynthAudioEffect::get_parameter_reach(const char *p_name, float p_fallback
 	return CLAMP(param->get_base_value(), param->get_mod_min(), param->get_mod_max());
 }
 
+float SynthAudioEffect::get_tail_value(const char *p_name, float p_fallback) const {
+	const ModulatedParameter *param = find_parameter(p_name);
+	if (!param) {
+		return p_fallback;
+	}
+	const ModulationSource *source = param->get_mod_source_ptr();
+	return source && source->follows_sound() ? get_parameter_reach(p_name, p_fallback) : param->get_held_value();
+}
+
 bool SynthAudioEffect::is_modulated(const char *p_name) const {
 	const ModulatedParameter *param = find_parameter(p_name);
 	return param && param->get_mod_source_ptr() != nullptr;
