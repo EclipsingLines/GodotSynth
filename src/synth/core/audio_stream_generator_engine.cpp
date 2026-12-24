@@ -51,6 +51,25 @@ void AudioStreamGeneratorEngine::render(float *out, int frames, const Ref<SynthN
 	}
 }
 
+void AudioStreamGeneratorEngine::render_stereo(float *left, float *right, int frames, const Ref<SynthNoteContext> &context, bool use_fast_pitch) {
+	render(left, frames, context, use_fast_pitch);
+	std::copy(left, left + frames, right);
+}
+
+void AudioStreamGeneratorEngine::prepare_voice_chain() {
+	if (!is_stereo() || effect_chain.is_null()) {
+		return;
+	}
+	effect_chain->prepare_stereo();
+	// As in set_effect_chain(): the right-hand copies look their names up here.
+	Ref<SynthNoteContext> warmup;
+	warmup.instantiate();
+	float left = 0.0f;
+	float right = 0.0f;
+	effect_chain->process_stereo(left, right, warmup);
+	effect_chain->reset();
+}
+
 void AudioStreamGeneratorEngine::set_effect_chain(const Ref<EffectChain> &p_chain) {
 	effect_chain = p_chain;
 
@@ -68,6 +87,7 @@ void AudioStreamGeneratorEngine::set_effect_chain(const Ref<EffectChain> &p_chai
 		effect_chain->get_echo_gap();
 
 		effect_chain->reset();
+		prepare_voice_chain();
 	}
 }
 
@@ -131,6 +151,8 @@ void AudioStreamGeneratorEngine::set_sample_rate(float p_sample_rate) {
 	sample_rate = p_sample_rate;
 	if (effect_chain.is_valid()) {
 		effect_chain->set_sample_rate(sample_rate);
+		// The right-hand copies were made anew.
+		prepare_voice_chain();
 	}
 }
 
@@ -223,7 +245,17 @@ String AudioStreamGeneratorEngine::describe_unknown_in(const ParameterLookup &p_
 }
 
 SynthTarget AudioStreamGeneratorEngine::resolve_target(const String &p_name) const {
-	return resolve_target_in([this](const String &p_param) { return resolve_parameter(p_param); }, p_name);
+	SynthTarget target = resolve_target_in([this](const String &p_param) { return resolve_parameter(p_param); }, p_name);
+	int index = 0;
+	String param_name;
+	if (target.is_valid() && effect_chain.is_valid() && parse_effect_name(p_name, index, param_name)) {
+		// The right side of a stereo voice goes by its own copy of the effect.
+		const Ref<SynthAudioEffect> right = effect_chain->get_right_copy(index);
+		if (right.is_valid()) {
+			target.add_twin(resolve_target_in([&right](const String &p_param) { return right->get_parameter(p_param); }, param_name));
+		}
+	}
+	return target;
 }
 
 String AudioStreamGeneratorEngine::describe_unknown(const String &p_name) const {

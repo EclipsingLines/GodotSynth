@@ -37,6 +37,51 @@ Pulse width controls the length of the pulse or square wave.
 
 A configuration's `reset_phase_on_note` property (off by default) restarts the oscillators at the same phase on every note, so repeated hits, such as a kick drum, begin the same way. When it is off, a reused voice's oscillators carry on from where they stopped. `KickDrumPreset` turns it on. Noise is random either way, and effects keep their state across notes, unless a note is sent with a `seed` control (see [Sound Effects](sound-effects.html)). A player passes a change on to the voices it already has.
 
+### Unison
+
+`unison` plays 1 to 7 slightly detuned copies of the oscillator, for wide pads, leads and basses.
+
+| Property | Range | Default | |
+|---|---|---|---|
+| `unison` | 1 to 7 | 1 | Number of copies. 1 is the plain oscillator. |
+| `unison_detune` | 0 to 100 cents | 15 | Distance of the outermost copies from the note. The others are evenly between. |
+| `unison_spread` | 0 to 1 | 0 | 0: all in the middle. 1: the lowest copy hard left, the highest hard right. |
+
+```gdscript
+extends Node
+
+func _ready() -> void:
+	var config := VASynthConfiguration.new()
+	config.bottom_waveform = 3 # Saw
+	config.middle_waveform = 3
+	config.top_waveform = 3
+	config.unison = 7
+	config.unison_detune = 18.0
+	config.unison_spread = 0.8
+	config.headroom_db = 6.0
+
+	var player := AudioSynthPlayer.new()
+	player.configuration = config
+	add_child(player)
+	var note := player.get_context()
+	note.note_on(57, 0.8)
+
+	# Detune and spread can move while a note sounds.
+	await get_tree().create_timer(1.0).timeout
+	player.set_parameter("unison_detune", 40.0)
+	await get_tree().create_timer(1.0).timeout
+	note.note_off(note.get_absolute_time())
+```
+
+`unison_detune` and `unison_spread` are parameters like `pulse_width`: `set_parameter`, `schedule_parameter`, note controls and cue catalog targets reach them by name, and `unison_detune_modulation` and `unison_spread_modulation` take an LFO or envelope (set `mod_max` to 100 for detune). `unison` is fixed when voices are built.
+
+- **Level.** The loudness stays within about 1 dB of the single oscillator. Peaks are higher, up to the square root of the count (2.6 times, or 8.5 dB, for 7 copies) and more for a narrow pulse: lower `amplitude` or set `headroom_db` if they clip. With `unison_detune` at 0 the copies do not beat, and the timbre is a fixed blend of their starting phases.
+- **Waveforms.** Noise and Super Saw are not copied: there is one of each, in the middle.
+- **Stereo and effects.** With `unison` above 1 the voice is stereo and its effect chain processes both sides, so a `PingPongDelay` on the voice bounces. `pan` shifts the balance between the two sides. A positional player and `SynthOfflineRenderer.render_note` get the mean of the sides.
+- **Cost.** Grows with the count, and the effects of a unison voice run twice. See the change log for measured numbers.
+
+The preset files `synth/wide_pad` and `synth/unison_lead` use it.
+
 ### Available Waveforms
 
 - Sine

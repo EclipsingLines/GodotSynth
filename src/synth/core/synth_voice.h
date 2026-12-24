@@ -74,7 +74,7 @@ private:
 	// it, so not on every block: a ramp cuts blocks to 16 frames.
 	float tail_seconds = 0.0f;
 
-	void follow_tail(float *out, int frames);
+	void follow_tail(float *out, float *right, int frames);
 	void leave();
 
 	void clear_bad_state() {
@@ -230,11 +230,14 @@ public:
 	// Sets r_flush_master when the master effects hold a runaway's noise: it had
 	// sent samples over full scale into the mix, or a later effect had been
 	// saturating it, or the note now starting cut off a steep climb.
-	int screen(float *out, int frames, bool &r_flush_master);
+	// A stereo voice passes its right side too, as to render().
+	int screen(float *out, int frames, bool &r_flush_master, float *right = nullptr);
 
 	// Audio thread: renders `frames` samples into `out` without allocating
 	// (process_block() is the scripting wrapper around it).
-	void render(float *out, int frames, double p_time);
+	// With is_stereo() the two sides go into `out` and `right`.
+	void render(float *out, int frames, double p_time, float *right = nullptr);
+	bool is_stereo() const { return engine.is_valid() && engine->is_stereo(); }
 };
 
 } // namespace godot

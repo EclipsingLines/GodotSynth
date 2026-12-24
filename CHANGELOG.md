@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Unison for the virtual analog engine: `VASynthConfiguration.unison` (1 to 7 copies of the oscillator), `unison_detune` (cents) and `unison_spread` (mono to hard left and right), the last two movable by name and by modulation like `pulse_width`. A voice with more than one copy is stereo, its effects included. Off by default; other sounds are unchanged. Two preset files show it: `synth/wide_pad` and `synth/unison_lead`. See [Unison](docs/engines.md#unison) (`tests/test_unison.gd`).
 - Positional sound: `AudioSynthPlayer.host_path` (or `set_host()`) plays the synth through an `AudioStreamPlayer2D` or `AudioStreamPlayer3D`, with notes, scheduling and the frame clock unchanged. The host's `pitch_scale` and Doppler change the pitch of the voices; the host gets a mono mix. See [Positional Audio](docs/positional-audio.md) (`tests/test_positional.gd`).
 - `CuePlayer.set_track_emitter(instrument, node)` lets one instrument of a cue be heard from a 2D or 3D player, in time with the rest.
 - A demo, `positional/positional_demo.tscn`.

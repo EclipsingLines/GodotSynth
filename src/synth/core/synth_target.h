@@ -24,6 +24,12 @@ struct SynthTarget {
 	SynthNoteValue *value = nullptr;
 	// A switch that any write of the value also turns on ("ring").
 	SynthNoteValue *mark = nullptr;
+	// The same number on the right side of a stereo voice's effect: written with
+	// every write of `value`, never read.
+	Ref<ModulatedParameter> twin_parameter;
+	Ref<ModulationSource> twin_source;
+	SynthNoteValue *twin = nullptr;
+	SynthNoteValue *twin_mark = nullptr;
 	float lo = -FLT_MAX;
 	float hi = FLT_MAX;
 	// A note's own control ends with the note. Without this it stays on the
@@ -36,15 +42,25 @@ struct SynthTarget {
 	float get() const { return value->value; }
 	float clamp(float p_value) const { return p_value < lo ? lo : (p_value > hi ? hi : p_value); }
 
+	void add_twin(const SynthTarget &p_right) {
+		twin_parameter = p_right.parameter;
+		twin_source = p_right.source;
+		twin = p_right.value;
+		twin_mark = p_right.mark;
+	}
+
 	// A note's own control.
 	void set_for_note(float p_value) const {
-		if (note_scoped) {
-			value->set_note(clamp(p_value));
-			if (mark != nullptr) {
-				mark->set_note(1.0f);
-			}
-		} else {
-			value->set(clamp(p_value));
+		set_one(value, mark, p_value);
+		if (twin != nullptr) {
+			set_one(twin, twin_mark, p_value);
+		}
+	}
+	// The parameter's base value, for all voices, with its signal.
+	void set_base(float p_value) const {
+		parameter->set_base_value(p_value);
+		if (twin_parameter.is_valid()) {
+			twin_parameter->set_base_value(p_value);
 		}
 	}
 	// A change for all voices, or a step of a ramp.
@@ -53,10 +69,33 @@ struct SynthTarget {
 		if (mark != nullptr) {
 			mark->write_shared(1.0f);
 		}
+		if (twin != nullptr) {
+			twin->write_shared(clamp(p_value));
+		}
+		if (twin_mark != nullptr) {
+			twin_mark->write_shared(1.0f);
+		}
 	}
 	// A change for all voices takes over from a note's own value. The
 	// write_shared() that follows turns the mark on for every note.
-	void drop_note() const { value->end_note(); }
+	void drop_note() const {
+		value->end_note();
+		if (twin != nullptr) {
+			twin->end_note();
+		}
+	}
+
+private:
+	void set_one(SynthNoteValue *p_value, SynthNoteValue *p_mark, float p_to) const {
+		if (note_scoped) {
+			p_value->set_note(clamp(p_to));
+			if (p_mark != nullptr) {
+				p_mark->set_note(1.0f);
+			}
+		} else {
+			p_value->set(clamp(p_to));
+		}
+	}
 };
 
 } // namespace godot

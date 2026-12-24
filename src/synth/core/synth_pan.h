@@ -10,7 +10,8 @@ namespace godot {
 /**
  * @brief A voice's place in the stereo field: 0 left, 0.5 centre, 1 right.
  *
- * The voice is mono; this is applied where it is added to the mix. Equal power,
+ * Applied where the voice is added to the mix. For a voice with two sides of its
+ * own it is a balance, with the same gains. Equal power,
  * with the centre at unity gain (so the hard sides are 3 dB louder on their one
  * channel), and a voice in the centre takes no part in it at all.
  */
@@ -87,6 +88,9 @@ public:
 	// Audio thread, after is_centred() returned false: adds the voice to the
 	// left and right of the panned voices.
 	void mix(const float *p_voice, float *r_left, float *r_right, int p_frames) {
+		mix_sides(p_voice, p_voice, r_left, r_right, p_frames);
+	}
+	void mix_sides(const float *p_left, const float *p_right, float *r_left, float *r_right, int p_frames) {
 		int i = 0;
 		for (; i < p_frames && steps > 0; i++) {
 			left += left_step;
@@ -94,12 +98,12 @@ public:
 			if (--steps == 0) {
 				gains(goal, left, right);
 			}
-			r_left[i] += p_voice[i] * left;
-			r_right[i] += p_voice[i] * right;
+			r_left[i] += p_left[i] * left;
+			r_right[i] += p_right[i] * right;
 		}
 		for (; i < p_frames; i++) {
-			r_left[i] += p_voice[i] * left;
-			r_right[i] += p_voice[i] * right;
+			r_left[i] += p_left[i] * left;
+			r_right[i] += p_right[i] * right;
 		}
 	}
 };
