@@ -16,7 +16,7 @@ var on_window: Callable = Callable()
 var audible_until: Dictionary = {}
 ## Leaves out a source whose part of a window is so short that both ends are the same position to the
 ## pattern: a query of one instant gives the note on it, which the next window gives again. Set for
-## cues with intros or outros.
+## cues with intros, outros or "when" rules.
 var skip_empty_spans: bool = false
 
 var _sources: Array[Dictionary] = []

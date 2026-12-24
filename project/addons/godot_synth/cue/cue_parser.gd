@@ -72,7 +72,10 @@ class _Parser:
 					pos += 1
 					continue
 				_fail(pos, "unexpected indentation")
-				var header := _nested_header(_line_starts[_line_col(pos).x - 1])
+				var line_start := _line_starts[_line_col(pos).x - 1]
+				if _at_rule(line_start):
+					error["message"] += ": a rule goes at the top of the file, not indented"
+				var header := _nested_header(line_start)
 				if header != "":
 					error["message"] += ": %s starts a line of a state, indented by two spaces" % _a(header)
 				return null
@@ -434,6 +437,8 @@ class _Parser:
 		if not error.is_empty():
 			if rest.begins_with("and ") or rest.begins_with("or ") or rest.begins_with("&&") or rest.begins_with("||"):
 				error["message"] += ": a rule has one condition, param > number or param < number"
+			elif bars != null and (rest.begins_with("bar") or rest.begins_with("beat")):
+				error["message"] += ": for takes a number of bars alone, as in for 2:"
 			return null
 		_sp()
 		var from_pos := pos
@@ -453,8 +458,12 @@ class _Parser:
 		var to := _ident()
 		if not error.is_empty():
 			return null
+		var tail := pos
 		_end_of_line()
 		if not error.is_empty():
+			var word := text.substr(tail, text.find("\n", tail) - tail).strip_edges().get_slice(" ", 0)
+			if word in ["on", "fade", "sync", "skip", "fill"]:
+				error["message"] += ": a rule takes no %s; the switch is that of the transition, as in transition %s -> %s on bar" % [word, from, to]
 			return null
 		condition.merge({
 			"for": bars,
@@ -631,18 +640,33 @@ class _Parser:
 			return "layer"
 		return _at_section(i - 2)
 
+	# Whether the line at `line_pos` reads as a rule, however far it is indented.
+	func _at_rule(line_pos: int) -> bool:
+		var words := text.substr(line_pos, text.find("\n", line_pos) - line_pos).strip_edges().replace("\t", " ")
+		if not words.begins_with("when "):
+			return false
+		words = words.substr(5).strip_edges()
+		var i := 0
+		while i < words.length() and _is_ident_char(words[i]):
+			i += 1
+		var rest := words.substr(i).strip_edges()
+		return i > 0 and (rest.begins_with(">") or rest.begins_with("<"))
+
 	func _a(header: String) -> String:
 		return ("a " if header == "layer" else "an ") + header
 
 	func _parse_state_line(indent: String, out: Array) -> bool:
 		var header := _nested_header(pos) if indent == "    " else ""
 		var setting := _at_setting(pos) if indent == "  " else ""
+		var rule := _at_rule(pos)
 		_expect(indent)
 		var line: Variant = parse_expr() if error.is_empty() else null
 		if line != null:
 			_end_of_line()
 		if not error.is_empty():
-			if header != "":
+			if rule:
+				error["message"] += ": a rule goes at the top of the file, not indented"
+			elif header != "":
 				error["message"] += ": %s cannot sit inside a layer, an intro or an outro; it starts a line of the state, indented by two spaces" % _a(header)
 			elif setting != "":
 				error["message"] += ": a state's key and then its chords stand directly under its header, once each"

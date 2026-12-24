@@ -63,6 +63,7 @@ func _initialize() -> void:
 	test_hold_and_sections()
 	test_contradictions()
 	test_windows()
+	test_turning_off_and_edges()
 	test_model()
 	test_render()
 	root.add_child.call_deferred(InTree.new(self))
@@ -159,7 +160,23 @@ func test_diagnostics() -> void:
 	var many := head
 	for i: int in ValidatorScript.MAX_RULES + 1:
 		many += "when d > 0.5: a -> b\n"
-	check("too many rules", codes(many).has("E_LIMIT_RULES %d" % (6 + ValidatorScript.MAX_RULES)), str(codes(many).slice(0, 3)))
+	for i: int in 10:
+		many += "when d > 0.5: a -> b\n"
+	var found := codes(many)
+	var compared := found.filter(func(code: String) -> bool: return code.begins_with("W_RULE_NEVER")).size()
+	check("too many rules", found.has("E_LIMIT_RULES %d" % (6 + ValidatorScript.MAX_RULES)), str(found.slice(-3)))
+	check("and no rule past the limit is compared", compared == ValidatorScript.MAX_RULES - 1, str(compared))
+	var hints := {
+		"  when d > 0.5: a -> b": "a rule goes at the top of the file",
+		"\n    when d > 0.5: a -> b": "a rule goes at the top of the file",
+		"state c:\n  when d < 0.5: a -> b": "a rule goes at the top of the file",
+		"when d > 0.5 for 2 bars: a -> b": "as in for 2:",
+		"when d > 0.5: a -> b on bar": "as in transition a -> b on bar",
+		"when d > 0.5: * -> b fade 1": "as in transition * -> b on bar",
+	}
+	for text: String in hints:
+		var said: Array = diagnose(head + text + "\n")
+		check("hint for " + text.c_escape(), said.size() == 1 and said[0]["message"].contains(hints[text]), str(said))
 
 # --- the conductor --------------------------------------------------------------------------
 
@@ -282,6 +299,46 @@ func test_contradictions() -> void:
 		for i: int in range(1, at.size()):
 			even = even and is_equal_approx(at[i] - at[i - 1], gap)
 		check("two rules that both hold take turns, on " + quant, even, str(at.slice(0, 6)) + " %d" % at.size())
+
+func test_turning_off_and_edges() -> void:
+	var cue := "param d 0..1 = 0\nstate a:\n  s(\"pad\")\n  outro 2:\n    s(\"kick\")\nstate b:\n  s(\"kick\")\nwhen d > 0.5: a -> b\n"
+	var c := make(cue)
+	run(c, 0.5)
+	c.set_param("d", 1.0)
+	run(c, 1.5)
+	c.rules_enabled = false
+	check("turned off during an outro, the switch is finished", c.get_pending_state() == "b" and c.get_section() == "outro")
+	run(c, 4.0)
+	check("and happens", switches(c) == [[3.0, "a", "b"]], str(switches(c)))
+	c = make()
+	run(c, 0.5)
+	c.set_state("combat")
+	c.rules_enabled = false
+	check("turning off leaves the game's request", c.get_pending_state() == "combat", c.get_pending_state())
+	# start() forgets since when a condition has held.
+	c = make()
+	run(c, 5.0)
+	c.set_param("d", 1.0)
+	run(c, 5.5)
+	c.start()
+	c.set_param("d", 1.0)
+	run(c, 3.0)
+	check("after start() for counts from 0", switches(c) == [[1.0, "explore", "combat"]], str(switches(c)))
+	# In 3/4, 2/3 + 1 is not 5/3 to the last bit.
+	c = make("tempo 120 3/4\nparam d 0..1 = 0\nstate a:\n  s(\"pad\")\nstate b:\n  s(\"kick\")\ntransition a -> b on now\nwhen d > 0.5 for 1: a -> b\n")
+	c.process_window(0.0, 2.0 / 3.0)
+	c.set_param("d", 1.0)
+	c.process_window(2.0 / 3.0, 4.0)
+	var at: Array = c.get_log().filter(func(e: Dictionary) -> bool: return e["type"] == "switch").map(func(e: Dictionary) -> float: return e["cycle"])
+	check("a cue with rules puts its switches on the beat exactly", at == [5.0 / 3.0], var_to_str(at))
+	# A bind glides over the whole window, however the rules cut it.
+	c = make("param d 0..1 = 0\nstate a:\n  s(\"pad\")\nstate b:\n  s(\"pad\")\ntransition a -> b on beat\nwhen d > 0.5: a -> b\nbind pad.lpf <- d 400..4000\n")
+	run(c, 0.5)
+	c.set_param("d", 0.9)
+	c.process_window(0.5, 3.0)
+	var glides: Array = (c.sink as SinkScript).events.filter(func(e: Dictionary) -> bool: return e["type"] == "param" and e.get("ramp_frames", 0) > 0)
+	check("a bind glides over the window", c.get_state() == "b" and not glides.is_empty()
+			and glides.all(func(e: Dictionary) -> bool: return e["ramp_frames"] == 2500), str(glides))
 
 # The same param changes and requests give the same switches and notes, however the time between
 # them is cut into windows.
@@ -435,6 +492,9 @@ func check_editor(at: Node) -> void:
 		return highlighter.scan(line).filter(func(span: Array) -> bool: return span[1] == "keyword").size()
 	check("rules and hold are highlighted", keywords.call("when d > 0.5 for 1: a -> b") == 2 and keywords.call("state a hold 4:") == 2
 			and keywords.call("state hold:") == 1 and keywords.call("  when.fast(2)") == 0 and keywords.call("  hold") == 0)
+	check("tabs and spaces, and names called like the words", keywords.call("when\td > 0.5 for  1: a -> b") == 2
+			and keywords.call("state a  hold 4:") == 2 and keywords.call("state hold hold 2:") == 2
+			and keywords.call("when for > -1: hold -> for") == 1 and keywords.call("when when > 0.5: when -> hold") == 1)
 	var completion := CompletionScript.new(catalog)
 	var code := CodeEdit.new()
 	at.add_child(code)
@@ -515,6 +575,37 @@ func check_player(at: Node) -> void:
 	cp._music.latency_sec = 0.0
 	run_to(cp, 2.0)
 	check("a param set before play() counts from the start", cp.get_state() == "combat" and cp.conductor.rules_enabled, cp.get_state())
+	cp.stop()
+	cp.load_source(CUE + "transition explore -> combat on 4 bars\n")
+	drive(cp)
+	clock = 0
+	cp.play()
+	cp._music.latency_sec = 0.0
+	run_to(cp, 0.5)
+	voided[0] = 0
+	cp.set_param("d", 0.9)
+	run_to(cp, 2.0)
+	check("a rule's request voids the notes ahead", voided[0] == 1 and cp.get_pending_state() == "combat" and cp.conductor.is_pending_by_rule(), str(voided))
+	cp.set("state", "combat")
+	check("writing the state takes over what a rule has waiting", not cp.conductor.is_pending_by_rule() and cp.get_pending_state() == "combat")
+	voided[0] = 0
+	cp.rules_enabled = true
+	cp._process(0.0)
+	check("writing rules_enabled unchanged says nothing", voided[0] == 0, str(voided))
+	cp.stop()
+	cp.free()
+	cp = PlayerScript.new()
+	at.add_child(cp)
+	cp.set_process(false)
+	cp.rules_enabled = false
+	cp.load_source(CUE)
+	drive(cp)
+	clock = 0
+	cp.play()
+	cp._music.latency_sec = 0.0
+	cp.set_param("d", 0.9)
+	run_to(cp, 3.0)
+	check("rules_enabled set before a load holds", cp.get_state() == "explore" and not cp.conductor.rules_enabled, cp.get_state())
 	cp.stop()
 	cp.free()
 

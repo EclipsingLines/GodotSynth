@@ -22,7 +22,7 @@ state tense: // trailing comment on a state line
   kit
   s("kick ! ").gain(0.5) // trailing comment on a layer
 
-state boss:
+state boss hold 4:
   cat(s("kick"), s("snare"), silence)
   seq(s("hat"), s("crash")).slow(2)
   n(run(4)).scale("C:major").s("lead").velocity(0.9).legato(0.5)
@@ -34,6 +34,8 @@ transition calm -> tense
 transition tense -> calm on 2 beats fade 0.5 fill s("crash")
 transition * -> boss on now
 transition * -> calm on beat fade 2
+
+when danger > 0.9 for 2: * -> boss
 
 stinger hit: s("snare")
 stinger found on beat len 2: n("0 4 7").scale("C:major").s("lead")
