@@ -232,6 +232,58 @@ godot --headless --path project -s ../tools/cue_render.gd -- res://addons/godot_
 
 The summary of the analysis lists each switch with the line of the rule that asked for it. The [language reference](cue-language.html#rules-when) has the exact rules.
 
+## From one cue to another
+
+A state switch stays within one cue. To go from the forest's cue to the boss's, call `change_cue`: the new cue comes in exactly on the next bar of the running one, with no stop in between. Put this script on a `Node`, run the scene and press Enter (`ui_accept`):
+
+```gdscript
+extends Node
+
+const FOREST := """tempo 110
+param danger 0..1 = 0.2
+state walk:
+  n("<0 2 4 2>").scale("D3:minor").s("pad")
+  s("hat*4").gain(0.4)
+"""
+
+const BOSS := """tempo 140
+param danger 0..1 = 0.5
+state fight:
+  s("kick*4")
+  s("~ snare ~ snare")
+  n("0 0 3 4").scale("D2:minor").s("bass").fast(2)
+"""
+
+var music := CuePlayer.new()
+var in_boss := false
+
+func _ready() -> void:
+    add_child(music)
+    music.cue_changed.connect(func(_to: CueFile) -> void: print("changed"))
+    music.load_source(FOREST)
+    music.play()
+
+func _unhandled_input(event: InputEvent) -> void:
+    if event.is_action_pressed("ui_accept"):
+        in_boss = not in_boss
+        music.change_source(BOSS if in_boss else FOREST, {"fade": 1})
+```
+
+With cue files, pass the resource: `music.change_cue(preload("res://music/boss.cue"))`. Both calls return the diagnostics, as `load_source` does; with an error, the running cue goes on as before. While nothing plays, they load the cue and do not start it.
+
+| Option | Meaning |
+| --- | --- |
+| `at` | Where, counted in the running cue: `"bar"` (default), `"beat"`, `"N bars"` (the next bar line whose number is a multiple of N, such as `"4 bars"` for the end of a phrase) or `"now"` |
+| `fade` | Bars of the running cue, 0 by default. 0 is a cut: the old cue gets no new notes, the ones still held are released and ring out. Above 0 it plays on and fades out while the new one fades in |
+| `state` | The state the new cue starts in, by default its first |
+| `params` | `{name: value}` for the new cue. A param both cues have (`danger` above) keeps its value unless given here |
+
+- The music is scheduled a little ahead. Where the next bar line is too near for that, the change takes the one after, so `"now"` means about 0.15 s from now.
+- `cue_changed` fires when the change is heard. From then on `beat`, `bar`, `note_played`, `state_changed`, `get_state()`, `get_heard_cycle()` and `play_quantized`'s grid are the new cue's, counted from its start. Until then they are the old cue's, and so are `set_state` and `stinger`; `get_pending_cue()` says what is coming.
+- Asking again while a change waits replaces it. A change during a fade ends the oldest cue at once, with a short ramp.
+- The call makes the new cue's players, which takes a few milliseconds for each, more for a large cue. The running cue is kept fed meanwhile.
+- `stop()`, `play()` and `load_cue()` drop a waiting change and whatever is still fading.
+
 ## Ducking: music that pumps
 
 `duck` dips an instrument on every hit of another and lets it swell back. There is no compressor and no side-chain bus: the cue knows every hit before it sounds, so the dip starts on the hit's own frame, and an offline render is the same as live.
