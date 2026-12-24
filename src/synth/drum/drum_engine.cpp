@@ -232,6 +232,11 @@ void SynthDrumEngine::strike(const Ref<SynthNoteContext> &p_context) {
 	hits++;
 	// Random modulation sources repeat with the noise.
 	ctx->note_seed = seeded ? noise_state : 0u;
+	// What earlier hits left in the voice effects would change this one. Not
+	// while one is still fading through them: that would click.
+	if (seeded && declick == 0.0f && effect_chain.is_valid()) {
+		effect_chain.ptr()->reset_realtime();
+	}
 
 	const float struck = ctx->get_velocity();
 	velocity = struck > 0.0f ? MIN(struck, 1.0f) : 0.0f;

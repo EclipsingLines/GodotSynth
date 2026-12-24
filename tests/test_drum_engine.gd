@@ -769,6 +769,18 @@ func test_seed() -> void:
 		DirAccess.remove_absolute(folder.path_join(file))
 	DirAccess.remove_absolute(folder)
 
+# What a voice's effects kept of earlier hits does not reach a seeded one.
+func test_seed_effects() -> void:
+	for effect: String in ["Chorus", "Phaser", "BitcrushDistortion", "DelayEffect"]:
+		var sound := chained(make(4), ClassDB.instantiate(effect))
+		var mixer := make_mixer(sound, 1)
+		for i in 3:
+			mixer.schedule_note(0, 60, 1.0, i * 30000, i * 30000 + 100, {"seed": [7, 8, 7][i]})
+		var out := mixer.render(90000)
+		var first := out.slice(0, 30000)
+		var again := out.slice(60000)
+		check("a seeded hit on a used voice, %s" % effect, first == again, "%.5f apart" % apart(first, again))
+
 # When the oscillator has gone through its first cycle.
 func first_cycle(s: PackedFloat32Array) -> float:
 	for i in range(1, s.size()):
@@ -850,6 +862,7 @@ func _initialize() -> void:
 	test_layers_and_bake()
 	test_mono_hits()
 	test_seed()
+	test_seed_effects()
 	test_voicing()
 	test_tail()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
