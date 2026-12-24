@@ -3,8 +3,10 @@
 
 #include "../effects/effect_chain.h"
 #include "modulated_parameter.h"
+#include "synth_level_tap.h"
 #include "synth_macros.h"
 #include "synth_master_bus.h"
+#include "synth_meter.h"
 #include "synth_note_context.h"
 #include "synth_parameter_ramps.h"
 #include "synth_voice.h"
@@ -149,6 +151,12 @@ private:
 	// from the queue (see takes_pending_slot()). Producers add, the audio thread subtracts. Keeping it within PENDING_EVENT_CAPACITY means pending_events never overflows.
 	std::atomic<int> outstanding_events{ 0 };
 
+	// The pools with notes for update_mono() to look after: mono and legato ones,
+	// and those that glide from the last note. Audio thread.
+	static const int TRACKED_POOLS = 8;
+	Ref<SynthVoicePool> tracked_pools[TRACKED_POOLS];
+	int tracked_count = 0;
+
 	std::atomic<double> current_time{ 0.0 };
 	// Frames mixed so far, advanced by every _mix call whether or not anything is playing.
 	std::atomic<int64_t> mixed_frames{ 0 };
@@ -181,9 +189,14 @@ private:
 	// Audio thread, with macros: the frame after the last sample a voice put out.
 	int64_t sounded_until = 0;
 
+	// The level for the game to read, of the output; and the level of the voice
+	// mix for SynthLevelModSource. Set as the macro block is.
+	SynthMeter meter;
+	std::shared_ptr<SynthLevelTap> level_owner;
+	std::atomic<SynthLevelTap *> levels{ nullptr };
+
 	// Audio thread.
 	SynthTempo tempo;
-	int64_t chunk_frame = 0; // The first frame of the chunk being mixed
 
 	// Audio thread.
 	SynthParameterRamps parameter_ramps;
@@ -246,8 +259,9 @@ private:
 	void render(AudioFrame *p_buffer, float p_rate_scale, int p_frames);
 	void follow(AudioFrame *p_buffer, int p_frames);
 
-	// Renders one chunk (frames <= MIX_CHUNK) into p_buffer.
-	void mix_chunk(AudioFrame *p_buffer, int p_frames);
+	// Renders one chunk (frames <= MIX_CHUNK) into p_buffer. p_position: the
+	// playback frame of its first sample.
+	void mix_chunk(AudioFrame *p_buffer, int p_frames, int64_t p_position);
 
 	// Applies headroom, output gains and the limit (in that order) to a chunk,
 	// advancing the running ramps.
@@ -261,6 +275,18 @@ private:
 	static void clear_event(SynthNoteEvent &p_event);
 	void start_voice(const Ref<SynthVoice> &p_voice, const Ref<SynthNoteContext> &p_context);
 	void remove_active_voice_at(int p_index);
+	void start_voice(const Ref<SynthVoice> &p_voice, const Ref<SynthNoteContext> &p_context, bool p_keep_previous);
+
+	// Mono, legato and glide (synth_mono.cpp). Audio thread.
+	bool track_pool(const Ref<SynthVoicePool> &p_pool);
+	void wait_for_note(const Ref<SynthVoicePool> &p_pool, const Ref<SynthNoteContext> &p_context, int p_voice);
+	void update_mono();
+	void update_pool(const Ref<SynthVoicePool> &p_pool);
+	void mono_note(const Ref<SynthVoicePool> &p_pool, const Ref<SynthNoteContext> &p_context);
+	void mono_return(const Ref<SynthVoicePool> &p_pool, const Ref<SynthNoteContext> &p_context);
+	void apply_note_control(const Ref<SynthVoicePool> &p_pool, int p_slot, const SynthNoteContext *p_context, float p_value);
+	void release_held();
+	void drop_tracked();
 
 	// A master chain is installed as it is read from the queue and never waits in pending_events.
 	static bool takes_pending_slot(const SynthNoteEvent &p_event) { return p_event.type != SynthNoteEvent::SET_MASTER_CHAIN; }
@@ -405,6 +431,20 @@ public:
 	// Main thread: the macro values this playback advances and its master chain
 	// reads. Set before the master chain, and only once per playback.
 	void set_macro_block(const std::shared_ptr<SynthMacroBlock> &p_block);
+
+	// Main thread: the voice mix level its level sources read. Set before the
+	// master chain, and only once per playback.
+	void set_level_tap(const std::shared_ptr<SynthLevelTap> &p_tap);
+	// Main thread: whether a level source found no free setting in the tap.
+	bool is_level_tap_full() const;
+
+	// Main thread: the output level (see SynthMeter); p_band is 0, 1 or 2.
+	void set_meter_enabled(bool p_enabled) { meter.set_enabled(p_enabled); }
+	bool is_meter_enabled() const { return meter.is_enabled(); }
+	void set_meter_release_ms(float p_ms) { meter.set_release_ms(p_ms); }
+	float get_level() const { return meter.get(SynthMeter::LEVEL); }
+	float get_peak() const { return meter.get(SynthMeter::PEAK); }
+	float get_band_level(int p_band) const;
 
 	// Main thread: queues a new master effect chain (a private copy of
 	// p_source; null or empty removes it). Returns false if the queue is full.

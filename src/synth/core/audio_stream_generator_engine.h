@@ -23,6 +23,12 @@ protected:
 	Ref<EffectChain> effect_chain;
 	// Semitones added to every note's pitch: the player's rate scale. Audio thread.
 	float pitch_offset = 0.0f;
+	// A glide: a straight line in semitones from glide_from to 0 over
+	// glide_frames samples (0 = none). Audio thread.
+	float glide_offset = 0.0f;
+	float glide_from = 0.0f;
+	int64_t glide_frames = 0;
+	int64_t glide_pos = 0;
 	// The engine's parameters, kept flat so note_start() can walk them without
 	// allocating. Every set_parameter() override refreshes it.
 	std::vector<Ref<ModulatedParameter>> note_start_params;
@@ -64,6 +70,30 @@ public:
 	// effect buffers are kept, so delay tails ring on. Must not allocate.
 	// Engines with oscillator phase also restart it if reset_phase_on_note is set.
 	virtual void note_start();
+
+	// Audio thread, legato: a new note goes on in the sound of the one before.
+	// The last note's own control values end; nothing else is reset.
+	void note_takeover();
+
+	// Whether a note can take over the sound without a new attack, and whether
+	// the pitch can glide.
+	virtual bool can_take_over() const { return false; }
+	virtual bool can_glide() const { return false; }
+
+	// Audio thread: the next rendered sample is p_from semitones away from the
+	// note, and the pitch reaches it after p_seconds. 0 for either: no glide.
+	void set_glide(float p_from, float p_seconds) {
+		const float frames = p_seconds * sample_rate;
+		if (frames >= 1.0f && p_from != 0.0f && p_from >= -256.0f && p_from <= 256.0f) {
+			glide_from = glide_offset = p_from;
+			glide_frames = (int64_t)(frames + 0.5f);
+		} else {
+			glide_from = glide_offset = 0.0f;
+			glide_frames = 0;
+		}
+		glide_pos = 0;
+	}
+	float get_glide_offset() const { return glide_offset; }
 
 	void set_reset_phase_on_note(bool p_enabled) { reset_phase_on_note = p_enabled; }
 	bool get_reset_phase_on_note() const { return reset_phase_on_note; }

@@ -14,6 +14,13 @@
 			<description>
 			</description>
 		</method>
+		<method name="get_band_level" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="band" type="int" />
+			<description>
+				As [method AudioSynthPlayer.get_band_level]: 0 low, 1 mid, 2 high.
+			</description>
+		</method>
 		<method name="get_clipped_sample_count" qualifiers="const">
 			<return type="int" />
 			<description>
@@ -25,6 +32,12 @@
 			<description>
 			</description>
 		</method>
+		<method name="get_level" qualifiers="const">
+			<return type="float" />
+			<description>
+				As [method AudioSynthPlayer.get_level].
+			</description>
+		</method>
 		<method name="get_mixed_frames" qualifiers="const">
 			<return type="int" />
 			<description>
@@ -34,6 +47,12 @@
 			<return type="int" />
 			<description>
 				Number of bad samples silenced, as in [method AudioSynthPlayer.get_non_finite_sample_count].
+			</description>
+		</method>
+		<method name="get_peak" qualifiers="const">
+			<return type="float" />
+			<description>
+				As [method AudioSynthPlayer.get_peak].
 			</description>
 		</method>
 		<method name="get_pending_event_count" qualifiers="const">
@@ -57,6 +76,12 @@
 			<return type="bool" />
 			<description>
 				Returns [code]true[/code] while the master effect chain is left out, as in [method AudioSynthPlayer.is_master_chain_bypassed].
+			</description>
+		</method>
+		<method name="is_meter_enabled" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether the level is measured.
 			</description>
 		</method>
 		<method name="queue_note">
@@ -93,6 +118,20 @@
 			<return type="PackedVector2Array" />
 			<param index="0" name="frames" type="int" />
 			<description>
+			</description>
+		</method>
+		<method name="set_meter_enabled">
+			<return type="void" />
+			<param index="0" name="enabled" type="bool" />
+			<description>
+				As [member AudioSynthPlayer.meter_enabled].
+			</description>
+		</method>
+		<method name="set_meter_release_ms">
+			<return type="void" />
+			<param index="0" name="ms" type="float" />
+			<description>
+				As [member AudioSynthPlayer.meter_release_ms].
 			</description>
 		</method>
 		<method name="set_output_stage">

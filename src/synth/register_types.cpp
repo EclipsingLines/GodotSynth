@@ -24,6 +24,7 @@
 
 // Include modulation sources
 #include "mod/adsr/adsr.h"
+#include "mod/level/synth_level_mod_source.h"
 #include "mod/lfo/lfo.h"
 #include "mod/macro/synth_macro_mod_source.h"
 // Include our new modulation sources
@@ -185,6 +186,7 @@ void register_modulation_sources() {
 	GDREGISTER_CLASS(NoteDurationModSource);
 	GDREGISTER_CLASS(ArticulationModSource);
 	GDREGISTER_CLASS(SynthMacroModSource);
+	GDREGISTER_CLASS(SynthLevelModSource);
 }
 
 void register_va_classes() {

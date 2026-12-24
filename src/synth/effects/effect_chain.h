@@ -100,6 +100,8 @@ public:
 	// Audio thread: SynthAudioEffect::note_start() on every effect in the chain.
 	// For per-voice chains; the master chain has no note starts.
 	void note_start();
+	// Audio thread: AudioStreamGeneratorEngine::note_takeover() for the effects.
+	void note_takeover();
 
 	// The copy that processes the right channel of effect p_index (an index into
 	// get_effects() of a chain without empty entries), or null.

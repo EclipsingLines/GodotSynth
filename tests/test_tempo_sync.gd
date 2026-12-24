@@ -323,6 +323,67 @@ func test_blocks() -> void:
 		var other := render(string, notes, tempi, SR, block)
 		check("resonator: blocks of %d as of 512" % block, other == whole, str(largest_difference(whole, other)))
 
+# A mono voice: a legato note goes on counting from the first one, a mono note starts over. Both
+# glide, and the music's grid is the same for either.
+func test_mono_glide() -> void:
+	var half := 0.25 * 0.5 * SR
+	for mode: int in [SynthConfiguration.VOICE_MONO, SynthConfiguration.VOICE_LEGATO]:
+		var found := {}
+		for sync: int in [LFO.SYNC_NOTE, LFO.SYNC_SONG]:
+			var sound := tremolo(sync, 0.5)
+			sound.voice_mode = mode as SynthConfiguration.VoiceMode
+			sound.glide_time = 0.05
+			var mixer := SynthOfflineMixer.new()
+			mixer.init(SR)
+			mixer.add_track(sound, 4)
+			mixer.schedule_note(0, 93.0, 1.0, 5000, 40000)
+			mixer.schedule_note(0, 96.0, 1.0, 20000, SR)
+			found[sync] = edges(mixer.render(SR), 5200, SR - 200)
+		var start := 5000.0 if mode == SynthConfiguration.VOICE_LEGATO else 20000.0
+		var wanted := grid(5200, 20000, 5000.0, half) + grid(20100, SR - 200, start, half)
+		check("mono glide, voice mode %d: SYNC_NOTE" % mode, near(found[LFO.SYNC_NOTE], wanted),
+				"%s, wanted %s" % [found[LFO.SYNC_NOTE], wanted])
+		check("mono glide, voice mode %d: SYNC_SONG" % mode, near(found[LFO.SYNC_SONG], grid(5200, SR - 200, 0.0, half)),
+				str(found[LFO.SYNC_SONG]))
+
+	# A legato note after a tempo change: the beats are still those of the note held all along.
+	var legato := tremolo(LFO.SYNC_NOTE, 0.5)
+	legato.voice_mode = SynthConfiguration.VOICE_LEGATO
+	var tempi: Array = [[90.0, 12000, 12000.0 / SR * 2.0]]
+	var alone := edges(render(legato, [[5000, SR]], tempi, SR, 4096, 93.0), 5200, SR - 200)
+	var mixer := SynthOfflineMixer.new()
+	mixer.init(SR)
+	mixer.add_track(legato, 4)
+	mixer.schedule_tempo(90.0, 12000, 12000.0 / SR * 2.0)
+	mixer.schedule_note(0, 93.0, 1.0, 5000, 40000)
+	mixer.schedule_note(0, 96.0, 1.0, 20000, SR)
+	var joined := edges(mixer.render(SR), 5200, SR - 200)
+	check("legato across a tempo change keeps the beats since the first note", near(joined, Array(alone)),
+			"%s, wanted %s" % [joined, alone])
+
+# A source that follows the level, next to synced ones in the voice and the master chain.
+func test_next_to_a_level_source() -> void:
+	var sweep := LowPassFilter.new()
+	sweep.get_parameter("cutoff").base_value = 1200.0
+	sweep.get_parameter("cutoff").source = lfo(LFO.SYNC_SONG, 0.5)
+	sweep.get_parameter("cutoff").mod_amount = 800.0
+	var duck := echo(0.75, 0.3)
+	var level := SynthLevelModSource.new()
+	duck.get_parameter("mix").source = level
+	duck.get_parameter("mix").mod_amount = 0.4
+	var sound := click([])
+	sound.master_effect_chain = chain([sweep, duck])
+	var notes: Array = [[1000, 1200], [30000, 30200]]
+	var tempi: Array = [[97.0, 0, 0.0], [141.0, 21111, 0.7]]
+	var whole := render(sound, notes, tempi, SR, 512)
+	check("level source and synced master effects make sound", peak(whole, 0, SR) > 0.1, str(peak(whole, 0, SR)))
+	for block: int in [64, 333, 4096]:
+		check("level source: blocks of %d as of 512" % block, render(sound, notes, tempi, SR, block) == whole, "")
+	var note := SynthOfflineRenderer.render_note_stereo(sound, 69.0, 1.0, 1.0, 0.01, SR, 512, 90.0)
+	check("level source: the echo is at the renderer's tempo", peak(note, int(0.5 * SR) - 20, int(0.5 * SR) + 300) > 0.02
+			and peak(note, int(0.375 * SR) - 20, int(0.375 * SR) + 300) < 0.005,
+			"%f %f" % [peak(note, int(0.5 * SR) - 20, int(0.5 * SR) + 300), peak(note, int(0.375 * SR) - 20, int(0.375 * SR) + 300)])
+
 func test_saved_and_copied() -> void:
 	var sound := sine([echo(0.75, 0.4, "TapeDelay")], param(0.5, lfo(LFO.SYNC_NOTE, 0.5), 0.3))
 	var path := DIR + "/sound.tres"
@@ -733,6 +794,8 @@ func _initialize() -> void:
 	test_tremolo_phase()
 	test_tempo_change()
 	test_blocks()
+	test_mono_glide()
+	test_next_to_a_level_source()
 	test_saved_and_copied()
 	test_bad_values()
 

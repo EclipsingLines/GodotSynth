@@ -18,6 +18,7 @@ The Godot Synth Engine features a powerful modulation system that allows you to 
 - **Velocity Tracking**: Modulate parameters based on note velocity (hardcoded to amplitude)
 - **Keyboard Tracking**: Modulate parameters based on note position
 - **Note Duration**: Modulate parameters based on how long a note has been playing
+- **Level**: the loudness of the synth's own sound (see [Following the level](#following-the-level))
 - **Macro**: a value the game sets by name, shared by all notes and the master effects (see [Macros](#macros))
 - **Articulation**: Freely assignable parameter. Articulation 0 to 1 maps to `min_value` to `max_value`, or with `bipolar` 0, 0.5 and 1 give `min_value`, 0 and `max_value`, as for velocity. Values outside 0 to 1 are extrapolated.
 
@@ -67,6 +68,54 @@ An `amount` and a base value change at once. Under a sounding note a large step 
 **Whose value it is.** A note's control with `.amount`, `.source.<field>`, `.note` or the name `pan` lasts for that note: the next note on the voice has the shared value again, also when the voice is taken from a note that still sounds. A change for all voices (`set_parameter`, `schedule_parameter` or the start of a ramp) takes over from a note's own value. A control with a plain parameter name keeps what it always did: it stays on the voice until it is set again. None of these changes the configuration, except `set_parameter`, which keeps the value there as it does a base value (not `pan`, which the configuration has no place for).
 
 An unknown name is refused with a warning that says what is missing.
+
+## Following the level
+
+A `SynthLevelModSource` moves a parameter with the loudness of the synth it belongs to: an auto-wah, a drive that opens with the level, a reverb that ducks. Put it on a parameter of the engine, a voice effect or a master effect. An auto-wah, pasted into the script of a `Node`:
+
+```gdscript
+extends Node
+
+func _ready() -> void:
+	var wah := SynthLevelModSource.new()
+	wah.attack_ms = 5.0
+	wah.release_ms = 120.0
+	wah.sensitivity = 4.0          # a level of 0.25 opens the filter all the way
+
+	var filter := LowPassFilter.new()
+	filter.resonance_base_value = 0.7
+	var cutoff := filter.cutoff_parameter
+	cutoff.base_value = 250.0      # closed, in silence
+	cutoff.source = wah
+	cutoff.mod_amount = 3000.0     # 3250 Hz at full level
+	var chain := EffectChain.new()
+	chain.add_effect(filter)
+
+	var sound := VASynthConfiguration.new()
+	sound.bottom_waveform = 3   # Saw
+	sound.middle_waveform = 3
+	sound.top_waveform = 3
+	sound.effect_chain = chain
+
+	var synth := AudioSynthPlayer.new()
+	synth.configuration = sound
+	add_child(synth)
+	for note: int in [40, 43, 45, 47]:
+		var context := synth.get_context()
+		context.note_on(note, 1.0)
+		await get_tree().create_timer(0.4).timeout
+		context.note_off(context.get_absolute_time())
+		await get_tree().create_timer(0.1).timeout
+```
+
+It gives `min_value + (max_value - min_value) * clamp(level * sensitivity, 0, 1)`. `follow` chooses the RMS level, the peak, or the low, mid or high band.
+
+- The level is that of all the voices of this player together, before the master chain and the output stage. Gain ramps, such as a cue's fades, do not change the timbre, and another player is never heard.
+- A voice effect that raises the level it follows is a feedback loop; `max_value` bounds it.
+- It reads the level of 512 to 543 frames ago: about 12 ms at 44.1 kHz, 5 ms at 96 kHz, 23 ms at 22.05 kHz. That is what makes it sound the same live, in `SynthOfflineMixer` and for every block size. In an inspector preview it reads `min_value`.
+- A low note can read above its RMS: the level is averaged over about 10 ms and rises at once, so a 30 Hz sine reads up to a third higher. From 200 Hz up it is close.
+- A synth holds 32 different settings of `follow`, `attack_ms` and `release_ms` since its stream started; `play()`, `restart_stream()` or a `configuration` assigned while stopped start over.
+- For a reverb that ducks, set `min_value = 1.0` and `max_value = 0.0` on the source of its mix.
 
 ## Macros
 
@@ -193,7 +242,7 @@ func _ready() -> void:
 | `sync` | One turn | Phase |
 |---|---|---|
 | `SYNC_OFF` (default) | `1 / rate` seconds | From the note's start |
-| `SYNC_NOTE` | `beats` beats | From the note's start: each note has its own |
+| `SYNC_NOTE` | `beats` beats | From the note's start: each note has its own. A legato note goes on from the one before |
 | `SYNC_SONG` | `beats` beats | From the position of the music: all notes and the master effects move together |
 
 `beats` goes from 1/32 to 64: 0.5 is an eighth note, 1 a quarter, 4 a bar of 4/4. `phase_offset` still shifts the wave. A tempo change does not make the wave jump. While `sync` is on, `rate` is not used (setting `<param>.source.rate` changes nothing), and `beats` is not a parameter name. Change it on the resource and assign the configuration to the player again: until then the change is not heard, not even by the next note. The same holds for `delay_beats`. Thirds and other whole parts of 1/24 beat are taken as exact, so 0.33333 is a triplet that stays on the grid. In a master chain use `SYNC_SONG`. As for a free LFO, the pitch of a note is read once per block.
@@ -283,6 +332,58 @@ A note gets its voice on the frame it starts, however far ahead it was scheduled
 4. else the held note that started longest ago.
 
 `steal_policy` set to `STEAL_OLDEST` replaces steps 3 and 4 with the oldest note, held or not; `STEAL_DROP_NEW` drops the new note instead. `get_stolen_note_count()` counts the notes cut off or dropped. A stolen note reads as finished at once. Its sound fades out over 3 ms under the start of the new note (a resonator voice lets its last sample die away), so there is no click; the voice's effects and their tails are kept. A voice with a runaway or broken effect is reset without a fade.
+
+### Mono, legato and glide
+
+`SynthConfiguration.voice_mode` makes a sound play one note at a time, as basses and leads do:
+
+- `VOICE_MONO`: a new note takes over with a new attack. The one before fades out over 3 ms.
+- `VOICE_LEGATO`: a note that starts **while another is held** takes over without a new attack; envelopes, LFOs and the oscillators run on, and the sound keeps its velocity. A note that starts with no key held, also during the release, is a new attack.
+
+`glide_time` (seconds, 0 is off) slides the pitch to each note that overlaps the one before, in a straight line in semitones that takes the same time for any interval. With `glide_mode` `GLIDE_ALWAYS` it slides from the last note also after a gap, and works in `VOICE_POLY` too. A note can set its own time with the `glide` control, and `KeyboardTrackingModSource` follows the pitch as heard.
+
+```gdscript
+var sound := VASynthConfiguration.new()
+sound.voice_mode = SynthConfiguration.VOICE_LEGATO
+sound.glide_time = 0.08
+var player := AudioSynthPlayer.new()
+player.configuration = sound
+add_child(player)
+
+var now := player.get_mixed_frames() + 2048
+var rate := int(AudioServer.get_mix_rate())
+player.schedule_note(45, 0.9, now, now + rate)
+# Starts while the first is held: no new attack, a slide up.
+player.schedule_note(57, 0.9, now + rate / 2, now + rate * 2)
+# This one takes its own time.
+player.schedule_note(52, 0.9, now + rate * 3 / 2, now + rate * 3, {"glide": 0.4})
+```
+
+For a tone that follows a game value (an engine, a siren, a charge-up), start a new note whenever the value moves and leave the earlier ones held: each slides from where the pitch is. The voice forgets all but the last 16, and `stop_all_notes()` ends the tone.
+
+```gdscript
+# `sound` as above, with glide_time = 0.3.
+func set_tone(midi_note: float) -> void:
+	player.get_context().note_on(midi_note, 1.0)  # A fraction is fine.
+
+func stop_tone() -> void:
+	player.stop_all_notes()
+```
+
+Releasing the old note in the same frame as starting the new one would not overlap them, so there would be no slide.
+
+While the sounding note is released and others are held, the voice goes back to the last of them. What a note's context reads as:
+
+| Note | `is_note_finished()` |
+|---|---|
+| sounding | as in polyphonic playing |
+| held under another | `false`, and `is_note_on()` is `true` |
+| released while under another, or released with another to go back to | `true` at once |
+| more than 16 held: the oldest | `true` |
+| velocity 0 (not played, so it does not cut the held note) | `true` |
+| a one-shot (sustain 0) that ended by itself | `true`, and so are the notes held under it |
+
+`stop_all_notes()` releases the sounding note and finishes the held ones. Mono and legato notes are never counted as stolen. `note_off()` called on such a note's context reads as done at once and is heard from the next mixed block, never from the middle of one. Only the virtual analog engine glides. Resonator voices can not take over without a new attack, since a plucked string or struck object can not be retuned cleanly. A note returned to starts from the sound's own settings: per-note controls it had are gone.
 
 ### Engines
 

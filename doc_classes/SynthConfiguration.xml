@@ -45,6 +45,12 @@
 		</method>
 	</methods>
 	<members>
+		<member name="glide_mode" type="int" setter="set_glide_mode" getter="get_glide_mode" enum="SynthConfiguration.GlideMode" default="0">
+			When a note glides: [constant GLIDE_OVERLAP] (default) or [constant GLIDE_ALWAYS].
+		</member>
+		<member name="glide_time" type="float" setter="set_glide_time" getter="get_glide_time" default="0.0">
+			Seconds a note takes to slide to its pitch, whatever the interval: a straight line in semitones from the pitch heard when the note starts. 0 (default) turns glide off. A note's own [code]glide[/code] control replaces it for that note. Only [VASynthConfiguration] voices glide. In [constant VOICE_POLY] it needs [member glide_mode] [constant GLIDE_ALWAYS]. A change applies to notes started afterwards. [SynthOfflineMixer] reads it in [method SynthOfflineMixer.add_track] only.
+		</member>
 		<member name="headroom_db" type="float" setter="set_headroom_db" getter="get_headroom_db" default="0.0">
 			Turns the player's output down by this many dB, 0 to 24, before the clip stage. Default 0. A change applies at once, without a ramp. [SynthOfflineMixer] reads it in [method SynthOfflineMixer.add_track] only.
 		</member>
@@ -70,5 +76,25 @@
 		<member name="soft_clip" type="bool" setter="set_soft_clip" getter="get_soft_clip" default="false">
 			If [code]true[/code], the player's output is limited by a curve that leaves levels below 0.75 (about -2.5 dBFS) untouched and never passes full scale; it adds no latency. If [code]false[/code] (default), it is clamped at full scale. [SynthOfflineMixer] reads it in [method SynthOfflineMixer.add_track] only.
 		</member>
+		<member name="voice_mode" type="int" setter="set_voice_mode" getter="get_voice_mode" enum="SynthConfiguration.VoiceMode" default="0">
+			How many notes sound at once: [constant VOICE_POLY] (default), [constant VOICE_MONO] or [constant VOICE_LEGATO]. A change applies to notes started afterwards, on a running player too. [SynthOfflineMixer] reads it in [method SynthOfflineMixer.add_track] only.
+		</member>
 	</members>
+	<constants>
+		<constant name="VOICE_POLY" value="0" enum="VoiceMode">
+			Every note has its own voice.
+		</constant>
+		<constant name="VOICE_MONO" value="1" enum="VoiceMode">
+			One voice. Each note starts a new attack, and the one before fades out over 3 ms. Releasing it goes back to the last note still held, with a new attack. Up to 16 held notes are remembered. The player's [code]polyphony[/code] and [code]steal_policy[/code] are not used.
+		</constant>
+		<constant name="VOICE_LEGATO" value="2" enum="VoiceMode">
+			As [constant VOICE_MONO], but a note that starts while another is held takes over without a new attack: envelopes and LFOs run on, and the velocity of the sound stays. Going back to a held note has no new attack either. Resonator voices can not do this and attack as in [constant VOICE_MONO].
+		</constant>
+		<constant name="GLIDE_OVERLAP" value="0" enum="GlideMode">
+			Glide only when notes overlap, that is when a key is still held, and on the way back to a held note. Mono and legato only.
+		</constant>
+		<constant name="GLIDE_ALWAYS" value="1" enum="GlideMode">
+			Glide from the last note played, also after a gap. In [constant VOICE_POLY] each note glides from the one started before it.
+		</constant>
+	</constants>
 </class>

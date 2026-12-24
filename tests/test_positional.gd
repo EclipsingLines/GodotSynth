@@ -370,14 +370,13 @@ func test_steps_of_nodes_and_volume() -> void:
 	await wait(32)
 	var heard := await listen()
 	check("after reparenting the host it sounds", peak(heard.Host) > 0.02, str(peak(heard.Host)))
-	# The engine stops a player that leaves the tree, so the note ends with a reparent.
+	# Its note goes on. A second one of the same pitch would cancel it out in some phases.
+	var level := peak(heard.Host)
 	await smooth("the synth is reparented", synth.reparent.bind(holder))
 	await wait(32)
-	hold(synth, 45)
-	await wait()
 	heard = await listen()
-	check("after reparenting the synth a note sounds", peak(heard.Host) > 0.02 and peak(heard.Own) == 0.0,
-			"%f %f" % [peak(heard.Host), peak(heard.Own)])
+	check("after reparenting the synth its note sounds on", absf(peak(heard.Host) - level) < 0.01 and peak(heard.Own) == 0.0,
+			"%f, before %f, on its own bus %f" % [peak(heard.Host), level, peak(heard.Own)])
 	# As a scene change does: everything goes at once.
 	await smooth("synth and host are freed with their scene", func() -> void:
 		synth.queue_free()

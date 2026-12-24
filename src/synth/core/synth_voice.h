@@ -32,6 +32,17 @@ private:
 	Ref<SynthNoteContext> context;
 	// Where the voice is in the stereo field.
 	SynthPan pan;
+	// A glide time in seconds set for this voice, by a note or for all of them,
+	// which counts instead of the configuration's once `set` is on: 0 too.
+	struct Glide {
+		SynthNoteValue seconds{ 0.0f };
+		SynthNoteValue set{ 0.0f };
+		void end_note() {
+			seconds.end_note();
+			set.end_note();
+		}
+	};
+	std::shared_ptr<Glide> glide = std::make_shared<Glide>();
 
 	// Audio thread only (see screen()). A muted voice still runs, so its note
 	// ends and it is freed as usual; its output is silence until the next note.
@@ -94,10 +105,14 @@ public:
 
 	void set_engine(const Ref<AudioStreamGeneratorEngine> &p_engine);
 	Ref<AudioStreamGeneratorEngine> get_engine() const;
-	// Main thread: AudioStreamGeneratorEngine::resolve_target(), and "pan".
+	static constexpr const char *GLIDE_NAME = "glide";
+	static constexpr float MAX_GLIDE_SECONDS = 60.0f;
+
+	// Main thread: AudioStreamGeneratorEngine::resolve_target(), "pan" and "glide".
 	SynthTarget resolve_target(const String &p_name) const;
 	// Audio thread.
 	SynthPan &get_pan() { return pan; }
+	float get_glide_time(float p_default) const { return glide->set.value > 0.0f ? glide->seconds.value : p_default; }
 	bool is_active() const;
 	bool is_finished() const;
 
@@ -140,6 +155,8 @@ public:
 	Ref<SynthNoteContext> get_current_context() const {
 		return context;
 	}
+	// Audio thread: the same without taking a reference.
+	SynthNoteContext *get_context_ptr() const { return context.ptr(); }
 
 	// Clear the context reference
 	void clear_context() {
@@ -183,7 +200,11 @@ public:
 	// engine's note_start() runs here, so live and offline renders share it. A
 	// note the voice still plays is cut off: its context reads as finished, and
 	// the engine fades its sound out (AudioStreamGeneratorEngine::fade_out_note).
-	void start(const Ref<SynthNoteContext> &p_context);
+	// With p_keep_previous the note before is not dropped (mono: it is still held).
+	void start(const Ref<SynthNoteContext> &p_context, bool p_keep_previous = false);
+	// Audio thread, legato: an active voice goes on with another note, without a
+	// new attack.
+	void takeover(const Ref<SynthNoteContext> &p_context);
 
 	// Only while the audio thread is not mixing this voice: frees it, and lets go
 	// of its note, which reads as finished.

@@ -163,6 +163,7 @@ Patterned arguments: every numeric argument of a method accepts a number, a mini
 | `fast` | method | `fast(numeric)` | Speeds the pattern up by the factor. |
 | `gain` | method | `gain(numeric)` | Loudness: multiplies the velocity. |
 | `game` | constructor | `game(string)` | The current value of a game param. |
+| `glide` | method | `glide(numeric)` | Seconds a note slides to its pitch. Only on a saved patch of yours with a mono or legato voice (no built-in instrument has it). |
 | `hpf` | method | `hpf(numeric)` | High-pass filter cutoff, on instruments that have it. |
 | `irand` | signal | `irand(numeric)` | A seeded random whole number below the count. |
 | `iter` | method | `iter(numeric)` | Starts one step later each cycle, over this many steps. |
@@ -216,7 +217,7 @@ What the groups do:
 - Random (seeded): `degrade degradeBy sometimesBy sometimes often rarely almostNever almostAlways someCyclesBy someCycles` drop or keep events; the `sometimes*` shortcuts use probabilities 0.5, 0.75, 0.25, 0.1 and 0.9, and `someCycles` uses 0.5.
 - Higher-order: `every(k, t)` applies transform t when the cycle count mod k is 0, `superimpose(t)` layers t of the pattern on top of it, and `off(c, t)` superimposes t of a copy shifted late by c.
 - Pitch: `scale transpose add` map scale degrees, transpose by semitones or add to numbers.
-- Controls: `s n note gain velocity legato lpf hpf lpq attack decay sustain release pan detune` set notes and controls; which of them an instrument accepts is in section 8.
+- Controls: `s n note gain velocity legato lpf hpf lpq attack decay sustain release pan glide detune` set notes and controls; which of them an instrument accepts is in section 8.
 
 Scales are written `root[octave]:mode` with octave default 3: `major minor dorian phrygian lydian mixolydian locrian harmonicMinor melodicMinor majPent minPent blues chromatic`. Degrees index the scale and wrap into octaves both ways, so degree -1 in `C:major` is B2.
 
@@ -438,9 +439,23 @@ The ranges, outside which a number is clamped:
 
 A decay marked "rings" is heard in full however short the note is, so the step length does not cut it: `s("hat*8").decay("0.05 0.05 0.05 0.4")` opens every fourth hi-hat. On the other instruments the release starts when the note ends, whatever stage the envelope is in.
 
-A control belongs to the note it is written on: the next note on the same voice starts from the instrument's own sound again, unless a bind has set the control. This holds for `attack decay sustain release pan`. The older controls (`lpf hpf lpq detune`) stay on the voice until a later note sets them again, so when some notes of an instrument use one, set it on the others too (`detune(0)`).
+A control belongs to the note it is written on: the next note on the same voice starts from the instrument's own sound again, unless a bind has set the control. This holds for `attack decay sustain release pan glide`. The older controls (`lpf hpf lpq detune`) stay on the voice until a later note sets them again, so when some notes of an instrument use one, set it on the others too (`detune(0)`).
 
 A bind on these glides like any other, without clicks: an envelope time that changes while its stage is running changes the speed of what is left of the stage, not the level, a sustain level moves over 5 ms, and a voice that is heard moves to its new place over 3 ms.
+
+### Slides
+
+A saved patch whose configuration has `voice_mode` mono or legato ([Mono, legato and glide](modulation.md#mono-legato-and-glide)) plays one note at a time, and `legato` above 1 makes its notes overlap, which is what a slide needs. `glide(seconds)`, 0 to 2, sets the time of the note it is written on (without it, the patch's `glide_time`); such a patch in your [project catalog](#project-catalog) has the control by itself. No built-in instrument has it.
+
+With a catalog entry `"acid": {"config": "res://acid.tres"}`:
+
+```
+tempo 130
+state main:
+  note("a1 a1 c2 a1").s("acid").legato("1 1.1 1 0.5").glide(0.08)
+```
+
+Here the second note reaches into the third, so the third slides up from it without a new attack, and the others start anew.
 
 Pan is equal power, with the centre at the level of a note without `pan`. At the hard sides the one channel is therefore 3 dB louder than each channel of a centred note, which can reach the limiter on a loud mix. A voice is mono, effects of its own included, and is placed where it joins the mix, so its delay sits at the same place; a master effect chain keeps the two sides apart where its effects do (a reverb spreads them).
 

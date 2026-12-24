@@ -81,6 +81,7 @@ public:
 	virtual PackedFloat32Array process_block(int buffer_size, const Ref<SynthNoteContext> &context, const bool &use_fast_pitch = true) override;
 	virtual void reset() override;
 	virtual void note_start() override;
+	virtual bool can_take_over() const override { return true; }
 
 	// Create a duplicate of this engine
 	virtual Ref<AudioStreamGeneratorEngine> duplicate() const override;
