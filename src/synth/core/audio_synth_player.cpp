@@ -194,7 +194,12 @@ void AudioSynthPlayer::follow_play() {
 	replaced_at_msec = Time::get_singleton()->get_ticks_msec();
 	// It goes on feeding and reading the tap it has.
 	level_tap = std::make_shared<SynthLevelTap>();
-	// The one before fades out with its own voices.
+	// The one before fades out with its own voices. It hands on the macro values
+	// now: its abandon() comes later and must not end the new one's glides.
+	AudioServer *server = AudioServer::get_singleton();
+	server->lock();
+	playback->release_macros();
+	server->unlock();
 	initialize_voice_pool();
 	acquire_playback();
 }

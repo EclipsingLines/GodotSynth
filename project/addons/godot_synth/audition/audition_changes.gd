@@ -85,7 +85,8 @@ static func _walk(resource: Resource, path: String, names: Dictionary, snapshot:
 			properties[info.name] = info.type
 
 	for name: String in properties:
-		if name in _IGNORED:
+		# A macro's default reaches the players and their sounding notes by itself.
+		if name in _IGNORED or (resource is SynthMacro and name == "default_value"):
 			continue
 		# A number that mirrors a parameter's base value is read from the parameter. A
 		# choice (FuzzDistortion.fuzz_type) shows as an int in the property list.

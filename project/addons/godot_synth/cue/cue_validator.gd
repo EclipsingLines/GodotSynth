@@ -103,6 +103,7 @@ class _Run:
 		var has_state := false
 		var seen_tempo := false
 		var seen_seed := false
+		var seen_settings: Dictionary = {}
 		var seen_states: Dictionary = {}
 		var seen_params: Dictionary = {}
 		var seen_stingers: Dictionary = {}
@@ -112,6 +113,11 @@ class _Run:
 				continue
 			var node: Dictionary = item
 			match String(node.get("type", "")):
+				"key", "chords":
+					var word := String(node["type"])
+					if seen_settings.has(word):
+						_err("E_DUPLICATE", "%s is declared more than once" % word, _node_line(node), _node_col(node))
+					seen_settings[word] = true
 				"state":
 					has_state = true
 					_declare(node, seen_states, states)
@@ -170,6 +176,7 @@ class _Run:
 					binds.append(node)
 
 		_check_outros_play(items)
+		_check_keys(items)
 		_check_bind_conflicts(playing, binds)
 		_check_unmapped_controls(items)
 
@@ -197,8 +204,8 @@ class _Run:
 					bound[String(node.get("name", ""))] = _reach(node.get("expr"), bound)
 				"state":
 					roots = (node.get("layers", []) as Array).duplicate()
-					for block: Dictionary in node.get("blocks", []):
-						roots.append_array(block.get("lines", []))
+					for part: Dictionary in node.get("blocks", []) + node.get("sections", []):
+						roots.append_array(part.get("lines", []))
 				"stinger":
 					roots = [node.get("expr")]
 				"transition":
@@ -365,6 +372,134 @@ class _Run:
 					_node_line(section), int(section.get("bars_col", 1)))
 			for expr: Variant in section.get("lines", []):
 				_check_playing_expr(expr, playing)
+
+	# The keys and chords: each a scale or whole numbers, and a key wherever chords or a scale()
+	# without one need it.
+	func _check_keys(items: Array) -> void:
+		var file_key := false
+		var file_chords: Variant = null
+		var keyed_states: Dictionary = {}
+		var any_key := false
+		for item: Variant in items:
+			if not (item is Dictionary):
+				continue
+			match String(item.get("type", "")):
+				"key":
+					file_key = true
+					_check_key(item)
+				"chords":
+					file_chords = item
+					_check_chords(item)
+				"state":
+					keyed_states[String(item.get("name", ""))] = item.has("key")
+					any_key = any_key or item.has("key")
+					if item.has("key"):
+						_check_key(item["key"])
+					if item.has("chords"):
+						_check_chords(item["chords"])
+		any_key = any_key or file_key
+
+		var bare_lets: Dictionary = {}   # let -> its first scale() without an argument, or {}
+		var reported: Dictionary = {}
+		for item: Variant in items:
+			if not (item is Dictionary):
+				continue
+			var node: Dictionary = item
+			var roots: Array = []
+			var keyed := file_key
+			var where := "add key D:minor at the top of the file or under the state's header"
+			match String(node.get("type", "")):
+				"let":
+					var bare := _bare_scale(node.get("expr"), bare_lets)
+					bare_lets[String(node.get("name", ""))] = bare
+					# With no key in the file at all, a let that nothing plays is wrong too.
+					if not any_key:
+						roots = [node.get("expr")]
+				"state":
+					var name := String(node.get("name", ""))
+					keyed = file_key or bool(keyed_states[name])
+					roots = (node.get("layers", []) as Array).duplicate()
+					for block: Dictionary in node.get("blocks", []):
+						roots.append_array(block.get("lines", []))
+					for section: Dictionary in node.get("sections", []):
+						roots.append_array(section.get("lines", []))
+					var own: Variant = node.get("chords", file_chords)
+					if own != null and not keyed and not reported.has(own):
+						reported[own] = true
+						_err("E_NO_KEY", "chords needs a key: add key D:minor at the top of the file or under the header of state '%s'" % name,
+							_node_line(own), _node_col(own))
+				"stinger":
+					where = "a stinger plays in the file's key: add key D:minor at the top of the file"
+					roots = [node.get("expr")]
+				"transition":
+					keyed = file_key or bool(keyed_states.get(String(node.get("to", "")), false))
+					roots = [node.get("fill")]
+			if keyed:
+				continue
+			for root: Variant in roots:
+				var bare := _bare_scale(root, bare_lets)
+				if not bare.is_empty() and not reported.has(bare):
+					reported[bare] = true
+					_err("E_NO_KEY", "scale() without a scale needs a key: %s, or name the scale, as in scale(\"C:minor\")" % where,
+						_node_line(bare), _node_col(bare))
+
+	# The first scale without an argument that an expression reads, itself or through a let, or {}.
+	func _bare_scale(node: Variant, bare_lets: Dictionary) -> Dictionary:
+		if not (node is Dictionary):
+			return {}
+		var expr: Dictionary = node
+		var name := String(expr.get("name", ""))
+		if String(expr.get("type", "")) == "name":
+			if bare_lets.has(name):
+				return bare_lets[name]
+			return expr if name == "scale" else {}
+		if String(expr.get("type", "")) != "call":
+			return {}
+		var args: Array = expr.get("args", [])
+		if name == "scale" and args.is_empty():
+			return expr
+		for part: Variant in [expr.get("receiver")] + args:
+			var found := _bare_scale(part, bare_lets)
+			if not found.is_empty():
+				return found
+		return {}
+
+	func _check_key(node: Dictionary) -> void:
+		var text := String(node.get("text", ""))
+		if not _valid_scale(text.get_slice(":", 0), text.get_slice(":", 1)) \
+				or not bool(CueTheory.parse_scale(text)["ok"]):
+			_err("E_UNKNOWN_SCALE", "unknown scale '%s'" % text, _node_line(node),
+				int(node.get("text_col", _node_col(node))))
+
+	func _check_chords(node: Dictionary) -> void:
+		var string_node: Dictionary = node["expr"]
+		_mini_checks(string_node)
+		_check_chord(string_node.get("mini"), string_node)
+
+	func _check_chord(node: Variant, string_node: Dictionary) -> void:
+		if not (node is Dictionary):
+			return
+		var mini: Dictionary = node
+		var col := _node_col(string_node) + 1 + int(mini.get("col", 0))
+		match String(mini.get("type", "")):
+			"seq":
+				for step: Variant in mini.get("steps", []):
+					_check_chord(step, string_node)
+			"stack":
+				_err("E_CHORD", "one chord at a time: ',' plays two at once", _node_line(string_node), col)
+			"choice", "cat":
+				for item: Variant in mini.get("items", []):
+					_check_chord(item, string_node)
+			"step":
+				_check_chord(mini.get("term"), string_node)
+			"sub":
+				_check_chord(mini.get("item"), string_node)
+			"atom":
+				var text := String(mini.get("text", ""))
+				if not text.is_valid_int() or String(mini.get("suffix", "")) != "" \
+						or absi(CueMini.to_int_clamped(text)) > MAX_NUMBER:
+					_err("E_CHORD", "a chord is written as a degree of the key, a whole number, not '%s'" % text,
+						_node_line(string_node), col)
 
 	# An outro is played on the way to another state, by a transition that does not skip it.
 	func _check_outros_play(items: Array) -> void:

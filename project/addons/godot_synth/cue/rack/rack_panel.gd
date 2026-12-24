@@ -328,7 +328,8 @@ func add_sound(resource_path: String) -> String:
 		_update_bar()
 		return ""
 	var entry := {"config": stored, "role": "", "tags": [], "description": "", "polyphony": 4,
-			"default_note": 60, "trim_db": 0, "controls": Sound.suggest(cfg)}
+			"default_note": clampi(int(cfg.get_meta("synth_note", 60)), 0, 127), "trim_db": 0,
+			"controls": Sound.suggest(cfg)}
 	return _added(model.add(_new_name(ModelScript.shown_path(stored).get_file().get_basename().to_snake_case()), entry))
 
 
@@ -672,8 +673,10 @@ func _build_controls(instrument: String, entry: Dictionary) -> void:
 	_heading("Controls a cue can move")
 	# A sound of its own: the sliders move the one that plays.
 	var cfg := Sound.configuration(entry)
-	_targets = Sound.targets(cfg) if cfg != null else []
 	var controls: Dictionary = entry["controls"] if entry.get("controls") is Dictionary else {}
+	var used: Array = controls.values().map(func(spec: Variant) -> Variant:
+			return spec.get("target") if spec is Dictionary else null)
+	_targets = Sound.targets(cfg, used) if cfg != null else []
 	for control: String in controls:
 		if controls[control] is Dictionary:
 			_build_control(instrument, control, controls[control])
@@ -810,8 +813,11 @@ func _fit_slider(slider: HSlider, catalog: CueCatalog, cfg: SynthConfiguration, 
 	slider.min_value = minf(range_in.x, slider.max_value)
 	slider.max_value = range_in.y
 	slider.min_value = range_in.x
-	var parameter := Sound.parameter_of(cfg, catalog.control_target(selected, control)) if cfg != null else null
-	slider.value = _written_for(catalog, selected, control, parameter.base_value) if parameter != null else range_in.x
+	var target := catalog.control_target(selected, control)
+	var now: Variant = _audition.get_control(target) if cfg == _audition.get_configuration() else null
+	if now == null:
+		now = Sound.value_of(cfg, target)
+	slider.value = _written_for(catalog, selected, control, float(now)) if now != null else range_in.x
 	slider.set_block_signals(false)
 
 
@@ -1009,15 +1015,40 @@ func try_control(control: String, value: float) -> void:
 	var mapped := catalog.map_control_value(selected, control, value)
 	var parameter := Sound.parameter_of(cfg, target)
 	_audition.activate(cfg)
-	if parameter != null:
+	if target.begins_with("macro."):
+		_try_macro(cfg, target.trim_prefix("macro."), mapped)
+	elif parameter != null:
 		# The copy is the panel's own: the audition takes the new value over while the note plays.
 		parameter.base_value = mapped
 		_audition.mark_dirty()
-	elif target.begins_with("amplitude.source.") and cfg.get_parameter("amplitude") != null:
-		var source := cfg.get_parameter("amplitude").source
-		if source != null:
-			source.set({"sustain": "sustain_level"}.get(target.get_extension(), target.get_extension()), mapped)
-			_audition.mark_dirty()
+	else:
+		# Not a number of the copy: the notes get it, as from a cue.
+		_audition.set_control(target, mapped)
+		# The preview times its notes by the envelope, so the copy's follows.
+		if target.begins_with("amplitude.source.") and cfg.get_parameter("amplitude") != null:
+			var source := cfg.get_parameter("amplitude").source
+			if source != null:
+				source.set({"sustain": "sustain_level"}.get(target.get_extension(), target.get_extension()), mapped)
+				_audition.mark_dirty()
+
+
+# The default of the copy's macro, which the player glides to. A macro that only a source names is
+# declared for it.
+func _try_macro(cfg: SynthConfiguration, macro_name: String, value: float) -> void:
+	var macro := Sound.macro_of(cfg, macro_name)
+	if macro == null:
+		var player := AudioSynthPlayer.new()
+		player.configuration = cfg
+		var known := player.has_macro(macro_name)
+		player.free()
+		if not known:
+			return
+		macro = SynthMacro.new()
+		macro.name = macro_name
+		var macros := cfg.macros.duplicate()
+		macros.append(macro)
+		cfg.macros = macros
+	macro.default_value = value
 
 
 func get_audition() -> Audition:

@@ -691,6 +691,11 @@ func live_schedule_player() -> void:
 	player.schedule_note(81, 0.0, start + 15000, -1, {"macro.bright": 0.3})
 	player.schedule_macro("level", 0.75, start + 19000)
 
+func play_again_sound() -> VASynthConfiguration:
+	var c := patch([gain_effect(1.0, follow("g"))], [], [macro("g")])
+	c.output_bus = "Capture"
+	return c
+
 func captured_from_sound(buffer: PackedVector2Array) -> int:
 	var a := 0
 	while a < buffer.size() and buffer[a] == Vector2.ZERO:
@@ -802,8 +807,42 @@ func _process(delta: float) -> bool:
 				var level := peak(captured, captured.size() - 2048, captured.size())
 				check("live: a value stays across restart_stream", level > 0.02 and is_equal_approx(player.get_macro("level"), 0.6), str(level))
 				player.free()
+				player = null
 				test_new_playback()
 				test_on_playback()
+				next_step()
+		6: # play() on a player that is playing keeps the old playback for 100 ms.
+			if player == null:
+				player = AudioSynthPlayer.new()
+				player.configuration = play_again_sound()
+				root.add_child(player)
+				mark = 0
+			elif mark == 0 and wall > 0.3:
+				mark = 1
+				wall = 0.0
+				AudioServer.lock()
+				# Due in the block that fades the old playback out: not for the new one.
+				player.schedule_macro("g", 0.3, player.get_mixed_frames() + 100)
+				player.play()
+				player.schedule_note(69, 1.0, 0, -1)
+				player.schedule_parameter_ramp("macro.g", 1.0, 0, 2 * SR)
+				AudioServer.unlock()
+				captured = PackedVector2Array()
+				capture.clear_buffer()
+			elif mark == 1 and wall > 1.0 and captured.size() > 24000:
+				var m := mixer_for(play_again_sound())
+				m.schedule_note(0, 69.0, 1.0, 0, -1)
+				m.schedule_parameter_ramp(0, "macro.g", 1.0, 0, 2 * SR)
+				var expected := m.render(24000)
+				var a := captured_from_sound(captured)
+				var b := captured_from_sound(expected)
+				var count := mini(captured.size() - a, expected.size() - b)
+				var worst := 0.0
+				for i in count:
+					worst = maxf(worst, absf(captured[a + i].x - expected[b + i].x))
+				check("live: a ramp glides after play() on a playing player", count > 20000 and worst < 1.0e-4 and peak(expected, 0, 24000) > 0.05,
+						"%d samples, differs by %f" % [count, worst])
+				player.free()
 				return finish()
 	return false
 

@@ -199,6 +199,16 @@ func _read_place(source: TextEdit, line: int, column: int) -> Dictionary:
 	var first_on_line := head.is_empty() and string.is_empty()
 	if first_on_line and column < indent:
 		return out   # in front of the text of a line
+	# A key, at the top of the file or under a state's header: its root and then its mode.
+	var opener := 2 if indent == 2 else 0
+	if not head.is_empty() and head[0][1] == "key" and head[0][2] == opener and string.is_empty():
+		if head.size() == 1:
+			out["place"] = "string"
+			out["of"] = "root"
+		elif head.size() == 3 and head[2][1] == ":":
+			out["place"] = "string"
+			out["of"] = "mode"
+		return out
 	# The statement around the place: it starts at a keyword in column 0.
 	var from := line
 	while from > 0 and line - from < MAX_STATEMENT_LINES and not _starts_statement(source.get_line(from)):
@@ -233,6 +243,13 @@ func _read_place(source: TextEdit, line: int, column: int) -> Dictionary:
 		out["place"] = "expression"
 		out["wants"] = "pattern"
 		out["header"] = indent == 2
+		# What may still stand directly under the header of the state.
+		var above := source.get_line(line - 1) if line > 0 else ""
+		out["settings"] = []
+		if indent == 2 and above.begins_with("state "):
+			out["settings"] = ["key", "chords"]
+		elif indent == 2 and above.begins_with("  key "):
+			out["settings"] = ["chords"]
 		return out
 	elif statement == "state" and (indent == 2 or indent == 4 and nested) and not first_on_line and text[indent] != "." and not continues(before):
 		before.clear()
@@ -294,7 +311,7 @@ static func _starts_statement(row: String) -> bool:
 		end += 1
 	if end == 0 or end == row.length() or row[end] != " " and row[end] != "\t":
 		return false
-	var entry: Variant = CueReference.KEYWORDS.get(row.substr(0, end))
+	var entry: Variant = CueReference.KEYWORDS.get(row.substr(0, end), CueReference.SETTINGS.get(row.substr(0, end)))
 	return entry != null and entry["statement"]
 
 
