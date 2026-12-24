@@ -165,6 +165,13 @@ protected:
 	bool _set(const StringName &p_name, const Variant &p_value);
 
 public:
+	// What the synth costs: the current playback's load and voices, 0 while the
+	// player is stopped or paused. Asking creates nothing.
+	float get_dsp_load() const;
+	float get_dsp_load_peak() const;
+	int get_active_voice_count() const;
+	Dictionary get_stats() const;
+
 	// The level of the synth's output, before the node's volume and bus.
 	void set_meter_enabled(bool p_enabled);
 	bool is_meter_enabled() const { return meter_enabled; }
