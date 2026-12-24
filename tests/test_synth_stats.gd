@@ -359,11 +359,18 @@ func test_play_again() -> void:
 	hold(synth, 8)
 	await wait(32)
 	synth.play()
-	await wait(4)
 	hold(synth, 8)
-	await wait(4)
-	var totals := SynthStats.get_totals()
-	check("after play() again the player counts once", totals["playbacks"] == 2 and totals["voices"] == 8, str(totals))
+	# The old playback is gone within some tenths of a second: every frame from
+	# the restart until the new one has mixed a few blocks.
+	var playbacks := 0
+	var voices := 0
+	while synth.get_mixed_frames() < 4 * BLOCK:
+		await process_frame
+		var totals := SynthStats.get_totals()
+		playbacks = maxi(playbacks, totals["playbacks"])
+		voices = maxi(voices, totals["voices"])
+	check("after play() again the player counts once", playbacks == 2 and voices == 8,
+			"playbacks %d, voices %d" % [playbacks, voices])
 	synth.queue_free()
 	await wait(8)
 
