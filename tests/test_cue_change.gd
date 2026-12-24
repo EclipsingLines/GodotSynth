@@ -87,6 +87,7 @@ func _run() -> void:
 	await test_late_count()
 	await test_output()
 	await test_two_changes()
+	test_release_all()
 	await test_emitters()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
 	quit(0 if failures.is_empty() else 1)
@@ -1226,12 +1227,23 @@ func change_heard(kind: String, fade: int, set_at: String) -> void:
 		await process_frame
 		await process_frame
 	var end := at(cp, 1.0 + fade)
+	# With the mix held, so that the release is queued before its frame however long this takes.
+	AudioServer.lock()
+	var before := pad.get_mixed_frames() < end and not is_released(note)
 	run_to(cp, end + 2000)
-	var early := pad.get_mixed_frames() < end and not note.is_releasing() and not note.is_note_finished()
-	var released := await wait_for(func() -> bool: return note.is_releasing() or note.is_note_finished())
-	var frame := pad.get_mixed_frames()
-	check(name + ": a held note is released at the boundary", was_driven and sounds and early and released and frame >= end,
-			"%s %s %s %s, %d of %d" % [was_driven, sounds, early, released, frame, end])
+	AudioServer.unlock()
+	# Between two mixes the note is released exactly when the block with the boundary is done.
+	var wrong: Array[String] = []
+	var passed := await wait_for(func() -> bool:
+			AudioServer.lock()
+			var frame := pad.get_mixed_frames()
+			var off := is_released(note)
+			AudioServer.unlock()
+			if off != (frame > end):
+				wrong.append("%s at %d" % [off, frame])
+			return frame > end)
+	check(name + ": a held note is released at the boundary", was_driven and sounds and before and passed and wrong.is_empty(),
+			"%s %s %s %s, boundary %d, %s" % [was_driven, sounds, before, passed, end, ", ".join(wrong.slice(0, 3))])
 	var quiet := await wait_for(func() -> bool: return old.all_players().all(
 			func(p: AudioSynthPlayer) -> bool: return p.get_level() <= 0.0005))
 	run_to(cp, clock + 3 * RATE)
@@ -1245,6 +1257,51 @@ func change_heard(kind: String, fade: int, set_at: String) -> void:
 	drop(cp)
 	if set_at != "freed":
 		box.free()
+
+func is_released(note: SynthNoteContext) -> bool:
+	return note.is_releasing() or note.is_note_finished()
+
+# Call with the AudioServer locked.
+func mix_by_hand(player: AudioSynthPlayer, frames: int) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	while out.size() < frames:
+		out.append_array(player.get_stream_playback().render_offline(mini(512, frames - out.size())))
+	return out
+
+# A note from a new stream, ended by its own note-off or by schedule_release_all(), mixed by hand.
+func released_at(player: AudioSynthPlayer, off_frame: int, all_at: int) -> PackedVector2Array:
+	player.restart_stream()
+	player.schedule_note(69, 1.0, 0, off_frame)
+	if all_at >= 0:
+		player.schedule_release_all(all_at)
+	return mix_by_hand(player, 16384)
+
+func test_release_all() -> void:
+	var player := AudioSynthPlayer.new()
+	player.configuration = VASynthConfiguration.new()
+	check("schedule_release_all() without a stream does nothing", player.schedule_release_all() and not player.playing)
+	root.add_child(player)
+
+	AudioServer.lock()
+	var wanted := released_at(player, 6000, -1)
+	check("schedule_release_all() releases on the frame of a note-off there", released_at(player, -1, 6000) == wanted)
+	check("and a release 4096 frames early or late is another sound",
+			released_at(player, -1, 6000 - 4096) != wanted and released_at(player, -1, 6000 + 4096) != wanted)
+
+	var queued := 0
+	while queued < 5000 and player.schedule_release_all():
+		queued += 1
+	var refused := not player.schedule_release_all()
+	mix_by_hand(player, 512)
+	check("schedule_release_all() says when the queue is full", queued > 0 and queued < 5000 and refused
+			and player.schedule_release_all(), str(queued))
+	AudioServer.unlock()
+
+	player.stop()
+	check("schedule_release_all() does not start a stopped player", player.schedule_release_all() and not player.playing
+			and not player.has_stream_playback())
+	root.remove_child(player)
+	player.free()
 
 func test_emitters() -> void:
 	for kind: String in ["2D", "3D"]:
