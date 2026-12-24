@@ -15,6 +15,12 @@
 	<tutorials>
 	</tutorials>
 	<methods>
+		<method name="get_active_voice_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Voices this player is rendering now, released ones that still ring included. 0 while the player is stopped or paused. It changes when the audio thread mixes, not at the [code]note_on[/code] call.
+			</description>
+		</method>
 		<method name="get_band_level" qualifiers="const">
 			<return type="float" />
 			<param index="0" name="band" type="int" enum="AudioSynthPlayer.MeterBand" />
@@ -32,6 +38,18 @@
 			<return type="SynthNoteContext" />
 			<description>
 				Returns a new [SynthNoteContext] in the ready state; it gets its voice when the audio thread mixes next (see the class description). Call [method SynthNoteContext.note_on_deferred] or [method play_note_on_context] to make it sound. It keeps the voice until the note ends, or until another note takes it over. Returns [code]null[/code] if there is no configuration or the event queue is full. It starts the stream if it was stopped.
+			</description>
+		</method>
+		<method name="get_dsp_load" qualifiers="const">
+			<return type="float" />
+			<description>
+				The time the synth takes to render its sound, as a share of the time that sound lasts: 1 is all of the time there is. Smoothed with a time constant of 0.3 s. It covers this player's voices and effects, not the rest of the audio thread. 0 while the player is stopped or paused. A debug build of the library is several times slower than a release build.
+			</description>
+		</method>
+		<method name="get_dsp_load_peak" qualifiers="const">
+			<return type="float" />
+			<description>
+				The largest load of a single mixed block over the last 0.5 to 1 s, on the scale of [method get_dsp_load]. Reading does not reset it, so any number of readers see the same value.
 			</description>
 		</method>
 		<method name="get_free_event_slots" qualifiers="const">
@@ -93,6 +111,12 @@
 			<return type="int" />
 			<description>
 				Number of ramps that found 64 already running and so jumped to their value. Starts at 0 with each new stream playback.
+			</description>
+		</method>
+		<method name="get_stats" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				What this player costs and what went wrong, in one dictionary: [code]dsp_load[/code], [code]dsp_load_peak[/code], [code]voices[/code], [code]polyphony[/code], [code]stolen_notes[/code], [code]late_events[/code], [code]clipped_samples[/code], [code]non_finite_samples[/code], [code]ramp_overflows[/code] and [code]pending_events[/code]. Each is what the getter of the same name returns. The counters are those of the current stream playback. Asking creates no voice or stream. See [SynthStats] for all synths together.
 			</description>
 		</method>
 		<method name="get_stolen_note_count" qualifiers="const">

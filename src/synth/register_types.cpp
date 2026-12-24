@@ -99,6 +99,7 @@
 #include "layers/synth_layered_engine.h"
 
 // Include wave helper
+#include "core/synth_stats.h"
 #include "core/wave_helper.h"
 
 #include "time/bpm_manager.h"
@@ -129,6 +130,7 @@ void register_core_classes() {
 	GDREGISTER_INTERNAL_CLASS(SynthSpeakerPlayback);
 	GDREGISTER_INTERNAL_CLASS(SynthDriverPlayback);
 	GDREGISTER_CLASS(AudioSynthPlayer);
+	GDREGISTER_ABSTRACT_CLASS(SynthStats);
 }
 
 void register_filters() {

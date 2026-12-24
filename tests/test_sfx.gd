@@ -436,7 +436,14 @@ func check_player() -> void:
 	check("ready-made recipes make no players before their first shot", player.get_child_count(true) == 0, str(player.get_child_count(true)))
 	var a := player.play("coin", {"seed": 8})
 	check("play returns the seed", a == 8, str(a))
-	check("a shot too soon is not played", player.play("coin") == -1 and player.get_active_shot_count("coin") == 1)
+	# With the longest interval there is: a slow machine can take longer than the ready-made 0.03 s for one shot.
+	var strict := new_player()
+	var sparse := SynthSfxRecipe.new()
+	sparse.configuration = VASynthConfiguration.new()
+	sparse.min_interval = 1.0
+	var first := strict.play(sparse)
+	check("a shot too soon is not played", first >= 0 and strict.play(sparse) == -1 and strict.get_active_shot_count(sparse) == 1, str(first))
+	strict.free()
 	check("another recipe is not held back", player.play("jump") >= 0)
 	var made := player.get_child_count(true)
 	check("a first shot makes that recipe's players only", made == 2, str(made))
