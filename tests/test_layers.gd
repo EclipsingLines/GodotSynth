@@ -179,6 +179,7 @@ func _initialize() -> void:
 	test_macros_tempo_seed()
 	test_voices()
 	test_level_source()
+	test_sound_effects()
 	test_stereo_and_blocks()
 	test_resources()
 	test_catalog()
@@ -491,6 +492,25 @@ func test_level_source() -> void:
 		var unbound := render(config, 0.3, 57.0, -1.0)
 		check("a level source in a layer" + ("'s effect" if config == closing else ""), difference(out[0], out[1]) < 1.0e-6,
 				"differs by %f, %f" % [difference(out[0], out[1]), difference(out[0], unbound)])
+
+func test_sound_effects() -> void:
+	var sound := layered([layer(va(SINE)), layer(va(SINE), {"transpose": 12, "volume_db": -80.0})])
+	var bent := mixer(sound)
+	bent.schedule_note(0, 57, 1.0, 0, -1, {"pitch": 7.0})
+	var hz := frequency(mono(bent.render(frame(0.3))))
+	check("a pitch control bends every layer", absf(hz - 329.63) < 0.5, "%f Hz" % hz)
+	var recipe := SynthSfxRecipe.new()
+	recipe.configuration = sound
+	recipe.note = 57
+	var variation := SynthSfxVariation.new()
+	variation.parameter = "layer0.pitch"
+	variation.low = 0.1
+	variation.high = 0.2
+	recipe.variations = [variation]
+	var shot: Dictionary = recipe.roll(3, 1.0, 0.5)[0]
+	check("a sound effect recipe of a layered sound", shot.controls.has("pitch") and absf(shot.note + shot.controls.pitch - 57.5) < 0.001
+			and shot.controls.has("seed") and shot.controls.get("layer0.pitch", 0.0) >= 0.09,
+			str(shot))
 
 func test_stereo_and_blocks() -> void:
 	var wide := va(SAW)

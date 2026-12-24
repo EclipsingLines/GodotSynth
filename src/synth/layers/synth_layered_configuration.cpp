@@ -90,6 +90,12 @@ Ref<AudioStreamGeneratorEngine> SynthLayeredConfiguration::create_engine() const
 	seed->set_mod_max(16777215.0f);
 	engine->set_parameter("seed", seed);
 
+	// Semitones for all layers, for the controls that bend a note (sound effects).
+	Ref<ModulatedParameter> pitch = memnew(ModulatedParameter);
+	pitch->set_mod_min(-48.0f);
+	pitch->set_mod_max(48.0f);
+	engine->set_parameter("pitch", pitch);
+
 	// After the layers: a chain over a stereo layer needs two sides.
 	if (get_effect_chain().is_valid()) {
 		engine->set_effect_chain(get_effect_chain()->duplicate());

@@ -50,12 +50,13 @@ private:
 	float mean_right[CHUNK];
 	bool started = false; // A note was started since note_start()
 	ModulatedParameter *param_seed = nullptr;
+	ModulatedParameter *param_pitch = nullptr;
 
 	void start_layers(SynthNoteContext *p_context);
 	void render_chunk(float *left, float *right, int frames, const Ref<SynthNoteContext> &context, bool use_fast_pitch);
 
 protected:
-	static void _bind_methods() {}
+	static void _bind_methods();
 
 public:
 	// Main thread, before the engine plays.
@@ -64,6 +65,9 @@ public:
 	virtual int get_part_count() const override { return (int)parts.size(); }
 	virtual Ref<AudioStreamGeneratorEngine> get_part(int p_index) const override { return parts[p_index].engine; }
 	virtual void set_parameter(const String &p_name, const Ref<ModulatedParameter> &p_param) override;
+	// Overridden to be bound here, as in the other engines.
+	virtual Ref<ModulatedParameter> get_parameter(const String &p_name) const override { return AudioStreamGeneratorEngine::get_parameter(p_name); }
+	virtual Dictionary get_parameters() const override { return AudioStreamGeneratorEngine::get_parameters(); }
 
 	virtual PackedFloat32Array process_block(int buffer_size, const Ref<SynthNoteContext> &context, const bool &use_fast_pitch = true) override;
 	virtual void render(float *out, int frames, const Ref<SynthNoteContext> &context, bool use_fast_pitch) override;

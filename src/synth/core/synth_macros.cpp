@@ -158,11 +158,12 @@ void SynthMacroBlock::declare(const Ref<SynthConfiguration> &p_config) {
 			}
 		}
 	};
-	std::vector<Ref<EffectChain>> chains{ p_config->get_master_effect_chain() };
+	std::vector<Ref<EffectChain>> chains;
 	for (const Ref<SynthConfiguration> &sound : sounds) {
 		used_by(sound->get_parameters());
 		chains.push_back(sound->get_effect_chain());
 	}
+	chains.push_back(p_config->get_master_effect_chain());
 	for (const Ref<EffectChain> &chain : chains) {
 		if (chain.is_null()) {
 			continue;

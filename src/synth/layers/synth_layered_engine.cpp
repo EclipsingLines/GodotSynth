@@ -1,9 +1,17 @@
 #include "synth_layered_engine.h"
 #include "synth_layered_configuration.h"
 #include <cmath>
+#include <godot_cpp/core/class_db.hpp>
 #include <cstring>
 
 namespace godot {
+
+// As the other engines: the engine's own parameters ("seed", "pitch") by name.
+void SynthLayeredEngine::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_parameter", "name", "param"), &SynthLayeredEngine::set_parameter);
+	ClassDB::bind_method(D_METHOD("get_parameter", "name"), &SynthLayeredEngine::get_parameter);
+	ClassDB::bind_method(D_METHOD("get_parameters"), &SynthLayeredEngine::get_parameters);
+}
 
 void SynthLayeredEngine::add_part(const Part &p_part) {
 	Part part = p_part;
@@ -22,6 +30,8 @@ void SynthLayeredEngine::set_parameter(const String &p_name, const Ref<Modulated
 	AudioStreamGeneratorEngine::set_parameter(p_name, p_param);
 	if (p_name == "seed") {
 		param_seed = p_param.ptr();
+	} else if (p_name == "pitch") {
+		param_pitch = p_param.ptr();
 	}
 }
 
@@ -89,7 +99,8 @@ void SynthLayeredEngine::render_chunk(float *left, float *right, int frames, con
 		}
 		SynthNoteContext *note = part.context.ptr();
 		note->follow(*ctx, part.offset);
-		part.engine->set_pitch_offset(pitch_offset);
+		const float bend = param_pitch != nullptr ? param_pitch->get_base_value() : 0.0f;
+		part.engine->set_pitch_offset(pitch_offset + bend);
 		float *side = right != nullptr && part.voice->is_stereo() ? layer_right : nullptr;
 		part.voice->render(layer_left, frames, start, side);
 		const float *from_right = side != nullptr ? side : layer_left;
