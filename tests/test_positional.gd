@@ -113,6 +113,16 @@ func listen(p_blocks: int = 8, at_start: Callable = Callable()) -> Dictionary:
 	AudioServer.unlock()
 	return out
 
+# As listen(), once the bus sounds. The audio clock runs on while the machine is late with a frame,
+# and a host is started and moved in frames, so its sound may come some blocks later.
+func listen_for(bus: String) -> Dictionary:
+	var heard := {}
+	for i in 12:
+		heard = await listen()
+		if peak(heard[bus]) > 0.02:
+			break
+	return heard
+
 func peak(data: PackedVector2Array, side: int = -1) -> float:
 	var highest := 0.0
 	for v: Vector2 in data:
@@ -368,14 +378,14 @@ func test_steps_of_nodes_and_volume() -> void:
 	await smooth("the host's bus is unmuted", AudioServer.set_bus_mute.bind(AudioServer.get_bus_index("Host"), false))
 	await smooth("the host is reparented", host.reparent.bind(other_holder))
 	await wait(32)
-	var heard := await listen()
+	var heard := await listen_for("Host")
 	check("after reparenting the host it sounds", peak(heard.Host) > 0.02, str(peak(heard.Host)))
 	# The engine stops a player that leaves the tree, so the note ends with a reparent.
 	await smooth("the synth is reparented", synth.reparent.bind(holder))
 	await wait(32)
 	hold(synth, 45)
 	await wait()
-	heard = await listen()
+	heard = await listen_for("Host")
 	check("after reparenting the synth a note sounds", peak(heard.Host) > 0.02 and peak(heard.Own) == 0.0,
 			"%f %f" % [peak(heard.Host), peak(heard.Own)])
 	# As a scene change does: everything goes at once.
