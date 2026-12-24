@@ -41,7 +41,8 @@ float KeyboardTrackingModSource::get_value(const Ref<SynthNoteContext> &context)
 	}
 
 	// Get the MIDI note number from the context
-	int note = context->get_note();
+	// The note as heard: it slides with a glide.
+	const float note = (float)(int)context->get_note() + context->get_glide_offset();
 	
 	// Calculate the normalized position relative to center note
 	float normalized_position = (note - center_note) / note_range.value;

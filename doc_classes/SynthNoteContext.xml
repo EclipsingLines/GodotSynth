@@ -82,6 +82,7 @@
 			<param index="0" name="note_off_time" type="float" />
 			<description>
 				Releases the note immediately, recording [param note_off_time] (normally [member absolute_time]). Does nothing if the note is not held.
+				On a note of a mono or legato voice the note reads as released at once, and the sound releases at the start of the next mixed block.
 			</description>
 		</method>
 		<method name="note_off_deferred">

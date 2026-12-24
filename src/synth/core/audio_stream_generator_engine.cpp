@@ -94,7 +94,17 @@ EffectChain::Levels AudioStreamGeneratorEngine::take_effect_levels() {
 	return effect_chain.is_valid() ? effect_chain.ptr()->take_levels() : EffectChain::Levels();
 }
 
+void AudioStreamGeneratorEngine::note_takeover() {
+	for (const Ref<ModulatedParameter> &param : note_start_params) {
+		param->end_note_values();
+	}
+	if (effect_chain.is_valid()) {
+		effect_chain->note_takeover();
+	}
+}
+
 void AudioStreamGeneratorEngine::note_start() {
+	set_glide(0.0f, 0.0f);
 	for (const Ref<ModulatedParameter> &param : note_start_params) {
 		param->reset_mod_source();
 	}

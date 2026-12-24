@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthCurveModSource" inherits="ModulationSource" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		A drawn envelope: a [Curve] played once or in a loop over [member duration] seconds.
+	</brief_description>
+	<description>
+		The curve's x domain is stretched over [member duration] seconds of the note's time, and its values are what the source gives, also outside 0 to 1. The [ModulatedParameter]'s [code]mod_amount[/code] scales them. After one pass without [member loop] the last value stays.
+		On the amplitude parameter, a curve that does not loop and whose own last value is 0 (before [code]mod_amount[/code], [code]invert_mod[/code] and the base value) is played to its end after note-off, and the note ends with it. Otherwise note-off fades the note out.
+		The curve is read as 1024 straight pieces. Edits of the curve are heard by playing notes.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="curve" type="Curve" setter="set_curve" getter="get_curve">
+			The drawn curve. Without one the source gives a line falling from 1 to 0, so that a new source is heard.
+		</member>
+		<member name="duration" type="float" setter="set_duration" getter="get_duration" default="1.0">
+			Seconds one pass of the curve takes, 0.001 to 3600. A change under a playing note keeps the curve's place.
+		</member>
+		<member name="loop" type="bool" setter="set_loop" getter="get_loop" default="false">
+			Starts the curve again after each pass. Off, the last value stays.
+		</member>
+	</members>
+</class>

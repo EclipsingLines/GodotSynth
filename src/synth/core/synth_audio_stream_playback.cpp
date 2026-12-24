@@ -209,6 +209,7 @@ Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note(const Ref<SynthConfig
 
 	Ref<SynthNoteContext> context;
 	context.instantiate();
+	context->set_voice_id(next_voice_id++);
 
 	SynthNoteEvent events[2];
 	events[0].type = SynthNoteEvent::START_VOICE;
@@ -250,6 +251,7 @@ Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note_at(const Ref<SynthCon
 
 	Ref<SynthNoteContext> context;
 	context.instantiate();
+	context->set_voice_id(next_voice_id++);
 
 	SynthNoteEvent events[3];
 	events[0].type = SynthNoteEvent::START_VOICE;
@@ -438,12 +440,14 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 			break;
 		case SynthNoteEvent::SET_NOTE_PARAMETER:
 			if (p_event.pool.is_valid() && !OutputStage::is_non_finite(p_event.value)) {
-				const SynthTarget *parameter = p_event.pool->get_note_parameter(p_event.slot, p_event.context.ptr());
-				if (parameter != nullptr) {
-					parameter->set_for_note(p_event.value);
-					if (!parameter->note_scoped) {
-						parameter_ramps.note_control(p_event.pool->get_id(), parameter->value);
+				SynthVoicePool::MonoState &mono = p_event.pool->mono;
+				if (mono.waiting_count > 0 && mono.is_waiting(p_event.context.ptr())) {
+					// No voice plays it yet: applied when one does (mono_note()).
+					if (mono.control_count < SynthVoicePool::MonoState::WAITING_CONTROLS) {
+						mono.controls[mono.control_count++] = { p_event.context.ptr(), p_event.slot, p_event.value };
 					}
+				} else {
+					apply_note_control(p_event.pool, p_event.slot, p_event.context.ptr(), p_event.value);
 				}
 			}
 			break;
@@ -454,16 +458,17 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 			break;
 		case SynthNoteEvent::NOTE_OFF:
 			if (p_event.context.is_valid()) {
-				p_event.context->note_off(p_event.context->get_absolute_time());
+				p_event.context->release_now(p_event.context->get_absolute_time());
 			}
 			break;
 		case SynthNoteEvent::RELEASE_ALL:
+			release_held(); // Or a held note would take over from the released one.
 			for (int i = 0; i < active_voice_count; i++) {
 				if (active_voices[i].is_valid()) {
 					// Not get_context(): that resets the context for a new note.
 					Ref<SynthNoteContext> voice_context = active_voices[i]->get_current_context();
 					if (voice_context.is_valid()) {
-						voice_context->note_off(voice_context->get_absolute_time());
+						voice_context->release_now(voice_context->get_absolute_time());
 					}
 				}
 			}
@@ -554,6 +559,7 @@ void SynthAudioStreamPlayback::abandon() {
 		drop(pending_events[i]);
 	}
 	pending_count = 0;
+	drop_tracked();
 	pending_count_published.store(0, std::memory_order_release);
 	outstanding_events.store(0, std::memory_order_release);
 	// Changes under way arrive: the voices and their values are used again.
@@ -681,6 +687,11 @@ void SynthAudioStreamPlayback::start_note(const SynthNoteEvent &p_event) {
 	if (p_event.pool.is_null() || p_event.context.is_null()) {
 		return;
 	}
+	// Mono and legato: the voice is taken when the note turns out to be on.
+	if (p_event.pool->get_voice_mode() != 0 && p_event.pool->get_voice_count() > 0 && track_pool(p_event.pool)) {
+		wait_for_note(p_event.pool, p_event.context, -1);
+		return;
+	}
 	bool stolen = false;
 	const Ref<SynthVoice> *voice = p_event.pool->choose(stolen);
 	if (voice == nullptr) {
@@ -693,9 +704,17 @@ void SynthAudioStreamPlayback::start_note(const SynthNoteEvent &p_event) {
 	}
 	parameter_ramps.note_started(p_event.pool->get_id(), (int)(voice - &p_event.pool->get_voice(0)));
 	start_voice(*voice, p_event.context);
+	// POLY glides from the last note with GLIDE_ALWAYS only.
+	if (p_event.pool->get_glide_always() && track_pool(p_event.pool)) {
+		wait_for_note(p_event.pool, p_event.context, (int)(voice - &p_event.pool->get_voice(0)));
+	}
 }
 
 void SynthAudioStreamPlayback::start_voice(const Ref<SynthVoice> &p_voice, const Ref<SynthNoteContext> &p_context) {
+	start_voice(p_voice, p_context, false);
+}
+
+void SynthAudioStreamPlayback::start_voice(const Ref<SynthVoice> &p_voice, const Ref<SynthNoteContext> &p_context, bool p_keep_previous) {
 	if (!p_voice.is_valid()) {
 		return;
 	}
@@ -714,7 +733,7 @@ void SynthAudioStreamPlayback::start_voice(const Ref<SynthVoice> &p_voice, const
 		p_voice->get_engine()->forget_output();
 	}
 
-	p_voice->start(p_context);
+	p_voice->start(p_context, p_keep_previous);
 
 	if (mixed_at >= 0) {
 		// Never add it twice, or it would be processed twice per block. Moved to
@@ -838,6 +857,18 @@ void SynthAudioStreamPlayback::render(AudioFrame *p_buffer, float p_rate_scale, 
 		// samples, so that the answer does not depend on how the mix is cut up.
 		const bool heard = active_voice_count > 0 || (sounded_until > 0 && position - sounded_until < master_bus.get_tail_frames());
 		apply_pending_until(position);
+		// note_off() called directly on a mono or legato note is taken in here,
+		// before update_mono() looks at the note: never while a block of it is
+		// being rendered, which the hand-over to a held note must not follow.
+		for (int i = 0; i < active_voice_count; i++) {
+			SynthNoteContext *context = active_voices[i]->get_context_ptr();
+			if (context != nullptr) {
+				context->apply_asked_release();
+			}
+		}
+		if (tracked_count > 0) {
+			update_mono();
+		}
 		int frames = MIN(MIX_CHUNK, p_frames - done);
 		if (pending_count > 0) {
 			// After apply_pending_until every pending frame is > position, so this is >= 1.

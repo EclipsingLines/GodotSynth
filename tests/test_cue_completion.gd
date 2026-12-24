@@ -562,6 +562,10 @@ func without(layer: String, method: String) -> String:
 	return layer
 
 
+# Controls only saved patches have (a built-in instrument has no mono voice to slide).
+const SAVED_PATCH_CONTROLS := ["glide"]
+
+
 # With the instrument the examples use for the controls no built-in one has.
 static func example_catalog() -> CueCatalog:
 	var controls := {}
@@ -572,6 +576,8 @@ static func example_catalog() -> CueCatalog:
 	var catalog := CueCatalog.load_default()
 	for name: String in own._inst:
 		catalog._inst[name] = own._inst[name]
+	# As if "lead" were a saved patch with a mono voice, for SAVED_PATCH_CONTROLS.
+	catalog._inst["lead"]["controls"]["glide"] = {"target": "glide", "lo": 0.0, "hi": 2.0, "curve": "linear", "out_lo": 0.0, "out_hi": 2.0}
 	return catalog
 
 
@@ -594,7 +600,7 @@ func test_examples() -> void:
 			var built_in := false
 			for other: String in CueCatalog.load_default().instrument_names():
 				built_in = built_in or name in CueCatalog.load_default().control_names(other)
-			if not built_in:
+			if not built_in and not name in SAVED_PATCH_CONTROLS:
 				wrong.append(name + ": no built-in instrument has it")
 		# Notes read from a scale stay in it, unless the example moves by semitones on purpose.
 		var found := scale.search(example)

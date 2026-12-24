@@ -73,16 +73,24 @@ public:
 	// Audio thread: drops the last note's own values and resets the modulation
 	// source's state for a new note.
 	void reset_mod_source() {
+		end_note_values();
+		if (mod_source.is_valid()) {
+			mod_source->reset();
+		}
+	}
+	// Only the last note's own values: the source runs on.
+	void end_note_values() {
 		base_value.end_note();
 		mod_amount.end_note();
 		if (mod_source.is_valid()) {
 			mod_source->end_note_values();
-			mod_source->reset();
 		}
 	}
 
 	// Creates a deep copy of this modulated parameter
 	Ref<ModulatedParameter> duplicate() const;
+	// For scripts: shares nothing that can be edited with this one.
+	Ref<ModulatedParameter> duplicate_apart() const;
 };
 
 } // namespace godot
