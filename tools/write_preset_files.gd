@@ -25,6 +25,16 @@ const PRESETS := {
 	"HiHatPreset": ["drums", 84, 2.7, ["drums", "hat", "noisy"]],
 	"KickDrumPreset": ["drums", 36, 5.4, ["drums", "kick", "low"]],
 	"SnareDrumPreset": ["drums", 48, 6.2, ["drums", "snare", "noisy"]],
+	"SynthKickDeepPreset": ["drums", 36, 6.8, ["drums", "kick", "low"]],
+	"SynthKickPunchPreset": ["drums", 36, 7.5, ["drums", "kick", "punchy"]],
+	"SynthSnareTightPreset": ["drums", 48, 5.4, ["drums", "snare", "noisy"]],
+	"SynthClosedHatPreset": ["drums", 60, 1.1, ["drums", "hat", "short"]],
+	"SynthOpenHatPreset": ["drums", 60, 5.0, ["drums", "hat", "noisy"]],
+	"SynthClapPreset": ["drums", 60, 7.8, ["drums", "clap", "noisy"]],
+	"SynthTomPreset": ["drums", 45, 6.9, ["drums", "tom", "low"]],
+	"SynthRimshotPreset": ["drums", 60, 6.6, ["drums", "rim", "short"]],
+	"SynthCowbellPreset": ["drums", 60, 5.0, ["drums", "cowbell", "metal"]],
+	"SynthCymbalPreset": ["drums", 60, 7.5, ["drums", "cymbal", "metal"]],
 	"ArpeggiatorPreset": ["synth", 72, 2.0, ["synth", "arp", "plucky"]],
 	"BassPreset": ["synth", 36, 2.8, ["synth", "bass", "sustained"]],
 	"LeadSynthPreset": ["synth", 72, 9.5, ["synth", "lead", "sustained"]],
@@ -66,7 +76,9 @@ func _run() -> void:
 
 func _from_preset(type: String) -> SynthConfiguration:
 	var config: SynthConfiguration
-	if ClassDB.is_parent_class(type, "ResonatorSynthPreset"):
+	if ClassDB.is_parent_class(type, "SynthDrumPreset"):
+		config = SynthDrumConfiguration.new()
+	elif ClassDB.is_parent_class(type, "ResonatorSynthPreset"):
 		config = ResonatorSynthConfiguration.new()
 	else:
 		config = VASynthConfiguration.new()
@@ -144,7 +156,7 @@ func _write_layered(name: String) -> bool:
 
 
 func _write(type: String) -> bool:
-	return _save(_from_preset(type), type.trim_suffix("Preset").to_snake_case(), PRESETS[type])
+	return _save(_from_preset(type), type.trim_prefix("Synth").trim_suffix("Preset").to_snake_case(), PRESETS[type])
 
 
 func _save(config: SynthConfiguration, name: String, entry: Array) -> bool:

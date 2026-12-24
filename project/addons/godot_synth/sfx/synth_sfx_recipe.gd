@@ -5,13 +5,13 @@ extends Resource
 ##
 ## Play it with [method SynthSfxPlayer.play], or render it with [method bake]. Every
 ## shot has a seed, and the same recipe, seed and options give the same samples.
-## That holds for a [VASynthConfiguration] (noise oscillators included), and for
-## other configurations that have no voice effects. A random modulation source,
-## an [LFO] with the noise wave, never repeats on any configuration. A
-## [SynthRandomModSource] can: on a [VASynthConfiguration] its [code]seed[/code] 0
-## follows the shot's seed. Other configurations take no seed from a shot, so
-## give the source a [code]seed[/code] of 1 or more there; it is then the same in
-## every shot.
+## That holds for a [VASynthConfiguration] (noise oscillators included) and a
+## [SynthDrumConfiguration], and for other configurations that have no voice
+## effects. A random modulation source, an [LFO] with the noise wave, never
+## repeats on any configuration. A [SynthRandomModSource] can: on virtual analog
+## and drums its [code]seed[/code] 0 follows the shot's seed. Other
+## configurations take no seed from a shot, so give the source a [code]seed[/code]
+## of 1 or more there; it is then the same in every shot.
 ## A [code]master_effect_chain[/code] is shared by all shots and keeps what it
 ## heard, so put a recipe's effects in the voice [code]effect_chain[/code].
 

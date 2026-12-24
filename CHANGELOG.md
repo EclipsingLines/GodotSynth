@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CuePlayer.get_section()` and the signal `section_changed(state, section)`: which part is playing, `"intro"`, `"body"` or `"outro"`.
 - The cue demo's `combat` state has an intro and an outro.
 - The built-in presets are also files, under `addons/godot_synth/presets/`: drag one onto a player, duplicate and change it, or contribute one without C++ ([Preset Files](docs/presets.md)). Each sounds like its class, turned down with `headroom_db` to a common level, and carries a suggested note and tags as metadata. The classes are unchanged
+- A drum engine: `SynthDrumConfiguration` with nine models (kick, snare, closed and open hat, clap, tom, rimshot, cowbell, cymbal) and the parameters `amplitude`, `decay`, `tone`, `snap`, `sweep`, `pitch` and `drive`. Hits are one-shots that ignore note-off and free their voice by themselves; in mono and legato a hit that rings out ends the notes held under it, and a `seed` control repeats a hit sample for sample. Ten preset classes and files under `presets/drums/`. See [Drum Engine](docs/engines.md#drum-engine) (`tests/test_drum_engine.gd`).
 - Level meters: `AudioSynthPlayer.meter_enabled`, `get_level()`, `get_peak()`, `get_band_level()` (low, mid, high; no FFT) and `meter_release_ms`, and on `CuePlayer` `meter_enabled`, `get_level(instrument)` and `get_band_level(band, instrument)`. Off by default; the sound is the same either way. See [Make things move with the music](docs/adaptive-music.md) (`tests/test_level_meter.gd`).
 - `SynthLevelModSource`: any parameter can follow the loudness of its own synth, such as an auto-wah or a ducking reverb. It sounds the same live, offline and for every block size. Echoes of `ReverseDelay` and `MultiTapDelay` that it raises ring out. See [Following the level](docs/modulation.md).
 - Saved sounds (every `SynthConfiguration`) show the waveform of one note as their thumbnail
@@ -92,6 +93,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- In mono and legato, a resonator note that rang out with a voice effect on it made the notes held under it sound again.
 - `stop()` or `play()` on an `AudioSynthPlayer` no longer clicks when the audio thread is held up for more than 100 ms (a second `play()`, or a note after `stop()`, before it goes on still can), and `restart_stream()` with a host no longer can while the audio thread mixes in the middle of it.
 - `play()` on an `AudioSynthPlayer` that was already playing left every later note unheard.
 - A state that is switched back to while it still fades out goes on from the gain it has instead of dropping to silence, and a state left while it fades in goes down from where it got to.

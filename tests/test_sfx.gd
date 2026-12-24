@@ -644,7 +644,7 @@ func check_player_limits() -> void:
 	check("mutate with amount 0 is an exact copy", copied.is_empty(), copied)
 
 # Frames of one recipe's shot, taken from the bus it plays on.
-func capture_shot(player: SynthSfxPlayer, capture: AudioEffectCapture, name: String, shot_seed: int) -> PackedVector2Array:
+func capture_shot(player: SynthSfxPlayer, capture: AudioEffectCapture, name: Variant, shot_seed: int) -> PackedVector2Array:
 	capture.clear_buffer()
 	player.play(name, {"seed": shot_seed})
 	var frames := PackedVector2Array()
@@ -698,6 +698,23 @@ func check_live_playback() -> void:
 		baked.resize(SR / 2)
 		baked = from_first_sound(baked)
 		check("live playback is the baked sound", difference(first, baked) < 1.0e-6, str(difference(first, baked)))
+	# A drum's noise follows the shot's seed too, also on a voice used again, with
+	# what its chorus kept of the shot before.
+	var clap := SynthSfxRecipe.new()
+	clap.configuration = load("res://addons/godot_synth/presets/drums/clap.tres").duplicate(true)
+	var chain := EffectChain.new()
+	chain.add_effect(Chorus.new())
+	clap.configuration.effect_chain = chain
+	clap.max_shots = 1 # Four voices: the fifth shot takes the first one again.
+	var claps: Array[PackedVector2Array] = []
+	for shot in 6:
+		await create_timer(1.5).timeout # What sounded before is over.
+		claps.append(await capture_shot(player, capture, clap, 7))
+	var worst := 0.0
+	var whole := claps.all(func(c: PackedVector2Array) -> bool: return c.size() > 4100)
+	for shot in range(1, 6):
+		worst = maxf(worst, difference(claps[0], claps[shot]) if whole else INF)
+	check("live: a drum repeats its seed on used voices", whole and peak_of(claps[0]) > 0.02 and worst == 0.0, "%f apart" % worst)
 	player.free()
 	await process_frame
 	AudioServer.remove_bus(index)

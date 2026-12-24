@@ -168,6 +168,16 @@ func _initialize() -> void:
 	var resonator := ResonatorSynthConfiguration.new()
 	resonator.set_preset(NylonStringPreset.new())
 	case("resonator nylon string 16 voices", resonator, 16)
+
+	var kick := VASynthConfiguration.new()
+	kick.set_preset(KickDrumPreset.new())
+	(kick.amplitude_modulation.source as ADSR).sustain_level = 1.0 # Held, as the others.
+	case("va kick drum 16 voices", kick, 16)
+	for preset: SynthDrumPreset in [SynthKickDeepPreset.new(), SynthClosedHatPreset.new(), SynthCymbalPreset.new()]:
+		var drum := SynthDrumConfiguration.new()
+		drum.set_preset(preset)
+		drum.decay = 6.0 # Sounding for the whole measurement.
+		case("drum %s 16 voices" % preset.get_class().trim_prefix("Synth").trim_suffix("Preset").to_snake_case(), drum, 16)
 	# Each effect in the voice chain of four voices (or once on the master).
 	case("effect baseline, no effect 4 voices", va_config(), 4)
 	var classes := Array(ClassDB.get_inheriters_from_class("SynthAudioEffect"))
