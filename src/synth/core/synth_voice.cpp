@@ -96,8 +96,9 @@ SynthTarget SynthVoice::resolve_target(const String &p_name) const {
 	}
 	if (p_name == GLIDE_NAME && engine->can_glide()) {
 		SynthTarget result;
-		result.pan = glide; // Keeps it alive
-		result.value = glide.get();
+		result.pan = std::shared_ptr<SynthNoteValue>(glide, &glide->seconds); // Keeps both alive
+		result.value = &glide->seconds;
+		result.mark = &glide->set;
 		result.lo = 0.0f;
 		result.hi = MAX_GLIDE_SECONDS;
 		result.note_scoped = true;

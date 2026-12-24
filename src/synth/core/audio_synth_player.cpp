@@ -399,6 +399,7 @@ Ref<SynthNoteContext> AudioSynthPlayer::prepare_note() {
 	// map then kept only the last of them (issue #1).
 	context->set_voice_id(next_voice_id++);
 	context->set_player_id(get_instance_id());
+	context->set_releases_wait(voice_pool->get_voice_mode() != 0);
 
 	return context;
 }

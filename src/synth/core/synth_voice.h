@@ -32,8 +32,17 @@ private:
 	Ref<SynthNoteContext> context;
 	// Where the voice is in the stereo field.
 	SynthPan pan;
-	// A note's own glide time in seconds, or else the configuration's.
-	std::shared_ptr<SynthNoteValue> glide = std::make_shared<SynthNoteValue>(0.0f);
+	// A glide time in seconds set for this voice, by a note or for all of them,
+	// which counts instead of the configuration's once `set` is on: 0 too.
+	struct Glide {
+		SynthNoteValue seconds{ 0.0f };
+		SynthNoteValue set{ 0.0f };
+		void end_note() {
+			seconds.end_note();
+			set.end_note();
+		}
+	};
+	std::shared_ptr<Glide> glide = std::make_shared<Glide>();
 
 	// Audio thread only (see screen()). A muted voice still runs, so its note
 	// ends and it is freed as usual; its output is silence until the next note.
@@ -103,7 +112,7 @@ public:
 	SynthTarget resolve_target(const String &p_name) const;
 	// Audio thread.
 	SynthPan &get_pan() { return pan; }
-	float get_glide_time(float p_default) const { return glide->is_changed() ? glide->value : p_default; }
+	float get_glide_time(float p_default) const { return glide->set.value > 0.0f ? glide->seconds.value : p_default; }
 	bool is_active() const;
 	bool is_finished() const;
 
@@ -146,6 +155,9 @@ public:
 	Ref<SynthNoteContext> get_current_context() const {
 		return context;
 	}
+
+	// Audio thread: without taking a reference.
+	SynthNoteContext *get_context_ptr() const { return context.ptr(); }
 
 	// Clear the context reference
 	void clear_context() {

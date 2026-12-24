@@ -424,7 +424,7 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 			break;
 		case SynthNoteEvent::NOTE_OFF:
 			if (p_event.context.is_valid()) {
-				p_event.context->note_off(p_event.context->get_absolute_time());
+				p_event.context->release_now(p_event.context->get_absolute_time());
 			}
 			break;
 		case SynthNoteEvent::RELEASE_ALL:
@@ -434,7 +434,7 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 					// Not get_context(): that resets the context for a new note.
 					Ref<SynthNoteContext> voice_context = active_voices[i]->get_current_context();
 					if (voice_context.is_valid()) {
-						voice_context->note_off(voice_context->get_absolute_time());
+						voice_context->release_now(voice_context->get_absolute_time());
 					}
 				}
 			}
@@ -822,6 +822,15 @@ void SynthAudioStreamPlayback::render(AudioFrame *p_buffer, float p_rate_scale, 
 		// samples, so that the answer does not depend on how the mix is cut up.
 		const bool heard = active_voice_count > 0 || (sounded_until > 0 && position - sounded_until < master_bus.get_tail_frames());
 		apply_pending_until(position);
+		// note_off() called directly on a mono or legato note is taken in here,
+		// before update_mono() looks at the note: never while a block of it is
+		// being rendered, which the hand-over to a held note must not follow.
+		for (int i = 0; i < active_voice_count; i++) {
+			SynthNoteContext *context = active_voices[i]->get_context_ptr();
+			if (context != nullptr) {
+				context->apply_asked_release();
+			}
+		}
 		if (tracked_count > 0) {
 			update_mono();
 		}

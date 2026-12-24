@@ -44,7 +44,7 @@ public:
 	struct MonoState {
 		static constexpr int HELD_NOTES = 16; // Under the sounding one; the oldest is dropped
 		static constexpr int WAITING_NOTES = 32; // Started, note_on() not yet seen
-		static constexpr int WAITING_CONTROLS = 32;
+		static constexpr int WAITING_CONTROLS = 4 * WAITING_NOTES;
 
 		struct Waiting {
 			Ref<SynthNoteContext> context;

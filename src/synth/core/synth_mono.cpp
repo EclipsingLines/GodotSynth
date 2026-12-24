@@ -50,7 +50,11 @@ bool is_playing_last(const SynthVoicePool &p_pool) {
 float heard_pitch(const SynthVoicePool &p_pool) {
 	const MonoState &mono = p_pool.mono;
 	const Ref<AudioStreamGeneratorEngine> engine = p_pool.get_voice(mono.voice)->get_engine();
-	return mono.last_note + (is_playing_last(p_pool) && engine.is_valid() ? engine->get_glide_offset() : 0.0f);
+	if (!is_playing_last(p_pool)) {
+		return mono.last_note;
+	}
+	// The note from its context: note_on() on it again changes it.
+	return mono.sounding->get_note() + (engine.is_valid() ? engine->get_glide_offset() : 0.0f);
 }
 
 // The voice has p_context now: slides to its note from p_from, if it is to.
@@ -122,6 +126,15 @@ void SynthAudioStreamPlayback::update_mono() {
 
 void SynthAudioStreamPlayback::update_pool(const Ref<SynthVoicePool> &p_pool) {
 	MonoState &mono = p_pool->mono;
+
+	// note_off() called on a held or waiting note itself. That of the sounding
+	// one was taken in by render(), with the other voices'.
+	for (int i = 0; i < mono.held_count; i++) {
+		mono.held[i]->apply_asked_release();
+	}
+	for (int i = 0; i < mono.waiting_count; i++) {
+		mono.waiting[i].context->apply_asked_release();
+	}
 
 	// The sound the held notes are under is over (it ended by itself, or its
 	// voice was lost).
@@ -242,7 +255,8 @@ void SynthAudioStreamPlayback::mono_return(const Ref<SynthVoicePool> &p_pool, co
 		p_context->set_velocity(previous->get_velocity());
 		voice->takeover(p_context);
 	} else {
-		p_context->note_on(p_context->get_note(), p_context->get_velocity());
+		// Not note_on(): a note_off() called on it just now must stay.
+		p_context->restart();
 		start_voice(voice, p_context, true);
 	}
 	previous->finish_now();
@@ -266,7 +280,7 @@ void SynthAudioStreamPlayback::release_held() {
 		finish_held(mono);
 		// Started and not yet seen: released as a note with a voice is.
 		for (int j = 0; j < mono.waiting_count; j++) {
-			mono.waiting[j].context->note_off(mono.waiting[j].context->get_absolute_time());
+			mono.waiting[j].context->release_now(mono.waiting[j].context->get_absolute_time());
 		}
 	}
 }
@@ -288,6 +302,12 @@ void SynthAudioStreamPlayback::drop_tracked() {
 		tracked_pools[i].unref();
 	}
 	tracked_count = 0;
+	// Also pools with nothing left to look after: the last note must not be
+	// freed by the next one, on the audio thread, or be glided from.
+	for (const Ref<SynthVoicePool> &pool : kept_pools) {
+		pool->mono.sounding.unref();
+		pool->mono.has_last = false;
+	}
 }
 
 } // namespace godot

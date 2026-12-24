@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <godot_cpp/classes/resource.hpp>
 
 namespace godot {
@@ -60,6 +61,17 @@ private:
 	double end_time = 0.0; ///< Absolute time at which the note entered RELEASED or FINISHED
 	bool ended_held = false; ///< See was_ended_while_held()
 	float glide_offset = 0.0f; ///< Semitones from the note to the pitch heard during a glide
+
+	// note_off() on a mono or legato note does not release it at once: see
+	// set_releases_wait(). `asked_release` numbers the call that waits, 0 none.
+	bool releases_wait = false;
+	std::atomic<uint32_t> asked_release{ 0 };
+	std::atomic<float> asked_time{ 0.0f };
+	uint32_t releases_asked = 0; // Of the thread that calls note_off()
+
+	bool is_release_asked() const { return asked_release.load(std::memory_order_acquire) != 0; }
+	// note_on() without withdrawing a waiting note_off().
+	void start_again(float p_note, float p_velocity);
 
 protected:
 	static void _bind_methods();
@@ -222,6 +234,26 @@ public:
 	void continue_from(const SynthNoteContext &p_old);
 	// The note is over at once and no voice plays it (again).
 	void finish_now();
+
+	// Main thread, before the audio thread gets the context. For a note of a mono
+	// or legato voice: note_off() leaves the note as it is and only asks for the
+	// release, which the audio thread does at the start of its next block. A
+	// release in the middle of a block would reach the envelope before the hand-over
+	// to a held note: a new attack, or the note-off fade taking that one along.
+	void set_releases_wait(bool p_wait) { releases_wait = p_wait; }
+	// Audio thread, between blocks: releases the note if a note_off() waits.
+	void apply_asked_release();
+	// Audio thread: note_off() that does not wait.
+	void release_now(double p_time);
+	// Audio thread: the note starts over, on the way back to it in mono.
+	void restart() { start_again(note, velocity); }
+
+	// What scripts read: a note_off() that waits counts as done. The C++ getters
+	// of the same names say what is being rendered.
+	bool get_is_key_down() const { return is_note_active && !is_release_asked(); }
+	NoteState get_reported_state() const;
+	double get_reported_note_off_time() const;
+	bool get_reported_releasing() const { return _is_releasing || is_release_asked(); }
 	/** @brief Absolute time at which the note's amplitude ended (RELEASED or FINISHED). */
 	double get_end_time() const { return end_time; }
 

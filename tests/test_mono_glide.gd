@@ -201,6 +201,61 @@ func test_per_note() -> void:
 	x = render(patch(MONO), [[0, 40000, 45, 1.0], [on, 40000, 57, 0.25]], 30000)
 	check("mono plays the new note's velocity", absf(peak(x, on + 1000, 30000) - PEAK * 0.25) < 0.003, str(peak(x, on + 1000, 30000)))
 
+# The largest sample on each side.
+func sides(x: PackedVector2Array, from: int, to: int) -> Vector2:
+	var out := Vector2.ZERO
+	for i in range(from, to):
+		out = out.max(x[i].abs())
+	return out
+
+# A glide of 0 set for all notes counts, not the configuration's time.
+func test_glide_zero_for_all() -> void:
+	var on := 22050
+	var notes := [[0, 60000, 45], [on, 60000, 57]]
+	for how: String in ["schedule_parameter", "schedule_parameter_ramp"]:
+		var m := mixer_for(patch(LEGATO, 0.2), notes)
+		if how == "schedule_parameter":
+			m.schedule_parameter(0, "glide", 0.0, 0)
+		else:
+			m.schedule_parameter_ramp(0, "glide", 0.0, 0, 1000)
+		near("%s glide 0 jumps" % how, m.render(30000), on + 1000, on + 4000, 57.0, 0.05)
+	var m := mixer_for(patch(LEGATO), notes)
+	m.schedule_parameter(0, "glide", 0.4, 0)
+	glides_past("a glide time set for all notes", m.render(30000), on + 3300, 45.0 + 12.0 * 3300.0 / (0.4 * SR))
+
+# The note that takes over starts from the sound's settings, not from the
+# controls of the note before.
+func test_takeover_controls() -> void:
+	var on := 22050
+	var x := render(patch(LEGATO), [[0, 60000, 45, 1.0, {"pan": 0.0}], [on, 60000, 57]], 30000)
+	var got := sides(x, on + 3000, 30000)
+	check("a takeover drops the old note's pan", got.x > 0.1 and absf(got.x - got.y) < 0.002, str(got))
+	x = render(patch(LEGATO), [[0, 60000, 45, 1.0, {"amplitude.source.sustain": 0.2}], [on, 60000, 57]], 30000)
+	check("a takeover drops the old note's envelope values",
+			absf(peak(x, on - 3000, on) - PEAK * 0.25) < 0.003 and absf(peak(x, on + 3000, 30000) - PEAK) < 0.005,
+			"%f, then %f" % [peak(x, on - 3000, on), peak(x, on + 3000, 30000)])
+	var third := 33075
+	x = render(patch(LEGATO, 0.2), [[0, 60000, 45], [11025, 60000, 57, 1.0, {"glide": 0.4}], [third, 60000, 45]], 45000)
+	glides_past("a takeover drops the old note's glide time", x, third + int(0.1 * SR), 51.0)
+
+# A chord of 10 notes with 4 controls each on one frame: the one that sounds has
+# its own.
+func test_many_controls() -> void:
+	var notes := []
+	for i in 10:
+		notes.append([0, 30000, 45 + i, 1.0, {"glide": 0.0, "amplitude.source.attack": 0.005, "amplitude.source.release": 0.02, "pan": 0.0}])
+	var got := sides(render(patch(MONO), notes, 20000), 3000, 20000)
+	check("the last note of a big chord keeps its controls", got.x > 0.2 and got.y < 0.001, str(got))
+
+# A ramp goes on for a note that takes over from one with its own value.
+func test_ramp_after_takeover() -> void:
+	var m := mixer_for(patch(LEGATO), [])
+	m.schedule_parameter_ramp(0, "amplitude.amount", 0.5, 0, SR)
+	m.schedule_note(0, 45, 1.0, 1, 60000, {"amplitude.amount": 0.1})
+	m.schedule_note(0, 57, 1.0, 22050, 60000)
+	var x := m.render(50000)
+	check("a ramp reaches a mono note that takes over", absf(peak(x, 46000, 50000) - 0.4) < 0.01, str(peak(x, 46000, 50000)))
+
 func test_attacks_and_return() -> void:
 	var on := 22050
 	var off := 33075
@@ -462,7 +517,214 @@ func test_tone() -> void:
 	check("a followed value: by sliding", jump < 0.6, str(jump))
 	player.stop_all_notes()
 	await until(player, player.get_mixed_frames() + rate / 4)
-	check("a followed value: stop_all_notes ends it", player.get_stolen_note_count() == 0, "")
+	captured = PackedVector2Array()
+	await until(player, player.get_mixed_frames() + rate / 4)
+	check("a followed value: stop_all_notes ends it", captured.size() > rate / 8 and peak(captured, 0, captured.size()) == 0.0,
+			str(peak(captured, 0, captured.size())))
+	done(player)
+
+# Waits and throws away what was played until then.
+func skip(player: AudioSynthPlayer, p_frames: int) -> void:
+	await until(player, player.get_mixed_frames() + p_frames)
+	capture.clear_buffer()
+	captured = PackedVector2Array()
+
+func first_sound(x: PackedVector2Array) -> int:
+	var from := 0
+	while from < x.size() and x[from] == Vector2.ZERO:
+		from += 1
+	return from
+
+# note_off() called on a mono or legato note itself: scripts read it as done at
+# once, and what renders takes it in between two blocks. With the player paused
+# there is no such moment, so what an envelope is told shows which it is.
+func test_direct_note_off() -> void:
+	var tick := rate / 20
+	for mode: int in [POLY, MONO, LEGATO]:
+		var tag := "direct note_off, mode %d: " % mode
+		var player: AudioSynthPlayer = await live(patch(mode, 0.0, 0.1))
+		var a := player.get_context()
+		a.note_on(45.0, 1.0)
+		await until(player, player.get_mixed_frames() + 4 * tick)
+		var b := player.get_context()
+		b.note_on(45.0, 1.0)
+		await until(player, player.get_mixed_frames() + 4 * tick)
+		player.stream_paused = true
+		await create_timer(0.2).timeout
+		var at := b.absolute_time
+		b.note_off(at)
+		b.note_off(at + 1.0)
+		check(tag + "reads as released at once",
+				not b.is_note_on() and b.is_releasing() and b.is_note_releasing() and state(b) == "RELEASING"
+				and b.get_note_state() == SynthNoteContext.NOTE_STATE_RELEASING and absf(b.get_note_off_time() - at) < 0.001 and not b.is_note_finished(),
+				"%s %s %f %f" % [b.is_note_on(), state(b), b.get_note_off_time(), at])
+		var env := ADSR.new()
+		env.attack = 1.0
+		b.note_time = 0.0
+		env.get_value(b)
+		b.note_time = 0.5
+		var value := env.get_value(b)
+		if mode == POLY:
+			check(tag + "poly releases at once", value == 0.0, str(value))
+		else:
+			check(tag + "the sound waits for the next block", is_equal_approx(value, 0.5), str(value))
+		player.stream_paused = false
+		await until(player, player.get_mixed_frames() + 4 * tick)
+		check(tag + "and then releases", b.is_note_finished() and (mode == POLY or held(a)), state(b) + state(a))
+
+		# note_on() withdraws a note_off() that still waits.
+		player.stream_paused = true
+		await create_timer(0.2).timeout
+		a.note_off(a.absolute_time)
+		a.note_on(45.0, 1.0)
+		player.stream_paused = false
+		await until(player, player.get_mixed_frames() + 2 * tick)
+		check(tag + "note_on() withdraws a waiting one", held(a), state(a))
+
+		# Before the note has been seen at all.
+		var c := player.get_context()
+		c.note_on(57.0, 1.0)
+		c.note_off(c.absolute_time)
+		await until(player, player.get_mixed_frames() + 4 * tick)
+		check(tag + "a note that came and went", c.is_note_finished() and held(a), state(c) + state(a))
+
+		# With the player stopped while one waits.
+		player.stream_paused = true
+		await create_timer(0.2).timeout
+		a.note_off(a.absolute_time)
+		player.stop()
+		await create_timer(1.0).timeout
+		check(tag + "stop() finishes a note whose note_off() waits", a.is_note_finished() and not a.is_note_on(), state(a))
+		player.free()
+
+# Again and again the same note over a held one, released with note_off() at any
+# moment of a block: the sound never changes.
+func test_taps() -> void:
+	var random := RandomNumberGenerator.new()
+	random.seed = 1
+	var player: AudioSynthPlayer = await live(patch(LEGATO, 0.0, 0.1))
+	var a := player.get_context()
+	a.note_on(45.0, 1.0)
+	await skip(player, rate / 4)
+	for i in 150:
+		var b := player.get_context()
+		b.note_on(45.0, 1.0)
+		await process_frame
+		OS.delay_usec(random.randi_range(0, 11000))
+		b.note_off(b.absolute_time)
+		captured.append_array(capture.get_buffer(capture.get_frames_available()))
+	await until(player, player.get_mixed_frames() + rate / 10)
+	var lowest := 1.0
+	for from in range(0, captured.size() - 512, 512):
+		lowest = minf(lowest, peak(captured, from, from + 512))
+	check("150 taps over a held note: no new attack", captured.size() > rate / 2 and lowest > PEAK * 0.95 and held(a),
+			"lowest peak %f in %d samples, %s" % [lowest, captured.size(), state(a)])
+	done(player)
+
+func test_held_notes() -> void:
+	var tick := rate / 20
+	var player: AudioSynthPlayer = await live(patch(LEGATO))
+	var a := player.get_context()
+	a.note_on(45.0, 1.0)
+	await until(player, player.get_mixed_frames() + tick)
+	var b := player.get_context()
+	b.note_on(57.0, 1.0)
+	await until(player, player.get_mixed_frames() + tick)
+	player.stop_all_notes()
+	await until(player, player.get_mixed_frames() + 4 * tick)
+	captured = PackedVector2Array()
+	capture.clear_buffer()
+	await until(player, player.get_mixed_frames() + 2 * tick)
+	check("stop_all_notes finishes a held note and nothing sounds",
+			a.is_note_finished() and b.is_note_finished() and captured.size() > tick and peak(captured, 0, captured.size()) == 0.0,
+			"%s %s %f" % [state(a), state(b), peak(captured, 0, captured.size())])
+
+	# Back to a held note: the velocity of the note sounding, not its own.
+	var sound: VASynthConfiguration = player.configuration
+	sound.voice_mode = MONO
+	a = player.get_context()
+	a.note_on(45.0, 1.0)
+	await until(player, player.get_mixed_frames() + tick)
+	b = player.get_context()
+	b.note_on(57.0, 0.25)
+	await until(player, player.get_mixed_frames() + tick)
+	sound.voice_mode = LEGATO
+	b.note_off(b.absolute_time)
+	await skip(player, 2 * tick)
+	await until(player, player.get_mixed_frames() + 2 * tick)
+	check("legato keeps the velocity on the way back", held(a) and absf(peak(captured, 0, captured.size()) - PEAK * 0.25) < 0.005,
+			str(peak(captured, 0, captured.size())))
+	done(player)
+
+	# A one-shot with an echo: its voice rings on, the held note is over.
+	var shot := patch(LEGATO, 0.0, 0.005, 0.0)
+	var delay := DelayEffect.new()
+	delay.delay_time = 0.1
+	delay.feedback = 0.8
+	delay.mix = 0.5
+	var chain := EffectChain.new()
+	chain.effects = [delay]
+	shot.effect_chain = chain
+	player = await live(shot)
+	var at := soon(player)
+	a = player.schedule_note(45, 1.0, at, -1)
+	b = player.schedule_note(57, 1.0, at + 200, -1)
+	await until(player, at + 5 * tick)
+	check("a one-shot with effects: the held note is over while the echoes ring",
+			a.is_note_finished() and not b.is_note_finished(), state(a) + state(b))
+	done(player)
+
+# A second note_on() on the sounding context, then a note with a glide.
+func test_note_on_again() -> void:
+	var tick := rate / 20
+	var player: AudioSynthPlayer = await live(patch(LEGATO, 0.2))
+	var a := player.get_context()
+	a.note_on(45.0, 1.0)
+	await until(player, player.get_mixed_frames() + 4 * tick)
+	a.note_on(69.0, 1.0)
+	await until(player, player.get_mixed_frames() + 4 * tick)
+	await skip(player, 0)
+	var b := player.get_context()
+	b.note_on(69.0, 1.0)
+	await until(player, player.get_mixed_frames() + 8 * tick)
+	var lowest := 127.0
+	for p: Array in periods(captured, 0, captured.size()):
+		lowest = minf(lowest, p[1])
+	check("a glide starts from the note played last on a context", absf(lowest - 69.0) < 0.1, str(lowest))
+	done(player)
+
+# A restarted stream knows nothing of the notes before it, and its playback lets
+# go of the last one while the audio thread does not use it.
+func test_restart() -> void:
+	var sound := patch(MONO, 0.2)
+	sound.glide_mode = ALWAYS
+	var player: AudioSynthPlayer = await live(sound)
+	var note := player.schedule_note(45, 1.0, soon(player), -1)
+	var ref: WeakRef = weakref(note)
+	await until(player, player.get_mixed_frames() + rate / 5)
+	note = null
+	player.restart_stream()
+	await create_timer(1.0).timeout
+	check("restart_stream() frees the last note", ref.get_ref() == null, "still held")
+	await skip(player, 0)
+	var at := soon(player)
+	player.schedule_note(69, 1.0, at, -1)
+	await until(player, at + rate / 5)
+	near("no glide from before a restart", captured, first_sound(captured), first_sound(captured) + 2300, 69.0, 0.05)
+	done(player)
+
+# set_parameter("glide", 0) on a playing player.
+func test_live_glide_zero() -> void:
+	var player: AudioSynthPlayer = await live(patch(LEGATO, 0.5))
+	player.set_parameter("glide", 0.0)
+	var a := player.get_context()
+	a.note_on(45.0, 1.0)
+	await until(player, player.get_mixed_frames() + rate / 10)
+	await skip(player, 0)
+	var b := player.get_context()
+	b.note_on(57.0, 1.0)
+	await until(player, player.get_mixed_frames() + rate / 10)
+	near("set_parameter glide 0 on a player", captured, captured.size() - 3000, captured.size(), 57.0, 0.05)
 	done(player)
 
 # Keyboard tracking follows the pitch heard: a gain that rises with the note
@@ -511,7 +773,7 @@ func test_cue() -> void:
 	DirAccess.remove_absolute(poly)
 
 func watchdog() -> void:
-	await create_timer(60.0).timeout
+	await create_timer(120.0).timeout
 	check("finished in time", false, "a live step did not end")
 	quit(1)
 
@@ -519,6 +781,10 @@ func _initialize() -> void:
 	test_defaults()
 	test_glide()
 	test_per_note()
+	test_glide_zero_for_all()
+	test_takeover_controls()
+	test_many_controls()
+	test_ramp_after_takeover()
 	test_attacks_and_return()
 	test_block_sizes()
 	test_resonator()
@@ -536,6 +802,12 @@ func run() -> void:
 	await test_live_states()
 	await test_pitch_scale()
 	await test_tone()
+	await test_direct_note_off()
+	await test_taps()
+	await test_held_notes()
+	await test_note_on_again()
+	await test_restart()
+	await test_live_glide_zero()
 	await test_live_matches_offline()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
 	quit(0 if failures.is_empty() else 1)
