@@ -44,6 +44,7 @@ On Linux, MIDI needs an ALSA sound device (`/dev/snd`).
 - **Physical Modelling**: Plucked strings and struck objects (guitar, harp, marimba, bell, glass), with a helper that sounds rigid body collisions. See [the engine guide](docs/engines.md#physical-modelling-strings-and-struck-objects)
 - **Extensive Modulation System**: ADSR envelopes, LFOs, velocity tracking, keyboard tracking, and note duration modulation
 - **Rich Effects Processing**: Filters, delays, chorus, flanger, phaser, distortion, reverb and more
+- **String resonator**: one effect turns the oscillator into a plucked, struck or bowed string in tune with the note, and filters can follow the keyboard. See [String resonator](docs/effects.md#string-resonator)
 - **Fully Scriptable**: Complete control from GDScript
 - **Polyphonic Playback**: Support for multiple simultaneous voices
 - **Preset System**: Create and save your own sound presets
@@ -242,7 +243,7 @@ A game can change the master effects while they play, under `master.fx<i>.<param
 ### Delay Effects
 
 - DelayEffect, PingPongDelay, FilteredDelay, MultiTapDelay
-- TapeDelay, ReverseDelay, CombFilterDelay
+- TapeDelay, ReverseDelay, CombFilterDelay, SynthStringResonator
 
 ### Modulation Effects
 

@@ -57,7 +57,7 @@ float ShelfFilter::process_sample(float sample, const Ref<SynthNoteContext> &con
 
 	ModulatedParameter *cutoff_param = find_parameter(PARAM_CUTOFF);
 	if (cutoff_param) {
-		cutoff = cutoff_param->get_value(context);
+		cutoff = read_cutoff(cutoff_param, context);
 	}
 
 	ModulatedParameter *resonance_param = find_parameter(PARAM_RESONANCE);
@@ -144,6 +144,7 @@ Ref<SynthAudioEffect> ShelfFilter::duplicate() const {
 		}
 	}
 	
+	new_filter->set_key_tracking(get_key_tracking());
 	new_filter->set_sample_rate(sample_rate);
 
 	return new_filter;

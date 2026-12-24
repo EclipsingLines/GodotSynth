@@ -93,8 +93,11 @@ All of them follow the note you play. The note below is the one each file is lev
 | `struck/marimba` | 60 | Marimba bar |
 | `struck/bell` | 72 | Long ringing bell |
 | `struck/glass` | 72 | Struck glass |
+| `synth/plucked_string` | 52 | Noise burst into a [string resonator](effects.html#string-resonator) |
+| `struck/mallet` | 60 | Short soft knock on a tuned bar (string resonator) |
+| `synth/bowed_string` | 60 | Held saw with vibrato bowing a string |
 
-`wide_pad` and `unison_lead` have no class. Each of the others is the same sound as a preset class named after it (`synth/bass` is `BassPreset`; the drum engine's start with `Synth`, so `drums/clap` is `SynthClapPreset`), turned down with `headroom_db` to a common level: held sounds (`pad`, `bass`, `lead`, `wind`) to -19 LUFS, all others to a peak of -10 dBFS. `ui_error`, `laser_beam` and `wind` are a little below that already and are left as they are. The classes are not turned down, so `preset = BassPreset.new()` is louder than the file. How loud a sound is in your game is up to you.
+`wide_pad`, `unison_lead`, `plucked_string`, `mallet` and `bowed_string` have no class. Each of the others is the same sound as a preset class named after it (`synth/bass` is `BassPreset`; the drum engine's start with `Synth`, so `drums/clap` is `SynthClapPreset`), turned down with `headroom_db` to a common level: held sounds (`pad`, `bass`, `lead`, `wind`) to -19 LUFS, all others to a peak of -10 dBFS. `ui_error`, `laser_beam` and `wind` are a little below that already and are left as they are. The classes are not turned down, so `preset = BassPreset.new()` is louder than the file. How loud a sound is in your game is up to you.
 
 A project that exports all resources includes these files (about 110 KB). One that exports only selected scenes or resources includes the ones you refer to; add any that you load by a path built in code to the include filter.
 

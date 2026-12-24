@@ -55,6 +55,14 @@ const LAYERED := {
 	"bell_string": ["struck", 60, 9.2, ["struck", "bell", "plucked", "layered"]],
 }
 
+# An oscillator into a SynthStringResonator, put together here too.
+# name: [folder, suggested note, headroom_db, tags].
+const STRINGS := {
+	"plucked_string": ["synth", 52, 0.0, ["synth", "plucked", "string"]],
+	"mallet": ["struck", 60, 1.5, ["struck", "mallet"]],
+	"bowed_string": ["synth", 60, 16.9, ["synth", "string", "bowed", "sustained"]],
+}
+
 
 func _enter_tree() -> void:
 	_run.call_deferred()
@@ -70,6 +78,8 @@ func _run() -> void:
 		failed += 0 if _write(type) else 1
 	for name: String in LAYERED:
 		failed += 0 if _write_layered(name) else 1
+	for name: String in STRINGS:
+		failed += 0 if _save(_string(name), name, STRINGS[name]) else 1
 	print("PRESETS WRITTEN" if failed == 0 else "PRESETS FAILED: %d" % failed)
 	get_tree().quit(1 if failed > 0 else 0)
 
@@ -113,6 +123,47 @@ func _enveloped(wave: int, attack: float, decay: float, sustain: float, release:
 	width.base_value = 0.5
 	config.pulse_width_modulation = width
 	return config
+
+
+# A low-pass, then the string. A struck sound has a fixed cutoff: a burst of fixed
+# length fills more periods of a high note, and the filter evens that out.
+func _through_string(config: VASynthConfiguration, cutoff: float, tracking: float, settings: Dictionary) -> VASynthConfiguration:
+	var low := LowPassFilter.new()
+	var frequency := ModulatedParameter.new()
+	frequency.mod_min = 20.0
+	frequency.mod_max = 20000.0
+	frequency.base_value = cutoff
+	low.cutoff_parameter = frequency
+	low.cutoff_base_value = cutoff
+	low.key_tracking = tracking
+	var string := SynthStringResonator.new()
+	for key: String in settings:
+		string.set(key, settings[key])
+	var effects := EffectChain.new()
+	effects.add_effect(low)
+	effects.add_effect(string)
+	config.effect_chain = effects
+	return config
+
+
+func _string(name: String) -> VASynthConfiguration:
+	match name:
+		"plucked_string":
+			# A short burst of noise is the pluck.
+			return _through_string(_enveloped(7, 0.0005, 0.002, 0.0, 0.03, 1.0), 1800.0, 0.0,
+					{"decay": 3.0, "damping": 0.3, "position": 0.18})
+		"mallet":
+			# A soft knock on a short, dark bar.
+			return _through_string(_enveloped(2, 0.0005, 0.002, 0.0, 0.02, 0.5), 700.0, 0.0,
+					{"decay": 0.9, "damping": 0.55, "position": 0.5})
+		_:
+			# A held saw with a little vibrato, which the string follows.
+			var config := _enveloped(3, 0.15, 0.2, 0.8, 0.25, 0.12)
+			var vibrato := LFO.new()
+			vibrato.rate = 5.2
+			config.pitch_modulation.source = vibrato
+			config.pitch_modulation.mod_amount = 0.12
+			return _through_string(config, 2000.0, 1.0, {"decay": 0.8, "damping": 0.45, "position": 0.12, "mix": 0.9})
 
 
 func _layer(config: SynthConfiguration, settings := {}) -> SynthLayer:
