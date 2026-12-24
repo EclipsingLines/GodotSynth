@@ -163,6 +163,127 @@ func _ready() -> void:
 
 The preset files `drums/click_kick`, `synth/sub_pad` and `struck/bell_string` are layered sounds.
 
+## Drum Engine
+
+`SynthDrumConfiguration` is a drum synth: pick a `model`, turn a few knobs, and give it to an `AudioSynthPlayer`, a layer or a [bake](sound-effects.html#bake-to-files).
+
+```gdscript
+var kick := SynthDrumConfiguration.new()
+kick.model = SynthDrumEngine.MODEL_KICK
+kick.decay = 0.5
+kick.drive = 0.3
+synth.configuration = kick
+synth.get_context().note_on_deferred(36, 0.9)  # no note-off needed
+```
+
+Or start from a preset (`kick.preset = SynthKickPunchPreset.new()`), or drop a file of `addons/godot_synth/presets/drums/` on a player.
+
+### A beat
+
+One player holds the whole kit as [layers](#layered-sounds), each on its own key, so every hit is on the same clock. Attach to a `Node` and run.
+
+```gdscript
+extends Node
+
+const BPM := 110.0
+const KIT := "res://addons/godot_synth/presets/drums/"
+# Key on the kit: preset file, its natural note, one bar of sixteenths.
+const BEAT := {
+	36: ["kick_punch", 36, "x.....x.x......."],
+	38: ["snare_tight", 48, "....x.......x..."],
+	42: ["closed_hat", 60, "x.x.x.x.x.x.x.x."],
+	39: ["clap", 60, "...............x"],
+}
+
+var player := AudioSynthPlayer.new()
+var next_bar := 0
+
+func _ready() -> void:
+	var layers: Array[SynthLayer] = []
+	for key: int in BEAT:
+		var layer := SynthLayer.new()
+		layer.configuration = load(KIT + BEAT[key][0] + ".tres")
+		layer.key_low = key
+		layer.key_high = key
+		layer.transpose = BEAT[key][1] - key
+		layers.append(layer)
+	var kit := SynthLayeredConfiguration.new()
+	kit.layers = layers
+	kit.headroom_db = 6.0
+	player.configuration = kit
+	add_child(player)
+
+func _process(_delta: float) -> void:
+	var rate := AudioServer.get_mix_rate()
+	var sixteenth := int(rate * 60.0 / BPM / 4.0)
+	var now := player.get_mixed_frames()
+	if next_bar < now:
+		next_bar = now + int(0.1 * rate)
+	# Each bar is scheduled a moment before it starts.
+	while next_bar < now + int(0.2 * rate):
+		for key: int in BEAT:
+			for step in 16:
+				if BEAT[key][2][step] == "x":
+					player.schedule_note(key, 0.9, next_bar + step * sixteenth, -1)
+		next_bar += 16 * sixteenth
+```
+
+### In a cue
+
+The built-in cue catalog keeps its own `kick`, `snare` and `hat`. Add the drum engine's sounds to [your project's catalog](cue-language.html), which also gets their files into an export:
+
+```json
+{
+	"version": 1,
+	"instruments": {
+		"clap": {
+			"config": "res://addons/godot_synth/presets/drums/clap.tres",
+			"role": "drums",
+			"default_note": 60,
+			"controls": {
+				"decay": {"target": "decay.note", "lo": 0.005, "hi": 6, "curve": "linear", "out_lo": 0.005, "out_hi": 6}
+			}
+		}
+	}
+}
+```
+
+### Parameters
+
+All models have the same names, each with a base value (`decay`) and a `ModulatedParameter` (`decay_modulation`), so `set_parameter()`, ramps, note controls, LFOs and macros reach them.
+
+| Parameter | Range | Meaning |
+|---|---|---|
+| `amplitude` | 0..1 | Output level. |
+| `decay` | 0.005..6 s | Time to fall by 60 dB. The hit ends at 1.5 times this. |
+| `tone` | 0..1 | Darker to brighter. A soft hit is a little darker. |
+| `snap` | 0..1 | Share of click or noise. |
+| `sweep` | 0..1 | How far above its pitch a hit starts (kick, tom, snare). |
+| `pitch` | -24..24 | Semitones added to the note: the tuning knob. |
+| `drive` | 0..1 | Soft saturation; the decay time stays. |
+
+| Model | Natural note | `decay` | `tone` | `snap` | `sweep` | `pitch` |
+|---|---|---|---|---|---|---|
+| Kick | 36 (50 Hz) | body | click and overtone | click level | start of the drop, up to 7x | the drum |
+| Snare | 48 (180 Hz) | noise; the body is 0.6 times | noise band | noise against body | small drop | body modes |
+| Closed, open hat | 60 | ring | filters | noise against metal | - | metal |
+| Clap | 60 | tail after the bursts | noise band | bursts against tail | - | - |
+| Tom | 45 (110 Hz) | body | overtone and click | click level | gentle drop | the drum |
+| Rimshot | 60 | both modes | balance of the modes | click level | - | modes |
+| Cowbell | 60 (540, 800 Hz) | ring | band | attack accent | - | oscillators |
+| Cymbal | 60 | low band; the high band is 0.35 times | filters | noise against metal | - | metal |
+
+Changing `model` keeps the values; the presets hold values that suit each.
+
+### Behaviour
+
+- **One-shot.** A hit rings to its own end. Note-off does not cut it, so a short sequencer step cannot shorten a kick. The voice is free after 1.5 times `decay`, where the sound is 90 dB down; `SynthOfflineRenderer` and baking hear the whole of it.
+- The note sets the pitch: an octave up from the natural note doubles it.
+- Kick and tom start at the same phase every time. Noise differs from hit to hit on one voice, and an offline render of the same sound is the same every time.
+- A stolen voice fades what it played over a few milliseconds.
+- Hats, cymbal and cowbell use band-limited (polyBLEP) squares. At 44.1 kHz the aliases of the closed hat are 37 dB or more under its strongest harmonic, those of the cowbell 66 dB.
+- There are no choke groups yet: a closed hat does not stop an open one.
+
 ## Physical Modelling: Strings and Struck Objects
 
 `ResonatorSynthConfiguration` models something that is plucked or hit and then rings. Give it to an `AudioSynthPlayer` like any other configuration.

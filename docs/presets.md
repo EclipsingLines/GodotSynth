@@ -69,6 +69,16 @@ All of them follow the note you play. The note below is the one each file is lev
 | `drums/kick_drum` | 36 | Low punch with a fast pitch drop |
 | `drums/snare_drum` | 48 | Noise and square snare |
 | `drums/hi_hat` | 84 | Closed hi-hat |
+| `drums/kick_deep` | 36 | [Drum engine](engines.html#drum-engine): long, soft kick |
+| `drums/kick_punch` | 36 | Drum engine: short kick with a click and drive |
+| `drums/snare_tight` | 48 | Drum engine: short snare |
+| `drums/closed_hat` | 60 | Drum engine: closed hi-hat |
+| `drums/open_hat` | 60 | Drum engine: open hi-hat |
+| `drums/clap` | 60 | Drum engine: hand clap |
+| `drums/tom` | 45 | Drum engine: tom |
+| `drums/rimshot` | 60 | Drum engine: rimshot |
+| `drums/cowbell` | 60 | Drum engine: cowbell |
+| `drums/cymbal` | 60 | Drum engine: cymbal |
 | `synth/bass` | 36 | Warm low bass with light overdrive |
 | `synth/lead_synth` | 72 | Bright lead with vibrato and delay |
 | `synth/pad_synth` | 60 | Slow soft pad |
@@ -92,7 +102,7 @@ A project that exports all resources includes these files (about 70 KB). One tha
 
 A new sound needs no C++.
 
-1. Make a `VASynthConfiguration` or `ResonatorSynthConfiguration` in the inspector and shape it.
+1. Make a `VASynthConfiguration`, `ResonatorSynthConfiguration` or `SynthDrumConfiguration` in the inspector and shape it.
 2. In the inspector, **Add Metadata**: `synth_note` (int, the note it sounds best at) and `synth_tags` (PackedStringArray; include `sustained` if it is meant to be held).
 3. Save it from the editor as `addons/godot_synth/presets/<ui|sfx|drums|synth|struck>/<name>.tres`. Keep everything inside the file: no references to other files.
 4. Run `bash tests/verify.sh --no-build tests/test_preset_files.gd` (it needs a built library). If the level is off, it prints the `headroom_db` to set.
