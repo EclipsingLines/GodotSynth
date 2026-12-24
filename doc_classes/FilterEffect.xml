@@ -21,6 +21,9 @@
 		<member name="gain_parameter" type="ModulatedParameter" setter="set_gain_parameter" getter="get_gain_parameter">
 			The [ModulatedParameter] behind [member gain_base_value] (name [code]gain[/code]), with its modulation source and clamp range -24..24.
 		</member>
+		<member name="key_tracking" type="float" setter="set_key_tracking" getter="get_key_tracking" default="0.0">
+			How far the cutoff follows the keyboard, 0..1. Default 0: it stays. At 1 it moves an octave for every octave from note 60, so a sound is equally bright over its whole range. The pitch is the one the voice sounds, glide and pitch modulation included. It multiplies the cutoff before the filter clamps it. Not used by [FormantFilter], which has no cutoff. It is not a [ModulatedParameter] and cannot be scheduled.
+		</member>
 		<member name="resonance_base_value" type="float" setter="set_resonance_base_value" getter="get_resonance_base_value" default="0.0">
 			Resonance, default 0. Its effect depends on the filter; [FormantFilter] does not use it. The value used is clamped to 0..1.
 		</member>

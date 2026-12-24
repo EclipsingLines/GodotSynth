@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthDrumConfigurationPrototype" inherits="ConfigurationPrototype" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		The values a [SynthDrumPreset] holds.
+	</brief_description>
+	<description>
+		What [method SynthPreset.get_configuration] returns for a drum preset. Used by [member SynthDrumConfiguration.preset].
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

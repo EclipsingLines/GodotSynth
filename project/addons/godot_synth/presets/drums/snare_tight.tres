@@ -1,0 +1,52 @@
+[gd_resource type="SynthDrumConfiguration" format=3 uid="uid://ddckkpr7xybb4"]
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_iam1j"]
+base_value = 1.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_454y1"]
+base_value = 0.25
+mod_min = 0.005
+mod_max = 6.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_m15xe"]
+base_value = 0.2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_h1w5o"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_wdpjd"]
+base_value = 0.55
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_uex6k"]
+base_value = 0.6
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_vf3bl"]
+base_value = 0.4
+
+[resource]
+model = 1
+decay = 0.25
+tone = 0.55
+snap = 0.6
+sweep = 0.4
+drive = 0.2
+pitch_modulation = SubResource("ModulatedParameter_h1w5o")
+amplitude_modulation = SubResource("ModulatedParameter_iam1j")
+decay_modulation = SubResource("ModulatedParameter_454y1")
+tone_modulation = SubResource("ModulatedParameter_wdpjd")
+snap_modulation = SubResource("ModulatedParameter_uex6k")
+sweep_modulation = SubResource("ModulatedParameter_vf3bl")
+drive_modulation = SubResource("ModulatedParameter_m15xe")
+headroom_db = 5.4
+parameters = {
+"amplitude": SubResource("ModulatedParameter_iam1j"),
+"decay": SubResource("ModulatedParameter_454y1"),
+"drive": SubResource("ModulatedParameter_m15xe"),
+"pitch": SubResource("ModulatedParameter_h1w5o"),
+"snap": SubResource("ModulatedParameter_uex6k"),
+"sweep": SubResource("ModulatedParameter_vf3bl"),
+"tone": SubResource("ModulatedParameter_wdpjd")
+}
+metadata/synth_note = 48
+metadata/synth_tags = PackedStringArray("drums", "snare", "noisy")

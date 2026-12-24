@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthKickPunchPreset" inherits="SynthDrumPreset" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Drum preset: a short kick with a click and some drive.
+	</brief_description>
+	<description>
+		Assign it to [member SynthDrumConfiguration.preset]: a short kick with a click and some drive. The same sound as the file of this name under [code]presets/drums[/code], which is turned down to the common level.
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

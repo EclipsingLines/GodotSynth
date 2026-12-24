@@ -132,6 +132,65 @@ The Q values in the notch column are for the default `bandwidth` of 0.5.
 - The Moog filter's passband stays at 1 at every resonance. Its peak sits slightly under the cutoff at medium resonance (4% under at 0.8). `oversampling` (1 to 4) lowers the aliasing of a driven filter and costs some level above about a quarter of the sample rate.
 - The formant filter only uses `vowel_position` (0 to 4: A, E, I, O, U).
 
+#### Key tracking
+
+Every filter with a cutoff has `key_tracking` (0 to 1, default 0). At 1 the cutoff moves an octave for every octave from note 60, so a patch is equally bright over the whole keyboard: the `cutoff` you set is the one heard on note 60. It follows the pitch the voice sounds, glide included. In a master chain there is no note, and it does nothing.
+
+### String resonator
+
+`SynthStringResonator` turns the oscillator into the exciter of a string tuned to the note. A short burst makes a pluck or a mallet, a held tone a bowed sound. Put it in the sound's own `effect_chain`; this scene script plays a pluck:
+
+```gdscript
+extends Node
+
+func _ready() -> void:
+    var burst := ADSR.new()
+    burst.attack = 0.001
+    burst.decay = 0.004
+    burst.sustain_level = 0.0
+    var amplitude := ModulatedParameter.new()
+    amplitude.mod_max = 0.6
+    amplitude.mod_amount = 1.0
+    amplitude.mod_type = 2 # Absolute
+    amplitude.source = burst
+
+    var sound := VASynthConfiguration.new()
+    sound.bottom_waveform = 7 # Noise
+    sound.middle_waveform = 7
+    sound.top_waveform = 7
+    sound.amplitude_modulation = amplitude
+
+    var string := SynthStringResonator.new()
+    string.decay = 3.0
+    string.damping = 0.3
+    string.position = 0.18
+    var chain := EffectChain.new()
+    chain.add_effect(string)
+    sound.effect_chain = chain
+
+    var synth := AudioSynthPlayer.new()
+    synth.configuration = sound
+    add_child(synth)
+    for note in [45, 52, 57, 61]:
+        synth.get_context().note_on(note, 0.9)
+        await get_tree().create_timer(0.25).timeout
+```
+
+| Parameter | Range | Default | What it does |
+|-----------|-------|---------|--------------|
+| `decay` | 0.05 to 20 s | 2 | Time for the fundamental to fall 60 dB, the same on every note |
+| `damping` | 0 to 1 | 0.3 | How much faster the treble dies |
+| `transpose` | -24 to 24 | 0 | Semitones from the note |
+| `fine` | -100 to 100 | 0 | Cents |
+| `position` | 0 to 0.5 | 0 | Pick position: notches harmonics; 0 is off |
+| `mix` | 0 to 1 | 1 | Oscillator against string |
+
+- The string follows glide, pitch modulation and `pitch_scale`. A legato note moves the ringing string; any other new note on a voice starts a new one.
+- A note off does not damp the string. It rings for `decay`, and the voice is busy that long, so long decays need more polyphony.
+- A held input at the resonance is faded out as the string nears full scale, so it cannot run away.
+- In a master chain it is a fixed resonator at note 60, tuned with `transpose`.
+- The exciter decides the level. A held input can reach a few dB over full scale on a high note with a long decay. With `damping` 0 a loud exciter gets harsh on high notes: for a pure tone, turn the exciter down or the damping up. A burst of fixed length gives high notes more periods, so they come out louder; a low-pass before the string evens that out, as in the `plucked_string` preset.
+
 ### Delay Effects
 
 - Simple Delay: Basic delay line

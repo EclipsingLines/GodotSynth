@@ -32,7 +32,7 @@ sfx.play("laser", {"seed": seed_used})                # and hear exactly it agai
 
 `variation` goes from 0 (every shot alike) to 1 (as much as the recipe allows). The node has the same setting for all shots, and `volume_db` and `bus` for everything it plays.
 
-The same seed and options give the same samples, whatever else is sounding, noise oscillators included, for recipes built on `VASynthConfiguration`. Other configurations repeat too, as long as they have no voice effects. A random modulation source, an `LFO` with the noise wave, never repeats, on the virtual analog engine either; the inspector warns about it. A `master_effect_chain` is shared by all shots and keeps what it heard, so put effects in the voice `effect_chain`.
+The same seed and options give the same samples, whatever else is sounding, noise oscillators included, for recipes built on `VASynthConfiguration` or `SynthDrumConfiguration`. Other configurations repeat too, as long as they have no voice effects. A random modulation source, an `LFO` with the noise wave, never repeats, on the virtual analog engine either; the inspector warns about it. A `master_effect_chain` is shared by all shots and keeps what it heard, so put effects in the voice `effect_chain`.
 
 ## How loud
 

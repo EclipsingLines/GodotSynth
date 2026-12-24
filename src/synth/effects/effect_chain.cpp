@@ -286,6 +286,18 @@ void EffectChain::reset() {
 	clear_stage_peaks();
 }
 
+void EffectChain::reset_for_seed() {
+	for (SynthAudioEffect *effect : effect_ptrs) {
+		effect->reset_for_seed();
+	}
+	for (Ref<SynthAudioEffect> &copy : right_copies) {
+		if (copy.is_valid()) {
+			copy->reset_for_seed();
+		}
+	}
+	clear_stage_peaks();
+}
+
 void EffectChain::reset_realtime() {
 	for (SynthAudioEffect *effect : effect_ptrs) {
 		effect->reset();

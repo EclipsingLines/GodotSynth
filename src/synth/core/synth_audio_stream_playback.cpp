@@ -19,6 +19,8 @@ namespace {
 std::mutex live_playbacks_mutex;
 std::vector<SynthAudioStreamPlayback *> live_playbacks;
 std::atomic<uint64_t> next_serial{ 1 };
+// Counters of the playbacks that are gone. Guarded by live_playbacks_mutex.
+SynthAudioStreamPlayback::Totals freed_totals;
 } // namespace
 
 void SynthAudioStreamPlayback::_bind_methods() {
@@ -34,6 +36,8 @@ void SynthAudioStreamPlayback::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_master_chain_bypassed"), &SynthAudioStreamPlayback::is_master_chain_bypassed);
 	ClassDB::bind_method(D_METHOD("set_output_stage", "soft_clip", "headroom_db"), &SynthAudioStreamPlayback::set_output_stage);
 	ClassDB::bind_method(D_METHOD("get_active_voice_count"), &SynthAudioStreamPlayback::get_active_voice_count);
+	ClassDB::bind_method(D_METHOD("get_dsp_load"), &SynthAudioStreamPlayback::get_dsp_load);
+	ClassDB::bind_method(D_METHOD("get_dsp_load_peak"), &SynthAudioStreamPlayback::get_dsp_load_peak);
 	ClassDB::bind_method(D_METHOD("set_meter_enabled", "enabled"), &SynthAudioStreamPlayback::set_meter_enabled);
 	ClassDB::bind_method(D_METHOD("is_meter_enabled"), &SynthAudioStreamPlayback::is_meter_enabled);
 	ClassDB::bind_method(D_METHOD("set_meter_release_ms", "ms"), &SynthAudioStreamPlayback::set_meter_release_ms);
@@ -56,6 +60,9 @@ SynthAudioStreamPlayback::SynthAudioStreamPlayback() :
 
 SynthAudioStreamPlayback::~SynthAudioStreamPlayback() {
 	std::lock_guard<std::mutex> lock(live_playbacks_mutex);
+	if (load_meter.has_rendered()) {
+		freed_totals.add_counters(*this);
+	}
 	live_playbacks.erase(std::remove(live_playbacks.begin(), live_playbacks.end(), this), live_playbacks.end());
 }
 
@@ -69,6 +76,36 @@ void SynthAudioStreamPlayback::keep_remaining_alive() {
 		playback->reference();
 	}
 	live_playbacks.clear();
+}
+
+void SynthAudioStreamPlayback::Totals::add_counters(const SynthAudioStreamPlayback &p_playback) {
+	stolen_notes += p_playback.get_stolen_note_count();
+	late_events += p_playback.get_late_event_count();
+	clipped_samples += p_playback.get_clipped_sample_count();
+	non_finite_samples += p_playback.get_non_finite_sample_count();
+	ramp_overflows += p_playback.get_ramp_overflow_count();
+}
+
+SynthAudioStreamPlayback::Totals SynthAudioStreamPlayback::get_totals() {
+	std::lock_guard<std::mutex> lock(live_playbacks_mutex);
+	Totals totals = freed_totals;
+	const int64_t now = SynthLoadMeter::now_nsec();
+	for (const SynthAudioStreamPlayback *playback : live_playbacks) {
+		// Only what has been mixed live: never an offline playback, also not
+		// before its first render_offline(). The mark stays, so nothing falls.
+		if (!playback->load_meter.has_rendered()) {
+			continue;
+		}
+		totals.add_counters(*playback);
+		if (playback->load_meter.is_live(now) && !playback->retired.load(std::memory_order_relaxed)) {
+			totals.playbacks++;
+			totals.dsp_load += playback->load_meter.get_load(now);
+			totals.dsp_load_peak += playback->load_meter.get_peak(now);
+			totals.voices += playback->voices_published.load(std::memory_order_relaxed);
+			totals.pending_events += playback->get_pending_event_count();
+		}
+	}
+	return totals;
 }
 
 void SynthAudioStreamPlayback::set_generator(const Ref<AudioStreamGenerator> &p_generator) {
@@ -135,6 +172,8 @@ PackedVector2Array SynthAudioStreamPlayback::render_offline(int p_frames) {
 	if (p_frames == 0) {
 		return output;
 	}
+
+	offline.store(true, std::memory_order_relaxed);
 
 	// Main thread, so the allocation is fine (the audio thread's buffers are fixed).
 	std::vector<AudioFrame> buffer(p_frames);
@@ -782,6 +821,7 @@ void SynthAudioStreamPlayback::start_voice(const Ref<SynthVoice> &p_voice, const
 	}
 
 	active_voices[active_voice_count++] = p_voice;
+	voices_published.store(active_voice_count, std::memory_order_relaxed);
 }
 
 void SynthAudioStreamPlayback::remove_active_voice_at(int p_index) {
@@ -790,6 +830,7 @@ void SynthAudioStreamPlayback::remove_active_voice_at(int p_index) {
 	}
 	active_voice_count--;
 	active_voices[active_voice_count].unref();
+	voices_published.store(active_voice_count, std::memory_order_relaxed);
 }
 
 int SynthAudioStreamPlayback::_mix(AudioFrame *p_buffer, float p_rate_scale, int p_frames) {
@@ -857,6 +898,8 @@ void SynthAudioStreamPlayback::follow(AudioFrame *p_buffer, int p_frames) {
 void SynthAudioStreamPlayback::render(AudioFrame *p_buffer, float p_rate_scale, int p_frames) {
 	// The thread belongs to Godot: restored on every exit.
 	const ScopedDenormalGuard denormal_guard;
+	const bool timed = !offline.load(std::memory_order_relaxed);
+	const int64_t begin_nsec = timed ? SynthLoadMeter::now_nsec() : 0;
 
 	const int64_t block_start = mixed_frames.load(std::memory_order_relaxed);
 	process_events(block_start);
@@ -959,6 +1002,9 @@ void SynthAudioStreamPlayback::render(AudioFrame *p_buffer, float p_rate_scale, 
 	mixed_frames.fetch_add(p_frames, std::memory_order_release);
 	if (had_host.load(std::memory_order_relaxed)) {
 		follow(p_buffer, p_frames);
+	}
+	if (timed) {
+		load_meter.add(begin_nsec, SynthLoadMeter::now_nsec(), (double)p_frames / (double)sample_rate);
 	}
 }
 
@@ -1237,7 +1283,7 @@ std::shared_ptr<SynthParameterSet> SynthAudioStreamPlayback::master_parameter_se
 }
 
 int SynthAudioStreamPlayback::get_active_voice_count() const {
-	return active_voice_count;
+	return voices_published.load(std::memory_order_relaxed);
 }
 
 } // namespace godot

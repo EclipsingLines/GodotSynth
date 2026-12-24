@@ -41,6 +41,12 @@
 				Returns the current state as text: [code]READY[/code], [code]ACTIVE[/code], [code]RELEASING[/code], [code]RELEASED[/code] or [code]FINISHED[/code].
 			</description>
 		</method>
+		<method name="get_sounding_note" qualifiers="const">
+			<return type="float" />
+			<description>
+				The pitch the engine sounds for this note, as a MIDI note number: glide, pitch modulation and [member AudioSynthPlayer.pitch_scale] included. Before the note is rendered, and without an engine, it is [method get_note].
+			</description>
+		</method>
 		<method name="is_fully_released" qualifiers="const">
 			<return type="bool" />
 			<description>

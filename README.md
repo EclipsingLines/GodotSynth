@@ -40,9 +40,11 @@ On Linux, MIDI needs an ALSA sound device (`/dev/snd`).
 ## Features
 
 - **Virtual Analog Synthesis**: High-quality oscillators with multiple waveform types
+- **Drum Engine**: kick, snare, hats, clap, tom, rimshot, cowbell and cymbal from a few knobs. See [the engine guide](docs/engines.md#drum-engine)
 - **Physical Modelling**: Plucked strings and struck objects (guitar, harp, marimba, bell, glass), with a helper that sounds rigid body collisions. See [the engine guide](docs/engines.md#physical-modelling-strings-and-struck-objects)
 - **Extensive Modulation System**: ADSR envelopes, LFOs, velocity tracking, keyboard tracking, and note duration modulation
 - **Rich Effects Processing**: Filters, delays, chorus, flanger, phaser, distortion, reverb and more
+- **String resonator**: one effect turns the oscillator into a plucked, struck or bowed string in tune with the note, and filters can follow the keyboard. See [String resonator](docs/effects.md#string-resonator)
 - **Fully Scriptable**: Complete control from GDScript
 - **Polyphonic Playback**: Support for multiple simultaneous voices
 - **Preset System**: Create and save your own sound presets
@@ -51,6 +53,7 @@ On Linux, MIDI needs an ALSA sound device (`/dev/snd`).
 - **Positional Audio**: hear a synth, or one instrument of the music, through an `AudioStreamPlayer2D` or `3D`: an engine hum on a car, a radio in a room. See [Positional Audio](docs/positional-audio.md)
 - **Babbling Characters**: `BabbleVoice` gives dialogue cheerful gibberish, one sound per syllable, while the text appears. See [Babbling Characters](docs/babble-voices.md)
 - **Sound Effects**: `SynthSfxPlayer` plays coins, footsteps, lasers and more from one line, never quite the same twice, from recipes you can edit, generate or bake. See [Sound Effects](docs/sound-effects.md)
+- **Statistics**: what the synth costs, from code, as graphs in Debugger > Monitors and in an overlay on the device. See [What does it cost?](docs/performance.md)
 - **Bake to WAV**: write any sound to WAV files and randomizers from the editor, and bake again after a change. See [Bake to files](docs/sound-effects.md#bake-to-files)
 
 ## Adaptive Music
@@ -241,7 +244,7 @@ A game can change the master effects while they play, under `master.fx<i>.<param
 ### Delay Effects
 
 - DelayEffect, PingPongDelay, FilteredDelay, MultiTapDelay
-- TapeDelay, ReverseDelay, CombFilterDelay
+- TapeDelay, ReverseDelay, CombFilterDelay, SynthStringResonator
 
 ### Modulation Effects
 

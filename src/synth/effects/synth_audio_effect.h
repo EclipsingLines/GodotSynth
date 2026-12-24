@@ -99,6 +99,9 @@ public:
 
 	virtual float process_sample(float sample, const Ref<SynthNoteContext> &context);
 	virtual void reset();
+	// Audio thread: a seeded note starts and must not hear what earlier notes
+	// left here. What is only dying away from them may go on.
+	virtual void reset_for_seed() { reset(); }
 
 	// Audio thread, when the voice this effect runs in starts a new note: resets
 	// the parameters' modulation sources. The effect's buffers are kept.
@@ -126,6 +129,10 @@ public:
 	// voice then has to wait for the chain's whole tail (see
 	// EffectChain::get_echo_gap). The default is a modulated "output_gain".
 	virtual bool can_mute_output() const;
+
+	// Audio thread: whether what comes out depends on the pitch of the note, so
+	// that a glide has to go on after the oscillator has ended.
+	virtual bool follows_pitch() const { return false; }
 
 	// Create a duplicate of this effect with the same parameters
 	virtual Ref<SynthAudioEffect> duplicate() const;
