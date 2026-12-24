@@ -68,6 +68,7 @@ Most of the synth configuration can be done directly in the Godot Editor using t
 - [Preset Files](presets.html)
 - [Modulation System](modulation.html)
 - [Effects](effects.html)
+- [What Does It Cost?](performance.html)
 - [Playing Multiple Notes in the Same Frame](multiple_notes.html)
 
 ## Roadmap

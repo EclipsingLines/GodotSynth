@@ -26,6 +26,10 @@ void AudioSynthPlayer::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("get_context"), &AudioSynthPlayer::get_context);
 	ClassDB::bind_method(D_METHOD("get_mixed_frames"), &AudioSynthPlayer::get_mixed_frames);
+	ClassDB::bind_method(D_METHOD("get_dsp_load"), &AudioSynthPlayer::get_dsp_load);
+	ClassDB::bind_method(D_METHOD("get_dsp_load_peak"), &AudioSynthPlayer::get_dsp_load_peak);
+	ClassDB::bind_method(D_METHOD("get_active_voice_count"), &AudioSynthPlayer::get_active_voice_count);
+	ClassDB::bind_method(D_METHOD("get_stats"), &AudioSynthPlayer::get_stats);
 	ClassDB::bind_method(D_METHOD("get_late_event_count"), &AudioSynthPlayer::get_late_event_count);
 	ClassDB::bind_method(D_METHOD("get_stolen_note_count"), &AudioSynthPlayer::get_stolen_note_count);
 	ClassDB::bind_method(D_METHOD("get_clipped_sample_count"), &AudioSynthPlayer::get_clipped_sample_count);
@@ -534,6 +538,33 @@ Ref<SynthNoteContext> AudioSynthPlayer::get_context() {
 
 int64_t AudioSynthPlayer::get_mixed_frames() const {
 	return playback.is_valid() ? playback->get_mixed_frames() : 0;
+}
+
+float AudioSynthPlayer::get_dsp_load() const {
+	return playback.is_valid() && is_playing() && !get_stream_paused() ? playback->get_dsp_load() : 0.0f;
+}
+
+float AudioSynthPlayer::get_dsp_load_peak() const {
+	return playback.is_valid() && is_playing() && !get_stream_paused() ? playback->get_dsp_load_peak() : 0.0f;
+}
+
+int AudioSynthPlayer::get_active_voice_count() const {
+	return playback.is_valid() && is_playing() && !get_stream_paused() ? playback->get_sounding_voice_count() : 0;
+}
+
+Dictionary AudioSynthPlayer::get_stats() const {
+	Dictionary stats;
+	stats["dsp_load"] = get_dsp_load();
+	stats["dsp_load_peak"] = get_dsp_load_peak();
+	stats["voices"] = get_active_voice_count();
+	stats["polyphony"] = polyphony;
+	stats["stolen_notes"] = get_stolen_note_count();
+	stats["late_events"] = get_late_event_count();
+	stats["clipped_samples"] = get_clipped_sample_count();
+	stats["non_finite_samples"] = get_non_finite_sample_count();
+	stats["ramp_overflows"] = get_ramp_overflow_count();
+	stats["pending_events"] = playback.is_valid() ? playback->get_pending_event_count() : 0;
+	return stats;
 }
 
 int64_t AudioSynthPlayer::get_late_event_count() const {

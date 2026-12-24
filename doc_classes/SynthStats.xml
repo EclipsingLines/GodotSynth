@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthStats" inherits="Object" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		What all the synths of the running game cost together.
+	</brief_description>
+	<description>
+		Sums over every synth stream playback of the process: those of [AudioSynthPlayer] nodes, of cue players and of one-shot sounds. Offline renders are left out. There is nothing to create: call [code]SynthStats.get_totals()[/code]. [code]SynthMonitors.add()[/code] shows the values in Debugger &gt; Monitors, and [code]SynthStatsOverlay[/code] on screen.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_totals" qualifiers="static">
+			<return type="Dictionary" />
+			<description>
+				Returns [code]dsp_load[/code], [code]dsp_load_peak[/code], [code]voices[/code], [code]playbacks[/code] (those rendering now), [code]stolen_notes[/code], [code]late_events[/code], [code]clipped_samples[/code], [code]non_finite_samples[/code], [code]ramp_overflows[/code] and [code]pending_events[/code].
+				The loads add up, as the audio server renders one playback after the other on one thread. The summed peak is an upper bound: the single peaks need not fall in the same block. A stopped or paused synth leaves the loads and voices half a second after it was last rendered. The counters are totals since the game started and do not fall when a player is freed.
+			</description>
+		</method>
+	</methods>
+</class>
