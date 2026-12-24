@@ -21,7 +21,7 @@
 			<param index="1" name="type" type="int" enum="WaveHelper.WaveType" />
 			<param index="2" name="pulse_width" type="float" />
 			<description>
-				Returns the sample of waveform [param type] at [param phase] (cycles, wrapped to 0..1) with [param pulse_width]. Noise is not cached. Waveform values: 0 Sine, 1 Square, 2 Triangle, 3 Saw, 4 Log Saw, 5 Exp Saw, 6 Pulse, 7 Noise, 8 Super Saw, 9 Sub Square, 10 Pulse Train, 11 Sine Fold, 12 Additive, 13 Sync Saw.
+				Returns the sample of waveform [param type] at [param phase] (cycles, wrapped to 0..1) with [param pulse_width]. Noise is not cached. Waveform values: 0 Sine, 1 Square, 2 Triangle, 3 Saw, 4 Log Saw, 5 Exp Saw, 6 Pulse, 7 Noise, 8 Super Saw, 9 Sub Square, 10 Pulse Train, 11 Sine Fold, 12 Additive, 13 Sync Saw, 14 Pink Noise, 15 Brown Noise, 16 Pitched Noise (here the last three are 16 fixed random steps).
 			</description>
 		</method>
 		<method name="initialize">

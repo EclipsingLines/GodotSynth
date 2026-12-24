@@ -1,0 +1,75 @@
+[gd_resource type="VASynthConfiguration" format=3 uid="uid://di10evd5mpyay"]
+
+[sub_resource type="ADSR" id="ADSR_iqplh"]
+attack = 0.0005
+decay = 0.7
+sustain_level = 0.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_xs3qi"]
+mod_amount = 1.0
+mod_max = 0.8
+source = SubResource("ADSR_iqplh")
+mod_type = 2
+
+[sub_resource type="ADSR" id="ADSR_g7byu"]
+attack = 0.001
+decay = 0.25
+sustain_level = 0.0
+release = 0.2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_1m0h5"]
+base_value = 1.0
+mod_amount = 5.0
+mod_max = 12.0
+source = SubResource("ADSR_g7byu")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_xq2kr"]
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_km5b6"]
+base_value = 17.4
+mod_min = -48.0
+mod_max = 48.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_ws4yo"]
+base_value = 0.6
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_0u6bf"]
+base_value = 0.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_16jei"]
+mod_min = -48.0
+mod_max = 48.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_xnevk"]
+base_value = 0.5
+
+[resource]
+middle_waveform = 0
+top_waveform = 0
+waveform_modulation = SubResource("ModulatedParameter_0u6bf")
+amplitude_modulation = SubResource("ModulatedParameter_xs3qi")
+pitch_modulation = SubResource("ModulatedParameter_16jei")
+pulse_width_modulation = SubResource("ModulatedParameter_xnevk")
+osc_b = true
+osc_b_waveform = 1
+osc_b_pitch = 17.4
+osc_b_pitch_modulation = SubResource("ModulatedParameter_km5b6")
+osc_b_mix = 0.0
+osc_b_mix_modulation = SubResource("ModulatedParameter_xq2kr")
+osc_b_ring = 0.6
+osc_b_ring_modulation = SubResource("ModulatedParameter_ws4yo")
+osc_b_fm = 1.0
+osc_b_fm_modulation = SubResource("ModulatedParameter_1m0h5")
+headroom_db = 8.1
+parameters = {
+"amplitude": SubResource("ModulatedParameter_xs3qi"),
+"osc_b_fm": SubResource("ModulatedParameter_1m0h5"),
+"osc_b_mix": SubResource("ModulatedParameter_xq2kr"),
+"osc_b_pitch": SubResource("ModulatedParameter_km5b6"),
+"osc_b_ring": SubResource("ModulatedParameter_ws4yo"),
+"pitch": SubResource("ModulatedParameter_16jei"),
+"pulse_width": SubResource("ModulatedParameter_xnevk"),
+"waveform": SubResource("ModulatedParameter_0u6bf")
+}
+metadata/synth_note = 60
+metadata/synth_tags = PackedStringArray("struck", "metal", "hit")

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A second oscillator for the virtual analog engine: `VASynthConfiguration.osc_b` with its own waveform, `osc_b_pitch`, `osc_b_mix`, hard sync (`osc_b_sync`), ring modulation (`osc_b_ring`) and phase modulation of the first oscillator (`osc_b_fm`), the four amounts movable by name and by modulation. Off by default; other sounds are unchanged. See [Oscillator B](docs/engines.md#oscillator-b) (`tests/test_second_oscillator.gd`).
+- Three waveforms: Pink Noise, Brown Noise and Pitched Noise (a sample and hold that follows the note), repeatable with a note's `seed`.
+- Four preset files: `synth/sync_lead`, `struck/fm_bell`, `struck/metal_hit` and `sfx/engine_rumble`.
 - Cues: `duck pad by kick to 0.4 over 0.25` dips an instrument on every hit of another and lets it swell back, with no compressor or side-chain bus. The dips are on the exact frame and the same live and rendered offline. `AudioSynthPlayer.schedule_gain_ramp` has a fourth stage (3) for it.
 - A **Sounds** dock in the editor: every synth sound and sound effect recipe of the project with its waveform and tags, to search, filter, hear with one click, drag onto a player and copy out of the addon in one step. The ready-made recipes have tags now. See [The Sounds dock](docs/presets.md#the-sounds-dock) (`tests/test_sound_browser.gd`).
 - Layered sounds: a `SynthLayeredConfiguration` plays up to four sounds (`SynthLayer`: virtual analog or resonator, with key and velocity ranges, `transpose`, `detune`, `volume_db`) as one instrument, with an effect chain on their sum and their parameters as `layer<i>.<name>`. Three preset files: `drums/click_kick`, `synth/sub_pad` and `struck/bell_string`. See [Layered Sounds](docs/engines.md#layered-sounds) `AudioStreamGeneratorEngine` gained `resolve_parameter()` and `duplicate_engine()` (`tests/test_layers.gd`).

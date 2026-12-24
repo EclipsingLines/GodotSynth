@@ -9,7 +9,7 @@
 		Only [VADefaultPreset] sets [member pulse_width_modulation]; other presets leave it as it was. In a running game a new configuration that gets such a preset before anything is read therefore has none, and a [member pulse_width] set before is dropped.
 		The amplitude parameter normally has an [ADSR] source. Without one the level stays constant and a released note is faded out over 8 ms.
 		A [ModulatedParameter] clamps to 0..1 unless you change [member ModulatedParameter.mod_min] and [member ModulatedParameter.mod_max]; set them to about -24 and 24 on a pitch parameter.
-		Waveform values: 0 Sine, 1 Square, 2 Triangle, 3 Saw, 4 Log Saw, 5 Exp Saw, 6 Pulse, 7 Noise, 8 Super Saw, 9 Sub Square, 10 Pulse Train, 11 Sine Fold, 12 Additive, 13 Sync Saw.
+		Waveform values: 0 Sine, 1 Square, 2 Triangle, 3 Saw, 4 Log Saw, 5 Exp Saw, 6 Pulse, 7 Noise, 8 Super Saw, 9 Sub Square, 10 Pulse Train, 11 Sine Fold, 12 Additive, 13 Sync Saw, 14 Pink Noise, 15 Brown Noise, 16 Pitched Noise. Pink (-3 dB per octave), brown (-6 dB) and pitched noise (a new random value 16 times per cycle of the note, so it follows the pitch) are each voice's own: a note with a [code]seed[/code] control repeats them sample for sample.
 		[member unison] adds detuned copies of the oscillator for wide sounds.
 		Changes affect voices built afterwards. While notes play, use [method AudioSynthPlayer.set_parameter].
 		Every voice also takes a [code]seed[/code] control (1 to 16777215), which is not a setting of the sound and is not saved. A note with a seed starts from the same oscillator phases, draws the same noise and, unless it took the voice of a note still sounding, starts with empty effects, so it repeats sample for sample, wherever the mixer's blocks fall. For that, a seeded note reads a modulated pitch as often as its other modulated parameters instead of once per block, so its pitch sweeps are smooth. A random modulation source (an [LFO] with the noise wave) still differs every time. Like any control it stays on its voice until set again; 0 turns it off.
@@ -31,6 +31,39 @@
 		</member>
 		<member name="middle_waveform" type="int" setter="set_middle_waveform" getter="get_middle_waveform" enum="WaveHelper.WaveType" default="2">
 			Waveform at position 0.5. Default Triangle.
+		</member>
+		<member name="osc_b" type="bool" setter="set_osc_b" getter="get_osc_b" default="false">
+			Turns oscillator B on: a second oscillator with [member osc_b_waveform], mixed with the three waveforms (oscillator A), and able to sync to them, ring modulate them and phase modulate them. Off by default. Set it before assigning the configuration to a player.
+		</member>
+		<member name="osc_b_fm" type="float" setter="set_osc_b_fm" getter="get_osc_b_fm" default="0.0">
+			Phase modulation of A by B: the modulation index, the peak change of A's phase in radians, 0 to 12. Default 0. With sines and [member osc_b_mix] 0 this is two-operator FM, and [member osc_b_pitch] sets the frequency ratio. High indexes on high notes alias, as any FM does. Name for live changes: [code]osc_b_fm[/code].
+		</member>
+		<member name="osc_b_fm_modulation" type="ModulatedParameter" setter="set_osc_b_fm_parameter" getter="get_osc_b_fm_parameter">
+			The [ModulatedParameter] behind [member osc_b_fm]; an envelope here gives the bright attack of a bell or an electric piano. Set [member ModulatedParameter.mod_max] to 12.
+		</member>
+		<member name="osc_b_mix" type="float" setter="set_osc_b_mix" getter="get_osc_b_mix" default="0.5">
+			Crossfade from A alone (0) to B alone (1). Default 0.5. Name for live changes: [code]osc_b_mix[/code].
+		</member>
+		<member name="osc_b_mix_modulation" type="ModulatedParameter" setter="set_osc_b_mix_parameter" getter="get_osc_b_mix_parameter">
+			The [ModulatedParameter] behind [member osc_b_mix], with its modulation source and range.
+		</member>
+		<member name="osc_b_pitch" type="float" setter="set_osc_b_pitch" getter="get_osc_b_pitch" default="0.0">
+			Pitch of B in semitones above A, -48 to 48, fractions allowed. Default 0. B stops at half the sample rate. Name for live changes: [code]osc_b_pitch[/code].
+		</member>
+		<member name="osc_b_pitch_modulation" type="ModulatedParameter" setter="set_osc_b_pitch_parameter" getter="get_osc_b_pitch_parameter">
+			The [ModulatedParameter] behind [member osc_b_pitch]: an envelope or LFO here sweeps a sync lead. Set [member ModulatedParameter.mod_min] and [member ModulatedParameter.mod_max] to -48 and 48.
+		</member>
+		<member name="osc_b_ring" type="float" setter="set_osc_b_ring" getter="get_osc_b_ring" default="0.0">
+			Crossfade from the mix of A and B (0) to A times B (1), which holds the sums and differences of their frequencies. Default 0. Name for live changes: [code]osc_b_ring[/code].
+		</member>
+		<member name="osc_b_ring_modulation" type="ModulatedParameter" setter="set_osc_b_ring_parameter" getter="get_osc_b_ring_parameter">
+			The [ModulatedParameter] behind [member osc_b_ring], with its modulation source and range.
+		</member>
+		<member name="osc_b_sync" type="bool" setter="set_osc_b_sync" getter="get_osc_b_sync" default="false">
+			Hard sync: B starts its cycle again each time A starts one, so the note keeps A's pitch and [member osc_b_pitch] changes the tone. The jump is smoothed (PolyBLEP). Default off. Set it before assigning the configuration to a player.
+		</member>
+		<member name="osc_b_waveform" type="int" setter="set_osc_b_waveform" getter="get_osc_b_waveform" enum="WaveHelper.WaveType" default="3">
+			Waveform of B, one of the values listed above. Default Saw. [member pulse_width] shapes it too. [code]Super Saw[/code] is one saw here; [code]Sub Square[/code] is a square an octave below B's pitch.
 		</member>
 		<member name="pitch" type="float" setter="set_pitch_base_value" getter="get_pitch_base_value" default="0.0">
 			Base value of [member pitch_modulation]: an offset in semitones from the played note, not a frequency or note number. 0 plays the note as given.

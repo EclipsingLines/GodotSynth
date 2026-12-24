@@ -61,7 +61,7 @@ Ref<ModulatedParameter> SynthLayeredConfiguration::resolve_sound_parameter(const
 	// The unison settings have no parameter until one is set.
 	VASynthConfiguration *va = Object::cast_to<VASynthConfiguration>(inner.ptr());
 	if (va != nullptr) {
-		va->require_unison_parameter(rest);
+		va->require_optional_parameter(rest);
 	}
 	return inner->resolve_sound_parameter(rest);
 }

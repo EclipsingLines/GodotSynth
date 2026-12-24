@@ -63,6 +63,15 @@ const STRINGS := {
 	"bowed_string": ["synth", 60, 16.9, ["synth", "string", "bowed", "sustained"]],
 }
 
+# Oscillator B (sync, ring, phase modulation) and the noise colours.
+# name: [folder, suggested note, headroom_db, tags].
+const TWO_OSCILLATORS := {
+	"sync_lead": ["synth", 60, 9.2, ["synth", "lead", "sync", "sustained"]],
+	"fm_bell": ["struck", 72, 4.0, ["struck", "bell", "fm", "ringing"]],
+	"metal_hit": ["struck", 60, 8.1, ["struck", "metal", "hit"]],
+	"engine_rumble": ["sfx", 33, 0.0, ["sfx", "engine", "sustained", "noisy"]],
+}
+
 
 func _enter_tree() -> void:
 	_run.call_deferred()
@@ -80,6 +89,8 @@ func _run() -> void:
 		failed += 0 if _write_layered(name) else 1
 	for name: String in STRINGS:
 		failed += 0 if _save(_string(name), name, STRINGS[name]) else 1
+	for name: String in TWO_OSCILLATORS:
+		failed += 0 if _save(_two_oscillators(name), name, TWO_OSCILLATORS[name]) else 1
 	print("PRESETS WRITTEN" if failed == 0 else "PRESETS FAILED: %d" % failed)
 	get_tree().quit(1 if failed > 0 else 0)
 
@@ -164,6 +175,82 @@ func _string(name: String) -> VASynthConfiguration:
 			config.pitch_modulation.source = vibrato
 			config.pitch_modulation.mod_amount = 0.12
 			return _through_string(config, 2000.0, 1.0, {"decay": 0.8, "damping": 0.45, "position": 0.12, "mix": 0.9})
+
+
+func _parameter(base: float, low: float, high: float, source: ModulationSource = null, amount := 0.0) -> ModulatedParameter:
+	var parameter := ModulatedParameter.new()
+	parameter.mod_min = low
+	parameter.mod_max = high
+	parameter.base_value = base
+	parameter.source = source
+	parameter.mod_amount = amount
+	return parameter
+
+
+func _envelope(attack: float, decay: float, sustain: float, release: float) -> ADSR:
+	var envelope := ADSR.new()
+	envelope.attack = attack
+	envelope.decay = decay
+	envelope.sustain_level = sustain
+	envelope.release = release
+	return envelope
+
+
+func _low_passed(config: VASynthConfiguration, cutoff: float, tracking: float) -> VASynthConfiguration:
+	var low := LowPassFilter.new()
+	low.cutoff_parameter = _parameter(cutoff, 20.0, 20000.0)
+	low.cutoff_base_value = cutoff
+	low.key_tracking = tracking
+	var effects := EffectChain.new()
+	effects.add_effect(low)
+	config.effect_chain = effects
+	return config
+
+
+func _two_oscillators(name: String) -> VASynthConfiguration:
+	match name:
+		"sync_lead":
+			# B alone, synced to A: its pitch falls onto the tone of the note.
+			var config := _enveloped(3, 0.005, 0.3, 0.8, 0.2, 0.4)
+			config.osc_b = true
+			config.osc_b_sync = true
+			config.osc_b_mix = 1.0
+			config.osc_b_pitch_modulation = _parameter(9.0, -48.0, 48.0, _envelope(0.001, 0.7, 0.3, 0.3), 18.0)
+			return _low_passed(config, 5000.0, 0.5)
+		"fm_bell":
+			# Two sines at 1 : 3.5, the modulation dying away before the tone.
+			var config := _enveloped(0, 0.001, 3.0, 0.0, 2.0, 0.5)
+			config.osc_b = true
+			config.osc_b_waveform = 0
+			config.osc_b_mix = 0.0
+			config.osc_b_pitch = 21.69
+			config.osc_b_fm_modulation = _parameter(0.3, 0.0, 12.0, _envelope(0.001, 1.8, 0.0, 1.5), 3.5)
+			return config
+		"metal_hit":
+			# Two inharmonic squares and sines, ring and phase modulated.
+			var config := _enveloped(0, 0.0005, 0.7, 0.0, 0.5, 0.8)
+			config.osc_b = true
+			config.osc_b_waveform = 1
+			config.osc_b_mix = 0.0
+			config.osc_b_pitch = 17.4
+			config.osc_b_ring = 0.6
+			config.osc_b_fm_modulation = _parameter(1.0, 0.0, 12.0, _envelope(0.001, 0.25, 0.0, 0.2), 5.0)
+			return config
+		_:
+			# A low saw over brown noise, shaken by a square an octave down.
+			var config := _enveloped(3, 0.2, 0.3, 0.9, 0.4, 0.6)
+			config.middle_waveform = 15 # Brown noise
+			config.top_waveform = 16 # Pitched noise
+			config.waveform_modulation = _parameter(0.35, 0.0, 1.0)
+			var wobble := LFO.new()
+			wobble.rate = 11.0
+			config.pitch_modulation.source = wobble
+			config.pitch_modulation.mod_amount = 0.4
+			config.osc_b = true
+			config.osc_b_waveform = 9 # Sub square
+			config.osc_b_mix = 0.3
+			config.osc_b_fm = 1.5
+			return _low_passed(config, 700.0, 0.5)
 
 
 func _layer(config: SynthConfiguration, settings := {}) -> SynthLayer:
