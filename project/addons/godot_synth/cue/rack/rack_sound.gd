@@ -70,22 +70,61 @@ static func parameter_of(cfg: SynthConfiguration, target: String) -> ModulatedPa
 	return null
 
 
-## Every target of the sound a control can name, confirmed with the check the catalog makes:
-## [{target, label, class, key, min, max}].
-static func targets(cfg: SynthConfiguration) -> Array[Dictionary]:
+## The targets of the sound to offer for a control, confirmed with the check the catalog makes:
+## [{target, label, class, key, min, max}]. [param used] are targets the entry names already: those
+## the sound has are listed too, such as "fx0.cutoff.amount" or "decay.note".
+static func targets(cfg: SynthConfiguration, used: Array = []) -> Array[Dictionary]:
 	var found := _parameters(cfg)
+	var player := AudioSynthPlayer.new()
+	player.configuration = cfg
+	for macro: String in player.get_macro_names():
+		found.append({"target": "macro." + macro, "label": "Macro %s (macro.%s)" % [macro, macro],
+				"class": "", "key": macro, "min": 0.0, "max": 1.0})
 	for extra: String in EXTRA_TARGETS:
 		found.append({"target": extra, "label": extra, "class": "",
 					"key": extra.get_slice(".", extra.get_slice_count(".") - 1), "min": 0.0,
 					"max": 1.0 if extra in ["pan", "amplitude.source.sustain"] else 5.0})
+	var listed := found.map(func(info: Dictionary) -> String: return info["target"])
+	for target: Variant in used:
+		if target is String and not target in listed:
+			listed.append(target)
+			found.append({"target": target, "label": target, "class": "",
+					"key": target.get_slice(".", target.get_slice_count(".") - 1),
+					"min": 0.0, "max": 1.0 if target.ends_with(".amount") else 5.0})
 	var out: Array[Dictionary] = []
-	var player := AudioSynthPlayer.new()
-	player.configuration = cfg
 	for info: Dictionary in found:
 		if player.has_parameter(info["target"]):
 			out.append(info)
 	player.free()
 	return out
+
+
+## The number the sound has at [param target] now, or null where none can be read.
+static func value_of(cfg: SynthConfiguration, target: String) -> Variant:
+	if cfg == null:
+		return null
+	if target == "pan":
+		return 0.5
+	if target.begins_with("macro."):
+		var macro := macro_of(cfg, target.trim_prefix("macro."))
+		return macro.default_value if macro != null else 0.0
+	var at := target.find(".source.")
+	var parameter := parameter_of(cfg, target.left(at) if at > 0 else target.trim_suffix(".amount").trim_suffix(".note"))
+	if parameter == null:
+		return null
+	if at > 0:
+		var field := target.substr(at + 8)
+		var names := {"sustain": "sustain_level", "ring": "decay"}
+		return parameter.source.get(names.get(field, field)) if parameter.source != null else null
+	return parameter.mod_amount if target.ends_with(".amount") else parameter.base_value
+
+
+## The configuration's declaration of a macro, or null.
+static func macro_of(cfg: SynthConfiguration, macro_name: String) -> SynthMacro:
+	for macro: SynthMacro in cfg.macros:
+		if macro != null and macro.name == macro_name:
+			return macro
+	return null
 
 
 static func _parameters(cfg: SynthConfiguration) -> Array[Dictionary]:

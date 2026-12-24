@@ -36,7 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The cue controls `attack`, `decay`, `sustain` and `release` work on every built-in instrument where they make sense, in seconds (sustain 0 to 1), and `pan` (0 left, 0.5 centre, 1 right) on every instrument that makes a sound. A longer `decay` opens the hi-hat. Saved patches with an ADSR, and resonator patches, have them without any mapping. A cue that already wrote one of these controls on a built-in instrument now sounds different: before, it did nothing.
 - Parameter names that reach inside a modulation, in `set_parameter`, `schedule_parameter`, `schedule_parameter_ramp`, `has_parameter`, note controls and catalog targets: `<param>.amount`, `<param>.source.<field>` and `<param>.note`, such as `amplitude.source.decay` or `fx0.cutoff.source.rate`. A note's own value lasts for that note (`tests/test_envelope_controls.gd`).
 - `pan` as a parameter of `AudioSynthPlayer` and `SynthOfflineMixer`: equal power per voice.
-- The warning `W_UNKNOWN_CONTROL` when a cue pattern sets a control that its instrument does not have.
+- The warning `W_UNKNOWN_CONTROL` when a cue pattern sets a control that its instrument does not have, also in intros and outros.
 - Cue catalog entries can name a saved patch (`config`: a saved `VASynthConfiguration` or `ResonatorSynthConfiguration`) instead of a built-in `preset`.
 - Project setting `godot_synth/cue/project_catalog`: your own catalog, merged over the default one. Exports with selected scenes or resources include it and its patches.
 - `detune` control (cents) on the `arp`, `bass`, `lead` and `pad` instruments.
@@ -52,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Without the native library the editor now shows a **Cue** dock that says so.
 - `steal_policy` on `AudioSynthPlayer` (quietest released note, oldest note, or drop the new one) and as a third argument of `SynthOfflineMixer.add_track`.
 - `get_stolen_note_count()` on `AudioSynthPlayer` and `SynthOfflineMixer`.
+- The **Instruments** dock works with every kind of control target: macros are offered for a patch that has them, targets such as `fx0.cutoff.amount` or `decay.note` are no longer shown as "not in this sound", the sliders under **Hear it** are heard for all of them (`pan`, a resonator's decay and release, a hi-hat's ring), and a preset file added to the catalog keeps its `synth_note` as the default note.
 
 ### Changed
 

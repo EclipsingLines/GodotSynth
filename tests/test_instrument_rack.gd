@@ -286,6 +286,119 @@ func test_targets() -> void:
 	check("a dead control is reported", "no parameter 'fx9.cutoff'" in "\n".join(Sound.problems("x", {"config": PATCH,
 			"controls": {"lpf": {"target": "fx9.cutoff", "lo": 20, "hi": 200}}})))
 
+# What the next preview note sounds like.
+func hear(panel: Panel_, seconds: float) -> PackedVector2Array:
+	panel.stop()
+	AudioServer.lock()
+	panel.play_note()
+	var playback: SynthAudioStreamPlayback = panel.get_audition().get_player().get_stream_playback()
+	var out := playback.render_offline(int(seconds * AudioServer.get_mix_rate()))
+	AudioServer.unlock()
+	return out
+
+# The energy of one channel from `from` seconds on.
+func energy(frames: PackedVector2Array, from: float = 0.0, right: bool = false) -> float:
+	var sum := 0.0
+	for i in range(int(from * AudioServer.get_mix_rate()), frames.size()):
+		sum += pow(frames[i].y if right else frames[i].x, 2.0)
+	return sum
+
+func slide(panel: Panel_, control: String, part: float) -> void:
+	var slider: HSlider = panel.fields["try/" + control]
+	slider.value = lerpf(slider.min_value, slider.max_value, part)
+
+# Every kind of target: listed as part of the sound, and its slider is heard.
+func test_control_targets(panel: Panel_) -> void:
+	var cfg: VASynthConfiguration = (load(PATCH) as VASynthConfiguration).duplicate(true)
+	cfg.master_effect_chain = null
+	var danger := SynthMacro.new()
+	danger.name = "danger"
+	danger.default_value = 0.1
+	cfg.macros = [danger] as Array[SynthMacro]
+	var source := SynthMacroModSource.new()
+	source.macro = "danger"
+	source.min_value = 100.0
+	source.max_value = 8000.0
+	var cutoff: ModulatedParameter = Sound.parameter_of(cfg, "fx0.cutoff")
+	cutoff.base_value = 0.0
+	cutoff.source = source
+	cutoff.mod_amount = 1.0
+	save_patch(cfg, DIR + "/tense.tres")
+	var tense := panel.add_sound(DIR + "/tense.tres")
+	panel.model.set_control(tense, "lpf", {"target": "macro.danger", "lo": 0, "hi": 1, "out_lo": 0, "out_hi": 1})
+	panel.model.set_control(tense, "depth", {"target": "fx0.cutoff.amount", "lo": 0, "hi": 1})
+	panel.model.set_control(tense, "gone", {"target": "macro.none", "lo": 0, "hi": 1})
+	panel.refresh()
+	await process_frame
+	var shown := func(control: String) -> String:
+		var target: OptionButton = panel.fields["control/%s/target" % control]
+		return target.get_item_text(target.selected)
+	var offered: OptionButton = panel.fields["control/depth/target"]
+	var texts: Array = range(offered.item_count).map(func(i: int) -> String: return offered.get_item_text(i))
+	check("a macro is offered as a target", "Macro danger (macro.danger)" in texts, str(texts))
+	check("macro and amount targets belong to the sound", shown.call("lpf") == "Macro danger (macro.danger)" and shown.call("depth") == "fx0.cutoff.amount",
+			"%s, %s" % [shown.call("lpf"), shown.call("depth")])
+	check("a macro the sound does not have is still told apart", "not in this sound" in shown.call("gone"), shown.call("gone"))
+	check("a macro's slider starts at its default", is_equal_approx((panel.fields["try/lpf"] as HSlider).value, 0.1), str((panel.fields["try/lpf"] as HSlider).value))
+
+	slide(panel, "lpf", 0.0)
+	var dark := energy(hear(panel, 0.5))
+	slide(panel, "lpf", 1.0)
+	var bright := energy(hear(panel, 0.5))
+	check("a macro's slider is heard", bright > dark * 1.5, "%f, %f" % [dark, bright])
+	slide(panel, "depth", 0.0)
+	var shallow := energy(hear(panel, 0.5))
+	check("an amount's slider is heard", bright > shallow * 1.5, "%f, %f" % [shallow, bright])
+	slide(panel, "depth", 1.0)
+
+	# While a note sounds: the macro glides there, the note is not started again.
+	slide(panel, "lpf", 0.0)
+	await process_frame
+	AudioServer.lock()
+	panel.stop()
+	panel.play_note()
+	var held: SynthAudioStreamPlayback = panel.get_audition().get_player().get_stream_playback()
+	var before := held.render_offline(8192)
+	slide(panel, "lpf", 1.0)
+	var after := held.render_offline(8192)
+	AudioServer.unlock()
+	await process_frame
+	check("a macro moves a sounding note", energy(after) > energy(before) * 1.5, "%f, %f" % [energy(before), energy(after)])
+	check("and does not start it again", not panel.get_audition().is_restart_pending())
+
+	AudioServer.lock()
+	panel.stop()
+	panel.play_note()
+	var playback: SynthAudioStreamPlayback = panel.get_audition().get_player().get_stream_playback()
+	playback.render_offline(8192)
+	slide(panel, "pan", 1.0)
+	var moved := playback.render_offline(8192)
+	AudioServer.unlock()
+	check("pan moves a sounding note", energy(moved, 0.05, true) > energy(moved, 0.05) * 4.0, "%f, %f" % [energy(moved, 0.05), energy(moved, 0.05, true)])
+	var right := hear(panel, 0.3)
+	check("the next note is panned too", energy(right, 0.0, true) > energy(right) * 4.0, "%f, %f" % [energy(right), energy(right, 0.0, true)])
+	panel.refresh()
+	check("a rebuilt slider stays where it was put", is_equal_approx((panel.fields["try/pan"] as HSlider).value, 1.0), str((panel.fields["try/pan"] as HSlider).value))
+
+	var harp := panel.add_sound("res://addons/godot_synth/presets/struck/harp.tres")
+	var hat := panel.add_sound("res://addons/godot_synth/presets/drums/hi_hat.tres")
+	check("add: the note of a preset file", panel.model.entry(harp)["default_note"] == 60 and panel.model.entry(hat)["default_note"] == 84,
+			"%s, %s" % [panel.model.entry(harp)["default_note"], panel.model.entry(hat)["default_note"]])
+	for case: Array in [[hat, "decay", 0.25], [harp, "decay", 0.5], [harp, "release", 0.9]]:
+		panel.select(case[0])
+		await process_frame
+		var control: String = case[1]
+		slide(panel, control, 0.0)
+		var short := energy(hear(panel, 1.5), case[2])
+		slide(panel, control, 1.0)
+		var long := energy(hear(panel, 1.5), case[2])
+		check("%s: the %s slider reaches the next note" % [case[0], control], long > short * 3.0 and long > 1.0e-6, "%s, %s" % [short, long])
+	panel.stop()
+	for added: String in [tense, harp, hat]:
+		panel.select(added)
+		panel.remove_selected()
+	panel.select("choir")
+
 # The power of one frequency in the first half second.
 func power(frames: PackedVector2Array, hz: float) -> float:
 	var c := 2.0 * cos(TAU * hz / RATE)
@@ -518,6 +631,7 @@ func test_panel(uid: String) -> void:
 	check("drag and drop is accepted", panel._can_drop(Vector2.ZERO, {"type": "files", "files": [PATCH]})
 			and not panel._can_drop(Vector2.ZERO, {"type": "files", "files": ["res://a.png"]}))
 	await test_typing(panel)
+	await test_control_targets(panel)
 	panel.visible = false
 	check("hidden: nothing runs every frame", not panel.get_audition().is_processing())
 	panel.shutdown()
