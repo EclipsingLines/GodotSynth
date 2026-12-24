@@ -74,6 +74,7 @@ func _initialize() -> void:
 	test_tempo("glide", GLIDE, [{"at": 0.5, "set_state": "b"}, {"at": 5.5, "set_state": "a"}], 8.0)
 	test_tempo("bound tempo", BOUND, [{"at": 1.1, "set_param": "danger", "value": 1.0},
 			{"at": 3.3, "set_param": "danger", "value": 0.3}], 6.0)
+	test_long_course()
 	test_layers()
 	test_mapping()
 	test_many_instruments()
@@ -356,6 +357,27 @@ func test_tempo(name: String, source: String, events: Array, cycles: float) -> v
 		var meter: Array = file.tracks[0].filter(func(e: Dictionary) -> bool: return e.meta == 0x58)
 		check("time signature 3/4", meter.size() == 1 and meter[0].data[0] == 3, str(meter))
 		check("a bar of 3/4 is three quarters", track(file, "kick")[6].on == 2880, str(track(file, "kick")[6]))
+
+
+# A tempo map as a long glide makes it, of steps that each round to whole frames the same way:
+# at the tempos as they are, the file would end up milliseconds off.
+func test_long_course() -> void:
+	var transport := SynthTransport.new()
+	transport.sample_rate = int(RATE)
+	transport.reset_tempo(1.0)
+	for i in 256:
+		transport.set_cps_at(i / 16.0, RATE / (16.0 * (2756.49 if i % 2 == 0 else 2756.45)))
+	var result := render("state a:\n  s(\"kick\")\n")
+	result.tempo_map = transport.get_segments()
+	result.duration_cycles = 16.0
+	var events: Array[Dictionary] = []
+	for i in 16:
+		var on := transport.cycle_to_frame(i)
+		events.append({"type": "note", "track": "a/kick", "note": 36.0, "velocity": 1.0, "on_frame": on,
+				"off_frame": on + 1000, "controls": {}})
+	result.events = events
+	transport.free()
+	check_times("256 steps of tempo", result, export_of(result), 0.0005)
 
 
 func test_layers() -> void:

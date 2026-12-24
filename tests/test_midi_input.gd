@@ -243,6 +243,17 @@ func test_pedal() -> void:
 	stopped.clear()
 	off(60)
 	check("the pedal holds a released key", input.get_held_notes() == [60] and stopped.is_empty() and await held(player, note))
+	on(62)
+	var soft: SynthNoteContext = voices(input)[62]
+	on(62, 0)
+	check("the pedal holds a key let go by velocity 0", input.get_held_notes() == [60, 62] and await held(player, soft))
+	cc(64, 0)
+	cc(64, 127)
+	check("both released", input.get_held_notes().is_empty() and await released(soft))
+	on(60)
+	note = voices(input)[60]
+	off(60)
+	stopped.clear()
 	on(64)
 	var down: SynthNoteContext = voices(input)[64]
 	cc(64, 0)
@@ -385,6 +396,19 @@ func test_bend() -> void:
 	voice = player.get_context()
 	voice.note_on_deferred(69, 0.8)
 	check("and back on a player that was stopped", near(await frequency(), 72), str(await frequency()))
+	voice.note_off_deferred()
+
+	input = make_input(player)
+	bend(16383)
+	await process_frame
+	var other := make_player(make_config())
+	input.player_path = input.get_path_to(other)
+	on(69)
+	await silent_old_notes()
+	check("the bend goes along to another player", near(await frequency(), 71), str(await frequency()))
+	off(69)
+	input.free()
+	other.free()
 	player.free()
 
 
