@@ -162,8 +162,15 @@ static func validate_scenario(scenario: Dictionary, compiled: Dictionary) -> Dic
 
 	var tempo: Dictionary = compiled["tempo"]
 	var cps: float = float(tempo["bpm"]) / 60.0 / float(tempo["beats"])
+	# With tempo changes this is the fastest they can make it; render() checks what it comes to.
 	if cps > 0.0:
-		var total_frames: int = roundi(duration / cps * float(sample_rate)) + roundi(tail_sec * float(sample_rate))
+		var fastest := cps
+		for bpm: Variant in (compiled.get("tempos", {}) as Dictionary).values():
+			fastest = maxf(fastest, float(bpm) / 60.0 / float(tempo["beats"]))
+		var bound: Variant = compiled.get("tempo_bind")
+		if bound != null:
+			fastest = maxf(float(bound["lo"]), float(bound["hi"])) / 60.0 / float(tempo["beats"])
+		var total_frames: int = roundi(duration / fastest * float(sample_rate)) + roundi(tail_sec * float(sample_rate))
 		if total_frames > MAX_FRAMES:
 			diagnostics.append(_diag("render too long: %d frames exceeds the maximum of %d" % [total_frames, MAX_FRAMES]))
 
@@ -258,12 +265,7 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog) ->
 		played.append_array(scan[group])
 	diagnostics.append_array(catalog.load_warnings(played))
 
-	# As SynthTransport tells live players: beat 0 is cycle 0.
 	var beats := float(tempo["beats"])
-	var bpm := SynthTransport.player_tempo(cps * beats * 60.0)
-	if bpm > 0.0:
-		mixer.schedule_tempo(bpm, 0, 0.0)
-
 	var transport := SynthTransport.new()
 	transport.sample_rate = sample_rate
 	transport.reset_tempo(cps)
@@ -272,6 +274,17 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog) ->
 	var fanout := FanoutScript.new(sinks)
 	var conductor := ConductorScript.new(compiled, catalog, fanout, transport.cycle_to_frame, scan)
 	conductor.log_limit = 0   # the sections and the report need the whole log
+	var changes: bool = conductor.has_tempo_changes()
+	if changes:
+		conductor.set_cps_at = transport.set_cps_at
+		conductor.cps_at = transport.get_cps_at
+		cps = conductor.start_bpm() / 60.0 / beats
+		transport.reset_tempo(cps)
+	else:
+		# As SynthTransport tells live players: beat 0 is cycle 0.
+		var bpm := SynthTransport.player_tempo(cps * beats * 60.0)
+		if bpm > 0.0:
+			mixer.schedule_tempo(bpm, 0, 0.0)
 	conductor.start()
 
 	var n_windows: int = ceili(duration / WINDOW_CYCLES - 1e-9)
@@ -292,6 +305,16 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog) ->
 		conductor.process_window(from_c, to_c)
 
 	var total_frames: int = transport.cycle_to_frame(duration) + roundi(tail_sec * float(sample_rate))
+	if changes:
+		if total_frames > MAX_FRAMES:
+			transport.free()
+			diagnostics.append(_diag("render too long: %d frames exceeds the maximum of %d" % [total_frames, MAX_FRAMES]))
+			return _failure(diagnostics)
+		# The whole tempo map at once, the same tempos at the same frames as live players get.
+		for segment: Dictionary in transport.get_segments():
+			var bpm := SynthTransport.player_tempo(float(segment["cps"]) * beats * 60.0)
+			if bpm > 0.0 and int(segment["start_frame"]) < total_frames:
+				mixer.schedule_tempo(bpm, int(segment["start_frame"]), float(segment["start_cycle"]) * beats)
 	if not scenario.has("tail_sec"):
 		total_frames = mini(MAX_FRAMES, maxi(total_frames, _envelope_end(recording.events, sample_rate)))
 	var frames: PackedVector2Array = mixer.render(total_frames)

@@ -52,6 +52,10 @@ var _drift_timer: float = 0.0
 var _queue_warned: bool = false
 ## Changes whenever the players are told a new tempo (see [method give_tempo]).
 var tempo_revision: int = 0
+## Set by a caller that changes the tempo inside the windows it schedules ([method set_cps_at]):
+## [method poll_window] then leaves the players' tempo alone, and the caller calls
+## [method send_tempo] once the window is scheduled, when what the players are told is final.
+var manual_tempo_send: bool = false
 
 func _init() -> void:
 	reset_tempo(0.5)
@@ -103,6 +107,46 @@ func set_cps(p_cps: float) -> void:
 		return
 	_segments.append({"start_frame": cycle_to_frame(boundary), "start_cycle": boundary, "cps": p_cps})
 
+## Changes the tempo at [param cycle], which must not be before anything that has been turned
+## into frames for good: what [method poll_window] handed out may be, as long as the caller has not
+## scheduled it yet. Segments from [param cycle] on that the players have not been told are
+## replaced. False, and nothing changes, if the players have been told of a later one.
+func set_cps_at(cycle: float, p_cps: float) -> bool:
+	assert(p_cps > 0.0)
+	while _segments.size() > 1 and float(_segments[_segments.size() - 1]["start_cycle"]) >= cycle \
+			and not _segments[_segments.size() - 1].get("sent", false):
+		_segments.pop_back()
+	var last: Dictionary = _segments[_segments.size() - 1]
+	if float(last["start_cycle"]) > cycle:
+		if last.get("sent", false):
+			push_warning("SynthTransport: the players have a later tempo already")
+			return false
+		last["cps"] = p_cps
+		return true
+	if is_equal_approx(float(last["cps"]), p_cps):
+		return true
+	if float(last["start_cycle"]) == cycle and not last.get("sent", false):
+		last["cps"] = p_cps
+		return true
+	_segments.append({"start_frame": cycle_to_frame(cycle), "start_cycle": cycle, "cps": p_cps})
+	return true
+
+## Tempo (cps) of the segment containing [param c].
+func get_cps_at(c: float) -> float:
+	return _segment_for_cycle(c)["cps"]
+
+## A copy of the tempo map that is still needed: {start_frame, start_cycle, cps} per segment.
+func get_segments() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for s: Dictionary in _passed + _segments:
+		out.append(s.duplicate())
+	return out
+
+## Tells the players the tempo of what has been handed out. Only needed with
+## [member manual_tempo_send].
+func send_tempo() -> void:
+	_send_tempo()
+
 ## Next cycles [from_cycle, to_cycle) to schedule: [code]from_cycle[/code] is the previous
 ## call's [code]to_cycle[/code] (0.0 on the first call) and [code]to_cycle[/code] is the
 ## lookahead horizon, so consecutive windows neither overlap nor leave gaps.
@@ -120,7 +164,8 @@ func poll_window(at_least_sec: float = 0.0) -> CycleWindow:
 	if to_cycle > _scheduled_to:
 		w.to_cycle = to_cycle
 		_scheduled_to = to_cycle
-		_send_tempo()
+		if not manual_tempo_send:
+			_send_tempo()
 	return w
 
 # A segment that lies before the end of what is scheduled is final: set_cps() cannot take it back.
