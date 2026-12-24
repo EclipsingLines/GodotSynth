@@ -3,6 +3,7 @@
 #include "../core/modulated_parameter.h"
 #include "../core/note_ending.h"
 #include "../core/wave_helper.h"
+#include <memory>
 
 namespace godot {
 
@@ -40,6 +41,46 @@ private:
 	// What the last update saw: a change updates at once.
 	bool mod_note_on = false;
 	float mod_bases[4] = {};
+
+	// The copies of a unison voice (more than one). Apart from the engine, which a
+	// voice without them does not pay for.
+	struct Unison {
+		static constexpr int MAX_COPIES = 7;
+		int count = MAX_COPIES;
+		float phase[MAX_COPIES] = {};
+		float sub_phase[MAX_COPIES] = {};
+		float ratio[MAX_COPIES] = {};
+		// Each copy's share of the two sides, and its way to a new spread.
+		float left[MAX_COPIES] = {};
+		float right[MAX_COPIES] = {};
+		float left_step[MAX_COPIES] = {};
+		float right_step[MAX_COPIES] = {};
+		float left_goal[MAX_COPIES] = {};
+		float right_goal[MAX_COPIES] = {};
+		int steps = 0; // Samples left of the way there
+		// What the ratios, gains and offset below were made from.
+		float detune = 0.0f;
+		float spread = 0.0f;
+		float dc_morph = 0.0f;
+		float dc_pulse_width = 0.0f;
+		float dc = 0.0f; // Mean of the blend of the copied waveforms
+		float bases[2] = {};
+		bool fresh = true; // Nothing of the note rendered yet
+		bool bad = false; // Detune or spread is NaN
+		float fade_right[1024] = {}; // The right side of steal_fade
+	};
+	std::unique_ptr<Unison> unison;
+	ModulatedParameter *param_unison_detune = nullptr;
+	ModulatedParameter *param_unison_spread = nullptr;
+
+	// The render loop. UNISON: two sides into `out` and `right`, or their mean into
+	// `out` when `right` is null.
+	template <bool UNISON>
+	void render_block(float *out, float *right, int frames, const Ref<SynthNoteContext> &context, bool use_fast_pitch);
+	void update_unison(const Ref<SynthNoteContext> &context);
+	void unison_sample(float morph_position, float pulse_width, float &r_left, float &r_right);
+	void advance_unison(float phase_increment);
+	void next_fade_stereo(float &r_left, float &r_right);
 
 	void restart_note();
 	// Phase increment of the note's pitch at its current time.
@@ -130,6 +171,12 @@ public:
 	// Override base methods
 	virtual PackedFloat32Array process_block(int buffer_size, const Ref<SynthNoteContext> &context, const bool &use_fast_pitch = true) override;
 	virtual void render(float *out, int frames, const Ref<SynthNoteContext> &context, bool use_fast_pitch) override;
+	virtual bool is_stereo() const override { return unison != nullptr; }
+	virtual void render_stereo(float *left, float *right, int frames, const Ref<SynthNoteContext> &context, bool use_fast_pitch) override;
+
+	// Main thread, before the engine plays: copies of the oscillator, 1 to 7.
+	void set_unison(int p_count);
+	int get_unison() const { return unison ? unison->count : 1; }
 	virtual void reset() override;
 	virtual void reset_realtime() override;
 	virtual void note_start() override;

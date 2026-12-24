@@ -194,6 +194,50 @@ public:
 		}
 	}
 
+	// The mean over one cycle (the DC part) of the shapes above; 0 for noise and
+	// the super saw, which unison does not copy.
+	static float get_wave_mean(WaveType wave_type, float pulse_width) {
+		pulse_width = Math::clamp(pulse_width, 0.01f, 0.99f);
+		// The warped shapes spend pulse_width of the cycle on their first half.
+		const auto warped = [pulse_width](float p_first, float p_second) {
+			return pulse_width * p_first + (1.0f - pulse_width) * p_second;
+		};
+		switch (wave_type) {
+			case SINE:
+				return (float)(2.0 / Math::PI) * warped(1.0f, -1.0f);
+			case SQUARE:
+			case PULSE:
+			case SUB_SQUARE:
+				return 2.0f * pulse_width - 1.0f;
+			case SAW:
+				return warped(-0.5f, 0.5f);
+			case LOG_SAW: {
+				// The integral of log10(1 + 9x).
+				const auto integral = [](float x) { return ((1.0f + 9.0f * x) * std::log(1.0f + 9.0f * x) - 9.0f * x) / (9.0f * std::log(10.0f)); };
+				const float half = integral(0.5f);
+				return warped(4.0f * half - 1.0f, 4.0f * (integral(1.0f) - half) - 1.0f);
+			}
+			case EXP_SAW: {
+				const float e = std::exp(1.0f);
+				const float half = std::exp(0.5f);
+				return warped(4.0f * (half - 1.0f) / e - 1.0f, 4.0f * (e - half) / e - 1.0f);
+			}
+			case PULSE_TRAIN: {
+				const float period = 1.0f / (1.0f + 9.0f * pulse_width);
+				const float whole = std::floor(1.0f / period);
+				const float high = whole * period * 0.2f + Math::min(period * 0.2f, 1.0f - whole * period);
+				return 2.0f * high - 1.0f;
+			}
+			case SYNC_SAW: {
+				const float ratio = 1.0f + 9.0f * pulse_width;
+				const float rest = ratio - std::floor(ratio);
+				return (std::floor(ratio) + rest * rest) / ratio - 1.0f;
+			}
+			default:
+				return 0.0f;
+		}
+	}
+
 	// Super saw with real detune: each saw runs its own phase accumulator at
 	// get_super_saw_ratio(i) times the note frequency. pulse_width picks how
 	// many saws sound (1-7), as in the stateless version above.

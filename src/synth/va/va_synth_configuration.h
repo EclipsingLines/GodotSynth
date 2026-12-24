@@ -27,6 +27,14 @@ private:
 	float early_values[BASE_COUNT] = {};
 	bool has_early_value[BASE_COUNT] = {};
 	void set_base_value(int p_index, const char *p_name, float p_value);
+	// Whether it has parameters of the sound itself. The unison ones are there
+	// only once set, and say nothing about the others.
+	bool has_sound_parameters() const;
+
+	int unison = 1;
+	Ref<ModulatedParameter> find_unison_parameter(const char *p_name) const;
+	void set_unison_value(const char *p_name, float p_value);
+	void set_unison_source(const char *p_name, const Ref<ModulatedParameter> &p_param);
 
 protected:
 	static void _bind_methods();
@@ -41,6 +49,10 @@ public:
 	static const char *PARAM_PULSE_WIDTH;
 	// Not a sound setting: a note with a seed of 1 or more is reproducible.
 	static const char *PARAM_SEED;
+	static const char *PARAM_UNISON_DETUNE;
+	static const char *PARAM_UNISON_SPREAD;
+	static constexpr float DEFAULT_UNISON_DETUNE = 15.0f;
+	static constexpr float MAX_UNISON_DETUNE = 100.0f;
 	VASynthConfiguration();
 	virtual ~VASynthConfiguration();
 
@@ -77,6 +89,22 @@ public:
 	Ref<ModulatedParameter> get_pulse_width_parameter() const;
 	void set_pulse_width_base_value(float p_value);
 	float get_pulse_width_base_value() const;
+
+	void set_unison(int p_count);
+	int get_unison() const { return unison; }
+	// A detached parameter with the range and default of "unison_detune" or
+	// "unison_spread".
+	static Ref<ModulatedParameter> make_unison_parameter(const String &p_name);
+	// The configuration's own one, made if it has none; null for other names.
+	Ref<ModulatedParameter> require_unison_parameter(const String &p_name);
+	void set_unison_detune(float p_cents);
+	float get_unison_detune() const;
+	void set_unison_detune_parameter(const Ref<ModulatedParameter> &p_param);
+	Ref<ModulatedParameter> get_unison_detune_parameter() const;
+	void set_unison_spread(float p_spread);
+	float get_unison_spread() const;
+	void set_unison_spread_parameter(const Ref<ModulatedParameter> &p_param);
+	Ref<ModulatedParameter> get_unison_spread_parameter() const;
 
 	// Preset management
 	void set_preset(const Ref<VASynthPreset> &p_preset);

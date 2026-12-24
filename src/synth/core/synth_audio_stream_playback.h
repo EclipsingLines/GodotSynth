@@ -166,6 +166,7 @@ private:
 
 	// Audio thread scratch buffers (see MIX_CHUNK).
 	float voice_buffer[MIX_CHUNK];
+	float voice_right[MIX_CHUNK]; // The right side of a stereo voice
 	float mono_mix[MIX_CHUNK];
 	float side_left[MIX_CHUNK]; // Voices away from the centre
 	float side_right[MIX_CHUNK];
