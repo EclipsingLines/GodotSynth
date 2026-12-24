@@ -164,7 +164,9 @@ int SynthSpeakerPlayback::_mix(AudioFrame *p_buffer, float p_rate_scale, int p_f
 			playback->set_host_rate(p_rate_scale);
 		}
 		const uint64_t block = playback->get_block_serial();
-		const bool fresh = block != state.block;
+		// A playback that was given up renders silence, not the rest of its notes,
+		// and may be mixed before the new one is bound: its blocks are not copied.
+		const bool fresh = block != state.block && !playback->is_abandoned();
 		// The synth's node has just started after the host: one block was rendered
 		// and not copied. More than that, and this playback was not mixed for a
 		// while (the host was paused).
@@ -179,7 +181,7 @@ int SynthSpeakerPlayback::_mix(AudioFrame *p_buffer, float p_rate_scale, int p_f
 			state.gain = 0.0f;
 		}
 		if (!fresh) {
-			continue; // Paused, stopped or not started
+			continue; // Paused, stopped, given up or not started
 		}
 		state.block = block;
 		const float target = source.leaving || replaced ? 0.0f : playback->get_follower_gain();

@@ -384,6 +384,37 @@ func test_steps_of_nodes_and_volume() -> void:
 		other_holder.queue_free())
 	await wait()
 
+# The audio thread is kept from mixing for longer than a stopped stream keeps
+# its playback, as on a machine that stalls. The playback is then still mixed
+# once more, to fade it out, and has to have its note until then.
+func test_steps_when_the_mix_stalls() -> void:
+	for hosted: bool in [true, false]:
+		var host := host_2d("Host") if hosted else null
+		var synth := make_synth("Own")
+		if hosted:
+			synth.set_host(host)
+		for replay: bool in [false, true]:
+			var note := hold(synth, 45)
+			await wait()
+			var name := "%s() %s while the mix stalls" % ["play" if replay else "stop", "with a host" if hosted else "without a host"]
+			await smooth(name, func() -> void:
+				AudioServer.lock()
+				if replay:
+					synth.play()
+				else:
+					synth.stop()
+				# The synth sees what happened, and then more than its grace passes.
+				await process_frame
+				await process_frame
+				OS.delay_msec(150)
+				await process_frame
+				await process_frame
+				AudioServer.unlock())
+			await create_timer(0.3).timeout
+			check("the note reads as finished after " + name, note.is_note_finished(), "")
+		remove([synth, host])
+		await wait()
+
 # The frequency of each cycle of the left channel from the first sound on.
 func cycles(data: PackedVector2Array) -> Array[float]:
 	var from := 0
@@ -709,6 +740,7 @@ func _run() -> void:
 	await test_steps_when_hosts_change()
 	await test_steps_of_synth_and_host()
 	await test_steps_of_nodes_and_volume()
+	await test_steps_when_the_mix_stalls()
 	await test_first_cycle()
 	await test_glide_and_paused_swap()
 	await test_engine_rates()

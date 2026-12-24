@@ -73,7 +73,8 @@ private:
 	int64_t next_voice_id = 1; // Unique, monotonically increasing note/voice id
 	uint64_t collected_at_msec = 0;
 
-	// How long a stopped stream keeps its playback before _process() releases it.
+	// How long a stopped stream keeps its playback before _process() releases it,
+	// and then until the audio thread has mixed (see has_mixed_since()).
 	static constexpr uint64_t STOP_GRACE_MSEC = 100;
 	uint64_t stopped_at_msec = 0;
 	// A playback that play() replaced, kept while Godot fades it out.
@@ -117,6 +118,10 @@ private:
 	// play() on a playing player gives it a new playback: takes that one over.
 	void follow_play();
 	void abandon_replaced();
+	// Whether a mix step has started since p_msec (Time ticks). Godot mixes a
+	// stopped playback once more to fade it out: given up before that, it would
+	// render silence there, and the sound would step to it.
+	static bool has_mixed_since(uint64_t p_msec);
 
 	// Helper methods for voice pool
 	// p_read_macros: sources may have been added since the configuration was assigned.

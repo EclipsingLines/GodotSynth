@@ -85,6 +85,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `stop()` or `play()` on an `AudioSynthPlayer` no longer clicks when the audio thread is held up for more than 100 ms, and `restart_stream()` with a host no longer can while the audio thread mixes in the middle of it.
 - `play()` on an `AudioSynthPlayer` that was already playing left every later note unheard.
 - A state that is switched back to while it still fades out goes on from the gain it has instead of dropping to silence, and a state left while it fades in goes down from where it got to.
 - Loading a cue whose saved patch cannot be loaded no longer leaks an `AudioSynthPlayer`.
