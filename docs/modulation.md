@@ -272,6 +272,8 @@ While the sounding note is released and others are held, the voice goes back to 
 | velocity 0 (not played, so it does not cut the held note) | `true` |
 | a one-shot (sustain 0) that ended by itself | `true`, and so are the notes held under it |
 
+A context that is released while another note is held is finished at once. Do not call `note_on()` on it again, it would not be heard: take a new one with `get_context()`.
+
 `stop_all_notes()` releases the sounding note and finishes the held ones. Mono and legato notes are never counted as stolen. `note_off()` called on such a note's context reads as done at once and is heard from the next mixed block, never from the middle of one. Only the virtual analog engine glides. Resonator voices can not take over without a new attack, since a plucked string or struck object can not be retuned cleanly. A note returned to starts from the sound's own settings: per-note controls it had are gone.
 
 ### Engines

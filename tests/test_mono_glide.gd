@@ -247,6 +247,53 @@ func test_many_controls() -> void:
 	var got := sides(render(patch(MONO), notes, 20000), 3000, 20000)
 	check("the last note of a big chord keeps its controls", got.x > 0.2 and got.y < 0.001, str(got))
 
+# Controls that were used make room for the next: 240 of them one after another.
+func test_controls_are_cleared() -> void:
+	var notes := []
+	for i in 60:
+		notes.append([i * 500, i * 500 + 400, 45, 1.0,
+				{"glide": 0.0, "amplitude.source.attack": 0.005, "amplitude.source.release": 0.02, "pan": 0.0 if i == 59 else 0.5}])
+	notes[59][1] = 40000
+	var got := sides(render(patch(MONO), notes, 40000), 32000, 40000)
+	check("a mono sound keeps taking controls", got.x > 0.2 and got.y < 0.001, str(got))
+
+# A level source on the pitch: once anything sounds, every note is heard 5
+# semitones up, also one that took over.
+func level_patch(mode: int) -> VASynthConfiguration:
+	var level := SynthLevelModSource.new()
+	level.sensitivity = 16.0
+	var sound := patch(mode)
+	sound.pitch_modulation.source = level
+	sound.pitch_modulation.mod_amount = 5.0
+	sound.pitch_modulation.mod_type = 2 # absolute
+	return sound
+
+func test_level_source() -> void:
+	for mode: int in [MONO, LEGATO]:
+		var x := render(level_patch(mode), [[0, 50000, 45], [11025, 33075, 57]], 45000)
+		near("mode %d: a level source on the first note" % mode, x, 3000, 11025, 50.0, 0.05)
+		near("mode %d: after a takeover" % mode, x, 14000, 33075, 62.0, 0.05)
+		near("mode %d: after the return to a held note" % mode, x, 36000, 45000, 50.0, 0.05)
+
+# Back to a note that had an attack of its own, and so a time of its own: only
+# possible when the mode changes while it is held.
+func test_level_source_after_mode_change() -> void:
+	var tick := rate / 20
+	var player: AudioSynthPlayer = await live(level_patch(MONO))
+	var sound: VASynthConfiguration = player.configuration
+	var a := player.get_context()
+	a.note_on(45.0, 1.0)
+	await until(player, player.get_mixed_frames() + 6 * tick)
+	var b := player.get_context()
+	b.note_on(57.0, 1.0)
+	await until(player, player.get_mixed_frames() + 2 * tick)
+	sound.voice_mode = LEGATO
+	b.note_off(b.absolute_time)
+	await skip(player, 2 * tick)
+	await collect(4 * tick)
+	near("a level source on a note gone back to", captured, 0, captured.size(), 50.0, 0.05)
+	done(player)
+
 # A ramp goes on for a note that takes over from one with its own value.
 func test_ramp_after_takeover() -> void:
 	var m := mixer_for(patch(LEGATO), [])
@@ -342,6 +389,14 @@ func until(player: AudioSynthPlayer, p_frame: int) -> void:
 	while player.get_mixed_frames() <= p_frame:
 		captured.append_array(capture.get_buffer(capture.get_frames_available()))
 		await process_frame
+	captured.append_array(capture.get_buffer(capture.get_frames_available()))
+
+# Waits until p_count samples are captured: the mixed frames run ahead of them on
+# a busy machine.
+func collect(p_count: int) -> void:
+	while captured.size() < p_count:
+		await process_frame
+		captured.append_array(capture.get_buffer(capture.get_frames_available()))
 
 func soon(player: AudioSynthPlayer) -> int:
 	return (player.get_mixed_frames() / 512 + 10) * 512
@@ -518,7 +573,7 @@ func test_tone() -> void:
 	player.stop_all_notes()
 	await until(player, player.get_mixed_frames() + rate / 4)
 	captured = PackedVector2Array()
-	await until(player, player.get_mixed_frames() + rate / 4)
+	await collect(rate / 4)
 	check("a followed value: stop_all_notes ends it", captured.size() > rate / 8 and peak(captured, 0, captured.size()) == 0.0,
 			str(peak(captured, 0, captured.size())))
 	done(player)
@@ -634,7 +689,7 @@ func test_held_notes() -> void:
 	await until(player, player.get_mixed_frames() + 4 * tick)
 	captured = PackedVector2Array()
 	capture.clear_buffer()
-	await until(player, player.get_mixed_frames() + 2 * tick)
+	await collect(2 * tick)
 	check("stop_all_notes finishes a held note and nothing sounds",
 			a.is_note_finished() and b.is_note_finished() and captured.size() > tick and peak(captured, 0, captured.size()) == 0.0,
 			"%s %s %f" % [state(a), state(b), peak(captured, 0, captured.size())])
@@ -651,7 +706,7 @@ func test_held_notes() -> void:
 	sound.voice_mode = LEGATO
 	b.note_off(b.absolute_time)
 	await skip(player, 2 * tick)
-	await until(player, player.get_mixed_frames() + 2 * tick)
+	await collect(2 * tick)
 	check("legato keeps the velocity on the way back", held(a) and absf(peak(captured, 0, captured.size()) - PEAK * 0.25) < 0.005,
 			str(peak(captured, 0, captured.size())))
 	done(player)
@@ -686,7 +741,7 @@ func test_note_on_again() -> void:
 	await skip(player, 0)
 	var b := player.get_context()
 	b.note_on(69.0, 1.0)
-	await until(player, player.get_mixed_frames() + 8 * tick)
+	await collect(8 * tick)
 	var lowest := 127.0
 	for p: Array in periods(captured, 0, captured.size()):
 		lowest = minf(lowest, p[1])
@@ -723,7 +778,7 @@ func test_live_glide_zero() -> void:
 	await skip(player, 0)
 	var b := player.get_context()
 	b.note_on(57.0, 1.0)
-	await until(player, player.get_mixed_frames() + rate / 10)
+	await collect(rate / 5)
 	near("set_parameter glide 0 on a player", captured, captured.size() - 3000, captured.size(), 57.0, 0.05)
 	done(player)
 
@@ -784,6 +839,8 @@ func _initialize() -> void:
 	test_glide_zero_for_all()
 	test_takeover_controls()
 	test_many_controls()
+	test_controls_are_cleared()
+	test_level_source()
 	test_ramp_after_takeover()
 	test_attacks_and_return()
 	test_block_sizes()
@@ -808,6 +865,7 @@ func run() -> void:
 	await test_note_on_again()
 	await test_restart()
 	await test_live_glide_zero()
+	await test_level_source_after_mode_change()
 	await test_live_matches_offline()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
 	quit(0 if failures.is_empty() else 1)

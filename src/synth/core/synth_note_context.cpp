@@ -351,6 +351,8 @@ void SynthNoteContext::continue_from(const SynthNoteContext &p_old) {
 	ended_held = false;
 	has_active_tail = p_old.has_active_tail;
 	note_state = NOTE_STATE_ACTIVE;
+	// A note gone back to may have an old level_map, of a time it no longer has.
+	restarts.fetch_add(1, std::memory_order_release);
 }
 
 void SynthNoteContext::finish_now() {
