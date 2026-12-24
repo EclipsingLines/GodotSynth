@@ -54,7 +54,7 @@
 		<member name="unison" type="int" setter="set_unison" getter="get_unison" default="1">
 			Copies of the oscillator, 1 to 7, detuned by [member unison_detune] and placed by [member unison_spread]. 1 is the plain oscillator. The [code]Noise[/code] and [code]Super Saw[/code] waveforms are not copied. A [code]Sub Square[/code] copy runs an octave below its note copy.
 			It is fixed when a voice is built: assign the configuration again to change it on a player.
-			Each copy has 1/sqrt(count) of the level, so the loudness stays about that of one oscillator, while peaks can be up to sqrt(count) times higher (7 copies: 2.6 times, 8.5 dB), and more for a lopsided wave such as a narrow pulse. A voice with more than one copy is stereo: its effect chain runs on two channels, so it costs more, also at a spread of 0.
+			Each copy has 1/sqrt(count) of the level, so the loudness stays about that of one oscillator, while peaks can be up to sqrt(count) times higher (7 copies: 2.6 times, 8.5 dB), and more for a lopsided wave such as a narrow pulse. With [member unison_detune] at 0 some waveforms are louder than one oscillator, by up to about 4 dB. Each note starts the copies at the same phases relative to each other, so repeated short notes are equally loud. A voice with more than one copy is stereo: its effect chain runs on two channels, so it costs more, also at a spread of 0.
 		</member>
 		<member name="unison_detune" type="float" setter="set_unison_detune" getter="get_unison_detune" default="15.0">
 			Distance in cents, 0 to 100, of the outermost copies from the note. The other copies are evenly between, symmetric around the note; an odd [member unison] has one exactly on it. Default 15. Name for live changes: [code]unison_detune[/code].
@@ -63,7 +63,7 @@
 			Modulation of [member unison_detune], in cents. Set [member ModulatedParameter.mod_max] to 100: a new [ModulatedParameter] stops at 1. [code]null[/code] until this or a detune other than the default is set.
 		</member>
 		<member name="unison_spread" type="float" setter="set_unison_spread" getter="get_unison_spread" default="0.0">
-			How far the copies are spread from left to right, 0 to 1. At 0 both sides are the same; at 1 the lowest copy is hard left and the highest hard right, the others evenly between. The power of the two sides together is the same at every spread. A mono mix (a positional host, [method SynthOfflineRenderer.render_note]) is the mean of the sides, which is up to 3 dB quieter at 1. Name for live changes: [code]unison_spread[/code].
+			How far the copies are spread from left to right, 0 to 1. At 0 the oscillator is the same on both sides (an effect that is stereo itself, such as [Chorus] or [Reverb], or an [LFO] of the noise wave on an effect parameter still tells them apart); at 1 the lowest copy is hard left and the highest hard right, the others evenly between. The power of the two sides together is the same at every spread. A mono mix (a positional host, [method SynthOfflineRenderer.render_note]) is the mean of the sides, which is up to 3 dB quieter at 1. Name for live changes: [code]unison_spread[/code].
 		</member>
 		<member name="unison_spread_modulation" type="ModulatedParameter" setter="set_unison_spread_parameter" getter="get_unison_spread_parameter">
 			Modulation of [member unison_spread], 0 to 1. [code]null[/code] until this or a spread above 0 is set.
