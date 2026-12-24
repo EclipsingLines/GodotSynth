@@ -1,0 +1,45 @@
+[gd_resource type="VASynthConfiguration" format=3 uid="uid://dn5y3konny68d"]
+
+[sub_resource type="ADSR" id="ADSR_glla8"]
+attack = 0.03
+decay = 0.15
+sustain_level = 0.0
+release = 0.12
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_mh5by"]
+mod_amount = 0.4
+source = SubResource("ADSR_glla8")
+mod_type = 2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_jiwvk"]
+base_value = 0.5
+
+[sub_resource type="NoteDurationModSource" id="NoteDurationModSource_7ludf"]
+max_time = 0.1
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_kxc65"]
+mod_amount = 12.0
+mod_min = -24.0
+mod_max = 24.0
+source = SubResource("NoteDurationModSource_7ludf")
+mod_type = 2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_dkbqc"]
+base_value = 0.5
+
+[resource]
+bottom_waveform = 6
+middle_waveform = 0
+waveform_modulation = SubResource("ModulatedParameter_jiwvk")
+amplitude_modulation = SubResource("ModulatedParameter_mh5by")
+pitch_modulation = SubResource("ModulatedParameter_kxc65")
+pulse_width_modulation = SubResource("ModulatedParameter_dkbqc")
+headroom_db = 2.0
+parameters = {
+"amplitude": SubResource("ModulatedParameter_mh5by"),
+"pitch": SubResource("ModulatedParameter_kxc65"),
+"pulse_width": SubResource("ModulatedParameter_dkbqc"),
+"waveform": SubResource("ModulatedParameter_jiwvk")
+}
+metadata/synth_note = 60
+metadata/synth_tags = PackedStringArray("ui", "accept")

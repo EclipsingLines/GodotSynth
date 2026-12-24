@@ -1,0 +1,128 @@
+[gd_resource type="VASynthConfiguration" format=3 uid="uid://bdkenixtj84gi"]
+
+[sub_resource type="ADSR" id="ADSR_y1ero"]
+attack = 1.5
+decay = 2.0
+release = 3.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_4d70h"]
+mod_amount = 0.75
+source = SubResource("ADSR_y1ero")
+mod_type = 2
+
+[sub_resource type="LFO" id="LFO_jiws7"]
+rate = 0.15
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_30s70"]
+base_value = 600.0
+mod_amount = 250.0
+mod_min = 20.0
+mod_max = 20000.0
+source = SubResource("LFO_jiws7")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_q6o0s"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="LFO" id="LFO_3jogp"]
+rate = 0.0927
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_prhal"]
+base_value = 0.2
+mod_amount = 0.2
+source = SubResource("LFO_3jogp")
+
+[sub_resource type="LowPassFilter" id="LowPassFilter_wn3gn"]
+cutoff_base_value = 600.0
+cutoff_parameter = SubResource("ModulatedParameter_30s70")
+resonance_base_value = 0.2
+resonance_parameter = SubResource("ModulatedParameter_prhal")
+gain_parameter = SubResource("ModulatedParameter_q6o0s")
+
+[sub_resource type="KeyboardTrackingModSource" id="KeyboardTrackingModSource_s2x30"]
+min_value = -1.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_u7gxa"]
+base_value = 1600.0
+mod_amount = 1000.0
+mod_min = 20.0
+mod_max = 20000.0
+source = SubResource("KeyboardTrackingModSource_s2x30")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_ipifm"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_fycoh"]
+
+[sub_resource type="LowPassFilter" id="LowPassFilter_mmwj1"]
+cutoff_base_value = 1600.0
+cutoff_parameter = SubResource("ModulatedParameter_u7gxa")
+resonance_parameter = SubResource("ModulatedParameter_fycoh")
+gain_parameter = SubResource("ModulatedParameter_ipifm")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_0x8vh"]
+base_value = 0.5
+mod_max = 0.9
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_qw548"]
+base_value = 0.6
+mod_max = 0.9
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_awx4j"]
+base_value = 0.45
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_dc87k"]
+base_value = 0.02
+mod_max = 0.1
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_ndwj0"]
+base_value = 0.8
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_vrouh"]
+base_value = 0.7
+
+[sub_resource type="Reverb" id="Reverb_gwup5"]
+room_size_parameter = SubResource("ModulatedParameter_ndwj0")
+damping_parameter = SubResource("ModulatedParameter_0x8vh")
+width_parameter = SubResource("ModulatedParameter_vrouh")
+mix_parameter = SubResource("ModulatedParameter_awx4j")
+pre_delay_parameter = SubResource("ModulatedParameter_dc87k")
+diffusion_parameter = SubResource("ModulatedParameter_qw548")
+
+[sub_resource type="EffectChain" id="EffectChain_3fxtw"]
+effects = Array[SynthAudioEffect]([SubResource("LowPassFilter_wn3gn"), SubResource("LowPassFilter_mmwj1"), SubResource("Reverb_gwup5")])
+
+[sub_resource type="LFO" id="LFO_tgfq0"]
+rate = 0.0573
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_cu66m"]
+base_value = 0.25
+mod_amount = 0.25
+source = SubResource("LFO_tgfq0")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_p2qod"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_6wn5w"]
+base_value = 0.5
+
+[resource]
+bottom_waveform = 7
+middle_waveform = 7
+top_waveform = 0
+waveform = 0.25
+waveform_modulation = SubResource("ModulatedParameter_cu66m")
+amplitude_modulation = SubResource("ModulatedParameter_4d70h")
+pitch_modulation = SubResource("ModulatedParameter_p2qod")
+pulse_width_modulation = SubResource("ModulatedParameter_6wn5w")
+effect_chain = SubResource("EffectChain_3fxtw")
+parameters = {
+"amplitude": SubResource("ModulatedParameter_4d70h"),
+"pitch": SubResource("ModulatedParameter_p2qod"),
+"pulse_width": SubResource("ModulatedParameter_6wn5w"),
+"waveform": SubResource("ModulatedParameter_cu66m")
+}
+metadata/synth_note = 60
+metadata/synth_tags = PackedStringArray("sfx", "wind", "ambient", "sustained")

@@ -1,0 +1,97 @@
+[gd_resource type="VASynthConfiguration" format=3 uid="uid://bs862m3qsepl"]
+
+[sub_resource type="ADSR" id="ADSR_uwfce"]
+decay = 0.2
+sustain_level = 0.8
+release = 0.3
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_am5m8"]
+mod_amount = 1.0
+source = SubResource("ADSR_uwfce")
+mod_type = 2
+
+[sub_resource type="ADSR" id="ADSR_46exn"]
+attack = 0.05
+sustain_level = 0.6
+release = 0.3
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_d564y"]
+base_value = 1200.0
+mod_amount = 800.0
+mod_min = 20.0
+mod_max = 20000.0
+source = SubResource("ADSR_46exn")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_xk033"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_41bw7"]
+base_value = 0.5
+
+[sub_resource type="BandPassFilter" id="BandPassFilter_mjprx"]
+cutoff_base_value = 1200.0
+cutoff_parameter = SubResource("ModulatedParameter_d564y")
+resonance_base_value = 0.5
+resonance_parameter = SubResource("ModulatedParameter_41bw7")
+gain_parameter = SubResource("ModulatedParameter_xk033")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_vpb8v"]
+base_value = 0.7
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_7a7sd"]
+base_value = 0.3
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_qqs38"]
+base_value = 0.3
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_gt4bt"]
+base_value = 0.2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_3cro2"]
+base_value = 0.5
+
+[sub_resource type="PingPongDelay" id="PingPongDelay_cx88q"]
+delay_time_parameter = SubResource("ModulatedParameter_7a7sd")
+feedback_parameter = SubResource("ModulatedParameter_qqs38")
+mix_parameter = SubResource("ModulatedParameter_gt4bt")
+cross_feedback_parameter = SubResource("ModulatedParameter_vpb8v")
+offset_parameter = SubResource("ModulatedParameter_3cro2")
+
+[sub_resource type="EffectChain" id="EffectChain_0066p"]
+effects = Array[SynthAudioEffect]([SubResource("BandPassFilter_mjprx"), SubResource("PingPongDelay_cx88q")])
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_j5orp"]
+base_value = 0.4
+
+[sub_resource type="LFO" id="LFO_akt5c"]
+rate = 5.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_fs85a"]
+mod_amount = 0.3
+mod_min = -24.0
+mod_max = 24.0
+source = SubResource("LFO_akt5c")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_c3wod"]
+base_value = 0.5
+
+[resource]
+bottom_waveform = 6
+middle_waveform = 0
+top_waveform = 2
+waveform = 0.4
+waveform_modulation = SubResource("ModulatedParameter_j5orp")
+amplitude_modulation = SubResource("ModulatedParameter_am5m8")
+pitch_modulation = SubResource("ModulatedParameter_fs85a")
+pulse_width_modulation = SubResource("ModulatedParameter_c3wod")
+effect_chain = SubResource("EffectChain_0066p")
+headroom_db = 9.5
+parameters = {
+"amplitude": SubResource("ModulatedParameter_am5m8"),
+"pitch": SubResource("ModulatedParameter_fs85a"),
+"pulse_width": SubResource("ModulatedParameter_c3wod"),
+"waveform": SubResource("ModulatedParameter_j5orp")
+}
+metadata/synth_note = 72
+metadata/synth_tags = PackedStringArray("synth", "lead", "sustained")
