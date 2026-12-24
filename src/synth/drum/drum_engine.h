@@ -43,9 +43,23 @@ private:
 		float value = 0.0f;
 		float goal = 0.0f;
 		float step = 0.0f;
+		float offset = 0.0f; // What is left of a change under an envelope.
+		float low = 0.0f, high = 0.0f; // The parameter's settings, see follow().
 		void snap(float p_value) {
 			value = goal = p_value;
-			step = 0.0f;
+			step = offset = 0.0f;
+		}
+		// An envelope is smooth already and its value is taken as it is. Only a
+		// change of the parameter's settings (p_changed) dies away over time.
+		void follow(float p_target, bool p_changed, float p_coefficient, float p_inv_period) {
+			if (p_changed) {
+				offset = goal - p_target;
+			}
+			const float next = std::fabs(offset) < 1.0e-5f ? 0.0f : offset * (1.0f - p_coefficient);
+			value = p_target + offset;
+			step = (next - offset) * p_inv_period;
+			goal = p_target + next;
+			offset = next;
 		}
 		void aim(float p_target, float p_coefficient, float p_inv_period) {
 			value = goal;
@@ -81,6 +95,8 @@ private:
 
 	Dictionary parameters;
 	ModulatedParameter *params[DRUM_PARAM_COUNT] = {};
+	// Set where a parameter's source is an envelope.
+	const ModulationSource *envelopes[DRUM_PARAM_COUNT] = {};
 
 	// Note state.
 	bool sounding = false;
@@ -121,6 +137,8 @@ private:
 	float declick_coefficient = 0.0f;
 
 	void apply_drive();
+	bool is_enveloped(DrumParam p_index) const;
+	void move(Glide &r_glide, DrumParam p_index, float p_target, bool p_first);
 	float read_parameter(DrumParam p_index, const Ref<SynthNoteContext> &p_context) const;
 	void clear_state();
 	void strike(const Ref<SynthNoteContext> &p_context);

@@ -283,7 +283,7 @@ Changing `model` keeps the values; the presets hold values that suit each.
 - The note sets the pitch: an octave up from the natural note doubles it.
 - Kick and tom start at the same phase every time. Noise differs from hit to hit on one voice, and an offline render of the same sound is the same every time.
 - A stolen voice fades what it played over a few milliseconds.
-- `amplitude`, `tone`, `snap` and `drive` can change while a hit rings: they move to the new value over a few milliseconds, without a click. A new hit starts at its values at once.
+- `amplitude`, `tone`, `snap` and `drive` can change while a hit rings: they move to the new value over a few milliseconds, without a click. A new hit starts at its values at once, and an `ADSR` on one of them is followed as it is.
 - An `ADSR` on `amplitude` can gate a hit. Once it has released to 0 the hit ends and the voice is free (with `mod_type` Absolute, `mod_min` 0 and not inverted).
 - Hats, cymbal and cowbell use band-limited (polyBLEP) squares. At 44.1 kHz the aliases of the closed hat are 37 dB or more under its strongest harmonic, those of the cowbell 66 dB.
 - There are no choke groups yet: a closed hat does not stop an open one.

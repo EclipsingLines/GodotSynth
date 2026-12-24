@@ -127,6 +127,8 @@ void SynthDrumEngine::set_parameter(const String &p_name, const Ref<ModulatedPar
 	for (int i = 0; i < DRUM_PARAM_COUNT; i++) {
 		if (p_name == DRUM_PARAMS[i].name) {
 			params[i] = p_param.is_valid() ? p_param.ptr() : nullptr;
+			const bool enveloped = p_param.is_valid() && Object::cast_to<ADSR>(p_param->get_mod_source().ptr()) != nullptr;
+			envelopes[i] = enveloped ? p_param->get_mod_source_ptr() : nullptr;
 		}
 	}
 }
@@ -238,26 +240,19 @@ void SynthDrumEngine::update_controls(const Ref<SynthNoteContext> &p_context, fl
 	const float amplitude = read_parameter(DRUM_AMPLITUDE, p_context);
 	const float level_target = amplitude * velocity * info.gain;
 	// What would step the sound moves over about 2 ms; a new hit is there at once.
+	move(level, DRUM_AMPLITUDE, level_target, p_first);
+	move(tone, DRUM_TONE, tone_target, p_first);
+	move(snap, DRUM_SNAP, snap_target, p_first);
+	move(drive, DRUM_DRIVE, drive_target, p_first);
 	if (p_first) {
-		level.snap(level_target);
-		tone.snap(tone_target);
-		snap.snap(snap_target);
-		drive.snap(drive_target);
 		apply_drive();
-	} else {
-		const float inv = 1.0f / (float)mod_update_rate;
-		level.aim(level_target, level_smoothing, inv);
-		tone.aim(tone_target, level_smoothing, inv);
-		snap.aim(snap_target, level_smoothing, inv);
-		drive.aim(drive_target, level_smoothing, inv);
 	}
 
 	// An envelope on the amplitude that has released to nothing stays there.
 	const ModulatedParameter *gain = params[DRUM_AMPLITUDE];
-	if (gain != nullptr && p_context->is_note_off() && amplitude < 0.001f) {
-		const ADSR *envelope_source = Object::cast_to<ADSR>(gain->get_mod_source().ptr());
-		gate_closed = envelope_source != nullptr && gain->get_mod_type() == MODULATION_ABSOLUTE &&
-				!gain->get_invert_mod() && gain->get_mod_min() <= 0.0f && envelope_source->is_release_finished();
+	if (is_enveloped(DRUM_AMPLITUDE) && p_context->is_note_off() && amplitude < 0.001f) {
+		gate_closed = gain->get_mod_type() == MODULATION_ABSOLUTE && !gain->get_invert_mod() &&
+				gain->get_mod_min() <= 0.0f && envelopes[DRUM_AMPLITUDE]->is_release_finished();
 	}
 
 	const float semitones = p_note - info.note + pitch_offset + read_parameter(DRUM_PITCH, p_context);
@@ -267,6 +262,27 @@ void SynthDrumEngine::update_controls(const Ref<SynthNoteContext> &p_context, fl
 	if (p_first || !std::equal(key, key + 4, coefficient_key)) {
 		std::copy(key, key + 4, coefficient_key);
 		compute_coefficients(semitones, decay, sweep_amount, p_fast_pitch);
+	}
+}
+
+bool SynthDrumEngine::is_enveloped(DrumParam p_index) const {
+	return envelopes[p_index] != nullptr && params[p_index]->get_mod_source_ptr() == envelopes[p_index];
+}
+
+void SynthDrumEngine::move(Glide &r_glide, DrumParam p_index, float p_target, bool p_first) {
+	const bool enveloped = is_enveloped(p_index);
+	// What the parameter would be with its envelope at rest and at its top.
+	const float low = enveloped ? params[p_index]->get_value_for(0.0f) : 0.0f;
+	const float high = enveloped ? params[p_index]->get_value_for(1.0f) : 0.0f;
+	const bool changed = low != r_glide.low || high != r_glide.high;
+	r_glide.low = low;
+	r_glide.high = high;
+	if (p_first) {
+		r_glide.snap(p_target);
+	} else if (enveloped) {
+		r_glide.follow(p_target, changed, level_smoothing, 1.0f / (float)mod_update_rate);
+	} else {
+		r_glide.aim(p_target, level_smoothing, 1.0f / (float)mod_update_rate);
 	}
 }
 
@@ -377,7 +393,7 @@ float SynthDrumEngine::next_sample() {
 	const float bend = 1.0f + sweep_depth * sweep;
 	const float share = snap.value;
 	const float colour = tone.value;
-	if (drive.step != 0.0f) {
+	if (drive.step != 0.0f || (samples % mod_update_rate == 0 && envelopes[DRUM_DRIVE] != nullptr)) {
 		apply_drive();
 	}
 

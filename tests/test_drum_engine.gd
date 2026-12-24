@@ -572,7 +572,89 @@ func test_gate() -> void:
 	check("a closed gate frees the voice", mixer.get_stolen_note_count() == 0 and again > 0.1,
 			"%d stolen, the next hit %.3f" % [mixer.get_stolen_note_count(), again])
 
+# A source for `parameter` of a model that does nothing but what the envelope does.
+func enveloped(model: int, values: Dictionary, parameter: String, type: int, attack := 0.0) -> SynthDrumConfiguration:
+	var sound := make(model, values)
+	var envelope := ADSR.new()
+	envelope.attack = attack
+	envelope.decay = 0.01
+	envelope.sustain_level = 1.0
+	envelope.release = 0.05
+	var modulated: ModulatedParameter = sound.get(parameter + "_modulation")
+	modulated.source = envelope
+	modulated.mod_amount = 1.0
+	modulated.mod_type = type
+	return sound
+
+func test_envelopes() -> void:
+	var values := {"decay": 1.0, "snap": 0.0, "sweep": 0.0, "drive": 0.0}
+	for model: int in [0, 5, 6]:
+		var none := render(make(model, values), NOTES[model], 0.05)
+		var constant := values.duplicate()
+		constant["snap"] = 1.0
+		var full := rms(minus(render(make(model, constant), NOTES[model], 0.05), none), 0.0, 0.01)
+		var shaped := rms(minus(render(enveloped(model, values, "snap", 2), NOTES[model], 0.05), none), 0.0, 0.01)
+		check(MODELS[model] + " click under an envelope", shaped > full * 0.95 and shaped < full * 1.05,
+				"%.4f, %.4f without" % [shaped, full])
+	# A change of the settings under an envelope still makes no step.
+	for parameter: String in ["drive", "tone"]:
+		var sound := enveloped(0, {"decay": 3.0, "tone": 0.0, "snap": 0.0, "drive": 0.0}, parameter, 0)
+		var modulated: ModulatedParameter = sound.get(parameter + "_modulation")
+		modulated.mod_amount = 0.0
+		var changed := 0.0
+		var usual := 0.0
+		for at: int in [4405, 4605, 4805]:
+			var mixer := make_mixer(sound)
+			mixer.schedule_note(0, 36, 1.0, 0, int(SR))
+			mixer.schedule_parameter(0, parameter, 1.0, at)
+			var mono := PackedFloat32Array()
+			for v in mixer.render(at + 2000):
+				mono.append(v.x)
+			changed = maxf(changed, largest_step(mono, at, at + 300))
+			usual = maxf(usual, largest_step(mono, at + 600, at + 2000))
+		check(parameter + " changed under an envelope", changed < usual * 1.6 + 0.01, "step %.4f, usual %.4f" % [changed, usual])
+
+# A knob turned during a hit arrives: later the hit is as one that had the value from the start.
+func test_arrival() -> void:
+	for parameter: String in ["tone", "snap", "drive"]:
+		var worst := 0.0
+		var where := ""
+		for model in MODELS.size():
+			var renders: Array[PackedVector2Array] = []
+			for start: float in [0.0, 1.0]:
+				var mixer := make_mixer(make(model, {"decay": 3.0, "tone": 0.3, "snap": 0.3, "drive": 0.0, parameter: start}))
+				mixer.schedule_note(0, NOTES[model], 1.0, 0, 100)
+				if start == 0.0:
+					mixer.schedule_parameter(0, parameter, 1.0, 4410)
+				renders.append(mixer.render(13230))
+			for i in range(8820, 13230):
+				var difference := absf(renders[0][i].x - renders[1][i].x)
+				if difference > worst:
+					worst = difference
+					where = MODELS[model]
+		check(parameter + " turned during a hit arrives", worst < 0.001, "off by %.5f %s" % [worst, where])
+
+# Only an envelope that alone sets the amplitude ends a hit: added to a base value
+# of 0, the hit is silent after the release and comes back when the base is raised.
+func test_not_a_gate() -> void:
+	var sound := enveloped(5, {"decay": 6.0, "snap": 0.0, "sweep": 0.0}, "amplitude", 0, 0.001)
+	sound.amplitude = 0.0
+	var mixer := make_mixer(sound)
+	mixer.schedule_note(0, 45, 1.0, 0, 4410)
+	mixer.schedule_parameter(0, "amplitude", 1.0, 22050)
+	var out := mixer.render(26460)
+	var silent := 0.0
+	var back := 0.0
+	for i in range(17640, 22050):
+		silent = maxf(silent, absf(out[i].x))
+	for i in range(22050, 26460):
+		back = maxf(back, absf(out[i].x))
+	check("an added envelope is no gate", silent < 0.001 and back > 0.1, "%.4f, then %.3f" % [silent, back])
+
 func _initialize() -> void:
+	test_envelopes()
+	test_arrival()
+	test_not_a_gate()
 	test_knobs()
 	test_start()
 	test_changes()
