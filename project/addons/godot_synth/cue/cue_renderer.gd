@@ -303,6 +303,7 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog) ->
 					conductor.set_param(String(event["name"]), float(event["value"]))
 			next_event += 1
 		conductor.process_window(from_c, to_c)
+	conductor.finish_ducks()
 
 	var total_frames: int = transport.cycle_to_frame(duration) + roundi(tail_sec * float(sample_rate))
 	if changes:

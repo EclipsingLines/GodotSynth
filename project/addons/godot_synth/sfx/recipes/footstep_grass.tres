@@ -154,3 +154,4 @@ variations = Array[ExtResource("2_xkv0g")]([SubResource("Resource_3fa15"), SubRe
 layer = SubResource("Resource_q13p0")
 max_shots = 3
 min_interval = 0.08
+metadata/synth_tags = PackedStringArray("sfx", "footstep", "grass")

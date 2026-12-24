@@ -10,6 +10,8 @@ var controls: Dictionary = {}         # passed to every pattern query, e.g. {"pa
 ## Called as (entries, to_c) with each window process_window() has handed to the sink: the entries
 ## of collect(), which the caller may keep. For [CueMusicClock].
 var on_window: Callable = Callable()
+## Called as (entries) with those of each window, for the conductor's "duck".
+var on_hits: Callable = Callable()
 ## Groups of layers that are off: {group: cycle}. A note of such a group that starts at or after
 ## the cycle is muted: its entry says "muted", and it goes to [method CueSink.muted_note], or
 ## nowhere if its instrument has the role "drums".
@@ -137,6 +139,8 @@ func process_window(from_c: float, to_c: float) -> void:
 		else:
 			sink.note(track, pitch, velocity, on_frame, off_frame, catalog.map_controls(s, value))
 
+	if on_hits.is_valid():
+		on_hits.call(entries)
 	if on_window.is_valid():
 		on_window.call(entries, to_c)
 

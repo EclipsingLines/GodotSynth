@@ -183,3 +183,4 @@ variations = Array[ExtResource("2_jtsec")]([SubResource("Resource_x6gct"), SubRe
 layer = SubResource("Resource_yeh8x")
 max_shots = 3
 min_interval = 0.08
+metadata/synth_tags = PackedStringArray("sfx", "explosion", "noisy")

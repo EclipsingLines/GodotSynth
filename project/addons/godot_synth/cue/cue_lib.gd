@@ -176,6 +176,10 @@ static func find_rule(transitions: Array, from: String, to: String) -> Dictionar
 static func has_function(name: String) -> bool:
 	return FUNCTIONS.has(name)
 
+## What "duck" dips to and how many bars it takes back up when the cue does not say.
+const DUCK_TO := 0.4
+const DUCK_OVER := 0.25
+
 ## `seed` applies when the program has no seed line; with `force_seed` it wins over that line.
 static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false) -> Dictionary:
 	var items: Array = program_ast.get("items", [])
@@ -219,6 +223,7 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 	var params: Dictionary = {}
 	var binds: Array = []
 	var rules: Array = []   # in file order
+	var ducks: Array = []
 	var holds: Dictionary = {}   # state -> the bars it stays at least
 	var tempos: Dictionary = {}   # state -> its own tempo in BPM
 	var tempo_bind: Variant = null
@@ -332,6 +337,13 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 					"to": String(node["to"]),
 					"line": int(node["line"]),
 				})
+			"duck":
+				ducks.append({
+					"target": String(node["target"]),
+					"trigger": String(node["trigger"]),
+					"to": _num(node.get("to"), DUCK_TO),
+					"over": _num(node.get("over"), DUCK_OVER),
+				})
 			"tempo_bind":
 				tempo_bind = {"param": String(node["param"]), "lo": float(node["lo"]), "hi": float(node["hi"])}
 			"bind":
@@ -360,6 +372,7 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 		"params": params,
 		"binds": binds,
 		"rules": rules,
+		"ducks": ducks,
 		"holds": holds,
 		"tempos": tempos,
 		"tempo_bind": tempo_bind,
