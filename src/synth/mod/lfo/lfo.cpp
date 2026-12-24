@@ -37,13 +37,13 @@ LFO::~LFO() {
 }
 
 float LFO::wave_value(float p_phase) const {
-	const float value = WaveHelper::get_wave_sample(p_phase, wave_type, pulse_width);
+	const float value = WaveHelper::get_wave_sample(p_phase, wave_type, pulse_width.value);
 	if (wave_type != WaveHelper::SUPER_SAW) {
 		return value;
 	}
 	// The stacked saws are scaled by 1/sqrt(n), for level in the oscillators.
 	// Divide by sqrt(n) again so the sum stays within -1 to 1.
-	return value / std::sqrt(static_cast<float>(WaveHelper::get_super_saw_count(pulse_width)));
+	return value / std::sqrt(static_cast<float>(WaveHelper::get_super_saw_count(pulse_width.value)));
 }
 
 float LFO::get_value(const Ref<SynthNoteContext> &context) const {
@@ -52,33 +52,74 @@ float LFO::get_value(const Ref<SynthNoteContext> &context) const {
 	}
 
 	double time = context->get_note_time();
-	double calculated_phase = fmod(time * rate + phase_offset, 1.0);
-	return amplitude * wave_value(static_cast<float>(calculated_phase));
+	if (unlikely(used_rate != rate.value)) {
+		follow_rate(time);
+	}
+	double calculated_phase = fmod(time * rate.value + phase_offset.value + phase_shift, 1.0);
+	return amplitude.value * wave_value(static_cast<float>(calculated_phase));
+}
+
+void LFO::follow_rate(double p_time) const {
+	if (used_rate >= 0.0f) {
+		phase_shift = fmod(phase_shift + p_time * ((double)used_rate - (double)rate.value), 1.0);
+		if (phase_shift < 0.0) {
+			phase_shift += 1.0;
+		}
+	}
+	used_rate = rate.value;
 }
 
 float LFO::process(float time) {
-	phase = fmod(time * rate + phase_offset, 1.0);
-	return amplitude * wave_value(static_cast<float>(phase));
+	phase = fmod(time * rate.value + phase_offset.value, 1.0);
+	return amplitude.value * wave_value(static_cast<float>(phase));
 }
 
 void LFO::reset() {
 	phase = 0.0;
+	used_rate = -1.0f;
+	phase_shift = 0.0;
+}
+
+void LFO::end_note_values() {
+	rate.end_note();
+	amplitude.end_note();
+	phase_offset.end_note();
+	pulse_width.end_note();
+}
+
+bool LFO::find_field(const String &p_name, SynthSourceField &r_field) {
+	r_field = SynthSourceField();
+	r_field.hi = 1.0f;
+	if (p_name == "rate") {
+		r_field.value = &rate;
+		r_field.lo = 0.01f;
+		r_field.hi = 1000.0f;
+	} else if (p_name == "amplitude") {
+		r_field.value = &amplitude;
+	} else if (p_name == "phase_offset") {
+		r_field.value = &phase_offset;
+	} else if (p_name == "pulse_width") {
+		r_field.value = &pulse_width;
+		r_field.lo = 0.01f;
+		r_field.hi = 0.99f;
+	}
+	return r_field.value != nullptr;
 }
 
 void LFO::set_pulse_width(float p_pulse_width) {
-	pulse_width = Math::clamp(p_pulse_width, 0.01f, 0.99f);
+	pulse_width.set(Math::clamp(p_pulse_width, 0.01f, 0.99f));
 }
 
 float LFO::get_pulse_width() const {
-	return pulse_width;
+	return pulse_width.shared;
 }
 
 void LFO::set_rate(float p_rate) {
-	rate = Math::max(0.01f, p_rate);
+	rate.set(Math::max(0.01f, p_rate));
 }
 
 float LFO::get_rate() const {
-	return rate;
+	return rate.shared;
 }
 
 void LFO::set_wave_type(WaveHelper::WaveType p_wave_type) {
@@ -90,19 +131,19 @@ WaveHelper::WaveType LFO::get_wave_type() const {
 }
 
 void LFO::set_amplitude(float p_amplitude) {
-	amplitude = Math::clamp(p_amplitude, 0.0f, 1.0f);
+	amplitude.set(Math::clamp(p_amplitude, 0.0f, 1.0f));
 }
 
 float LFO::get_amplitude() const {
-	return amplitude;
+	return amplitude.shared;
 }
 
 void LFO::set_phase_offset(float p_phase_offset) {
-	phase_offset = Math::fmod(p_phase_offset, 1.0f);
+	phase_offset.set(Math::fmod(p_phase_offset, 1.0f));
 }
 
 float LFO::get_phase_offset() const {
-	return phase_offset;
+	return phase_offset.shared;
 }
 
 } // namespace godot

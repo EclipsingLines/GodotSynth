@@ -171,11 +171,103 @@ class _Run:
 
 		_check_outros_play(items)
 		_check_bind_conflicts(playing, binds)
+		_check_unmapped_controls(items)
 
 		for name: Variant in lets.keys():
 			if int(let_uses.get(name, 0)) == 0:
 				_warn("W_UNUSED_LET", "let '%s' is never used" % String(name),
 					int(let_lines.get(name, 1)), int(let_cols.get(name, 1)))
+
+	# W_UNKNOWN_CONTROL: a pattern sets a control that an instrument it plays does not have, where
+	# it would do nothing. A bind to one is E_UNKNOWN_CONTROL. "gain velocity legato" work
+	# everywhere, and a silent instrument hands its events to the game as they are.
+	#
+	# A pattern is followed as {"inst": {name: true}, "calls": {node key: {"node", "on": {name}}}}:
+	# the instruments it plays, and for each control call the instruments it lands on. Sets only,
+	# so that lets that stack each other stay as small as the text.
+	func _check_unmapped_controls(items: Array) -> void:
+		var bound: Dictionary = {}
+		for item: Variant in items:
+			if not (item is Dictionary):
+				continue
+			var node: Dictionary = item
+			var roots: Array = []
+			match String(node.get("type", "")):
+				"let":
+					bound[String(node.get("name", ""))] = _reach(node.get("expr"), bound)
+				"state":
+					roots = (node.get("layers", []) as Array).duplicate()
+					for block: Dictionary in node.get("blocks", []):
+						roots.append_array(block.get("lines", []))
+				"stinger":
+					roots = [node.get("expr")]
+				"transition":
+					roots = [node.get("fill")]
+			for root: Variant in roots:
+				var calls: Dictionary = _reach(root, bound)["calls"]
+				for key: String in calls:
+					var found: Dictionary = calls[key]
+					for inst: String in found["on"]:
+						_report_unmapped(inst, found["node"])
+
+	func _reach(node: Variant, bound: Dictionary) -> Dictionary:
+		var out := {"inst": {}, "calls": {}}
+		if not (node is Dictionary):
+			return out
+		var expr: Dictionary = node
+		var name := String(expr.get("name", ""))
+		if String(expr.get("type", "")) == "name":
+			if bound.has(name):
+				_merge(out, bound[name])
+			return out
+		if String(expr.get("type", "")) != "call":
+			return out
+		var args: Array = expr.get("args", [])
+		_merge(out, _reach(expr.get("receiver"), bound))
+		if name == "s":
+			var instruments: Dictionary = {}
+			if not args.is_empty() and args[0] is Dictionary:
+				var atoms: Array[Dictionary] = []
+				_pattern_atoms((args[0] as Dictionary).get("mini"), atoms)
+				for atom: Dictionary in atoms:
+					instruments[String(atom.get("text", ""))] = true
+			out["inst"] = instruments
+			# Whatever was set before now lands on these.
+			for key: String in out["calls"]:
+				out["calls"][key]["on"] = instruments.duplicate()
+			return out
+		for arg: Variant in args:
+			var from := _reach(arg, bound)
+			# A transform, as in every(4, decay(0.5)), lands on what it is applied to.
+			if (from["inst"] as Dictionary).is_empty():
+				for key: String in from["calls"]:
+					(from["calls"][key]["on"] as Dictionary).merge(out["inst"])
+			_merge(out, from)
+		if CueLib.CONTROL_METHODS.has(name) and not CueCatalog.BASE_CONTROLS.has(name):
+			# Without an instrument yet, it waits for s().
+			var key := "%s:%d:%d" % [name, _node_line(expr), _node_col(expr)]
+			if not (out["calls"] as Dictionary).has(key):
+				out["calls"][key] = {"node": expr, "on": {}}
+			(out["calls"][key]["on"] as Dictionary).merge(out["inst"])
+		return out
+
+	static func _merge(into: Dictionary, from: Dictionary) -> void:
+		(into["inst"] as Dictionary).merge(from["inst"])
+		for key: String in from["calls"]:
+			if not (into["calls"] as Dictionary).has(key):
+				into["calls"][key] = {"node": from["calls"][key]["node"], "on": {}}
+			(into["calls"][key]["on"] as Dictionary).merge(from["calls"][key]["on"])
+
+	func _report_unmapped(inst: String, call: Dictionary) -> void:
+		var entry: Variant = catalog.get(inst)
+		if not (entry is Dictionary) or (entry as Dictionary).get("silent", false):
+			return
+		var controls: Variant = (entry as Dictionary).get("controls", [])
+		var control := String(call.get("name", ""))
+		if not (controls is Array) or (controls as Array).has(control):
+			return
+		_warn("W_UNKNOWN_CONTROL", "instrument '%s' has no '%s' control, so it does nothing there; it has: %s" % [
+				inst, control, ", ".join(PackedStringArray(controls as Array))], _node_line(call), _node_col(call))
 
 	func _declare(node: Dictionary, seen: Dictionary, target: Dictionary) -> void:
 		var name := String(node.get("name", ""))

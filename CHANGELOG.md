@@ -33,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Silent instruments: the built-in `marker`, and `"silent": true` in a catalog, for gameplay events written as a pattern.
 - A demo of the above, `cue/demo/music_clock_demo.tscn`.
 - `BabbleVoice` and `BabbleCharacter`: characters that babble their dialogue, one short voiced sound per syllable, with the text revealed in step in a `RichTextLabel` or `Label`. Five ready characters, voices derived from a name, and a demo scene.
+- The cue controls `attack`, `decay`, `sustain` and `release` work on every built-in instrument where they make sense, in seconds (sustain 0 to 1), and `pan` (0 left, 0.5 centre, 1 right) on every instrument that makes a sound. A longer `decay` opens the hi-hat. Saved patches with an ADSR, and resonator patches, have them without any mapping. A cue that already wrote one of these controls on a built-in instrument now sounds different: before, it did nothing.
+- Parameter names that reach inside a modulation, in `set_parameter`, `schedule_parameter`, `schedule_parameter_ramp`, `has_parameter`, note controls and catalog targets: `<param>.amount`, `<param>.source.<field>` and `<param>.note`, such as `amplitude.source.decay` or `fx0.cutoff.source.rate`. A note's own value lasts for that note (`tests/test_envelope_controls.gd`).
+- `pan` as a parameter of `AudioSynthPlayer` and `SynthOfflineMixer`: equal power per voice.
+- The warning `W_UNKNOWN_CONTROL` when a cue pattern sets a control that its instrument does not have.
 - Cue catalog entries can name a saved patch (`config`: a saved `VASynthConfiguration` or `ResonatorSynthConfiguration`) instead of a built-in `preset`.
 - Project setting `godot_synth/cue/project_catalog`: your own catalog, merged over the default one. Exports with selected scenes or resources include it and its patches.
 - `detune` control (cents) on the `arp`, `bass`, `lead` and `pad` instruments.
@@ -56,6 +60,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A scheduled parameter change takes one place in a player's event queue instead of one per voice.
 - `CuePlayer.state_changed` is emitted when the switch is heard (the audio clock corrected by the output latency) instead of when it is mixed, together with the `bar` and `beat` of that moment. After `stop()` a switch that was not yet heard is not reported.
 - `E_UNKNOWN_CONTROL` now says which controls the instrument has.
+- `schedule_parameter` and `schedule_parameter_ramp` warn about a name no voice has, instead of doing nothing silently.
+- `CueRenderer`, without a `tail_sec` of its own, renders on for as long as a cue lengthens a release or a ringing decay.
+- `LFO`: a `rate` that changes while the source runs keeps the wave where it is instead of jumping. So `get_value()`, called from a script after `rate` was set, goes on from the phase it had instead of giving the value of the new rate.
 - A catalog reports instrument names a cue cannot write, and leaves those entries out.
 - A catalog reports unknown keys and control names. A control named `gain`, `velocity` or `legato` is left out.
 - A control whose target the sound does not have is reported once when a cue loads (`W_CATALOG`) and then ignored.

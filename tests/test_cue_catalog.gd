@@ -22,13 +22,13 @@ func _initialize() -> void:
 
 	# Table of expected values: role, polyphony, default note, validator controls.
 	var want := {
-		"bass": ["bass", 4, 36, ["gain", "velocity", "legato", "lpf", "lpq", "detune"]],
-		"lead": ["lead", 6, 72, ["gain", "velocity", "legato", "detune"]],
-		"pad": ["pad", 4, 60, ["gain", "velocity", "legato", "lpf", "lpq", "detune"]],
-		"kick": ["drums", 2, 36, ["gain", "velocity", "legato", "lpf", "lpq"]],
-		"snare": ["drums", 2, 48, ["gain", "velocity", "legato", "hpf"]],
-		"hat": ["drums", 4, 84, ["gain", "velocity", "legato", "hpf"]],
-		"arp": ["arp", 6, 72, ["gain", "velocity", "legato", "detune"]],
+		"bass": ["bass", 4, 36, ["gain", "velocity", "legato", "lpf", "lpq", "detune", "attack", "decay", "sustain", "release", "pan"]],
+		"lead": ["lead", 6, 72, ["gain", "velocity", "legato", "detune", "attack", "decay", "sustain", "release", "pan"]],
+		"pad": ["pad", 4, 60, ["gain", "velocity", "legato", "lpf", "lpq", "detune", "attack", "decay", "sustain", "release", "pan"]],
+		"kick": ["drums", 2, 36, ["gain", "velocity", "legato", "lpf", "lpq", "attack", "decay", "release", "pan"]],
+		"snare": ["drums", 2, 48, ["gain", "velocity", "legato", "hpf", "attack", "decay", "release", "pan"]],
+		"hat": ["drums", 4, 84, ["gain", "velocity", "legato", "hpf", "attack", "decay", "release", "pan"]],
+		"arp": ["arp", 6, 72, ["gain", "velocity", "legato", "detune", "attack", "decay", "sustain", "release", "pan"]],
 	}
 	var vc: Dictionary = cat.validator_catalog()
 	check("validator catalog keys", Array(vc.keys()) == ["bass", "lead", "pad", "kick", "snare", "hat", "arp", "marker"], str(vc.keys()))
@@ -59,7 +59,7 @@ func _initialize() -> void:
 
 	# map_controls: targets and mapped values only, JSON order, scheduler-level and unknown keys skipped.
 	var mc: Dictionary = cat.map_controls("bass", {"s": "bass", "note": 40, "gain": 0.5, "velocity": 0.9, "legato": 2.0, "lpq": 0.5, "lpf": 1000.0, "attack": 0.3})
-	check("map_controls keys in JSON order", Array(mc.keys()) == ["fx0.cutoff", "fx0.resonance"], str(mc.keys()))
+	check("map_controls keys in JSON order", Array(mc.keys()) == ["fx0.cutoff", "fx0.resonance", "amplitude.source.attack"], str(mc.keys()))
 	check("map_controls values", near(mc["fx0.cutoff"], 1000.0) and near(mc["fx0.resonance"], 0.5), str(mc))
 	check("map_controls ignores non-numbers", cat.map_controls("bass", {"lpf": "high"}).is_empty(), "")
 	check("map_controls unknown instrument", cat.map_controls("nope", {"lpf": 1.0}).is_empty(), "")
@@ -90,7 +90,7 @@ func _initialize() -> void:
 	var lines: PackedStringArray = cat.to_prompt_table().split("\n")
 	check("prompt table has 8 lines", lines.size() == 8, str(lines.size()))
 	check("prompt table sorted", lines[0].begins_with("arp | ") and lines[7].begins_with("snare | "), lines[0])
-	check("prompt table bass line", lines[1] == "bass | bass | low, warm | gain, velocity, legato, lpf, lpq, detune | Low bass: square, sine and triangle layers, low-pass filter, light overdrive.", lines[1])
+	check("prompt table bass line", lines[1] == "bass | bass | low, warm | gain, velocity, legato, lpf, lpq, detune, attack, decay, sustain, release, pan | Low bass: square, sine and triangle layers, low-pass filter, light overdrive.", lines[1])
 	check("prompt table has no trailing newline", not cat.to_prompt_table().ends_with("\n"), "")
 
 	# Presets: classes exist, configurations build, effect 0 is the expected filter, every target resolves.

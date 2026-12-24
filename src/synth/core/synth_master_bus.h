@@ -30,7 +30,8 @@ class SynthMasterBus {
 	int bad_frames = 0;
 	double clean_seconds = 0.0;
 
-	int copy_dry(const float *p_mono, float *r_left, float *r_right, int p_frames) const;
+	// p_side_left and p_side_right, both or neither: what the panned voices add.
+	int copy_dry(const float *p_mono, float *r_left, float *r_right, int p_frames, const float *p_side_left, const float *p_side_right) const;
 
 public:
 	SynthMasterBus();
@@ -79,7 +80,8 @@ public:
 	// whole block bad. A signal over OutputStage::RUNAWAY_LIMIT anywhere in the
 	// chain, or bad blocks that keep coming, resets and bypasses it. Returns how
 	// many samples were silenced or discarded, counted per channel.
-	int process(const float *p_mono, float *r_left, float *r_right, int p_frames, double p_start_time, double p_seconds_per_frame, bool p_voices_playing);
+	int process(const float *p_mono, float *r_left, float *r_right, int p_frames, double p_start_time, double p_seconds_per_frame, bool p_voices_playing,
+			const float *p_side_left = nullptr, const float *p_side_right = nullptr);
 };
 
 } // namespace godot

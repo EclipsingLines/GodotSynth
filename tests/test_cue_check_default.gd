@@ -29,7 +29,7 @@ func _initialize() -> void:
 
 	# 1. The default catalog is the real one.
 	check("default catalog instruments", Array(cat.keys()) == ["bass", "lead", "pad", "kick", "snare", "hat", "arp", "marker"], str(cat.keys()))
-	check("default catalog bass controls", cat["bass"]["controls"] == ["gain", "velocity", "legato", "lpf", "lpq", "detune"], str(cat["bass"]["controls"]))
+	check("default catalog bass controls", cat["bass"]["controls"] == ["gain", "velocity", "legato", "lpf", "lpq", "detune", "attack", "decay", "sustain", "release", "pan"], str(cat["bass"]["controls"]))
 	check("default_catalog_path is still the fixture", CheckerScript.default_catalog_path().ends_with("cue_corpus/catalog.json") and FileAccess.file_exists(CheckerScript.default_catalog_path()), CheckerScript.default_catalog_path())
 
 	# 2. check_source with the real catalog.
@@ -38,8 +38,8 @@ func _initialize() -> void:
 	check("real instruments pass", r_ok["ok"] == true, str(r_ok["diagnostics"]))
 	var r_crash: Dictionary = CheckerScript.check_source("state a:\n  s(\"crash\")\n", "crash.cue", cat)
 	check("crash is not an instrument", r_crash["ok"] == false and "E_UNKNOWN_INSTRUMENT" in codes(r_crash), str(codes(r_crash)))
-	var r_attack: Dictionary = CheckerScript.check_source("param x = 0\nstate a:\n  s(\"bass\")\nbind bass.attack <- x\n", "attack.cue", cat)
-	check("attack is not a catalog control", r_attack["ok"] == false and "E_UNKNOWN_CONTROL" in codes(r_attack), str(codes(r_attack)))
+	var r_attack: Dictionary = CheckerScript.check_source("param x = 0\nstate a:\n  s(\"kick\")\nbind kick.sustain <- x\n", "sustain.cue", cat)
+	check("the drums have no sustain control", r_attack["ok"] == false and "E_UNKNOWN_CONTROL" in codes(r_attack), str(codes(r_attack)))
 	var r_hat_lpf: Dictionary = CheckerScript.check_source("param x = 0\nstate a:\n  s(\"hat\")\nbind hat.lpf <- x\n", "hatlpf.cue", cat)
 	check("hat has hpf, not lpf", r_hat_lpf["ok"] == false and "E_UNKNOWN_CONTROL" in codes(r_hat_lpf), str(codes(r_hat_lpf)))
 	var r_hat_hpf: Dictionary = CheckerScript.check_source("param x = 0\nstate a:\n  s(\"hat\")\nbind hat.hpf <- x 200..8000\n", "hathpf.cue", cat)

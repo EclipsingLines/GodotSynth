@@ -580,7 +580,6 @@ func test_examples() -> void:
 	var wrong: Array[String] = []
 	var instrument := RegEx.create_from_string("s\\(\"(\\w+)")
 	var scale := RegEx.create_from_string("scale\\(\"([^\"]+)\"\\)")
-	var no_built_in: Array[String] = []
 	for name: String in CueLib.FUNCTIONS:
 		var function: Dictionary = CueLib.FUNCTIONS[name]
 		var example: String = function["example"]
@@ -595,9 +594,7 @@ func test_examples() -> void:
 			for other: String in CueCatalog.load_default().instrument_names():
 				built_in = built_in or name in CueCatalog.load_default().control_names(other)
 			if not built_in:
-				no_built_in.append(name)
-				if not (function["help"].contains("No built-in instrument") and function["help"].contains("\"%s\"" % used)):
-					wrong.append(name + " does not say that it needs an instrument of yours")
+				wrong.append(name + ": no built-in instrument has it")
 		# Notes read from a scale stay in it, unless the example moves by semitones on purpose.
 		var found := scale.search(example)
 		if found != null and name != "transpose":
@@ -608,8 +605,7 @@ func test_examples() -> void:
 				if note != null and not posmod(int(note.get_string(1).to_float()), 12) in allowed:
 					wrong.append("%s leaves the scale: %s" % [name, event])
 					break
-	check("every example does what its help says", wrong.is_empty() and no_built_in.size() == 5,
-			"%s %s" % [wrong, no_built_in])
+	check("every example does what its help says", wrong.is_empty(), str(wrong))
 
 
 func test_cache() -> void:
