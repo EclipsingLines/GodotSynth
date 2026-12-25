@@ -1,0 +1,686 @@
+extends SceneTree
+# MIDI files in: the reader, the cue the importer writes (and that it plays the file's notes), what
+# it refuses, the command line and the dialog of the Cue dock.
+# Run: Godot --headless --audio-driver Dummy --path project -s ../tests/test_midi_import.gd
+
+const Reader = preload("res://addons/godot_synth/midi/synth_midi_reader.gd")
+const MidiFile = preload("res://addons/godot_synth/midi/synth_midi_file.gd")
+const Import = preload("res://addons/godot_synth/cue/cue_midi_import.gd")
+const ParserScript = preload("res://addons/godot_synth/cue/cue_parser.gd")
+const LibScript = preload("res://addons/godot_synth/cue/cue_lib.gd")
+const SchedulerScript = preload("res://addons/godot_synth/cue/cue_scheduler.gd")
+const RendererScript = preload("res://addons/godot_synth/cue/cue_renderer.gd")
+const MidiExportScript = preload("res://addons/godot_synth/cue/cue_midi_export.gd")
+const CatalogScript = preload("res://addons/godot_synth/cue/cue_catalog.gd")
+const PanelScript = preload("res://addons/godot_synth/cue/editor/cue_editor_panel.gd")
+
+const DIR := "user://test_midi_import"
+const PPQ := 960
+const BAR := 3840
+const RANDOM_SONGS := 40
+
+var failures: Array[String] = []
+var catalog: CueCatalog
+
+
+func check(name: String, ok: bool, detail: String = "") -> void:
+	print(("PASS " if ok else "FAIL ") + name + ("" if ok else ": " + detail))
+	if not ok:
+		failures.append(name)
+
+
+func _initialize() -> void:
+	_run()
+
+
+func _run() -> void:
+	await process_frame
+	catalog = CatalogScript.load_default()
+	clean()
+	DirAccess.make_dir_recursive_absolute(DIR)
+	test_reader()
+	test_broken_files()
+	test_four_on_the_floor()
+	test_cases()
+	test_sections()
+	test_long_lines()
+	test_full_band()
+	test_drum_keys_and_options()
+	test_refusals()
+	test_random_songs()
+	test_round_trip()
+	test_command_line()
+	await test_dialog()
+	clean()
+	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
+	quit(0 if failures.is_empty() else 1)
+
+
+func clean(folder: String = DIR) -> void:
+	if not DirAccess.dir_exists_absolute(folder):
+		return
+	for inner: String in DirAccess.get_directories_at(folder):
+		clean(folder.path_join(inner))
+	for file: String in DirAccess.get_files_at(folder):
+		DirAccess.remove_absolute(folder.path_join(file))
+	DirAccess.remove_absolute(folder)
+
+
+# A file of tracks {name: [[key, on, off, velocity], ...]}; "drums" is on channel 10.
+func midi(tracks: Dictionary, extra: Callable = Callable()) -> PackedByteArray:
+	var file := MidiFile.new()
+	file.ticks_per_quarter = PPQ
+	var channel := 0
+	for name: String in tracks:
+		var index := file.add_track(name)
+		for note: Array in tracks[name]:
+			file.add_note(index, 9 if name == "drums" else channel, note[0],
+					note[3] if note.size() > 3 else 102, note[1], note[2])
+		channel += 1
+	if extra.is_valid():
+		extra.call(file)
+	return file.to_bytes()
+
+
+# What a state plays over `bars` bars: [instrument, key, onset, length, velocity], times in ticks of
+# a 4/4 file (`bar` ticks to the cycle).
+func played(source: String, state: String, bars: int, bar: int = BAR) -> Array:
+	var parsed: Dictionary = ParserScript.parse(source)
+	if not parsed["ok"]:
+		return [["parse error", str(parsed["diagnostics"])]]
+	var compiled: Dictionary = LibScript.compile(parsed["ast"], 0)
+	if not compiled["states"].has(state):
+		return [["no state", state]]
+	var out: Array = []
+	var pattern: CuePattern = compiled["states"][state]
+	for hap: CueHap in pattern.onsets_in(CueFrac.from_float(0.0), CueFrac.from_float(float(bars))):
+		var value: Dictionary = hap.value
+		var instrument: String = value.get("s", "?")
+		var on: float = hap.whole.begin.to_float()
+		var length: float = (hap.whole.end.to_float() - on) * float(value.get("legato", 1.0))
+		var drums := catalog.role(instrument) == "drums"
+		out.append([instrument, -1 if drums else roundi(SchedulerScript.pitch_of(catalog, instrument, value)),
+				roundi(on * bar), -1 if drums else roundi(length * bar),
+				roundi(SchedulerScript.velocity_of(value) * 127.0)])
+	out.sort()
+	return out
+
+
+# The same list for notes {instrument: [[key, on, off, velocity], ...]} from tick `from` on.
+func wanted(tracks: Dictionary, from: int = 0, to: int = 1 << 30) -> Array:
+	var out: Array = []
+	for instrument: String in tracks:
+		var drums := catalog.role(instrument) == "drums"
+		for note: Array in tracks[instrument]:
+			if note[1] >= from and note[1] < to:
+				out.append([instrument, -1 if drums else note[0], note[1] - from,
+						-1 if drums else mini(note[2], to) - note[1], note[3] if note.size() > 3 else 102])
+	out.sort()
+	return out
+
+
+# "" or what differs: onsets and lengths within `slack` ticks, velocities within 5 of 127.
+func difference(got: Array, want: Array, slack: int = 2) -> String:
+	if got.size() != want.size():
+		return "%d notes for %d: %s for %s" % [got.size(), want.size(), str(got).left(600), str(want).left(600)]
+	var rest := got.duplicate()
+	for note: Array in want:
+		var found := -1
+		for i in rest.size():
+			var other: Array = rest[i]
+			if other[0] == note[0] and other[1] == note[1] and absi(other[2] - note[2]) <= slack \
+					and absi(other[3] - note[3]) <= slack and absi(other[4] - note[4]) <= 5:
+				found = i
+				break
+		if found < 0:
+			return "no %s among %s" % [note, str(rest).left(600)]
+		rest.remove_at(found)
+	return ""
+
+
+# Imports, and checks that the state "main" plays the tracks' notes. The result.
+func same_music(name: String, tracks: Dictionary, bars: int, options: Dictionary = {}, bar: int = BAR,
+		extra: Callable = Callable()) -> Dictionary:
+	var by_instrument := {}
+	var file_tracks := {}
+	for instrument: String in tracks:
+		if catalog.role(instrument) == "drums":
+			var key: int = {"kick": 36, "snare": 38, "hat": 42}[instrument]
+			(file_tracks.get_or_add("drums", []) as Array).append_array(tracks[instrument].map(
+					func(note: Array) -> Array: return [key] + note.slice(1)))
+		else:
+			file_tracks[instrument] = tracks[instrument]
+	var result := Import.convert(midi(file_tracks, extra), options.merged({"catalog": catalog}))
+	var detail: String = result["error"]
+	if result["ok"]:
+		detail = difference(played(result["source"], "main", bars, bar), wanted(tracks))
+		if not detail.is_empty():
+			detail += "\n" + result["source"]
+	check(name, detail.is_empty(), detail)
+	return result
+
+
+func lines_of(result: Dictionary) -> Array:
+	var out: Array = []
+	for line: String in String(result["source"]).split("\n"):
+		if line.begins_with("  "):
+			out.append(line.substr(2))
+	return out
+
+
+func test_reader() -> void:
+	var bytes := midi({"lead": [[60, 0, 480, 90], [64, 480, 960]]}, func(file: MidiFile) -> void:
+		file.title = "song"
+		file.add_tempo(0, 428571)
+		file.add_time_signature(0, 3, 4)
+		file.add_marker(960, "Zwölf"))
+	var read := Reader.read(bytes)
+	var track: Dictionary = read["tracks"][1] if read["ok"] else {}
+	check("reader: reads what the writer wrote", read["ok"] and read["format"] == 1 and read["ticks_per_quarter"] == PPQ
+			and read["tempos"] == [{"tick": 0, "usec": 428571}] and read["signatures"][0]["numerator"] == 3
+			and read["markers"] == [{"tick": 960, "text": "Zwölf"}] and track["name"] == "lead"
+			and track["notes"] == [{"channel": 0, "key": 60, "velocity": 90, "on": 0, "off": 480},
+			{"channel": 0, "key": 64, "velocity": 102, "on": 480, "off": 960}], str(read))
+
+	# Format 0 by hand: running status, note on with velocity 0, SysEx, a chunk of another kind.
+	var events := PackedByteArray([
+			0x00, 0xFF, 0x03, 0x02, 0x68, 0x69, # name "hi"
+			0x00, 0xF0, 0x02, 0x7E, 0xF7,       # sysex
+			0x00, 0xC1, 0x21,                   # program 33 on channel 2
+			0x00, 0x91, 0x24, 0x64,             # note on
+			0x87, 0x40, 0x24, 0x00,             # running status, velocity 0: off at 960
+			0x00, 0x26, 0x40,                   # running status: on
+			0x00, 0xB1, 0x40, 0x7F,             # pedal
+			0x00, 0xE1, 0x00, 0x50,             # bend
+			0x87, 0x40, 0x81, 0x26, 0x00,       # note off
+			0x00, 0xFF, 0x59, 0x02, 0xFD, 0x00, # three flats
+			0x00, 0xFF, 0x2F, 0x00])
+	var raw := "MThd".to_ascii_buffer() + PackedByteArray([0, 0, 0, 6, 0, 0, 0, 1, 0x03, 0xC0])
+	raw += "XFIH".to_ascii_buffer() + PackedByteArray([0, 0, 0, 2, 1, 2])
+	raw += "MTrk".to_ascii_buffer() + PackedByteArray([0, 0, 0, events.size()]) + events
+	read = Reader.read(raw)
+	track = read["tracks"][0] if read["ok"] else {}
+	check("reader: format 0, running status, velocity 0, skipped chunks", read["ok"] and track["name"] == "hi"
+			and track["notes"] == [{"channel": 1, "key": 36, "velocity": 100, "on": 0, "off": 960},
+			{"channel": 1, "key": 38, "velocity": 64, "on": 960, "off": 1920}]
+			and track["programs"] == {1: 33} and track["bends"] == 1 and track["controllers"] == {64: 1}
+			and read["keys"][0]["sharps"] == -3, str(read))
+	var result := Import.convert(raw, {"catalog": catalog})
+	check("import: says what it leaves out, a program picks the instrument", result["ok"]
+			and result["parts"][0]["instrument"] == "bass" and "pitch bend is left out" in result["warnings"]
+			and str(result["warnings"]).contains("sustain pedal"), str(result))
+
+	var header := "MThd".to_ascii_buffer()
+	check("reader: refuses format 2 and SMPTE time",
+			String(Reader.read(header + PackedByteArray([0, 0, 0, 6, 0, 2, 0, 1, 1, 0]))["error"]).contains("format 2")
+			and String(Reader.read(header + PackedByteArray([0, 0, 0, 6, 0, 1, 0, 1, 0xE7, 0x28]))["error"]).contains("SMPTE"))
+	var lying := raw.duplicate()
+	lying[raw.size() - events.size() - 1] = 0xF0
+	var error: String = Reader.read(lying)["error"]
+	check("reader: a lying length names the byte", error.begins_with("byte ") and error.contains("chunk"), error)
+	var many := PackedByteArray()
+	for i in Reader.MAX_EVENTS + 1:
+		many.append_array(PackedByteArray([0x00, 0x90, 0x3C, 0x40]))
+	var big := "MThd".to_ascii_buffer() + PackedByteArray([0, 0, 0, 6, 0, 0, 0, 1, 1, 0]) + "MTrk".to_ascii_buffer()
+	big += PackedByteArray([0, (many.size() >> 16) & 0xFF, (many.size() >> 8) & 0xFF, many.size() & 0xFF]) + many
+	error = Reader.read(big)["error"]
+	check("reader: the event limit is said", error.contains(str(Reader.MAX_EVENTS)), error)
+
+
+# Cut and flipped copies of a good file: always an answer. A script error would fail the run.
+func test_broken_files() -> void:
+	var good := midi({"drums": [[36, 0, 100], [38, 960, 1000]], "lead": [[60, 0, 480], [64, 480, 960]]},
+			func(file: MidiFile) -> void:
+				file.add_tempo(0, 500000)
+				file.add_marker(0, "é ü"))
+	var bad := 0
+	var total := 0
+	for size in good.size():
+		var result := Import.convert(good.slice(0, size), {"catalog": catalog})
+		total += 1
+		bad += 0 if not result["ok"] and result["error"] != "" else 1
+	check("broken: every cut file is refused with a message", bad == 0, "%d of %d" % [bad, total])
+	var random := RandomNumberGenerator.new()
+	random.seed = 11
+	bad = 0
+	var started := Time.get_ticks_msec()
+	for i in 1500:
+		var bytes := good.duplicate()
+		for flip in random.randi_range(1, 4):
+			bytes[random.randi_range(8, bytes.size() - 1)] = random.randi_range(0, 255)
+		var result := Import.convert(bytes, {"catalog": catalog})
+		if not result.has("ok") or (not result["ok"] and String(result["error"]).is_empty()):
+			bad += 1
+	check("broken: flipped bytes give an answer", bad == 0 and Time.get_ticks_msec() - started < 120000,
+			"%d bad, %d ms" % [bad, Time.get_ticks_msec() - started])
+
+
+func test_four_on_the_floor() -> void:
+	var drums := {"kick": [], "snare": [], "hat": []}
+	for bar in 4:
+		for i in 4:
+			drums["kick"].append([0, bar * BAR + i * 960, bar * BAR + i * 960 + 120])
+		for i in 8:
+			drums["hat"].append([0, bar * BAR + i * 480, bar * BAR + i * 480 + 60, 100 if i % 2 == 0 else 50])
+		for i: int in [1, 3]:
+			drums["snare"].append([0, bar * BAR + i * 960, bar * BAR + i * 960 + 120])
+	var result := same_music("four on the floor: the same hits", drums, 4)
+	var lines := lines_of(result)
+	lines.sort()
+	check("four on the floor: reads like a cue", lines == [
+			"s(\"[~ snare]*2\")", "s(\"hat*8\").velocity(\"[0.787 0.394]*4\")", "s(\"kick*4\")"], str(lines))
+
+
+func test_cases() -> void:
+	var lead: Array = []
+	for i in 12:
+		lead.append([60 + i % 3, i * 320, (i + 1) * 320])
+	var result := same_music("triplets", {"lead": lead}, 1)
+	check("triplets: written as such", lines_of(result) == ["note(\"[c4 c#4 d4]*4\").s(\"lead\")"], str(lines_of(result)))
+
+	var pad: Array = []
+	for i in 2:
+		for key: int in [[48, 52, 55], [53, 57, 60]][i]:
+			pad.append([key, i * 2 * BAR, (i * 2 + 2) * BAR])
+	result = same_music("held chords over two bars each", {"pad": pad}, 4)
+	check("held chords: a chord each, slowed", lines_of(result) == ["note(\"[[c3,e3,g3] [f3,a3,c4]]/4\").s(\"pad\")"],
+			str(lines_of(result)))
+
+	result = same_music("a melody over the bar line", {"lead": [[67, 0, 2880], [69, 2880, 4800], [71, 4800, 5760],
+			[72, 5760, 7680], [74, 7680, 11520]]}, 3)
+	check("a melody over the bar line: one sequence", lines_of(result)
+			== ["note(\"[[g4@3 a4@2 b4 c5@2]@2 d5]/3\").s(\"lead\")"], str(lines_of(result)))
+
+	var waltz: Array = []
+	for bar in 4:
+		for i in 3:
+			waltz.append([48 if i == 0 else 55, bar * 2880 + i * 960, bar * 2880 + i * 960 + 960])
+	result = same_music("3/4", {"bass": waltz}, 4, {}, 2880,
+			func(file: MidiFile) -> void: file.add_time_signature(0, 3, 4))
+	check("3/4: the meter is in the tempo line", String(result["source"]).contains("tempo 120 3/4\n")
+			and lines_of(result) == ["note(\"c3 g3 g3\").s(\"bass\")"], str(result["source"]))
+
+	var six: Array = []
+	for i in 6:
+		six.append([60 + i, i * 480, i * 480 + 480])
+	result = same_music("6/8", {"lead": six}, 1, {}, 2880,
+			func(file: MidiFile) -> void:
+				file.add_time_signature(0, 6, 8)
+				file.add_tempo(0, 500000))
+	check("6/8: the beats are eighths", String(result["source"]).contains("tempo 240 6/8\n"), str(result["source"]))
+
+	same_music("overlapping voices", {"lead": [[72, 0, 3840], [60, 0, 960], [62, 960, 1920], [64, 1920, 2880],
+			[65, 2880, 4800], [67, 4800, 7680]]}, 2)
+
+	var stabs: Array = []
+	for i in 8:
+		stabs.append([36, i * 480, i * 480 + 240])
+	result = same_music("staccato", {"bass": stabs}, 1)
+	check("staccato: legato() and no rests", lines_of(result) == ["note(\"c2*8\").legato(0.5).s(\"bass\")"],
+			str(lines_of(result)))
+
+	var accents: Array = []
+	for bar in 4:
+		for i in 4:
+			accents.append([60, bar * BAR + i * 960, bar * BAR + i * 960 + 960, 30 + bar * 20 + i * 5])
+	same_music("velocities that change", {"lead": accents}, 4)
+
+	# A DAW ends notes a few ticks early and a recording starts them a little late.
+	var loose: Array = []
+	for i in 16:
+		loose.append([60 + i % 4, i * 480 + (i % 3) * 4, i * 480 + 470])
+	var out := Import.convert(midi({"lead": loose}), {"catalog": catalog})
+	check("nearly on the grid is on it", out["ok"] and lines_of(out) == ["note(\"<[c4 c#4 d4 d#4]*2>\").s(\"lead\")"]
+			or lines_of(out) == ["note(\"[c4 c#4 d4 d#4]*2\").s(\"lead\")"], str(out["error"]) + str(lines_of(out)))
+
+
+func test_sections() -> void:
+	var lead: Array = []
+	for bar in 8:
+		lead.append([60 + bar % 2 if bar < 4 else 72, bar * BAR, bar * BAR + 1920])
+	var bytes := midi({"lead": lead}, func(file: MidiFile) -> void:
+		file.add_tempo(0, 600000)
+		file.add_marker(0, "Explore the Cave!")
+		file.add_marker(4 * BAR, "state")
+		file.add_tempo(4 * BAR, 428571)
+		file.add_tempo(7 * BAR + 960, 300000))
+	var result := Import.convert(bytes, {"catalog": catalog})
+	var source: String = result["source"]
+	check("sections: states, names, tempos, transitions", result["ok"] and source.contains("\ntempo 100\n")
+			and source.contains("state explore_the_cave:\n") and source.contains("state state_part tempo 140:\n")
+			and source.contains("transition explore_the_cave -> state_part on bar\n")
+			and source.contains("transition state_part -> explore_the_cave on bar\n"), str(result))
+	check("sections: a change of tempo inside one is said", "\n".join(PackedStringArray(result["warnings"])).contains("tempo changes inside state 'state_part'"),
+			str(result["warnings"]))
+	var want := {"lead": lead}
+	var detail := difference(played(source, "explore_the_cave", 4), wanted(want, 0, 4 * BAR)) \
+			+ difference(played(source, "state_part", 4), wanted(want, 4 * BAR, 8 * BAR))
+	check("sections: each state has its own bars", detail.is_empty(), detail + source)
+	check("sections: bars that repeat are written once", source.contains("note(\"<c4 c#4>\").legato(0.5)")
+			and source.contains("note(\"c5\").legato(0.5)"), source)
+
+	# A glide into a tempo: the tempo that holds longest wins.
+	var glided := Import.convert(midi({"lead": lead}, func(file: MidiFile) -> void:
+			file.add_tempo(0, 500000)
+			for i in 8:
+				file.add_tempo(i * 480, 500000 - i * 8000)
+			file.add_tempo(BAR, 428571)), {"catalog": catalog})
+	check("sections: a glide ends on its tempo", String(glided["source"]).contains("\ntempo 140\n"), str(glided["source"]).left(300))
+
+	# A marker off the bar line, one name twice, a note over the section's end, bars before the first.
+	bytes = midi({"pad": [[60, 0, 3 * BAR]]}, func(file: MidiFile) -> void:
+		file.add_marker(BAR + 100, "loop")
+		file.add_marker(2 * BAR, "loop"))
+	result = Import.convert(bytes, {"catalog": catalog})
+	source = result["source"]
+	var said := str(result["warnings"])
+	check("sections: odd markers", result["ok"] and source.contains("state start:") and source.contains("state loop:")
+			and source.contains("state loop_2:") and source.contains("silence") and said.contains("not at a bar line")
+			and said.contains("cut there"), source + said)
+
+
+# A full loop as a DAW has it: must come out exactly, within the cue's limits.
+func test_full_band() -> void:
+	var tracks := {"kick": [], "snare": [], "hat": [], "bass": [], "pad": [], "lead": []}
+	for bar in 8:
+		var t := bar * BAR
+		var root_key: int = [36, 41, 43, 36][bar % 4]
+		for i in 4:
+			tracks["kick"].append([0, t + i * 960, t + i * 960 + 60])
+		for i in 16:
+			tracks["hat"].append([0, t + i * 240, t + i * 240 + 60, 100 if i % 4 == 0 else 70])
+		for i: int in [1, 3]:
+			tracks["snare"].append([0, t + i * 960, t + i * 960 + 60])
+		for i in 8:
+			tracks["bass"].append([root_key, t + i * 480, t + i * 480 + 480])
+		for key: int in [root_key + 24, root_key + 28, root_key + 31]:
+			tracks["pad"].append([key, t, t + BAR, 80])
+		for i in 8:
+			tracks["lead"].append([root_key + 36 + [0, 3, 7, 10, 12, 10, 7, 3][(i + bar) % 8], t + i * 480, t + i * 480 + 480])
+	var result := same_music("a full band over eight bars", tracks, 8)
+	check("a full band: nothing is simplified", result["ok"] and not str(result["warnings"]).contains("evened"), str(result["warnings"]))
+
+
+func test_long_lines() -> void:
+	# Sixteen different bars: a line for each.
+	var notes: Array = []
+	for i in 64:
+		notes.append([48 + i % 37, i * 960, (i + 1) * 960])
+	var result := same_music("16 different bars", {"lead": notes}, 16)
+	check("16 different bars: cat() with a bar to a line", String(result["source"]).contains("cat(\n    note(\""), result["source"])
+	# The same with a note over every other bar line, four bars at a time.
+	notes = []
+	for i in 32:
+		var on := i * 1920 + (960 if i % 2 == 1 else 0)
+		notes.append([48 + i, on, on + (2880 if i % 4 == 1 else 960)])
+	result = same_music("16 bars with ties", {"lead": notes}, 16)
+	var longest := 0
+	for line: String in String(result["source"]).split("\n"):
+		longest = maxi(longest, line.length())
+	check("16 bars with ties: seq() of four bars to a line", String(result["source"]).contains("seq(\n    note(\"")
+			and String(result["source"]).contains(".slow(16)") and longest < 140, result["source"])
+
+
+func test_drum_keys_and_options() -> void:
+	var bytes := midi({"drums": [[36, 0, 9], [46, 960, 999], [49, 1920, 1999], [45, 2880, 2999], [70, 3000, 3009]]})
+	var result := Import.convert(bytes, {"catalog": catalog})
+	var said := str(result["warnings"])
+	check("drums: open hat rings, others go to the nearest and are said", result["ok"]
+			and "s(\"~ hat ~ ~\").decay(0.4)" in lines_of(result) and said.contains("key 49") and said.contains("key 45")
+			and said.contains("key 70"), str(lines_of(result)) + said + result["error"])
+
+	bytes = midi({"Synth A": [[60, 0, BAR]], "Synth B": [[40, 0, BAR]]})
+	result = Import.convert(bytes, {"catalog": catalog, "map": {"Synth A": "arp"}})
+	check("options: map, and register for the rest", result["ok"] and "note(\"c4\").s(\"arp\")" in lines_of(result)
+			and "note(\"e2\").s(\"bass\")" in lines_of(result), str(lines_of(result)))
+	result = Import.convert(bytes, {"catalog": catalog, "map": {"Synth B": ""}})
+	check("options: a track left out", result["ok"] and lines_of(result).size() == 1, str(lines_of(result)))
+	result = Import.convert(bytes, {"catalog": catalog, "tracks": ["Synth B"]})
+	check("options: only these tracks", result["ok"] and lines_of(result) == ["note(\"e2\").s(\"bass\")"], str(lines_of(result)))
+	result = Import.convert(bytes, {"catalog": catalog, "map": {"Synth C": "arp"}})
+	var other := Import.convert(bytes, {"catalog": catalog, "map": {"Synth A": "gong"}})
+	check("options: unknown names are errors", not result["ok"] and String(result["error"]).contains("Synth A, Synth B")
+			and not other["ok"] and String(other["error"]).contains("gong"), result["error"] + other["error"])
+
+	var chord: Array = []
+	for key in range(60, 67):
+		chord.append([key, 0, BAR])
+	result = Import.convert(midi({"pad": chord}), {"catalog": catalog})
+	check("more notes than voices is said", result["ok"] and str(result["warnings"]).contains("voices"), str(result["warnings"]))
+	result = Import.convert(midi({"drums": [[36, 0, 9]], "lead": [[1, 0, BAR]]}), {"catalog": catalog})
+	check("keys below the first octave are numbers", "note(\"1\").s(\"lead\")" in lines_of(result), str(lines_of(result)))
+
+
+func test_refusals() -> void:
+	var random := RandomNumberGenerator.new()
+	random.seed = 3
+	var loose: Array = []
+	for i in 64:
+		var on := i * 960 + random.randi_range(0, 900)
+		loose.append([60 + i % 12, on, on + 30])
+	var result := Import.convert(midi({"lead": loose}), {"catalog": catalog})
+	var error: String = result["error"]
+	check("refuses free playing, saying where and what to do", not result["ok"] and result["source"] == ""
+			and error.contains("off the grid") and error.contains("bar ") and error.contains("'lead'")
+			and error.contains("Quantize"), error)
+
+	var triplets := midi({"lead": [[60, 0, 320], [62, 320, 640], [64, 640, 960]]})
+	result = Import.convert(triplets, {"catalog": catalog, "grid": "straight"})
+	var free := Import.convert(triplets, {"catalog": catalog, "grid": 12})
+	var wrong := Import.convert(triplets, {"catalog": catalog, "grid": "swing"})
+	check("grid: straight refuses triplets, 12 steps takes them", not result["ok"] and free["ok"] and not wrong["ok"]
+			and String(wrong["error"]).contains("swing"), str([result["error"], free["error"], wrong["error"]]))
+
+	var stray: Array = [[60, 1150, 1200]]
+	for i in 40:
+		stray.append([62, BAR + i * 480, BAR + i * 480 + 480])
+	result = Import.convert(midi({"lead": stray}), {"catalog": catalog})
+	check("a stray note is moved and said", result["ok"] and str(result["warnings"]).contains("moved onto it"), str(result["warnings"]) + result["error"])
+
+	result = Import.convert(midi({"lead": [[60, 0, BAR], [62, BAR, BAR * 2]]}, func(file: MidiFile) -> void:
+		file.add_time_signature(0, 4, 4)
+		file.add_time_signature(BAR, 3, 4)), {"catalog": catalog})
+	check("refuses a change of meter", not result["ok"] and String(result["error"]).contains("3/4 at bar 2"), result["error"])
+	var piles: Array = []
+	for i in 60:
+		piles.append([30 + i, 0, BAR + i * 240])
+	result = Import.convert(midi({"lead": piles}), {"catalog": catalog, "grid": 16})
+	check("refuses more overlapping notes than a cue holds", result["ok"] or String(result["error"]) != "", str(result))
+
+	# Past the limits as it reads best: written with legato() instead, the same music.
+	var heavy: Array = []
+	for bar in 4:
+		for i in 12:
+			var on := bar * BAR + i * 240
+			heavy.append([40 + i + bar, on, mini(on + 240 * (5 + i % 4), 4 * BAR)])
+	result = same_music("a heavy part is written compactly, the same notes", {"lead": heavy}, 4)
+	check("a heavy part says how it was written", str(result["warnings"]).contains("legato()"), str(result["warnings"]))
+	result = Import.convert(midi({"lead": []}), {"catalog": catalog})
+	check("refuses a file without notes", not result["ok"] and String(result["error"]).contains("no notes"), result["error"])
+
+
+func test_random_songs() -> void:
+	var random := RandomNumberGenerator.new()
+	var bad := ""
+	var evened := 0
+	var heavy := 0
+	for song in RANDOM_SONGS:
+		random.seed = 1000 + song
+		var bars: int = [1, 2, 3, 4, 8, 12][random.randi_range(0, 5)]
+		var tracks := {}
+		var names: Array = ["kick", "hat", "bass", "lead", "pad"]
+		for i in random.randi_range(1, 3):
+			var instrument: String = names.pop_at(random.randi() % names.size())
+			var steps: Array = [[4, 8, 16], [3, 6, 12]][random.randi_range(0, 1)]
+			var notes: Array = []
+			var busy := {}   # key -> where it is free again
+			# A few bars that repeat, or all different.
+			var period := bars if random.randf() < 0.5 else 1 + random.randi() % bars
+			var seeds := random.randi()
+			for bar in bars:
+				var local := RandomNumberGenerator.new()
+				local.seed = seeds + bar % period
+				var step: int = BAR / steps[local.randi_range(0, 2)]
+				for at in range(bar * BAR, (bar + 1) * BAR, step):
+					if local.randf() > 0.45:
+						continue
+					var drums := catalog.role(instrument) == "drums"
+					var velocity: int = 102 if local.randf() < 0.7 else [40, 70, 127][local.randi_range(0, 2)]
+					var length: int = step * int([1, 1, 2, 3, 7][local.randi_range(0, 4)])
+					for n in (1 if drums or local.randf() < 0.8 else 3):
+						var key := 36 if drums else 48 + local.randi_range(0, 11) + n * 12
+						if drums:
+							length = 60
+						var off := mini(at + length, bars * BAR)
+						if int(busy.get(key, 0)) <= at:
+							busy[key] = off
+							notes.append([key, at, off, velocity])
+			if not notes.is_empty():
+				tracks[instrument] = notes
+		if tracks.is_empty():
+			continue
+		var file_tracks := {}
+		for instrument: String in tracks:
+			if catalog.role(instrument) == "drums":
+				(file_tracks.get_or_add("drums", []) as Array).append_array(tracks[instrument].map(
+						func(note: Array) -> Array: return [36 if instrument == "kick" else 42] + note.slice(1)))
+			else:
+				file_tracks[instrument] = tracks[instrument]
+		var result := Import.convert(midi(file_tracks), {"catalog": catalog})
+		# A song too busy for the cue's limits is refused with that said, which a few may be.
+		if not result["ok"] and String(result["error"]).contains("E_LIMIT"):
+			heavy += 1
+			continue
+		var detail: String = result["error"]
+		if result["ok"]:
+			# The file ends with its last note, so the last bars can be fewer than were drawn.
+			var got := played(result["source"], "main", _bars(tracks))
+			var want := wanted(tracks)
+			if "\n".join(PackedStringArray(result["warnings"])).contains("evened out"):
+				evened += 1
+				for note: Array in got + want:
+					note[4] = 0
+			detail = difference(got, want)
+		if not detail.is_empty():
+			bad = "song %d: %s\n%s" % [song, detail, result["source"]]
+			break
+	check("%d random songs play their notes" % RANDOM_SONGS, bad.is_empty(), bad)
+	check("random songs keep their velocities and fit a cue but for the heaviest", evened <= RANDOM_SONGS / 5
+			and heavy <= RANDOM_SONGS / 10, "%d evened out, %d too heavy" % [evened, heavy])
+	print("random songs: %d evened out, %d too heavy" % [evened, heavy])
+
+
+# The bars an import of these notes has.
+func _bars(tracks: Dictionary) -> int:
+	var end := 0
+	for instrument: String in tracks:
+		for note: Array in tracks[instrument]:
+			end = maxi(end, note[1] + 1 if catalog.role(instrument) == "drums" else note[2])
+	return ceili(float(end) / BAR)
+
+
+# A cue, rendered to a MIDI file, imported again.
+func test_round_trip() -> void:
+	var source := """tempo 120
+state calm:
+  s("kick*4")
+  s("hat*8").velocity(0.5)
+  s("~ snare ~ snare")
+  note("40 43 40 [45 47]").s("bass")
+state tense tempo 140:
+  s("kick*4")
+  n("0 3 7 12").s("lead").legato(0.5)
+  note("[c4,e4,g4]").s("pad")
+"""
+	var scenario := {"duration_cycles": 4, "tail_sec": 0, "sample_rate": 8000,
+			"events": [{"at": 1, "set_state": "tense"}]}
+	var first: Dictionary = RendererScript.render(source, scenario, catalog)
+	var file: MidiFile = MidiExportScript.build(first, catalog, "trip")["file"]
+	var result := Import.convert(file.to_bytes(), {"catalog": catalog})
+	check("round trip: imports", result["ok"], result["error"])
+	if not result["ok"]:
+		return
+	var detail := ""
+	for state: Array in [["calm", "calm", 2], ["tense", "tense", 2]]:
+		var original := played(source, state[0], state[2])
+		# The export cuts a note where the same key starts again, and a render stops at its end.
+		detail += difference(played(result["source"], state[1], state[2]), original, 3)
+	check("round trip: the same notes and states", detail.is_empty()
+			and String(result["source"]).contains("state tense tempo 140:"), detail + "\n" + result["source"])
+
+
+func test_command_line() -> void:
+	var midi_path := DIR.path_join("in.mid")
+	var file := FileAccess.open(midi_path, FileAccess.WRITE)
+	file.store_buffer(midi({"Low": [[36, 0, BAR]]}))
+	file.close()
+	var out := DIR.path_join("out.cue")
+	var done: Dictionary = Import.run(PackedStringArray([midi_path, "--out", out, "--map", "Low=pad", "--grid", "straight"]))
+	var line: Variant = JSON.parse_string(done["lines"][0]) if done["lines"].size() == 1 else null
+	check("command line: writes the cue and one JSON line", done["exit_code"] == 0 and line is Dictionary and line["ok"]
+			and FileAccess.get_file_as_string(out).contains("note(\"c2\").s(\"pad\")"), str(done))
+	done = Import.run(PackedStringArray([midi_path, "--out", out]))
+	var forced: Dictionary = Import.run(PackedStringArray([midi_path, "--out", out, "--force"]))
+	check("command line: keeps an existing file unless told", done["exit_code"] == 2 and String(done["error"]).contains("--force")
+			and forced["exit_code"] == 0 and FileAccess.get_file_as_string(out).contains(".s(\"bass\")"), str([done, forced]))
+	done = Import.run(PackedStringArray([midi_path]))
+	var missing: Dictionary = Import.run(PackedStringArray([DIR.path_join("no.mid"), "--out", out]))
+	var refused: Dictionary = Import.run(PackedStringArray([midi_path, "--out", DIR.path_join("x.cue"), "--map", "Low=none"]))
+	check("command line: exit codes", done["exit_code"] == 2 and missing["exit_code"] == 2 and refused["exit_code"] == 1
+			and JSON.parse_string(refused["lines"][0])["ok"] == false and not FileAccess.file_exists(DIR.path_join("x.cue")),
+			str([done, missing, refused]))
+
+
+func test_dialog() -> void:
+	var midi_path := DIR.path_join("dock.mid")
+	var file := FileAccess.open(midi_path, FileAccess.WRITE)
+	file.store_buffer(midi({"Low": [[36, 0, BAR]], "drums": [[36, 0, 9]]}))
+	file.close()
+	var panel := PanelScript.new()
+	panel.recovery_dir = DIR.path_join("recovery")
+	root.add_child(panel)
+	var button: Button = null
+	for child: Node in panel.get_child(0).get_children():
+		if child is Button and child.text == "Import MIDI...":
+			button = child
+	check("dock: has Import MIDI...", button != null)
+	if button == null:
+		panel.free()
+		return
+	button.pressed.emit()
+	var dialog: Node = panel.midi_import
+	check("dock: asks for a .mid file", dialog != null and dialog.open_dialog != null and dialog.open_dialog.visible)
+	dialog.open_dialog.hide()
+	dialog.load_midi(midi_path)
+	check("dock: shows tracks, preview and grid", dialog.choices.size() == 2 and dialog.preview.text.contains("s(\"kick\")")
+			and not dialog.dialog.get_ok_button().disabled and dialog.choices[0].get_item_text(dialog.choices[0].selected) == "bass",
+			dialog.preview.text)
+	var choice: OptionButton = dialog.choices[0]
+	for i in choice.item_count:
+		if choice.get_item_text(i) == "pad":
+			choice.select(i)
+			choice.item_selected.emit(i)
+	check("dock: the preview follows the instrument", dialog.preview.text.contains(".s(\"pad\")"), dialog.preview.text)
+	var saved: Array = []
+	panel.file_saved.connect(func(path: String) -> void: saved.append(path))
+	var out := DIR.path_join("dock.cue")
+	dialog.save_to(out)
+	check("dock: saves and opens the cue", saved == [out] and panel.current_entry() != null
+			and panel.current_entry().doc.path == out and FileAccess.get_file_as_string(out) == dialog.preview.text)
+	panel.current_entry().editor.code.insert_text_at_caret("// mine\n")
+	var before := FileAccess.get_file_as_string(out)
+	dialog.save_to(out)
+	check("dock: unsaved work is not replaced", FileAccess.get_file_as_string(out) == before
+			and panel.current_entry().editor.get_text().contains("// mine") and saved.size() == 1
+			and dialog.message.text.contains("unsaved"), dialog.message.text)
+
+	var broken := FileAccess.open(midi_path, FileAccess.WRITE)
+	broken.store_string("no midi")
+	broken.close()
+	dialog.load_midi(midi_path)
+	check("dock: a refusal is shown and cannot be saved", dialog.dialog.get_ok_button().disabled
+			and dialog.message.text.contains("MThd") and dialog.preview.text == "", dialog.message.text)
+	panel.shutdown()
+	panel.queue_free()
+	await process_frame
+	await process_frame

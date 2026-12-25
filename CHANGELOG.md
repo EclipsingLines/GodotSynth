@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- MIDI import: **Import MIDI...** in the **Cue** dock and `tools/cue_import_midi.gd` turn a `.mid` from a DAW into a readable `.cue` with the same notes: a state per marker, a line per voice and drum, instruments chosen by track, and a clear refusal for music that is not on a grid. `CueMidiImport` and `SynthMidiReader` do it from a script. See [Import a MIDI file](docs/midi.md#import-a-midi-file-as-a-cue) (`tests/test_midi_import.gd`).
 - Drum kits: `SynthDrumKitConfiguration` plays a whole kit as one sound, the note picking the drum. Each `SynthDrumKitPiece` has its key, level and pan, and choke groups let a closed hat cut the open one, on the exact sample. `presets/drums/drum_kit.tres` is a kit on the General MIDI keys.
 - `CuePlayer.tape_stop(seconds)`: the music winds down like a record that is switched off, then the player stops and emits `tape_stopped`.
 - `stop B` on a cue `transition`: the old state winds down over the last `B` bars before the switch, and the new one starts at full speed.

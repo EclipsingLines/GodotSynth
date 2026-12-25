@@ -5,7 +5,7 @@ title: MIDI
 
 # MIDI
 
-Two things go over MIDI: what a cue played can be written to a file for a DAW, and a MIDI keyboard can play a synth. Importing MIDI files is not supported.
+What a cue played can be written to a MIDI file for a DAW, a MIDI file can be imported as a cue, and a MIDI keyboard can play a synth.
 
 ## Export a cue to a MIDI file
 
@@ -75,6 +75,71 @@ midi.save("user://note.mid")
 - Fades, crossfades, ducks and bound `gain`: notes of a state that is fading are written at their own velocity.
 - Notes of a layer that is off. Notes of a silent instrument such as `marker`.
 - `detune`, `pan`, filters and every other control, and the sounds themselves: a DAW plays the file with its own instruments.
+
+## Import a MIDI file as a cue
+
+A song or a loop from a DAW becomes a `.cue` that plays the same notes with the synth's instruments, ready to be edited by hand. In the editor, press **Import MIDI...** in the **Cue** dock: pick the file, choose an instrument for each track and, if needed, the grid, read the preview and the notes on what was changed, then **Save as...**. The saved cue opens in the dock. A cue with unsaved changes in the dock is not written over.
+
+On the command line, with the `song.mid` of the export example above, from the repository root:
+
+```
+godot --headless --path project -s ../tools/cue_import_midi.gd -- res://song.mid --out res://imported.cue
+```
+
+It prints one JSON line with `out`, `warnings` and `tracks` (or `error`). It exits with 1 when the music cannot be written as a cue and with 2 on bad usage. It does not overwrite a file unless given `--force`.
+
+| Option | Meaning |
+|---|---|
+| `--map "Track=bass"` | The instrument for a track, by the track's name. `Track=none` leaves it out. Repeat for more tracks. |
+| `--grid` | `auto` (default), `straight`, `triplet`, or a number of steps per bar, such as `16`. |
+| `--catalog file.json` | Instruments of your own catalog. |
+
+From a script:
+
+```gdscript
+var result := CueMidiImport.convert_file("res://song.mid", {"map": {"bass": "bass"}})
+if result.ok:
+	print(result.source)
+	for warning: String in result.warnings:
+		print(warning)
+else:
+	print(result.error)
+```
+
+`SynthMidiReader` is the reader underneath, for a file's notes as data:
+
+```gdscript
+var midi := SynthMidiReader.read_file("res://song.mid")
+if midi.ok:
+	for track: Dictionary in midi.tracks:
+		print(track.name, ": ", track.notes.size(), " notes")
+```
+
+### What the cue looks like
+
+- One bar is one cycle. The tempo and the meter come from the file.
+- Each marker starts a state, named after its text, and the states get `transition ... on bar` in the order of the file. Without markers there is one state, `main`. A state loops and is as long as its section, so it goes to the next one only when the game asks.
+- A state with another tempo has it in its header.
+- Each track is one line or more: a line for each voice where notes overlap, and for drums a line for each drum. Bars that repeat are written once, different bars as `<...>`, or as `cat(...)` with a bar to a line. A note that sounds over a bar line makes the line one sequence over its bars, `[...]/4`.
+- Notes are put on the coarsest grid that holds them, bar by bar. Note names use flats when the file's key signature does.
+- Velocity is written as `velocity()`, one value per line where the file's velocities are within 4 of each other. Notes that end half or a quarter of the way to the next are written with `legato()`.
+
+### Which instrument
+
+A track called like an instrument gets it. Otherwise its name (bass, pad, chord, string, arp, pluck, lead, melody), then its General MIDI program, then its register decide: low notes are a bass, chords a pad, anything else a lead. A file of format 0 is split by channel.
+
+Channel 10 is drums, by General MIDI key: kick (35, 36), snare (38, 40), closed hat (42, 44) and open hat (46, with `decay(0.4)`). A drum instrument of your own catalog that is named for a key (`clap`, `rim`, `ride` and so on) gets it. Other keys go to the nearest of kick, snare and hat, and the warnings say which.
+
+### Limits
+
+- **Grid.** The import is for music on a grid. A note further than 1/192 of a bar from every grid is moved and reported; past 5 % of the notes the file is refused, with the worst bars. Quantize in the DAW and export again. The finest grids in 4/4 are 32nd notes and triplet 32nds; tuplets such as quintuplets do not fit.
+- **One meter.** A file that changes meter is refused. Where the tempo changes inside a section, the state plays at the tempo that holds longest there, and the warnings say so. Put a marker where the tempo changes.
+- **Sections.** A marker away from a bar line counts from the nearest one. A note that sounds past the end of its section is cut there.
+- **Left out.** Pitch bend, controllers (also the sustain pedal, so bake it into the note lengths first), program changes after the first, volume and pan.
+- **Drums** keep their place and velocity, not their length. A drum track mapped to a pitched instrument plays its key numbers as notes.
+- **Voices.** An instrument plays a few notes at once (4 on `pad` and `bass`, 6 on `lead`): past that the warnings say so.
+- **Size.** A cue has [limits](cue-language.html#10-safety-limits) on its length and on what it costs to play, and six or so busy lines in a state can reach them. A heavy file is first written with note lengths as `legato()` and fewer lines, which keeps the music, then with one velocity per line. If that is still too much, the import says so: add markers to make shorter sections, or import fewer tracks.
+- **Files.** Formats 0 and 1 with ticks per quarter note, up to 8 MB and 200000 events. A cue holds at most 512 bars and 20000 notes, and in practice far fewer.
 
 ## Play with a MIDI keyboard
 
