@@ -199,10 +199,10 @@ func recording() -> SynthSampleConfiguration:
 	return out
 
 # Notes of [on, off] on one track of `sound`, silenced at `at` (-1: not), then `later` notes queued.
-func silenced(sound: SynthConfiguration, notes: Array, at: int, later: Array = [], total: int = 44100) -> PackedVector2Array:
+func silenced(sound: SynthConfiguration, notes: Array, at: int, later: Array = [], total: int = 44100, voices: int = 4) -> PackedVector2Array:
 	var m := SynthOfflineMixer.new()
 	m.init(SR)
-	var t := m.add_track(sound, 4)
+	var t := m.add_track(sound, voices)
 	for n: Array in notes:
 		m.schedule_note(t, 69.0, 1.0, n[0], n[1])
 	if at >= 0:
@@ -232,6 +232,27 @@ func test_silence() -> void:
 	for i in range(10000, 44100):
 		off = maxf(off, absf(after[i].x - fresh[i].x))
 	check("a note asked for after it, on its frame, is untouched", off < 0.001 and loudest(after, 10000, 12000) > 0.05, str(off))
+	# The effects of a voice, with no master chain: the one voice there is plays the next note.
+	var voiced := make_config()
+	voiced.effect_chain = chain([echo()])
+	var reused := silenced(voiced, [[0, -1]], 10000, [[10000, 14000]], 44100, 1)
+	var unused := silenced(voiced, [], -1, [[10000, 14000]], 44100, 1)
+	off = 0.0
+	for i in range(10000, 44100):
+		off = maxf(off, absf(reused[i].x - unused[i].x))
+	check("the echoes of a voice's effects are cleared", off < 0.001 and loudest(unused, 15000, 30000) > 0.01, str(off))
+	# Mono: of two keys held, neither comes back, at once or when a later note ends.
+	var mono := make_config()
+	mono.voice_mode = SynthConfiguration.VOICE_MONO
+	var held := silenced(mono, [[0, -1], [2000, -1]], 10000)
+	var next := silenced(mono, [[0, -1], [2000, -1]], 10000, [[20000, 24000]])
+	check("held mono notes do not come back", loudest(held, 2000, 10000) > 0.05 and loudest(held, 10000, 44100) == 0.0
+			and loudest(next, 20000, 24000) > 0.05 and loudest(next, 30000, 44100) == 0.0,
+			"%f %f" % [loudest(held, 10000, 44100), loudest(next, 30000, 44100)])
+	# A stolen note that is still fading out, silenced 16 frames after the steal.
+	var stolen := silenced(make_config(), [[0, -1], [5000, -1]], 5016, [], 44100, 1)
+	check("a note that fades after a steal stops too", loudest(stolen, 4000, 5016) > 0.05 and loudest(stolen, 5016, 44100) == 0.0,
+			str(loudest(stolen, 5016, 44100)))
 	for row: Array in [["drum", SynthDrumConfiguration.new()], ["resonator", ResonatorSynthConfiguration.new()],
 			["formant", SynthFormantConfiguration.new()], ["one-shot recording", recording()]]:
 		var out := silenced(row[1], [[0, 8000]], 2000, [[20000, 28000]])
@@ -732,6 +753,27 @@ func check_player(at: Node) -> void:
 	check("not for NaN or below 0", not cp.tape_stop(NAN) and not cp.tape_stop(-1.0) and cp.is_playing())
 	cp.free()
 
+# The contexts of notes that schedule_silence() ends, sounding or held by a mono voice.
+func check_live_silence(at: Node) -> void:
+	for mode: int in [SynthConfiguration.VOICE_POLY, SynthConfiguration.VOICE_MONO]:
+		var synth := AudioSynthPlayer.new()
+		var sound := make_config()
+		sound.voice_mode = mode
+		synth.configuration = sound
+		at.add_child(synth)
+		var notes: Array[SynthNoteContext] = []
+		for pitch: int in [69, 72]:
+			notes.append(synth.get_context())
+			notes.back().note_on(pitch, 1.0)
+			await pause(at, 0.1)
+		var sounded := not notes[1].is_note_finished()
+		synth.schedule_silence()
+		await pause(at, 0.2)
+		check("live: the contexts of silenced %s notes read as finished" % ("mono" if mode == SynthConfiguration.VOICE_MONO else "poly"),
+				sounded and notes[0].is_note_finished() and notes[1].is_note_finished(),
+				"%s %s %s" % [sounded, notes[0].is_note_finished(), notes[1].is_note_finished()])
+		synth.free()
+
 # Live on the audio server: the sound falls and ends, on the node and through a host.
 func check_live(at: Node) -> void:
 	for hosted: bool in [false, true]:
@@ -878,9 +920,23 @@ func check_live_takeover(at: Node) -> void:
 				if is_instance_valid(p):
 					seen["voices"] = maxi(seen["voices"], p.get_active_voice_count())
 			await pause(at, 0.01), 0.02)
-	var step := max_step(out, 0, out.size())
 	check("change of cue in a wind-down: nothing of the old cue after it", seen["told"] and seen["voices"] == 0, str(seen))
-	check("and without a click", step > 0.0 and step < 0.067, str(step))
+	# The same with a note that is held, so that there is sound where the old cue is silenced:
+	# the last 5 ms of it have to be quiet already.
+	out = await heard(at, "tempo 480\nstate a:\n  note(\"69\").s(\"lead\").slow(8).legato(1)\nstate b:\n  s(\"~\")\ntransition a -> b on 3 bars stop 2\n",
+			func(cp: PlayerScript) -> void:
+		cp.play()
+		await pause(at, 0.08)
+		cp.set_state("b")
+		await pause(at, 0.85)
+		cp.change_source("tempo 480\nstate c:\n  s(\"~\")\n", {"at": "beat"})
+		await pause(at, 0.8), 0.02)
+	var last := out.size() - 1
+	while last > 0 and absf(out[last].x) < 1.0e-6:
+		last -= 1
+	var before := loudest(out, last - 3000, last - 1500)
+	var at_end := loudest(out, last - 220, last + 1)
+	check("and without a click", before > 0.1 and at_end < before * 0.5, "%f at the end, %f before" % [at_end, before])
 
 # tape_stop() and what else there is: a change that waits, an earlier cue, one-shots, stop().
 func check_live_others(at: Node) -> void:
@@ -944,6 +1000,7 @@ class InTree extends Node:
 	func _ready() -> void:
 		test.check_player(self)
 		await test.check_live(self)
+		await test.check_live_silence(self)
 		await test.check_live_sound(self)
 		await test.check_live_takeover(self)
 		await test.check_live_others(self)
