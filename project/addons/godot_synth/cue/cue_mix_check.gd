@@ -44,9 +44,11 @@ const MAX_CUT_DB := 12.0
 ## Room a suggested cut leaves when a sound has noise, which differs in every render: the peaks of
 ## 30 renders of the built-in drums were up to 1.7 dB apart (hat alone; kick, snare and hat 1.1).
 const NOISE_MARGIN_DB := 2.0
-## With noise in the mix, an overshoot smaller than this is information: it comes and goes from one
-## render to the next.
-const NOISE_DOUBT_DB := 0.5
+## With noise in the mix, an overshoot smaller than the room for noise may come and go from one
+## render to the next: then the players with noise are rendered this many times more.
+const DOUBT_RENDERS := 3
+## Peaks of renders closer together than this do not depend on the noise.
+const SAME_PEAK_DB := 0.05
 ## Most frames of one state (about 3 minutes at 44.1 kHz), and most frames of all its players
 ## together (about 270 MB of audio).
 const MAX_STATE_FRAMES := 1 << 23
@@ -188,6 +190,28 @@ static func has_warnings(result: Dictionary) -> bool:
 	return false
 
 
+## How many warnings, and what was left out: "no warnings in what was checked; 1 state not checked".
+static func summary(result: Dictionary) -> String:
+	var warnings := 0
+	var counts := {}
+	for finding: Dictionary in result["findings"]:
+		if finding["severity"] != "info":
+			warnings += 1
+		counts[finding["code"]] = int(counts.get(finding["code"], 0)) + 1
+	var left_out := PackedStringArray()
+	for kind: Array in [["state_not_checked", "state", "not checked"], ["state_partly_checked", "state", "only partly checked"],
+			["stinger_not_checked", "stinger", "not checked"], ["stinger_partly_checked", "stinger", "only partly checked"]]:
+		var count: int = counts.get(kind[0], 0)
+		if count > 0:
+			left_out.append("%d %s%s %s" % [count, kind[1], "" if count == 1 else "s", kind[2]])
+	var text := "no warnings" if warnings == 0 else "%d warning%s" % [warnings, "" if warnings == 1 else "s"]
+	if left_out.is_empty():
+		return text
+	if warnings == 0:
+		text += " in what was checked"
+	return text + "; " + ", ".join(left_out)
+
+
 ## The result in plain lines.
 static func report(result: Dictionary, file: String) -> Array[String]:
 	var lines: Array[String] = []
@@ -195,11 +219,7 @@ static func report(result: Dictionary, file: String) -> Array[String]:
 		for d: Dictionary in result["diagnostics"]:
 			lines.append("%s:%d: %s: %s" % [file, d.get("line", 0), d.get("severity", "error"), d.get("message", "")])
 		return lines
-	var warnings := 0
-	for finding: Dictionary in result["findings"]:
-		if finding["severity"] != "info":
-			warnings += 1
-	lines.append("%s: %s" % [file, "no warnings" if warnings == 0 else "%d warning%s" % [warnings, "" if warnings == 1 else "s"]])
+	lines.append("%s: %s" % [file, summary(result)])
 	for finding: Dictionary in result["findings"]:
 		var where := "line %d: " % finding["line"] if int(finding["line"]) > 0 else ""
 		lines.append("  %s: %s%s" % [finding["severity"], where, finding["message"]])
@@ -237,11 +257,17 @@ class _Track:
 	var raw := PackedVector2Array()
 	var soft: bool = false
 	var noisy: bool = false               # renders differently every time
+	var bed: bool = false                 # of the state under a stinger
 	var peak: float = 0.0
 	var stolen: int = 0
 	var bad: int = 0
 	var held: int = 0                     # most notes held at once
 	var render_usec: int = 0
+	# What it takes to render it again.
+	var config: SynthConfiguration
+	var events: Array
+	var performance: Dictionary
+	var scale: float = 1.0
 
 
 class _Check:
@@ -365,6 +391,15 @@ class _Check:
 			out.append(other)
 		return out
 
+	# "danger = 1": the values a variant gives the params that the layers of the state go by.
+	func _setting(state: String, params: Dictionary) -> String:
+		var parts := PackedStringArray()
+		for layer: Dictionary in (compiled.get("layers", {}) as Dictionary).get(state, []):
+			var part := "%s = %s" % [layer["param"], String.num(params[layer["param"]]).trim_suffix(".0")]
+			if not part in parts:
+				parts.append(part)
+		return ", ".join(parts)
+
 	func _intro_bars(state: String) -> int:
 		return int((compiled.get("sections", {}) as Dictionary).get(state, {}).get("intro", {}).get("bars", 0))
 
@@ -431,8 +466,8 @@ class _Check:
 		return out
 
 	# The bars after the intro that hold everything the recorded notes hold: each set of notes a
-	# player starts together, at its place in the bar, has come at least once, and so has the most
-	# notes that all players start at each place.
+	# player starts together, at its place in the bar, has come at least once, and so have each set of
+	# players that start together there and the most notes started there.
 	func _bars_needed(performance: Dictionary) -> int:
 		var bar_frames: PackedInt64Array = performance["bar_frames"]
 		var onsets := {}   # frame -> {track: what it starts there}
@@ -460,6 +495,12 @@ class _Check:
 			var length := maxi(1, bar_frames[bar + 1] - bar_frames[bar])
 			var place := roundi(96.0 * float(frame - bar_frames[bar]) / float(length))
 			var count := 0
+			var players: Array = (onsets[frame] as Dictionary).keys()
+			players.sort()
+			var group_key := "%d %s" % [place, ",".join(players)]
+			if not seen.has(group_key):
+				seen[group_key] = true
+				needed = bar - intro + 1
 			for track: String in onsets[frame]:
 				var together: Array = onsets[frame][track]
 				together.sort()
@@ -506,6 +547,10 @@ class _Check:
 			error = "cannot initialize the offline mixer at %d Hz" % sample_rate
 			return null
 		track.held = _held(events)
+		track.config = config
+		track.events = events
+		track.performance = performance
+		track.scale = scale
 
 		var raw := PackedVector2Array()
 		var usec := 0
@@ -543,6 +588,47 @@ class _Check:
 		track.raw = raw
 		track.peak = peak
 		return track
+
+	static func _copy(track: _Track) -> _Track:
+		var copy := _Track.new()
+		for property: Dictionary in copy.get_property_list():
+			if property["usage"] & PROPERTY_USAGE_SCRIPT_VARIABLE:
+				copy.set(property["name"], track.get(property["name"]))
+		return copy
+
+	# The track rendered once more, with new noise.
+	func _render_again(track: _Track, frames: int) -> _Track:
+		var length := mini(frames, track.raw.size())
+		var own := track.config.headroom_db
+		track.config.headroom_db = 24.0
+		var mixer := _mixer(track.config, track.group, track.instrument, track.events, track.performance)
+		track.config.headroom_db = own
+		var again := _Track.new()
+		again.soft = track.soft
+		var raw := PackedVector2Array()
+		while raw.size() < length and not _stopped():
+			raw.append_array(mixer.render(mini(CHUNK, length - raw.size())))
+		for from: int in range(0, raw.size(), CHUNK):
+			if _stopped():
+				break
+			for i: int in range(from, mini(from + CHUNK, raw.size())):
+				raw[i] *= track.scale
+		again.raw = raw
+		return again
+
+	# The peaks of the sum in further renders, up to the first that is not over full scale.
+	func _peaks_again(tracks: Array[_Track], frames: int) -> PackedFloat64Array:
+		var peaks := PackedFloat64Array()
+		for n: int in DOUBT_RENDERS:
+			var renewed: Array[_Track] = []
+			for track: _Track in tracks:
+				renewed.append(_render_again(track, frames) if track.noisy else track)
+				if _stopped():
+					return peaks
+			peaks.append(_peak(_sum(renewed, frames), 0))
+			if peaks[-1] <= CLIP_LIMIT:
+				break
+		return peaks
 
 	# A mixer with one player that has the events scheduled.
 	func _mixer(config: SynthConfiguration, group: String, instrument: String, events: Array, performance: Dictionary) -> SynthOfflineMixer:
@@ -771,7 +857,8 @@ class _Check:
 		if bars < wanted:
 			var message := 'State "%s" is too long to check as a whole (a slow tempo, a long intro or many instruments): ' % state
 			message += "not checked at all." if bars == 0 else "only its first %d of %d bars are checked." % [bars, wanted]
-			_add("long/" + state, 0.0, "info", "too_long", line, state, "", message)
+			_add("long/" + state, 0.0, "warning" if bars == 0 else "info",
+					"state_not_checked" if bars == 0 else "state_partly_checked", line, state, "", message)
 			if bars == 0:
 				return
 
@@ -802,7 +889,7 @@ class _Check:
 			loudest = maxf(loudest, peak)
 			var label := 'State "%s"' % state
 			if i > 0:
-				label += " with its layers on" if has_layers else " with its params up"
+				label += " with its layers on (%s)" % _setting(state, variants[i]) if has_layers else " with its params up"
 			_judge_tracks(tracks, state, label)
 			if peak > CLIP_LIMIT:
 				_judge_clipping("clipping/%s/%d" % [state, maxi(0, i - 1)], tracks, mix, peak, state, label)
@@ -879,14 +966,16 @@ class _Check:
 		var players := maxi(1, maxi(_players(state).size(), _players("stingers").size()))
 		var room := mini(MAX_STATE_FRAMES, MAX_TRACK_FRAMES / players)
 		span = Vector2(0.0, 0.5)
-		var base := _sum(_tracks(state, performances[most], mini(longest, room), {}, {}), mini(longest, room))
+		var under_tracks := _tracks(state, performances[most], mini(longest, room), {}, {})
+		var base := _sum(under_tracks, mini(longest, room))
 		for i: int in names.size():
 			if _stopped():
 				return
 			span = Vector2(0.5 + 0.5 * i / names.size(), 0.5 + 0.5 * (i + 1) / names.size())
-			_check_stinger(names[i], state, performances[i], base, room)
+			_check_stinger(names[i], state, performances[i], under_tracks, base, room)
 
-	func _check_stinger(name: String, state: String, performance: Dictionary, base: PackedVector2Array, room: int) -> void:
+	func _check_stinger(name: String, state: String, performance: Dictionary,
+			under_tracks: Array[_Track], base: PackedVector2Array, room: int) -> void:
 		var bar_frames: PackedInt64Array = performance["bar_frames"]
 		var start: float = performance["start"]
 		var frames := mini(bar_frames[bar_frames.size() - 1], room)
@@ -896,11 +985,14 @@ class _Check:
 		if start >= 0.0 and int(start) < bar_frames.size() - 1:
 			start_frame = bar_frames[int(start)]
 		if start_frame >= frames:
-			_add("long/stinger/" + name, 0.0, "info", "stinger_not_checked", _stinger_line(name), "", "",
-					"%s is not checked: it starts too late for the check." % label)
+			var why := "it starts too late, the check renders stingers up to bar %d at most." % [int(STINGER_AT) + _most_bars()]
+			if start >= 0.0 and start < STINGER_AT + _most_bars():
+				why = "it starts after more audio than the check keeps in memory (a slow tempo or many instruments)."
+			_add("long/stinger/" + name, 0.0, "warning", "stinger_not_checked", _stinger_line(name), "", "",
+					"%s is not checked: %s" % [label, why])
 			return
 		if ceili(over) > bar_frames.size() - 1 or bar_frames[ceili(over)] > room:
-			_add("long/stinger/" + name, 0.0, "info", "stinger_not_checked", _stinger_line(name), "", "",
+			_add("long/stinger/" + name, 0.0, "info", "stinger_partly_checked", _stinger_line(name), "", "",
 					"%s is only partly checked: it is too long." % label)
 		# Only this stinger is called, so of the stingers' players only its notes sound.
 		var tracks := _tracks("stingers", performance, frames, {}, {})
@@ -923,13 +1015,14 @@ class _Check:
 			for i: int in range(from, mini(from + CHUNK, frames)):
 				mix[i] += under[i]
 		var peak := _peak(mix, 0)
-		# A state that clips by itself has its own finding.
-		if peak > CLIP_LIMIT and peak > maxf(1.0, under_peak) * 1.06:
-			# The state under it counts with what is over full scale cut off already.
-			var bed := _Track.new()
-			bed.raw = under
+		# A state that clips by itself has its own finding, unless the stinger adds to it.
+		if peak > CLIP_LIMIT and (under_peak <= CLIP_LIMIT or peak > under_peak * 1.06):
+			# The tracks of the state under it count, but are not the ones to name.
 			var every: Array[_Track] = tracks.duplicate()
-			every.append(bed)
+			for track: _Track in under_tracks:
+				var bed: _Track = _copy(track)
+				bed.bed = true
+				every.append(bed)
 			_judge_clipping("clipping/stinger/" + name, every, mix, peak, "",
 					'%s over state "%s"' % [label, state], _stinger_line(name))
 
@@ -957,7 +1050,8 @@ class _Check:
 	func _judge_clipping(key: String, tracks: Array[_Track], mix: PackedVector2Array, peak: float,
 			state: String, label: String, line: int = 0) -> void:
 		var over := linear_to_db(peak)
-		if worst.has(key) and worst[key]["by"] >= over:
+		# A warning ranks over any information about the same thing.
+		if worst.has(key) and worst[key]["by"] >= over + 1000.0:
 			return
 		# Who is loudest where the sum is over: what each player adds in the direction of the sum.
 		var at := PackedInt32Array()
@@ -974,7 +1068,7 @@ class _Check:
 		for track: _Track in tracks:
 			if track.noisy:
 				margin = NOISE_MARGIN_DB
-			if track.instrument == "":
+			if track.bed:
 				continue
 			var sum := 0.0
 			var raw := track.raw
@@ -995,6 +1089,27 @@ class _Check:
 		var names: Array = share.keys()
 		names.sort_custom(func(a: String, b: String) -> bool: return share[a] > share[b])
 		if names.is_empty():
+			return
+		# A small overshoot with noise in the mix: is it there in other renders too?
+		var doubt := false
+		var seen := ""
+		if margin > 0.0 and over < NOISE_MARGIN_DB:
+			var peaks := _peaks_again(tracks, mix.size())
+			if _stopped():
+				return
+			var over_in := 1
+			var apart := 0.0
+			for other: float in peaks:
+				if other > CLIP_LIMIT:
+					over_in += 1
+				apart = maxf(apart, absf(linear_to_db(maxf(other, 1.0e-6)) - over))
+			doubt = over_in <= peaks.size()
+			if doubt:
+				seen = " (%d of %d renders were over)" % [over_in, peaks.size() + 1]
+			elif apart < SAME_PEAK_DB:
+				margin = 0.0
+		var rank := over + (0.0 if doubt else 1000.0)
+		if worst.has(key) and worst[key]["by"] >= rank:
 			return
 
 		var remedy := ""
@@ -1017,11 +1132,10 @@ class _Check:
 		var most := " and ".join(names.slice(0, 2).map(func(n: String) -> String: return '"%s"' % n))
 		if line == 0:
 			line = _line_of(groups[names[0]][0], names[0])
-		var doubt := margin > 0.0 and over < NOISE_DOUBT_DB
 		var verdict := "so a bus at volume 0 dB clips"
 		if doubt:
-			verdict = "which is so little that with the noise in the mix a bus at volume 0 dB clips only now and then"
-		worst[key] = {"by": over, "finding": {"severity": "info" if doubt else "warning", "code": "clipping",
+			verdict = "but with the noise in the mix a bus at volume 0 dB clips only now and then" + seen
+		worst[key] = {"by": rank, "finding": {"severity": "info" if doubt else "warning", "code": "clipping",
 				"line": line, "state": state, "instrument": names[0],
 				"message": "%s: the instruments add up to %.1f dB over full scale, %s. Most of it comes from %s. %s" % [
 						label, over, verdict, most, remedy]}}

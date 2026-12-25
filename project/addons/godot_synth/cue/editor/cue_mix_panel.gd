@@ -245,10 +245,8 @@ func _refresh() -> void:
 	elif not _result.is_empty():
 		if not _result["ok"]:
 			status.text = "%s has errors and was not checked." % file
-		elif MixCheckScript.has_warnings(_result):
-			status.text = "Mix check of %s: see the warnings." % file
 		else:
-			status.text = "Mix check of %s: no warnings." % file
+			status.text = "Mix check of %s: %s." % [file, MixCheckScript.summary(_result)]
 		if _entry.editor.get_text() != _text:
 			status.text += " The text has changed since this check."
 	status.tooltip_text = status.text

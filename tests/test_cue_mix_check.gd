@@ -59,7 +59,12 @@ func _run() -> void:
 	test_stinger()
 	test_long_stingers()
 	test_long_patterns()
+	test_stinger_memory()
 	test_layer_lines()
+	test_not_checked()
+	test_noise_doubt()
+	test_noise_that_matters()
+	test_small_stinger()
 	test_advice_holds()
 	test_compare_renderer()
 	test_soft_clip_and_markers()
@@ -180,13 +185,23 @@ func test_long_stingers() -> void:
 	var mute := run_cue(["state a:", "  s(\"kick*4\")", "stinger hush on 4 bars: s(\"kick\").gain(0)"])
 	check("and found silent when it is", found(mute, "silent_stinger").size() == 1, describe(mute))
 	var far := run_cue(["state a:", "  s(\"kick*4\")", "stinger far on 16 bars: s(\"kick\")"])
-	check("one that starts too late is reported, not left out", found(far, "stinger_not_checked").size() == 1
-			and found(far, "stinger_not_checked")[0]["severity"] == "info", describe(far))
+	check("one that starts too late is a warning that names the limit", found(far, "stinger_not_checked").size() == 1
+			and found(far, "stinger_not_checked")[0]["severity"] == "warning"
+			and "up to bar 9" in String(found(far, "stinger_not_checked")[0]["message"])
+			and MixCheckScript.summary(far) == "1 warning; 1 stinger not checked", describe(far) + MixCheckScript.summary(far))
 	# Bar 2 of the state is loud, bar 3 is not: where the stinger is put shows.
 	var where := run_cue(["tempo 120", "state a:", "  note(\"[36,40,43,48]\").s(\"kick\").mask(\"<0 1 0 0 0 0 0 0>\")",
 			"stinger on_top on bar: note(\"[36,40]\").s(\"kick\")"], catalog_with({"kick": {"trim_db": -2.0, "polyphony": 16}}))
 	check("a stinger starts at the second bar", found(where, "clipping").any(
 			func(f: Dictionary) -> bool: return "Stinger" in String(f["message"])), describe(where))
+
+
+func test_stinger_memory() -> void:
+	var result := run_cue(["tempo 20", "state a:", "  s(\"kick\")", "stinger far on 32 bars: s(\"kick\")"], null,
+			{"sample_rate": 44100, "bars": 1, "max_bars": 32})
+	var left := found(result, "stinger_not_checked")
+	check("a stinger that does not fit in memory says so", left.size() == 1
+			and "memory" in String(left[0]["message"]) and not "too late" in String(left[0]["message"]), describe(result))
 
 
 func test_long_patterns() -> void:
@@ -204,8 +219,135 @@ func test_long_patterns() -> void:
 			"  s(\"kick\").gain(0.2)"], null, {"bars": 8, "max_bars": 32})
 	check("clipping in a late bar is found", not found(loud, "clipping").is_empty(), describe(loud))
 	var slow := run_cue(["tempo 20", "state a:", "  s(\"kick*4\")"], null, {"bars": 40, "sample_rate": 44100})
-	check("a state too long for memory is cut short and said so", found(slow, "too_long").size() == 1
-			and slow["states"][0]["bars"] < 40, describe(slow))
+	check("a state too long for memory is cut short and said so", found(slow, "state_partly_checked").size() == 1
+			and found(slow, "state_partly_checked")[0]["severity"] == "info" and slow["states"][0]["bars"] < 40, describe(slow))
+	check("and the summary says that not all was checked",
+			MixCheckScript.summary(slow) == "no warnings in what was checked; 1 state only partly checked", MixCheckScript.summary(slow))
+	# Two players that only meet in bar 16, where fewer notes start than in bar 1.
+	var meet := run_cue(["state a:", "  s(\"kick\").mask(\"<1 0 0 0 0>\")", "  s(\"snare\").mask(\"<0 1 0 0 0 0 0>\")",
+			"  note(\"[60,64,67]\").s(\"lead\").mask(\"<1 0>\")"], null, {"bars": 2, "max_bars": 32})
+	check("players that meet late are rendered", meet["states"][0]["bars"] == 16, str(meet["states"]))
+
+
+func test_not_checked() -> void:
+	var cue := ["tempo 20", "state long:", "  intro 32:", "    s(\"kick\")", "  s(\"kick*4\")",
+			"state fine:", "  s(\"kick*4\")"]
+	var result := run_cue(cue)
+	check("a state not checked at all is a warning", found(result, "state_not_checked").size() == 1
+			and found(result, "state_not_checked")[0]["severity"] == "warning" and result["states"].size() == 1,
+			describe(result))
+	var path := "user://mix_check_long.cue"
+	write(path, "\n".join(PackedStringArray(cue)) + "\n")
+	var command := MixCheckScript.command(PackedStringArray([path, "--sample-rate", str(SR), "--bars", "1"]))
+	check("command: exit 1 and said in the first line", command["exit_code"] == 1
+			and String(command["lines"][0]).ends_with("1 warning; 1 state not checked"), str(command["lines"].slice(0, 2)))
+	DirAccess.remove_absolute(path)
+
+
+# LOUD turned down until it is about 1.3 dB over: the peaks of its renders are 0.3 dB apart, so
+# every one is over, and it is within the room for noise, so they are rendered again.
+const BARELY_LOUD := {"kick": {"trim_db": -2.0}, "snare": {"trim_db": -2.0}, "bass": {"trim_db": -4.8},
+		"lead": {"trim_db": -11.5}}
+
+
+# As if every further render were under full scale.
+class UnderAgain:
+	extends MixCheckScript._Check
+
+	var asked: int = 0
+	var under: int = 1   # the number of calls that come out under
+
+	func _peaks_again(_tracks: Array[MixCheckScript._Track], _frames: int) -> PackedFloat64Array:
+		asked += 1
+		return PackedFloat64Array([0.9 if asked <= under else 1.2])
+
+
+# Keeps the peaks of the further renders.
+class Listening:
+	extends MixCheckScript._Check
+
+	var peaks := PackedFloat64Array()
+
+	func _peaks_again(tracks: Array[MixCheckScript._Track], frames: int) -> PackedFloat64Array:
+		peaks = super._peaks_again(tracks, frames)
+		return peaks
+
+
+func run_stubbed(check_of: MixCheckScript._Check, lines: Array, catalog: CueCatalog) -> Dictionary:
+	check_of.options = MixCheckScript.DEFAULTS.duplicate()
+	check_of.options.merge({"sample_rate": SR, "bars": 2, "max_bars": 8}, true)
+	check_of.catalog = catalog
+	return check_of.run("\n".join(PackedStringArray(lines)) + "\n")
+
+
+func test_noise_that_matters() -> void:
+	var result := run_cue(LOUD, catalog_with(BARELY_LOUD))
+	var clipping := found(result, "clipping")
+	check("noise: over in every render stays a warning", clipping.size() == 1 and clipping[0]["severity"] == "warning"
+			and not "now and then" in String(clipping[0]["message"]), describe(result))
+	var listening := Listening.new()
+	run_stubbed(listening, LOUD, catalog_with(BARELY_LOUD))
+	var peaks: Array = Array(listening.peaks).map(func(peak: float) -> float: return linear_to_db(peak))
+	check("noise: a further render is as loud as the first", peaks.size() == 3
+			and peaks.all(func(db: float) -> bool: return db > 0.5 and db < 2.0), str(peaks))
+	var doubted := UnderAgain.new()
+	result = run_stubbed(doubted, LOUD, catalog_with(BARELY_LOUD))
+	clipping = found(result, "clipping")
+	check("noise: under in another render is information", doubted.asked == 1 and clipping.size() == 1
+			and clipping[0]["severity"] == "info" and "now and then (1 of 2" in String(clipping[0]["message"]),
+			describe(result))
+	# The defaults are the louder setting and come out as information, the other one as a warning.
+	var cue: Array = ["param d 0..1 = 0"] + LOUD + ["bind bass.gain <- d 1..0.7"]
+	var both := UnderAgain.new()
+	result = run_stubbed(both, cue, catalog_with(BARELY_LOUD))
+	clipping = found(result, "clipping")
+	check("noise: a warning ranks over louder information", both.asked == 2 and clipping.size() == 1
+			and clipping[0]["severity"] == "warning", describe(result))
+
+
+# A lead chord over a bass, no noise, a little over full scale: the bass is the louder part, and the
+# stinger is what to name.
+func test_small_stinger() -> void:
+	var cue := ["tempo 120", "state a:", "  note(\"[36,43,48]\").s(\"bass\")",
+			"stinger chord on beat: note(\"[60,64,67]\").s(\"lead\")"]
+	var changes := {"bass": {"trim_db": 0.0}, "lead": {"trim_db": 0.0}}
+	var probe := run_cue(cue, catalog_with(changes))
+	var said := RegEx.create_from_string("add up to ([0-9.]+) dB")
+	var m: RegExMatch = null
+	if found(probe, "clipping").size() == 1:
+		m = said.search(found(probe, "clipping")[0]["message"])
+	check("small stinger: the probe clips", m != null, describe(probe))
+	if m == null:
+		return
+	for name: String in changes:
+		changes[name]["trim_db"] += 0.3 - float(m.get_string(1))
+	var result := run_cue(cue, catalog_with(changes))
+	var clipping := found(result, "clipping")
+	check("small stinger: under 0.5 dB over is still told", clipping.size() == 1
+			and "Stinger" in String(clipping[0]["message"]), describe(result))
+	check("small stinger: the stinger is named, not the state under it", clipping.size() == 1
+			and clipping[0]["instrument"] == "lead" and not "\"bass\"" in String(clipping[0]["message"]), describe(result))
+
+
+# A small overshoot is only put down to noise when other renders show it.
+func test_noise_doubt() -> void:
+	var cue := ["tempo 120", "state a:", "  note(\"[36,43]\").s(\"bass\")", "  note(\"[60,64,67]\").s(\"lead\")",
+			"  note(\"[48,55]\").s(\"pad\")"]
+	var changes := {"bass": {"trim_db": 0.0}, "lead": {"trim_db": 0.0}, "pad": {"trim_db": 0.0}}
+	var probe := run_cue(cue, catalog_with(changes), {"bars": 2})
+	# Turned so that the sum is 0.3 dB over, without noise and then with a very quiet hat.
+	var off: float = 0.3 - probe["states"][0]["peak_dbfs"]
+	for name: String in changes:
+		changes[name]["trim_db"] = off
+	var clean := run_cue(cue, catalog_with(changes), {"bars": 2})
+	var hat := run_cue(cue + ["  s(\"hat*4\").gain(0.02)"], catalog_with(changes), {"bars": 2})
+	var clipping := found(hat, "clipping")
+	check("noise that does not matter leaves the warning", found(clean, "clipping").size() == 1
+			and found(clean, "clipping")[0]["severity"] == "warning" and clipping.size() == 1
+			and clipping[0]["severity"] == "warning" and not "now and then" in String(clipping[0]["message"]),
+			describe(clean) + describe(hat))
+	check("and no room for noise in the cut", clipping.size() == 1 and not "for noise" in String(clipping[0]["message"]),
+			describe(hat))
 
 
 func test_layer_lines() -> void:
@@ -215,6 +357,14 @@ func test_layer_lines() -> void:
 	var at: Array = found(result, "instrument_clip").map(func(f: Dictionary) -> int: return f["line"])
 	at.sort()
 	check("a finding of a layer points at the layer's line", at == [5, 7], describe(result))
+	var both := run_cue(["param d 0..1 = 0.5", "state a:", "  s(\"hat\")", "  layer up when d > 0.7:",
+			"    note(\"[36,40,43,48]\").s(\"kick\")", "    note(\"[36,40,43,48]\").s(\"snare\")", "  layer down when d < 0.3:",
+			"    note(\"[36,40,43,48]\").s(\"kick\")", "    note(\"[36,40,43,48]\").s(\"snare\")"],
+			catalog_with({"kick": {"trim_db": 0, "polyphony": 8}, "snare": {"trim_db": 0, "polyphony": 8}}))
+	var said: Array = found(both, "clipping").map(func(f: Dictionary) -> String: return f["message"])
+	check("two layer settings that clip are told apart", said.size() == 2
+			and said.any(func(m: String) -> bool: return "(d = 1)" in m)
+			and said.any(func(m: String) -> bool: return "(d = 0)" in m), describe(both))
 
 
 # Following the advice has to hold for renders to come: noise differs in each.
@@ -222,8 +372,6 @@ func test_advice_holds() -> void:
 	var drums := ["tempo 120", "state a:", "  s(\"kick*4\")", "  s(\"snare*4\")", "  s(\"hat*8\")"]
 	var cues := {
 		"the loud cue": [LOUD, {"kick": {"trim_db": 0}, "snare": {"trim_db": 0}}],
-		# 0.3 to 0.9 dB over, from one render to the next.
-		"quiet drums": [drums, {"snare": {"trim_db": -1}, "kick": {"trim_db": -3}}],
 		"drums": [drums, {"snare": {"trim_db": 0}, "kick": {"trim_db": 0}, "hat": {"trim_db": 0}}],
 	}
 	for name: String in cues:
@@ -498,7 +646,7 @@ func test_dock() -> void:
 	check("dock: the check runs beside the editor", mix.is_checking() and mix.visible and mix.cancel_button.visible)
 	var done: bool = await wait_for(mix)
 	check("dock: the result is listed", done and mix.list.item_count > 0 and "silent" in mix.list.get_item_text(0)
-			and "warnings" in mix.status.text, mix.status.text)
+			and "1 warning." in mix.status.text, mix.status.text)
 	entry.editor.code.set_caret_line(1)
 	mix.list.item_selected.emit(0)
 	check("dock: a click goes to the line", entry.editor.code.get_caret_line() == 0 and jumps[0] == 1,
