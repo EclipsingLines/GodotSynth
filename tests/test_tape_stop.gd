@@ -772,6 +772,15 @@ func check_live_silence(at: Node) -> void:
 		check("live: the contexts of silenced %s notes read as finished" % ("mono" if mode == SynthConfiguration.VOICE_MONO else "poly"),
 				sounded and notes[0].is_note_finished() and notes[1].is_note_finished(),
 				"%s %s %s" % [sounded, notes[0].is_note_finished(), notes[1].is_note_finished()])
+		# Asked for before it and not yet started: a mono voice only has it waiting.
+		var waiting := synth.get_context()
+		await pause(at, 0.1)
+		synth.schedule_silence()
+		await pause(at, 0.1)
+		waiting.note_on(69, 1.0)
+		await pause(at, 0.1)
+		check("live: a %s note that waits for its note_on() does not start" % ("mono" if mode == SynthConfiguration.VOICE_MONO else "poly"),
+				waiting.is_note_finished(), str(waiting.is_note_finished()))
 		synth.free()
 
 # Live on the audio server: the sound falls and ends, on the node and through a host.
