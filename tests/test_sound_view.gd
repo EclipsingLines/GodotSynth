@@ -465,6 +465,25 @@ func check_copy() -> void:
 			and parameter.source != config.amplitude_modulation.source)
 	DirAccess.remove_absolute("user://view_adsr.tres")
 
+func check_map() -> void:
+	var levels := PackedFloat32Array()
+	levels.resize(Render.COLUMNS * Render.ROWS)
+	levels.fill(-140.0)
+	var now := {"seconds": 1.0, "spectrogram": levels}
+	var loud := levels.duplicate()
+	loud.fill(-10.0)
+	# An earlier version twice as long: it shows alone over the whole width.
+	var image := Plot.map_image(now, {"seconds": 2.0, "spectrogram": loud}, false)
+	var ghost := Plot.ghost_color(false)
+	var left := image.get_pixel(10, 10)
+	var right := image.get_pixel(Render.COLUMNS - 10, 10)
+	check("the spectrogram shows an earlier version of another length", left.a > 0.5 and right.a > 0.5
+			and absf(left.r - ghost.r) < 0.02 and absf(right.r - ghost.r) < 0.02, "%s %s" % [left, right])
+	image = Plot.map_image({"seconds": 2.0, "spectrogram": loud}, {}, false)
+	var alone := Plot.map_image({"seconds": 1.0, "spectrogram": loud}, {"seconds": 2.0, "spectrogram": levels}, false)
+	check("a shorter present version ends where it ends", image.get_pixel(Render.COLUMNS - 10, 10).a > 0.5
+			and alone.get_pixel(10, 10).a > 0.5 and alone.get_pixel(Render.COLUMNS - 10, 10).a == 0.0)
+
 func check_presets() -> void:
 	var count := 0
 	var bad := PackedStringArray()
@@ -511,6 +530,7 @@ func _initialize() -> void:
 	check_bad_input()
 	check_traces()
 	check_copy()
+	check_map()
 	await check_view()
 	await check_presets()
 	if failures.is_empty():

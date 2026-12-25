@@ -163,24 +163,33 @@ static func range_of(name: String, now: Dictionary, before: Dictionary) -> Vecto
 
 
 ## The present spectrogram as colour, the earlier one showing where only it has
-## sound. Row 0 of the levels is the bottom of the image.
-static func map_image(levels: PackedFloat32Array, before: PackedFloat32Array, light: bool) -> Image:
+## sound. The image spans the longer of the two. Row 0 of the levels is at the
+## bottom.
+static func map_image(now: Dictionary, before: Dictionary, light: bool) -> Image:
 	var image := Image.create_empty(Render.COLUMNS, Render.ROWS, false, Image.FORMAT_RGBA8)
 	var quiet := present_color(light)
 	var loud := Color(0.45, 0.0, 0.35) if light else Color(1.0, 0.97, 0.75)
 	var old := ghost_color(light)
-	for row in Render.ROWS:
-		for column in Render.COLUMNS:
-			var at := row * Render.COLUMNS + column
-			var now := clampf(1.0 - levels[at] / MAP_DB, 0.0, 1.0)
-			var color := quiet.lerp(loud, clampf(now * 2.0 - 1.0, 0.0, 1.0))
-			color.a = clampf(now * 1.6, 0.0, 1.0)
-			if at < before.size():
-				var was := clampf(1.0 - before[at] / MAP_DB, 0.0, 1.0)
-				var lost := clampf((was - now) * 3.0, 0.0, 1.0)
-				color = color.lerp(Color(old, clampf(was * 1.2, 0.0, 0.8)), lost)
+	var seconds := span(now, before)
+	for column in Render.COLUMNS:
+		var time := (column + 0.5) / Render.COLUMNS * seconds
+		for row in Render.ROWS:
+			var here := _loudness(now, time, row)
+			var color := quiet.lerp(loud, clampf(here * 2.0 - 1.0, 0.0, 1.0))
+			color.a = clampf(here * 1.6, 0.0, 1.0)
+			var was := _loudness(before, time, row)
+			var lost := clampf((was - here) * 3.0, 0.0, 1.0)
+			color = color.lerp(Color(old, clampf(was * 1.2, 0.0, 0.8)), lost)
 			image.set_pixel(column, Render.ROWS - 1 - row, color)
 	return image
+
+
+# 0 (silent or past the end) to 1 (full scale).
+static func _loudness(version: Dictionary, time: float, row: int) -> float:
+	if time >= version.get("seconds", 0.0):
+		return 0.0
+	var column := int(time / version.seconds * Render.COLUMNS)
+	return clampf(1.0 - version.spectrogram[row * Render.COLUMNS + column] / MAP_DB, 0.0, 1.0)
 
 
 static func time_text(seconds: float) -> String:
@@ -275,10 +284,8 @@ func _draw() -> void:
 			draw_string(font, Vector2(3.0, rect.position.y + font_size), top, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, faint)
 		Tab.SPECTROGRAM:
 			if _map == null:
-				_map = ImageTexture.create_from_image(map_image(present.spectrogram,
-						ghost.get("spectrogram", PackedFloat32Array()) if ghost.get("seconds", 0.0) == present.seconds
-								else PackedFloat32Array(), light))
-			draw_texture_rect(_map, Rect2(rect.position, Vector2(rect.size.x * present.seconds / seconds, rect.size.y)), false)
+				_map = ImageTexture.create_from_image(map_image(present, ghost, light))
+			draw_texture_rect(_map, rect, false)
 			for hz: float in [100.0, 1000.0, 10000.0]:
 				var y := rect.end.y - rect.size.y * fraction_of_hz(hz)
 				draw_line(Vector2(rect.position.x, y), Vector2(rect.position.x + 6.0 * ui_scale, y), faint)
