@@ -359,6 +359,8 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 					"skip_outro": bool(node.get("skip_outro", false)),
 					"fill": fill,
 				})
+				if node.has("stop"):
+					transitions.back()["stop"] = _num(node["stop"], 0.0)
 			"rule":
 				rules.append({
 					"param": String(node["param"]),

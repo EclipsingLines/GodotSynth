@@ -64,6 +64,21 @@ func level_gain_ramp(track: String, gain: float, frame: int, ramp_frames: int) -
 func duck_gain_ramp(track: String, gain: float, frame: int, ramp_frames: int) -> void:
 	_track_ramp(track, gain, frame, ramp_frames, 3)
 
+func pitch_ramp(group: String, scale: float, frame: int, ramp_frames: int) -> void:
+	if mixer == null:
+		return
+	if not groups.has(group):
+		_warn_unknown(group)
+		return
+	for index: int in groups[group]:
+		mixer.schedule_pitch_scale_ramp(index, scale, maxi(origin_frame + frame, 0), ramp_frames)
+
+func silence(group: String, frame: int) -> void:
+	if mixer == null or not groups.has(group):
+		return
+	for index: int in groups[group]:
+		mixer.schedule_silence(index, maxi(origin_frame + frame, 0))
+
 func _track_ramp(track: String, gain: float, frame: int, ramp_frames: int, stage: int) -> void:
 	if mixer == null:
 		return

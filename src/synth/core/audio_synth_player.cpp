@@ -43,6 +43,8 @@ void AudioSynthPlayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("schedule_gain_ramp", "gain", "frame", "ramp_frames", "stage"), &AudioSynthPlayer::schedule_gain_ramp, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("get_ramp_overflow_count"), &AudioSynthPlayer::get_ramp_overflow_count);
 	ClassDB::bind_method(D_METHOD("has_parameter", "name"), &AudioSynthPlayer::has_parameter);
+	ClassDB::bind_method(D_METHOD("schedule_pitch_scale_ramp", "scale", "frame", "ramp_frames"), &AudioSynthPlayer::schedule_pitch_scale_ramp);
+	ClassDB::bind_method(D_METHOD("schedule_silence", "frame"), &AudioSynthPlayer::schedule_silence, DEFVAL(-1));
 	ClassDB::bind_method(D_METHOD("restart_stream"), &AudioSynthPlayer::restart_stream);
 	ClassDB::bind_method(D_METHOD("play_note_on_context", "context", "note", "velocity"), &AudioSynthPlayer::play_note_on_context);
 	ClassDB::bind_method(D_METHOD("play_note_off_context", "context"), &AudioSynthPlayer::play_note_off_context);
@@ -806,6 +808,20 @@ void AudioSynthPlayer::schedule_gain_ramp(float p_gain, int64_t p_frame, int p_r
 	}
 }
 
+void AudioSynthPlayer::schedule_pitch_scale_ramp(float p_scale, int64_t p_frame, int p_ramp_frames) {
+	ERR_FAIL_COND_MSG(p_frame < 0, "AudioSynthPlayer: frame must be >= 0.");
+	if (OutputStage::reject_non_finite(p_scale, "scale")) {
+		return;
+	}
+	if (!ensure_playback()) {
+		UtilityFunctions::push_warning("AudioSynthPlayer: no playback, pitch scale ramp dropped.");
+		return;
+	}
+	if (!playback->queue_pitch_scale_ramp(p_scale, p_frame, p_ramp_frames)) {
+		UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, pitch scale ramp dropped.");
+	}
+}
+
 Ref<ModulatedParameter> AudioSynthPlayer::resolve_configuration_parameter(const String &p_name) const {
 	return configuration->resolve_sound_parameter(p_name);
 }
@@ -950,6 +966,18 @@ bool AudioSynthPlayer::schedule_release_all(int64_t p_frame) {
 		acquire_playback();
 	}
 	return playback.is_null() || playback->release_all_voices(p_frame);
+}
+
+bool AudioSynthPlayer::schedule_silence(int64_t p_frame) {
+	// Stopped or never started: nothing sounds, and this must not start it.
+	if (!has_stream_playback()) {
+		return true;
+	}
+	follow_play();
+	if (!playback.is_valid() || playback->is_abandoned()) {
+		acquire_playback();
+	}
+	return playback.is_null() || playback->queue_silence(p_frame);
 }
 
 void AudioSynthPlayer::set_parameter(const String &p_name, float p_value) {

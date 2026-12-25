@@ -67,7 +67,7 @@ bind pad.lpf <- danger 400..4000
 | `state` | `state name [hold B] [tempo BPM]:` then lines, named layers, an intro and an outro | Each line is exactly two spaces and then an expression. Blank and comment lines may sit between lines. The state plays the `stack` of its lines. It may also hold named layers, one intro and one outro. A file needs at least one state (`E_NO_STATE`), and the first state declared is the initial one. |
 | `layer` | `layer name when param > number [margin M] [fade F]:` then lines | Inside a state, indented by two spaces; its lines are indented by four. Heard only while the condition holds. `<` works too. See [Layers](#layers). |
 | `intro`, `outro` | `intro N:` or `outro N:` then lines | Inside a state, indented by two spaces; its lines are indented by four. `N` is a whole number of bars, 1 or more. See [Intro and outro](#intro-and-outro). |
-| `transition` | `transition from -> to [on Q] [fade F] [tempo G] [sync] [skip outro] [fill expr]` | A switch rule. `from` is a state name or `*`; the clauses are optional and in that order. `tempo G` [glides](#tempo) to the new state's tempo over `G` cycles. |
+| `transition` | `transition from -> to [on Q] [fade F] [tempo G] [sync] [skip outro] [stop B] [fill expr]` | A switch rule. `from` is a state name or `*`; the clauses are optional and in that order. `stop B` [winds the old state down](#tape-stop) over `B` bars. `tempo G` [glides](#tempo) to the new state's tempo over `G` cycles. |
 | `stinger` | `stinger name [on Q] [len L]: expr` | A one-shot quantized pattern played for `len` cycles (default 1). |
 | `when` | `when param > number [for B]: from -> to` | A [rule](#rules-when) that switches state by itself. `<` works too, `from` may be `*`, and `B` is in bars. |
 | `bind` | `bind inst.control <- param [lo..hi]` | Continuously maps a param onto an instrument control. The control range defaults to the catalog's range for that control. A change glides there over the scheduling window (see below). |
@@ -83,7 +83,7 @@ Every keyword, with the form it is written in:
 | `let` | `let name = expr` | Names a pattern or a transform, to use further down. |
 | `param` | `param name [lo..hi] = default` | A number the game can set. The range is 0..1 when left out. |
 | `state` | `state name [hold bars] [tempo bpm]:` | A state of the music. Its lines follow, indented two spaces, with layers, an intro and an outro among them. |
-| `transition` | `transition from -> to [on quant] [fade cycles] [tempo cycles] [sync] [skip outro] [fill expr]` | How to switch between states. from may be * for any state. |
+| `transition` | `transition from -> to [on quant] [fade cycles] [tempo cycles] [sync] [skip outro] [stop bars] [fill expr]` | How to switch between states. from may be * for any state. |
 | `stinger` | `stinger name [on quant] [len cycles]: expr` | A short phrase the game can play over the music. |
 | `bind` | `bind instrument.control <- param [lo..hi]  |  bind tempo <- param lo..hi` | Makes a param move an instrument's control, or the tempo (between two numbers of BPM, read on each beat). |
 | `on` | `on quant` | When a transition or stinger happens: now, beat, bar, N beats or N bars. |
@@ -291,6 +291,31 @@ transition combat -> explore on beat fade 1
 - **Layers** begin with the lines, after the intro, as their params stand then, without a fade: a fade still running from an earlier visit ends at the switch, also in a state without an intro that is entered again after its own outro. During an outro they are not played, and notes of theirs that still ring follow the params as usual.
 - **Stingers, params and binds** work during an intro or outro as at any time. `game()` in a section reads the param as it is then.
 
+### Tape stop
+
+`stop B` winds the state that is left down, as a tape or a record that is switched off: over the last `B` bars before the switch it gets slower and lower until nothing is left, and the new state starts clean, at full speed, on the switch.
+
+```cue
+state combat:
+  s("kick*4")
+  n("0 3 5 7").scale("D2:minor").s("bass")
+
+state game_over:
+  n("<0 -2>").scale("D3:minor").s("pad")
+
+transition combat -> game_over on bar stop 0.5
+```
+
+- **The switch keeps its time.** The wind-down happens before it: the last `B` bars up to the switch. `B` is more than 0 and at most 4.
+- **Pitch and rhythm.** The speed falls evenly from 1 to nothing, so only the first half of the music of that span is heard, stretched over all of it: a note that would start a quarter of the way in starts later, about 0.29 of the way. Note lengths stretch the same way. The pitch of the old state's voices follows the speed, also of a note that was already sounding. Envelopes, LFOs and effects keep their timing, so a drum or noise sound falls less audibly than a held note. The gain goes to nothing over the last 30 %.
+- **At the switch** the old state ends there: its voices stop, and what still rings in its effects is cleared. Nothing of it comes back when the state is entered again, however soon.
+- **What winds down.** The old state with its layers, and its outro where it plays one (the last `B` bars of the outro, or all of it if the outro is shorter). Stingers, fills and states that are still fading from an earlier switch go on as they are.
+- **A change of cue** (`change_cue()`) that takes over during a wind-down ends the old cue with its fade, or a short ramp without one. No note of it starts after that.
+- **A late request.** If less than `B` bars are left, the wind-down takes what is left after the notes already scheduled. Below about 50 ms (as with `on now`) it is a plain cut.
+- **Changes of mind.** Until the wind-down begins, a new request replaces the pending one. **A wind-down that has begun is finished**: a later request only changes which state follows at the switch, without the `fade` of its rule. Asking for the state that is winding down brings it back the same way, at full speed. Rules (`when`) wait until the switch.
+- **Other clauses.** `fade` cannot be used with `stop` (`E_CLAUSE_CONFLICT`): there is nothing left to cross-fade. `sync`, `fill` and `tempo` work at the switch as without `stop`: a `sync` successor counts on as if the music had not slowed down. `skip outro` leaves the outro out, and the wind-down is then of the state itself.
+- To stop the whole cue this way, call [`CuePlayer.tape_stop()`](adaptive-music.html#tape-stop).
+
 ### Layers
 
 ```cue
@@ -474,6 +499,7 @@ Every diagnostic is `{code, message, line, col, severity}` with 1-based line and
 | `E_RESERVED` | A user name is a keyword or a library function (`vowel` excepted). |
 | `E_RANGE` | A param default, tempo or range is out of bounds, the length of an intro or outro is not a whole number of bars of 1 or more, or a `for`, a `hold`, a state's tempo or a bound tempo is not above 0. |
 | `E_NO_STATE` | The file declares no state. |
+| `E_CLAUSE_CONFLICT` | A transition has both `stop` and `fade`. |
 | `E_BIND_CONFLICT` | A bind targets a control that a pattern also sets on the same instrument, or a `bind tempo` stands beside state tempos or a transition's `tempo`. |
 | `E_BIND_CONTROL` | A bind targets `velocity` or `legato`, which are fixed when a note starts. |
 | `E_MINI` | A mini-notation semantic error such as Euclidean `n = 0`. A mini syntax error is `E_SYNTAX` at the string's column plus the offset inside it. |

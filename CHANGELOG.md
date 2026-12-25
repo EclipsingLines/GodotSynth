@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `CuePlayer.tape_stop(seconds)`: the music winds down like a record that is switched off, then the player stops and emits `tape_stopped`.
+- `stop B` on a cue `transition`: the old state winds down over the last `B` bars before the switch, and the new one starts at full speed.
+- `AudioSynthPlayer.schedule_pitch_scale_ramp()` and `SynthOfflineMixer.schedule_pitch_scale_ramp()`: a sample-timed ramp of the pitch of the voices, on top of `pitch_scale`. `schedule_silence()` on both ends all sound on an exact frame, effect echoes too.
 - A sample engine: `SynthSampleConfiguration` plays an `AudioStreamWAV` as an instrument, pitched by the note from `root_note`, with forward and ping-pong loops (or the file's own), `reverse`, `one_shot` and the parameters `amplitude`, `pitch` and `start`. See [Sample Engine](docs/engines.md#sample-engine) (`tests/test_sample_engine.gd`).
 - Stems and loops from a cue: `cue_render --stems <folder>` and **Export stems...** in the timeline write one WAV per instrument that add up to the mix; `cue_render --loop <state>` and **Export loop...** write a state as a WAV that repeats without a gap, its tail folded onto its start, and that Godot imports as a loop. `CueRenderer.render_loop()` and `SynthOfflineMixer.render_stems()` do the same in code. See [Stems](docs/adaptive-music.md#stems-one-file-per-instrument) and [Loops](docs/adaptive-music.md#loops-a-state-as-a-wav-that-repeats) (`tests/test_stems_loops.gd`).
 - **Check mix** in the **Cue** dock and `tools/cue_mix_check.gd`: renders every state of a cue and says what clips (and what to turn down), which state is silent, where notes are cut off, how loud the states are and what each instrument costs, without listening. `CueMixCheck.run()` does the same in code. See [Check the mix](docs/adaptive-music.md#check-the-mix) (`tests/test_cue_mix_check.gd`).

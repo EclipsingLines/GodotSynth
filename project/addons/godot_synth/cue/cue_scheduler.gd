@@ -71,6 +71,23 @@ func set_source_end(id: String, end: float) -> void:
 			src["end"] = end
 			return
 
+## A wind-down, as of a tape that is switched off: from the cycle [param at] on the source plays
+## at a speed that falls evenly to nothing over [param length] cycles. Half of the music of that
+## span is heard, stretched over all of it; the rest is left out. Notes before [param at] keep
+## their place.
+func wind_source(id: String, at: float, length: float) -> void:
+	for src in _sources:
+		if src["id"] == id:
+			src["wind"] = Vector2(at, length)
+			return
+
+## Where the cycle [param c] of a source that winds down is heard. Past the half of the span, its end.
+static func wound(c: float, wind: Vector2) -> float:
+	var x := (c - wind.x) / wind.y
+	if x <= 0.0:
+		return c
+	return wind.x + wind.y * (1.0 - sqrt(maxf(0.0, 1.0 - 2.0 * x)))
+
 ## Ends the source at [param end], unless it ends earlier as it is.
 func limit_source(id: String, end: float) -> void:
 	for src in _sources:
@@ -111,7 +128,16 @@ func collect(from_c: float, to_c: float) -> Array[Dictionary]:
 		for hi in haps.size():
 			var hap: CueHap = haps[hi]
 			var on: float = float(src["t0"]) + hap.whole.begin.to_float()
-			entries.append({"on": on, "si": si, "hi": hi, "hap": hap, "src": src, "muted": on >= until})
+			var entry := {"on": on, "si": si, "hi": hi, "hap": hap, "src": src, "muted": on >= until}
+			if src.has("wind"):
+				var wind: Vector2 = src["wind"]
+				# Half way through the span the tape stands still.
+				if on - wind.x >= wind.y * 0.5 - 1.0e-9:
+					continue
+				var legato := _num(hap.value.get("legato", 1.0), 1.0) if hap.value is Dictionary else 1.0
+				entry["on"] = wound(on, wind)
+				entry["off"] = wound(on + (hap.whole.end.to_float() - hap.whole.begin.to_float()) * legato, wind)
+			entries.append(entry)
 	entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		if a["on"] != b["on"]:
 			return a["on"] < b["on"]

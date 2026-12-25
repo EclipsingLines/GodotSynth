@@ -85,6 +85,11 @@ void SynthMasterBus::flush() {
 	idle();
 }
 
+void SynthMasterBus::silence() {
+	flush();
+	tail_frames_left = 0;
+}
+
 void SynthMasterBus::idle() {
 	bypassed = false;
 	bad_frames = 0;

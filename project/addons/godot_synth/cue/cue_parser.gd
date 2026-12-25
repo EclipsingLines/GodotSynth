@@ -302,27 +302,37 @@ class _Parser:
 		var glide: Variant = null
 		var glide_col := 0
 		var fill: Variant = null
-		if _try_clause("on", ["fade", "tempo", "sync", "skip", "fill"]):
+		if _try_clause("on", ["fade", "tempo", "sync", "skip", "stop", "fill"]):
 			quant_node = _parse_quant()
 			if quant_node == null:
 				return null
-		if _try_clause("fade", ["tempo", "sync", "skip", "fill"]):
+		if _try_clause("fade", ["tempo", "sync", "skip", "stop", "fill"]):
 			var fade_number := _number(true)
 			if not error.is_empty():
 				return null
 			fade = fade_number["value"]
-		if _try_clause("tempo", ["sync", "skip", "fill"]):
+		if _try_clause("tempo", ["sync", "skip", "stop", "fill"]):
 			glide_col = _col_at(pos)
 			var glide_number := _number(true)
 			if not error.is_empty():
 				return null
 			glide = glide_number["value"]
-		var sync := _try_flag("sync", ["skip", "fill"])
+		var sync := _try_flag("sync", ["skip", "stop", "fill"])
 		if not error.is_empty():
 			return null
-		var skip := _try_clause("skip", ["fill"])
+		var skip := _try_clause("skip", ["stop", "fill"])
 		if skip:
 			_expect("outro")
+		if not error.is_empty():
+			return null
+		var stop: Variant = null
+		var stop_col := 0
+		if _try_clause("stop", ["fill"]):
+			stop_col = _col_at(pos)
+			var stop_number := _number(true)
+			if not error.is_empty():
+				return null
+			stop = stop_number["value"]
 		if not error.is_empty():
 			return null
 		if _try_clause("fill"):
@@ -345,6 +355,8 @@ class _Parser:
 		})
 		if glide != null:
 			node.merge({"glide": glide, "glide_col": glide_col})
+		if stop != null:
+			node.merge({"stop": stop, "stop_col": stop_col})
 		return node
 
 	func _parse_stinger(keyword_pos: int) -> Variant:
@@ -516,7 +528,7 @@ class _Parser:
 				error["message"] += ": for comes before the colon, as in when %s %s 0.5 for 2: %s -> %s" % [condition["param"], ">" if condition["above"] else "<", from, to]
 			elif word == "hold":
 				error["message"] += ": hold goes in the state's header, as in state %s hold 2:" % to
-			elif word in ["on", "fade", "sync", "skip", "fill"]:
+			elif word in ["on", "fade", "sync", "skip", "stop", "fill"]:
 				error["message"] += ": a rule takes no %s; the switch is that of the transition, as in transition %s -> %s on bar" % [word, from, to]
 			return null
 		condition.merge({

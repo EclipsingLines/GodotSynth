@@ -14,6 +14,7 @@ const WRAP: int = 72
 const SECTION_HELP: Dictionary = {
 	"intro": ["intro bars:", "Played once when the state is entered, before its lines and layers. Its lines are indented by four spaces. A synced entry skips it.", "intro 2:"],
 	"outro": ["outro bars:", "Played when the state is left, before the next one comes in. Its lines are indented by four spaces.", "outro 1:"],
+	"stop": ["stop bars", "Winds the state that is left down, as a tape that is switched off, over this many bars before the switch. More than 0, at most 4.", "transition fight -> menu on bar stop 0.5"],
 	"skip": ["skip outro", "Leaves a state without playing its outro.", "transition fight -> menu on beat skip outro"],
 }
 
@@ -249,6 +250,8 @@ func help(source: TextEdit, line: int, column: int) -> String:
 		return state_help(source, word, declared)
 	if first == "transition" and (word == "skip" and next == "outro" or word == "outro" and previous == "skip"):
 		return section_help("skip")
+	if first == "transition" and word == "stop" and not declared["states"].has(word):
+		return section_help("stop")
 	if CueReference.KEYWORDS.has(word) and (index == 0 and first == word or clause and index > 0 and word != first
 			and not CueReference.KEYWORDS[word]["statement"]):
 		return keyword_help(word)

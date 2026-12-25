@@ -476,8 +476,11 @@ func _weighted() -> String:
 				out += "    " + _weighted_expr(1) + _derive("sp") + "\n"
 	if _chance(0.3):
 		var glide: String = "" if not _chance(0.2) else " tempo %d" % _rng.randi_range(0, 2)
-		out += "transition %s%s->%s%s on %s fade %d%s%s\n" % [_pick(states + ["*"]), _derive("sp"), _derive("sp"),
-			_pick(states), _derive("quant"), _rng.randi_range(0, 2), glide, _pick(["", " sync", " skip outro", " sync skip outro"])]
+		var tail: String = _pick(["", " sync", " skip outro", " sync skip outro"])
+		if _chance(0.15):
+			tail += "%sstop%s%s" % [_derive("sp1"), _derive("sp1"), _pick(["0.5", "1", "2"])]
+		out += "transition %s%s->%s%s on %s%s%s%s\n" % [_pick(states + ["*"]), _derive("sp"), _derive("sp"),
+			_pick(states), _derive("quant"), "" if "stop" in tail else " fade %d" % _rng.randi_range(0, 2), glide, tail]
 	for i: int in range(_rng.randi_range(1, 2) if params and _chance(0.3) else 0):
 		var waits: String = "" if _chance(0.5) else "%sfor%s%s" % [_derive("sp1"), _derive("sp1"), _pick(["1", "0.5", "2"])]
 		out += "when%sp0%s%s%s0.5%s%s:%s%s%s->%s%s%s\n" % [_derive("sp1"), _derive("sp"), _pick([">", "<"]),
@@ -619,6 +622,8 @@ func _program() -> String:
 			line += " sync"
 		if _chance(0.2):
 			line += " skip outro"
+		if _chance(0.15) and not " fade " in line:
+			line += " stop " + _pick(["0.25", "0.5", "1", "4"])
 		if _chance(0.4):
 			line += " fill " + _pattern(1)
 		lines.append(line)

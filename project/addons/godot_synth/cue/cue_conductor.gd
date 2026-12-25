@@ -13,6 +13,12 @@ const FADE_SEGMENTS := 16
 ## can be sounding: a layer with no fade time, or a switch without fade back to a state that is
 ## fading.
 const DECLICK_FRAMES := 256
+## A wind-down ("stop B") shorter than this many frames, about 50 ms, is left out: a plain cut.
+const MIN_WIND_FRAMES := 2205
+## The part of a wind-down at its end over which the gain goes to nothing.
+const WIND_FADE := 0.3
+## The playing speed a wind-down ramps to: the least a player takes.
+const WIND_SCALE := 0.01
 ## A tempo glide is steps of constant tempo, this many to a bar, but at least MIN_GLIDE_STEPS and
 ## at most MAX_GLIDE_STEPS in all.
 const GLIDE_STEPS_PER_BAR := 16
@@ -32,7 +38,7 @@ var rules_enabled: bool = true:
 			return
 		rules_enabled = value
 		_since.fill(INF)
-		if not value and not _outro and is_pending_by_rule():
+		if not value and not _outro and not _winding and is_pending_by_rule():
 			_drop_pending(_scheduled_to)
 var compiled: Dictionary
 var has_keys: bool = false             # the cue has a key, in the file or in a state
@@ -79,6 +85,8 @@ var _intro_from: float = 0.0           # where its intro began; _origin without 
 var _body_due: bool = false            # its intro is followed by a body not yet recorded
 var _outro: bool = false               # the current state's outro has begun
 var _outro_from: float = 0.0           # where it began
+var _winding: bool = false             # the old state is winding down to the pending switch
+var _tape: bool = false                # wind_down() was called: nothing switches any more
 var _envelopes: Dictionary = {}        # state -> Array of {start, end, from, to}: its crossfade gain
 var _latch: Dictionary = {}            # layer group -> bool: is the layer on
 var _layer_env: Dictionary = {}        # layer group -> {start, end, from, to}: its gain, in cycles
@@ -193,6 +201,8 @@ func _reset() -> void:
 	_body_due = false
 	_outro = false
 	_outro_from = 0.0
+	_winding = false
+	_tape = false
 	_envelopes = {}
 	_latch = {}
 	_layer_env = {}
@@ -235,7 +245,8 @@ func set_state(name: String) -> bool:
 		return true
 	# An outro that has begun is finished: a request then only changes where it leads, which may
 	# be back into the same state. Its boundary is the outro's end, so the rule's quant is moot.
-	if _outro:
+	# So is a wind-down.
+	if _outro or _winding:
 		if name == _pending["to"]:
 			return true
 	elif name == _current:
@@ -249,7 +260,7 @@ func set_state(name: String) -> bool:
 # Makes `name` the pending state, as asked at cycle `at` by the "when" rule `by`, -1 for the game.
 func _request(name: String, at: float, by: int, due: float = -1.0) -> void:
 	var rule := _find_rule(_current, name)
-	var t_sw: float = _pending["t_sw"] if _outro else _on_beat(CueScheduler.next_boundary(at, rule["quant"], beats_per_bar))
+	var t_sw: float = _pending["t_sw"] if _outro or _winding else _on_beat(CueScheduler.next_boundary(at, rule["quant"], beats_per_bar))
 	if due >= 0.0:
 		t_sw = due
 	_pending = {"to": name, "t_sw": t_sw, "rule": rule, "by": by}
@@ -358,12 +369,26 @@ func process_window(from_c: float, to_c: float) -> void:
 	var window_end := to_c
 	while at < window_end:
 		var cut := window_end
-		if not _rules.is_empty() and rules_enabled and _started:
+		if not _rules.is_empty() and rules_enabled and _started and not _tape:
 			cut = minf(cut, _apply_rules(at))
 		# The tempo changes inside a window only where the window is cut: what is turned into frames
 		# before a change then does not depend on how long the windows are.
 		if has_tempo_changes() and _started:
 			cut = minf(cut, _tempo_cut(at))
+		# Where the wind-down before the switch begins: the window ends there, so that it starts
+		# on the same note however long the windows are. It never begins before the outro.
+		var wind_at := INF
+		if not _winding and not _tape and _wind_bars() > 0.0:
+			var entry := float(_pending["t_sw"])
+			if not _outro:
+				entry = _on_beat(entry + _outro_bars())
+			wind_at = entry - _wind_bars()
+			if _outro:
+				wind_at = maxf(wind_at, _outro_from)
+			elif _outro_bars() > 0:
+				wind_at = maxf(wind_at, float(_pending["t_sw"]))
+			if wind_at > at + ON_BEAT:
+				cut = minf(cut, wind_at)
 		var live: Array[Dictionary] = []
 		for entry in _live:
 			if scheduler.has_source(String(entry["id"])):
@@ -374,6 +399,8 @@ func process_window(from_c: float, to_c: float) -> void:
 		_reach_body(cut)
 		if not _outro and not _pending.is_empty() and float(_pending["t_sw"]) < cut and _outro_bars() > 0:
 			_start_outro()
+		if wind_at <= at + ON_BEAT and (_outro or _outro_bars() == 0):
+			_start_wind(at)
 		# A long window can hold the outro, the switch at its end and the intro after it.
 		if not _pending.is_empty() and float(_pending["t_sw"]) < cut:
 			_apply_switch()
@@ -449,7 +476,7 @@ func _apply_rules(at: float) -> float:
 			_since[i] = at
 	var next := INF
 	# An outro that has begun is finished, and what the game asked for is left to happen.
-	if not _outro and (_pending.is_empty() or is_pending_by_rule()):
+	if not _outro and not _winding and (_pending.is_empty() or is_pending_by_rule()):
 		if not _pending.is_empty() and _since[_pending["by"]] == INF:
 			_drop_pending(at)
 		for i in range(_rules.size()):
@@ -700,6 +727,59 @@ func _start_outro() -> void:
 	_outro_from = t
 	_pending["t_sw"] = end
 	_record_section(t, "outro")
+
+# How long the current state winds down before the pending switch, in cycles; 0 without one.
+func _wind_bars() -> float:
+	if _pending.is_empty():
+		return 0.0
+	return float((_pending["rule"] as Dictionary).get("stop", 0.0))
+
+# The groups of a state: its own and those of its layers.
+func _groups_of(state: String) -> PackedStringArray:
+	var out := PackedStringArray([state])
+	for layer: Dictionary in _layers_of(state):
+		out.append(layer["group"])
+	return out
+
+# The current state winds down from `at` to the pending switch: its notes are spread over that
+# time, its pitch falls and its gain goes to nothing at the end. It cannot be taken back.
+func _start_wind(at: float) -> void:
+	var end := float(_pending["t_sw"])
+	var f0 := int(cycle_to_frame.call(at))
+	var frames := int(cycle_to_frame.call(end)) - f0
+	if frames < MIN_WIND_FRAMES:
+		return
+	_winding = true
+	for id: String in _current_srcs:
+		scheduler.limit_source(id, end)
+		scheduler.wind_source(id, at, end - at)
+	for group: String in _groups_of(_current):
+		sink.pitch_ramp(group, WIND_SCALE, f0, roundi(float(frames) * (1.0 - WIND_SCALE)))
+	var from := end - (end - at) * WIND_FADE
+	var kept: Array[Dictionary] = []
+	for entry in _ramps:
+		if String(entry["group"]) != _current or float(entry["start"]) < from:
+			kept.append(entry)
+	_ramps = kept
+	var gain := _state_gain(_current, from)
+	_cut_envelope(_current, from)
+	_ramp(_current, gain, 0.0, from, end)
+	_record({"type": "wind", "cycle": at, "state": _current, "until": end})
+
+## Whether a wind-down is under way: notes may have been sent that start after what is scheduled.
+func is_winding() -> bool:
+	return _winding or _tape
+
+## Winds the whole cue down from the cycle [param at] on, as CuePlayer.tape_stop() does: every
+## source slows to a stand over [param length] cycles and nothing switches any more. The pitch
+## and the gain are the caller's.
+func wind_down(at: float, length: float) -> void:
+	_pending = {}
+	_winding = false
+	_tape = true
+	for src: Dictionary in scheduler.get_sources():
+		scheduler.limit_source(src["id"], at + length)
+		scheduler.wind_source(src["id"], at, length)
 
 func _layers_of(state: String) -> Array:
 	return (compiled.get("layers", {}) as Dictionary).get(state, [])
@@ -990,9 +1070,17 @@ func _apply_switch() -> void:
 	var t := float(p["t_sw"])
 	var to := String(p["to"])
 	var rule: Dictionary = p["rule"]
-	var fade := float(rule["fade"])
+	# What has wound down is silent: the new state comes in clean, without a crossfade.
+	var wind := _winding
+	_winding = false
+	var fade := 0.0 if wind else float(rule["fade"])
 	var sync: bool = rule.get("sync", false)
 	var old := _current
+	if wind:
+		# Everything of it ends and back to full speed, on the switch and before its first notes.
+		for group: String in _groups_of(old):
+			sink.silence(group, int(cycle_to_frame.call(t)))
+			sink.pitch_ramp(group, 1.0, int(cycle_to_frame.call(t)), 0)
 	var old_end := t + fade if fade > 0.0 else t
 	var to_sounding := _is_sounding(to)
 	# A synced state takes over the count of the one it replaces. One that was left during its
@@ -1017,6 +1105,9 @@ func _apply_switch() -> void:
 	# crossfade.
 	if to != old:
 		_crossfade(old, to, t, fade, to_sounding)
+	elif wind:
+		_cut_envelope(to, t)
+		_ramp(to, 1.0, 1.0, t, t)
 	_current = to
 	_entry = t
 	_switched_in = true

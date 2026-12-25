@@ -32,7 +32,7 @@ const KEYWORDS: Dictionary = {
 	"state": {"statement": true, "form": "state name [hold bars] [tempo bpm]:",
 		"help": "A state of the music. Its lines follow, indented two spaces, with layers, an intro and an outro among them.",
 		"example": "state calm:"},
-	"transition": {"statement": true, "form": "transition from -> to [on quant] [fade cycles] [tempo cycles] [sync] [skip outro] [fill expr]",
+	"transition": {"statement": true, "form": "transition from -> to [on quant] [fade cycles] [tempo cycles] [sync] [skip outro] [stop bars] [fill expr]",
 		"help": "How to switch between states. from may be * for any state.",
 		"example": "transition calm -> fight on bar fade 1"},
 	"stinger": {"statement": true, "form": "stinger name [on quant] [len cycles]: expr",
