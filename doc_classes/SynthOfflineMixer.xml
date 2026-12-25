@@ -129,6 +129,24 @@
 				Schedules a glide of a parameter on [param track] to [param value] over [param ramp_frames] frames from [param frame] on. It behaves as [method AudioSynthPlayer.schedule_parameter_ramp] does, so a schedule sounds alike live and offline. Returns [code]false[/code] if the track has no parameter called [param name] or an argument is invalid.
 			</description>
 		</method>
+		<method name="schedule_pitch_scale_ramp">
+			<return type="bool" />
+			<param index="0" name="track" type="int" />
+			<param index="1" name="scale" type="float" />
+			<param index="2" name="frame" type="int" />
+			<param index="3" name="ramp_frames" type="int" />
+			<description>
+				As [method AudioSynthPlayer.schedule_pitch_scale_ramp], for one track. Returns false for bad arguments.
+			</description>
+		</method>
+		<method name="schedule_release_all">
+			<return type="bool" />
+			<param index="0" name="track" type="int" />
+			<param index="1" name="frame" type="int" />
+			<description>
+				As [method AudioSynthPlayer.schedule_release_all], for one track: releases at [param frame] what sounds there, and leaves notes that start later alone. Returns false for bad arguments.
+			</description>
+		</method>
 		<method name="schedule_tempo">
 			<return type="bool" />
 			<param index="0" name="bpm" type="float" />

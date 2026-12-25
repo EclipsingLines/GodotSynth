@@ -83,7 +83,7 @@ Every keyword, with the form it is written in:
 | `let` | `let name = expr` | Names a pattern or a transform, to use further down. |
 | `param` | `param name [lo..hi] = default` | A number the game can set. The range is 0..1 when left out. |
 | `state` | `state name [hold bars] [tempo bpm]:` | A state of the music. Its lines follow, indented two spaces, with layers, an intro and an outro among them. |
-| `transition` | `transition from -> to [on quant] [fade cycles] [tempo cycles] [sync] [skip outro] [fill expr]` | How to switch between states. from may be * for any state. |
+| `transition` | `transition from -> to [on quant] [fade cycles] [tempo cycles] [sync] [skip outro] [stop bars] [fill expr]` | How to switch between states. from may be * for any state. |
 | `stinger` | `stinger name [on quant] [len cycles]: expr` | A short phrase the game can play over the music. |
 | `bind` | `bind instrument.control <- param [lo..hi]  |  bind tempo <- param lo..hi` | Makes a param move an instrument's control, or the tempo (between two numbers of BPM, read on each beat). |
 | `on` | `on quant` | When a transition or stinger happens: now, beat, bar, N beats or N bars. |

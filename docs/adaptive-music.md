@@ -261,6 +261,49 @@ godot --headless --path project -s ../tools/cue_render.gd -- res://addons/godot_
 
 The summary of the analysis lists each switch with the line of the rule that asked for it. The [language reference](cue-language.html#rules-when) has the exact rules.
 
+## Tape stop
+
+The player dies and the music winds down like a record that is switched off:
+
+```gdscript
+extends Node
+
+@onready var music: CuePlayer = $Music
+
+func _ready() -> void:
+	music.load_source("""
+tempo 120
+state combat:
+  s("kick*4")
+  n("0 3 5 7").scale("D2:minor").s("bass")
+state game_over:
+  n("<0 -2>").scale("D3:minor").s("pad")
+""")
+	music.tape_stopped.connect(_on_music_stopped)
+	music.play()
+
+# Call this when the player dies.
+func game_over() -> void:
+	music.tape_stop(1.5)
+
+func _on_music_stopped() -> void:
+	music.set("state", "game_over")
+	music.play()
+```
+
+- **`tape_stop(seconds)`** slows all of the music of the cue down and lets its pitch fall until nothing is left, then stops the player as `stop()` does and emits `tape_stopped`. It begins after what has already been scheduled, up to `lookahead` seconds after the call. States, layers, fills and stingers all wind down; half of the music of that time is heard, stretched over it.
+- **While it winds down** `set_state`, `stinger`, `set_tempo`, `change_cue` and `play_quantized` are refused, and nothing switches by itself. `play()` and `stop()` end it at once, without the signal. It stands still while the player is paused.
+- **Short ones.** Under 0.05 s it is `stop()`, with the signal on the next frame. The longest is 30 s.
+- **Between two states**, so that the music goes on, write [`stop` on the transition](cue-language.html#tape-stop): `transition combat -> game_over on bar stop 0.5`.
+- **A sound of your own.** `AudioSynthPlayer.schedule_pitch_scale_ramp(scale, frame, ramp_frames)` ramps the playing speed of the voices' pitch on top of `pitch_scale`, for slow motion for example. `scale` is kept within 0.01 and 4, `frame` is on the clock of `get_mixed_frames()`, and `restart_stream()`, `stop()` and `play()` set it back to 1:
+
+```gdscript
+var synth: AudioSynthPlayer = $Synth
+var half_second := int(AudioServer.get_mix_rate() / 2.0)
+synth.schedule_pitch_scale_ramp(0.5, synth.get_mixed_frames(), half_second) # slow down
+synth.schedule_pitch_scale_ramp(1.0, synth.get_mixed_frames() + 4 * half_second, half_second) # and back
+```
+
 ## From one cue to another
 
 A state switch stays within one cue. To go from the forest's cue to the boss's, call `change_cue`: the new cue comes in exactly on the next bar of the running one, with no stop in between. Put this script on a `Node`, run the scene and press Enter (`ui_accept`):

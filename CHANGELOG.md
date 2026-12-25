@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (tape stop)
+
+- `CuePlayer.tape_stop(seconds)`: the music winds down like a record that is switched off, then the player stops and emits `tape_stopped`.
+- `stop B` on a cue `transition`: the old state winds down over the last `B` bars before the switch, and the new one starts at full speed.
+- `AudioSynthPlayer.schedule_pitch_scale_ramp()` and `SynthOfflineMixer.schedule_pitch_scale_ramp()`: a sample-timed ramp of the pitch of the voices, on top of `pitch_scale`. `SynthOfflineMixer.schedule_release_all()`.
+
 ### Added
 
 - Edit while the game runs: in a game run from the editor, a change to a saved sound in the inspector is heard at once, and a saved `.cue` takes over on the next bar at the same place in its progression, or after a switch that is under way. Nothing to set up, nothing in release builds, and **Editor Settings > Godot Synth > Live Editing** turns it off. `CuePlayer.reload_source()` does the cue part from code; See [Editing while the game runs](docs/adaptive-music.md#editing-while-the-game-runs) (`tests/test_live_editing.gd`).
