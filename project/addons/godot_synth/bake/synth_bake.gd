@@ -410,6 +410,13 @@ func _describe(value: Variant, out: PackedStringArray, inside: Array) -> void:
 			_describe(value.get(name), out, inside)
 		out.append(">")
 		inside.pop_back()
+	elif typeof(value) == TYPE_PACKED_BYTE_ARRAY:
+		# A recording's data: its hash, not megabytes of text.
+		var hashing := HashingContext.new()
+		hashing.start(HashingContext.HASH_SHA256)
+		if not value.is_empty():
+			hashing.update(value)
+		out.append("bytes %d %s" % [value.size(), hashing.finish().hex_encode()])
 	elif typeof(value) == TYPE_FLOAT:
 		out.append(_number(value))
 	elif typeof(value) in [TYPE_VECTOR2, TYPE_VECTOR3, TYPE_VECTOR4, TYPE_COLOR, TYPE_QUATERNION]:

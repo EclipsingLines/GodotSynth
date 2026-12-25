@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthSampleConfiguration" inherits="SynthConfiguration" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		A sound for the sample engine: a recording played as an instrument.
+	</brief_description>
+	<description>
+		Plays an [AudioStreamWAV] pitched by the note, with 4-point cubic interpolation. At [member root_note] the file plays at its own speed. A stereo file gives a stereo voice. 8 and 16 bit, IMA ADPCM and QOA samples are read. The recording is decoded once, on the main thread, and shared by all voices. A change of a setting other than the parameters is heard after the configuration is assigned to the player again. Pitched up, the recording is not band limited: high notes of a bright file alias.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_base_value" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="index" type="int" />
+			<description>
+				Returns the base value of parameter [param index]: 0 pitch, 1 amplitude, 2 start.
+			</description>
+		</method>
+		<method name="get_modulation" qualifiers="const">
+			<return type="ModulatedParameter" />
+			<param index="0" name="index" type="int" />
+			<description>
+				Returns the [ModulatedParameter] of parameter [param index].
+			</description>
+		</method>
+		<method name="set_base_value">
+			<return type="void" />
+			<param index="0" name="index" type="int" />
+			<param index="1" name="value" type="float" />
+			<description>
+				Sets the base value of parameter [param index].
+			</description>
+		</method>
+		<method name="set_modulation">
+			<return type="void" />
+			<param index="0" name="index" type="int" />
+			<param index="1" name="param" type="ModulatedParameter" />
+			<description>
+				Sets the [ModulatedParameter] of parameter [param index]. [code]null[/code] is ignored.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="amplitude" type="float" setter="set_base_value" getter="get_base_value" default="1.0">
+			Level, 0 to 1. Used only without a source on [member amplitude_modulation].
+		</member>
+		<member name="amplitude_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The amplitude parameter. A new sound has an [ADSR] on it: a very short attack, full sustain and a short release.
+		</member>
+		<member name="effect_chain" type="EffectChain" setter="set_effect_chain" getter="get_effect_chain">
+			Effects of each voice.
+		</member>
+		<member name="loop_begin" type="int" setter="set_loop_begin" getter="get_loop_begin" default="0">
+			First point of the loop in frames of the file, unless [member loop_mode] is [constant LOOP_FROM_FILE].
+		</member>
+		<member name="loop_end" type="int" setter="set_loop_end" getter="get_loop_end" default="0">
+			Last point of the loop in frames of the file, 0 for its end, unless [member loop_mode] is [constant LOOP_FROM_FILE]. As in Godot, a loop has a period of [code]loop_end - loop_begin[/code] frames, and after frame [code]loop_end[/code] comes frame [code]loop_begin + 1[/code].
+		</member>
+		<member name="loop_mode" type="int" setter="set_loop_mode" getter="get_loop_mode" enum="SynthSampleConfiguration.LoopMode" default="0">
+			Whether and how a note loops.
+		</member>
+		<member name="one_shot" type="bool" setter="set_one_shot" getter="get_one_shot" default="false">
+			Note-offs are ignored: a note plays the file to its end, once, without its loop. An envelope on the amplitude with no sustain still ends it earlier.
+		</member>
+		<member name="parameters" type="Dictionary" setter="" getter="get_parameters" overrides="SynthConfiguration" />
+		<member name="pitch" type="float" setter="set_base_value" getter="get_base_value" default="0.0">
+			Semitones added to the note.
+		</member>
+		<member name="pitch_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The pitch parameter.
+		</member>
+		<member name="reverse" type="bool" setter="set_reverse" getter="get_reverse" default="false">
+			Plays the file backwards. The loop covers the same frames.
+		</member>
+		<member name="root_note" type="int" setter="set_root_note" getter="get_root_note" default="60">
+			The MIDI note at which the file plays at its own speed.
+		</member>
+		<member name="sample" type="AudioStreamWAV" setter="set_sample" getter="get_sample">
+			The recording.
+		</member>
+		<member name="start" type="float" setter="set_base_value" getter="get_base_value" default="0.0">
+			Where in the file a note begins, 0 to 1 of its length (of the reversed file with [member reverse]). Read when the note starts, so velocity or random sources can vary it. A start inside the file fades in over 1 ms.
+		</member>
+		<member name="start_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The start parameter.
+		</member>
+	</members>
+	<constants>
+		<constant name="LOOP_FROM_FILE" value="0" enum="LoopMode">
+			The loop the file has: its [member AudioStreamWAV.loop_mode] and loop points. A backward loop plays to the loop end once and then the loop backwards.
+		</constant>
+		<constant name="LOOP_OFF" value="1" enum="LoopMode">
+			No loop. The end of the file ends the note.
+		</constant>
+		<constant name="LOOP_FORWARD" value="2" enum="LoopMode">
+			Loops from [member loop_begin] to [member loop_end].
+		</constant>
+		<constant name="LOOP_PINGPONG" value="3" enum="LoopMode">
+			Goes back and forth between [member loop_begin] and [member loop_end].
+		</constant>
+	</constants>
+</class>

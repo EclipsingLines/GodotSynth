@@ -106,6 +106,24 @@ func presets(rate: int) -> void:
 			var config: SynthConfiguration = catalog.create_configuration(instrument)
 			render("catalog_%s" % instrument, config, catalog.default_note(instrument), rate, 2.0, 1.0)
 
+# The sample engine has no presets: a recording made here, in the ways it can be played.
+func samples(rate: int) -> void:
+	var bytes := PackedByteArray()
+	bytes.resize(22050 * 2)
+	for i in 22050:
+		bytes.encode_s16(i * 2, (i * 367) % 40000 - 20000)
+	var recording := AudioStreamWAV.new()
+	recording.format = AudioStreamWAV.FORMAT_16_BITS
+	recording.data = bytes
+	for mode: int in [SynthSampleConfiguration.LOOP_OFF, SynthSampleConfiguration.LOOP_FORWARD, SynthSampleConfiguration.LOOP_PINGPONG]:
+		var config := SynthSampleConfiguration.new()
+		config.sample = recording
+		config.loop_mode = mode
+		config.loop_begin = 3000
+		config.loop_end = 9000
+		render("sample_loop_%d" % mode, config, 64, rate, 1.0, 0.8)
+		play("sample_loop_%d_play" % mode, config, rate)
+
 func waveforms(rate: int) -> void:
 	for wave in 14:
 		var other := (wave + 3) % 14
@@ -169,6 +187,7 @@ func _initialize() -> void:
 	for rate in RATES:
 		presets(rate)
 		waveforms(rate)
+		samples(rate)
 		effects(rate)
 		cue(rate)
 	print("wrote %d renders to %s" % [written, folder])
