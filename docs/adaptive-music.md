@@ -430,9 +430,11 @@ Run the game from the editor (F5) and tune it where it sounds:
 
 There is nothing to set up. It goes over Godot's debugger connection, so it needs a game started from the editor, or with its remote debugger. An exported release build has none of it. To turn it off, clear **Editor Settings > Godot Synth > Live Editing**.
 
-The new text never cuts into a change of state. While a switch waits, plays its fill or outro, or a crossfade, layer fade or tempo glide is under way, the old text plays on, and the new one comes on the first bar line after that. This can be some bars later, for `on 8 bars` say. A game that keeps a switch waiting all the time keeps the old text.
+The new text never cuts into a change of state. While a switch waits, plays its fill or outro, or a crossfade, layer fade or tempo glide is under way, the old text plays on, and the new one comes on the first bar line after that. This can be some bars later, for `on 8 bars` say. The wait has an end: 16 bars past that bar line, or past the switch that was waiting then, the new text comes in anyway and takes a waiting switch with it. With `reload_source()` and an `"at"` of `"now"` or `"beat"`, a text that has to wait comes on a bar line.
 
-Two things count anew. `bar` and `beat` numbers go on from the first bar of the state that plays, so a transition `on 4 bars` counts from that line. A stinger called just before the new text comes in may be cut off.
+`stop()` and `play()` do not lose a saved text: the next `play()` plays it, unless the game has loaded another cue since. `play_from()` goes on with the text that was loaded.
+
+Two things count anew. `bar` and `beat` numbers go on from the first bar of the state that plays, so a transition `on 4 bars` counts from that line. A stinger called just before the new text comes in may be cut off. A note that sounds across the bar line where the new text comes in is struck again there, as with `play_from()`.
 
 A text with errors is not sent: the dock shows them, and the game plays the old one on. If the state that played is gone, the new text starts in its first state. A new version is a change of cue like any other: `cue_changed` is emitted (see [From one cue to another](#from-one-cue-to-another)).
 

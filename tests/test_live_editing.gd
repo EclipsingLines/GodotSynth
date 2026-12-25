@@ -42,7 +42,7 @@ func _initialize() -> void:
 
 func _process(delta: float) -> bool:
 	_wall += delta
-	if _wall > 250.0:
+	if _wall > 400.0:
 		check("test finished in time", false, "timeout")
 		quit(1)
 		return true
@@ -56,6 +56,9 @@ func _run() -> void:
 	test_cue_message()
 	test_around_the_boundary()
 	test_chords()
+	test_waiting()
+	test_stop_and_play()
+	test_sound_parts()
 	test_after_the_commit()
 	test_numbers()
 	test_waiting_change()
@@ -389,6 +392,7 @@ func test_bad_messages() -> void:
 	var player := player_of(config)
 	var before := Live.snapshot(config)
 	var junk := [{}, {"nodes": 3}, {"nodes": [[1, 2]]}, {"nodes": [["Node", "", "", {}]]}]
+	junk.append({"nodes": [["VASynthConfiguration", "", "", {"output_bus": "x".repeat(Live.MAX_SIZE)}]]})
 	check("a sound that cannot be read changes nothing", junk.all(func(d: Dictionary) -> bool: return not Live.receive("sound", [path, d])) \
 			and Live.snapshot(config) == before)
 	root.remove_child(player)
@@ -535,6 +539,174 @@ func test_chords() -> void:
 	var after: Array = new.notes.map(func(n: Array) -> int: return n[2])
 	check("chords: an edited progression goes on from the bar it is at", after.slice(0, 2) == [52, 53], str(after))
 	drop(cp)
+
+const TEMPOS := """tempo 240
+param heat 0..1 = 0
+state one:
+  note("36").s("bass")
+state two tempo 180:
+  note("50 51").s("pad").slow(2)
+transition one -> two on bar
+"""
+
+func tempo(bpm: float) -> Callable:
+	return func(cp: CuePlayer) -> void: cp.set_tempo(bpm)
+
+# Plays `source` to `ask`, asks for "two", reloads at `reload` and returns the player at `until`.
+func reloaded_while_switching(source: String, options: Dictionary, until: float, ask: float = 1.3, reload: float = 1.5) -> CuePlayer:
+	var cp := make(source)
+	cp.play()
+	cp._process(0.0)
+	run_to(cp, at(cp, ask))
+	cp.set_state("two")
+	run_to(cp, at(cp, reload))
+	cp.reload_source(source + "\n", options)
+	run_to(cp, at(cp, until))
+	return cp
+
+func test_waiting() -> void:
+	same("a state with a tempo of its own", TEMPOS, [[0.3, to("two")]], 3.4, 12.0)
+	same("set_tempo() in such a state", TEMPOS, [[0.3, to("two")], [2.3, tempo(120.0)]], 3.4, 14.0)
+	same("a tempo glide", TEMPOS.replace("on bar", "on bar tempo 3"), [[1.3, to("two")]], 3.3, 12.0)
+	var cp := reloaded_while_switching(TEMPOS.replace("on bar", "on bar tempo 3"), {}, 3.0)
+	check("a tempo glide is waited for", cp._next != null and not cp._next_committed and cp._next_at >= 4.0, str(cp._next_at))
+	drop(cp)
+	cp = make(LAYERED)
+	cp.play()
+	cp._process(0.0)
+	run_to(cp, at(cp, 1.5))
+	cp.set_param("heat", 1.0)
+	run_to(cp, at(cp, 1.8))
+	cp.reload_source(LAYERED + "\n")
+	run_to(cp, at(cp, 3.0))
+	check("a layer's fade is waited for", cp._next != null and not cp._next_committed and cp._next_at >= 4.0, str(cp._next_at))
+	drop(cp)
+	same("a \"when\" rule's \"for\" counts on", SWITCHES + "when heat > 0.5 for 4: one -> two\n", [[0.3, heat(1.0)]], 2.3, 9.0)
+
+	# In a state entered later, the new count starts there: the "for" moves with it.
+	same("and in a state entered later", SWITCHES + "when heat > 0.5 for 4: two -> one\n", [[1.3, to("two")], [3.3, heat(1.0)]], 5.3, 12.0)
+
+	for options: Dictionary in [{"at": "now"}, {"at": "beat"}, {"at": "bar"}, {"at": "2 bars"}, {"at": "4 beats"},
+			{"fade": 2}, {"params": {"heat": 0.25}}, {"at": "now", "fade": 1}]:
+		var began := Time.get_ticks_msec()
+		cp = reloaded_while_switching(SWITCHES, options, 7.0)
+		var took := Time.get_ticks_msec() - began
+		check("reload_source(%s) with a switch waiting" % str(options), cp.get_pending_cue() == null and cp.get_state() == "two" \
+				and cp._deck.source.ends_with("\n\n") and took < 8000, "%s %s %d ms" % [cp.get_pending_cue() == null, cp.get_state(), took])
+		drop(cp)
+	cp = reloaded_while_switching(SWITCHES, {"state": "one"}, 4.0, 0.3, 2.5)
+	check("reload_source() with \"state\" starts that state", cp.get_state() == "one" and cp._deck.from_cycle == 0.0, cp.get_state())
+	drop(cp)
+
+	# A game that always has a switch waiting: the wait ends, and the switches go on as before.
+	var busy: Array = []
+	for bar in range(1, 24):
+		busy.append([bar + 0.5, to("two" if bar % 2 == 1 else "one")])
+	same("a switch that always waits does not hold a reload for ever", SWITCHES + "transition two -> one on bar\n", busy, 1.3, 26.0)
+	cp = make(SWITCHES + "transition two -> one on bar\n")
+	cp.play()
+	cp._process(0.0)
+	run_to(cp, at(cp, 1.3))
+	cp.reload_source(SWITCHES + "transition two -> one on bar\n\n")
+	for step: Array in busy:
+		run_to(cp, at(cp, 0.0) + roundi(step[0] * RATE))
+		step[1].call(cp)
+		if cp._deck.source.ends_with("\n\n"):
+			break
+	check("and it arrives while the switches still wait", cp._deck.source.ends_with("\n\n") and cp.get_pending_state() != "" and clock > 17 * RATE,
+			"%s %f" % [cp._deck.source.ends_with("\n\n"), clock / float(RATE)])
+	drop(cp)
+
+# Loads `source` from a file on 8 bar switches, saves a new text while a switch waits, and leaves
+# the player just after, with the save waiting.
+func saved_while_waiting(path: String) -> CuePlayer:
+	var cp := make(SWITCHES.replace("on bar", "on 8 bars"), path)
+	cp.play()
+	cp._process(0.0)
+	run_to(cp, at(cp, 1.3))
+	cp.set_state("two")
+	Live.receive("cue", [path, SWITCHES.replace("on bar", "on 8 bars").replace("50 51", "60 61")])
+	run_to(cp, at(cp, 2.3))
+	return cp
+
+func test_stop_and_play() -> void:
+	var path := "user://live_stop.cue"
+	var cp := saved_while_waiting(path)
+	cp.set_tempo(120.0)
+	cp.stop()
+	cp.set("params/heat", 0.6)
+	cp.play()
+	check("stop() and play() while a save waits: the new text", cp._deck.source.contains("60 61") and cp.is_playing() \
+			and is_equal_approx(cp.get_tempo(), 120.0) and is_equal_approx(cp.get_param("heat"), 0.6),
+			"%s %f %f" % [cp._deck.source.contains("60 61"), cp.get_tempo(), cp.get_param("heat")])
+	drop(cp)
+	cp = saved_while_waiting(path)
+	cp.play()
+	check("play() while a save waits: the new text", cp._deck.source.contains("60 61") and cp.is_playing())
+	drop(cp)
+	cp = saved_while_waiting(path)
+	cp.stop()
+	cp.load_source(SWITCHES)
+	cp.play()
+	check("another cue loaded by the game wins", cp._deck.source == SWITCHES)
+	drop(cp)
+	cp = saved_while_waiting(path)
+	cp.change_source(SWITCHES)
+	cp.stop()
+	cp.play()
+	check("stop() drops the game's change_cue(), not the saved text", cp._deck.source.contains("60 61"))
+	drop(cp)
+	cp = saved_while_waiting(path)
+	paused = true
+	cp._process(0.0)
+	paused = false
+	run_to(cp, at(cp, 9.0) + 2 * RATE)
+	check("paused while a save waits: it still comes", cp._deck.source.contains("60 61") and cp.get_state() == "two")
+	drop(cp)
+
+	var held := CueFile.new()
+	held.source = SWITCHES
+	held.take_over_path("user://live_assigned.cue")
+	var assigned: CuePlayer = PlayerScript.new()
+	assigned.cue = held
+	root.add_child(assigned)
+	assigned.load_assigned()
+	assigned.play()
+	Live.receive("cue", [held.resource_path, SWITCHES.replace("50 51", "60 61")])
+	assigned.stop()
+	assigned.play()
+	check("an assigned cue: play() has the new text", assigned._deck.source.contains("60 61"))
+	drop(assigned)
+
+# Inside a sound: an imported asset goes by its path, and another sound with a file of its own is
+# brought up to date with it.
+func test_sound_parts() -> void:
+	var icon: Resource = load("res://addons/godot_synth/icons/synth_player.svg")
+	var sent: Variant = Live._encode([icon], [], {})
+	var back: Array = Live._decode(sent, [], {}, false)
+	check("an imported asset goes by its path", sent[0] == {"@load": icon.resource_path} and back[0] == icon, str(sent))
+	var layer_path := "user://live_part.tres"
+	var path := "user://live_whole.tres"
+	var part := saved_sound(layer_path)
+	var made := SynthLayeredConfiguration.new()
+	var layer := SynthLayer.new()
+	layer.configuration = part
+	made.layers = [layer] as Array[SynthLayer]
+	ResourceSaver.save(made, path)
+	var whole: SynthLayeredConfiguration = load(path)
+	var player := player_of(whole)
+	var was := amplitude(part)
+	part.get_parameter("amplitude").base_value = 0.7
+	var content := Live.serialize(whole)
+	part.get_parameter("amplitude").base_value = was
+	Live.receive("sound", [path, content])
+	check("a sound inside a sound is brought up to date with it", is_equal_approx(amplitude(part), 0.7), str(amplitude(part)))
+	free_node(player)
+	var deep: Array = []
+	for i in 3000:
+		deep.append(["EffectChain", "", "", {"effects": [{"@res": i + 1}]}])
+	var cut := Live._build(deep, 0, {}, false) as EffectChain
+	check("a sound nested far too deep is cut off", cut != null)
 
 # The boundary is committed a little before it is heard: requests from then on count too.
 func test_after_the_commit() -> void:

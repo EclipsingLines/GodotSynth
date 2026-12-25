@@ -37,6 +37,8 @@ var from_cycle: float = 0.0
 var source: String = ""
 ## The file it came from, "" for text given by the game.
 var path: String = ""
+## The newest text of that cue, where it was saved after this deck was built, else "".
+var newer: String = ""
 ## The seed the cue was loaded with.
 var seed: int = 0
 ## The cycle up to which the conductor has made its windows.

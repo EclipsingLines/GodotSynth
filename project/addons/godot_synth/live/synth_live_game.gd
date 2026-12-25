@@ -4,6 +4,8 @@ extends RefCounted
 
 const Changes := preload("../audition/audition_changes.gd")
 
+# How deep the resources of a sound can nest; a sound of the addon needs less than ten.
+const _MAX_DEPTH := 64
 # The largest content that is taken, in bytes.
 const MAX_SIZE := 4 * 1024 * 1024
 
@@ -68,10 +70,10 @@ static func _encode(value: Variant, nodes: Array, seen: Dictionary) -> Variant:
 
 # The resource a description's node stands for, null when it cannot be read. With `shared`, a
 # sound used inside that has a file the game has loaded is that loaded one.
-static func _build(nodes: Array, index: int, built: Dictionary, shared: bool) -> RefCounted:
+static func _build(nodes: Array, index: int, built: Dictionary, shared: bool, depth: int = 0) -> RefCounted:
 	if built.has(index):
 		return built[index]
-	if index < 0 or index >= nodes.size() or not _is_node(nodes[index]):
+	if depth >= _MAX_DEPTH or index < 0 or index >= nodes.size() or not _is_node(nodes[index]):
 		return null
 	var node: Array = nodes[index]
 	var type: String = node[0]
@@ -87,7 +89,7 @@ static func _build(nodes: Array, index: int, built: Dictionary, shared: bool) ->
 	if (node[1] as String).begins_with("res://") and ResourceLoader.exists(node[1]):
 		resource.set_script(load(node[1]))
 	for name: Variant in node[3]:
-		var value: Variant = _decode(node[3][name], nodes, built, shared)
+		var value: Variant = _decode(node[3][name], nodes, built, shared, depth + 1)
 		# A typed array or dictionary takes only one of its own type. Nothing else is read first:
 		# reading a parameter of an empty configuration fills it with the defaults.
 		if value is Array or value is Dictionary:
@@ -106,18 +108,18 @@ static func _is_node(node: Variant) -> bool:
 			and node[2] is String and node[3] is Dictionary
 
 
-static func _decode(value: Variant, nodes: Array, built: Dictionary, shared: bool) -> Variant:
+static func _decode(value: Variant, nodes: Array, built: Dictionary, shared: bool, depth: int = 0) -> Variant:
 	if value is Array:
-		return (value as Array).map(func(item: Variant) -> Variant: return _decode(item, nodes, built, shared))
+		return (value as Array).map(func(item: Variant) -> Variant: return _decode(item, nodes, built, shared, depth))
 	if value is Dictionary:
 		if value.get("@res") is int:
-			return _build(nodes, value["@res"], built, shared)
+			return _build(nodes, value["@res"], built, shared, depth)
 		if value.get("@load") is String:
 			var path: String = value["@load"]
 			return load(path) if path.begins_with("res://") and ResourceLoader.exists(path) else null
 		var out: Dictionary = {}
 		for key: Variant in value:
-			out[key] = _decode(value[key], nodes, built, shared)
+			out[key] = _decode(value[key], nodes, built, shared, depth)
 		return out
 	return value
 
