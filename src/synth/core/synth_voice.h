@@ -8,6 +8,8 @@
 
 namespace godot {
 
+class SynthLayeredEngine;
+
 class SynthVoice : public Resource {
 	GDCLASS(SynthVoice, Resource);
 
@@ -99,6 +101,10 @@ protected:
 public:
 	// Main thread: see SynthNoteContext::kept_by.
 	uint64_t kept_by = 0;
+	// Main thread, before the voice plays: the id of its SynthVoicePool (0 for
+	// none), and its engine when that is a drum kit with choke groups.
+	uint64_t pool_id = 0;
+	SynthLayeredEngine *choker = nullptr;
 
 	SynthVoice();
 	~SynthVoice();

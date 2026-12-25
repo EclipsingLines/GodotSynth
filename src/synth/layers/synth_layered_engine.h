@@ -32,17 +32,27 @@ public:
 		float velocity_high = 1.0f;
 		float offset = 0.0f; // Semitones
 		bool enabled = true;
+		// A drum kit's piece (SynthDrumKitConfiguration).
+		int key = -1; // The one note that plays it, -1: key_low to key_high
+		Ref<ModulatedParameter> pan; // Null: the centre
+		uint32_t choke = 0; // The bit of its choke group, 0 for none
+		int salt = -1; // Sets its random numbers apart, -1: the part's index
 		// Set by add_part().
 		ModulatedParameter *seed = nullptr; // The layer's, null if it has none
 		Ref<SynthVoice> voice;
 		Ref<SynthNoteContext> context;
 		float gain = 1.0f;
 		bool left_out = false; // Its note is the silent one of a layer not played
+		float left = 1.0f; // The gains of `pan`, on their way to it
+		float right = 1.0f;
+		int choke_left = 0; // Samples until a choked piece is silent
+		bool choked = false; // Its choke group cut it off
 	};
 
 private:
 	static constexpr int CHUNK = 512; // SynthAudioStreamPlayback::MIX_CHUNK
 	static constexpr double GAIN_SECONDS = 0.002;
+	static constexpr double CHOKE_SECONDS = 0.005;
 
 	std::vector<Part> parts;
 	// Scratch for a layer's block, and for the mean of two sides.
@@ -54,16 +64,43 @@ private:
 	// The outer context's `restarts` when its layers were started.
 	uint32_t handled_restarts = 0;
 	bool took_over = false; // By a legato note, since the last block
+	bool kit = false; // The voice of a drum kit
+	uint32_t choke_groups = 0; // Of all pieces
+	// The playback starts the notes of this voice (start_due_note()), so that
+	// the pieces they choke are cut off on the same sample.
+	bool started_outside = false;
+	bool stereo_part = false; // A part has two sides, or a pan off the centre
+	mutable bool pan_moved = false; // Since then the voice has two sides
+	int choke_length = 1; // CHOKE_SECONDS in samples
 	ModulatedParameter *param_pitch = nullptr;
 
+	bool is_start_needed(const SynthNoteContext &p_context, uint32_t p_restarts) const;
 	void start_new_note(SynthNoteContext *p_context);
-	void start_layers(SynthNoteContext *p_context);
+	uint32_t start_layers(SynthNoteContext *p_context, uint32_t p_blocked);
+	void end_choke(Part &r_part);
+	void open_choke(Part &r_part);
+	bool parse_part_name(const String &p_name, int &r_index, String &r_rest) const;
 	void render_chunk(float *left, float *right, int frames, const Ref<SynthNoteContext> &context, bool use_fast_pitch);
 
 protected:
 	static void _bind_methods();
 
 public:
+	// Main thread, before the engine plays. A kit's parts are its pieces.
+	void set_kit() { kit = true; }
+	bool is_kit() const { return kit; }
+	// Main thread: two sides for the voice effects, whatever the pans are now.
+	void prepare_kit_chain();
+
+	// Audio thread, for SynthAudioStreamPlayback. Whether any piece has a choke
+	// group; whether a note waits to be started; starting it, without the pieces
+	// of the groups in p_blocked (returns the groups it struck); and cutting off
+	// what sounds of the groups in p_groups.
+	bool has_choke_groups() const { return choke_groups != 0; }
+	bool is_start_due(const SynthNoteContext &p_context);
+	uint32_t start_due_note(SynthNoteContext *p_context, uint32_t p_blocked);
+	void choke(uint32_t p_groups);
+
 	// Main thread, before the engine plays.
 	void add_part(const Part &p_part);
 

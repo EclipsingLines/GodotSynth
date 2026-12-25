@@ -38,6 +38,16 @@ private:
 	// after its input has gone quiet, so this is what an output is compared with.
 	std::vector<uint32_t> stage_highs;
 
+	// Audio thread: see fade_input_out().
+	int input_fade = 0; // Samples the fade takes, 0: the input goes in as it is
+	int input_left = 0;
+	float next_input_gain() {
+		if (input_left <= 0) {
+			return 0.0f;
+		}
+		return (float)input_left-- / (float)input_fade;
+	}
+
 	void rebuild_effect_ptrs();
 	void clear_stage_peaks();
 
@@ -92,6 +102,11 @@ public:
 	Levels take_levels();
 
 	float process_sample(const float &sample, const Ref<SynthNoteContext> &context);
+	// Audio thread: from the next sample on the input falls to nothing in
+	// p_samples, while the effects go on (a drum kit's choke). open_input()
+	// lets it through again.
+	void fade_input_out(int p_samples) { input_fade = input_left = p_samples > 0 ? p_samples : 1; }
+	void open_input() { input_fade = input_left = 0; }
 	void reset();
 	// Audio thread: reset() without touching Godot's containers. Clears the
 	// state of every effect in the signal path, including the right-channel

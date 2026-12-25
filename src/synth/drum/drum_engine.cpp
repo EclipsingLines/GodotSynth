@@ -112,6 +112,10 @@ SynthDrumEngine::SynthDrumEngine() {
 SynthDrumEngine::~SynthDrumEngine() {
 }
 
+float SynthDrumEngine::get_natural_note(Model p_model) {
+	return MODELS[CLAMP((int)p_model, 0, MODEL_COUNT - 1)].note;
+}
+
 void SynthDrumEngine::set_model(Model p_model) {
 	const Model wanted = (Model)CLAMP((int)p_model, 0, MODEL_COUNT - 1);
 	if (model != wanted) {

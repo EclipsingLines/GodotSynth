@@ -1,6 +1,7 @@
 #include "synth_macros.h"
 #include "../effects/effect_chain.h"
 #include "../effects/synth_audio_effect.h"
+#include "../drum/synth_drum_kit_configuration.h"
 #include "../layers/synth_layered_configuration.h"
 #include "../mod/macro/synth_macro_mod_source.h"
 #include "audio_stream_generator_engine.h"
@@ -103,13 +104,20 @@ void SynthMacroBlock::declare(const Ref<SynthConfiguration> &p_config) {
 	};
 
 	TypedArray<SynthMacro> declared = p_config->get_macros();
-	// A layered sound: its own declarations first, then those of its layers.
+	// A layered sound or a drum kit: its own declarations first, then those of its parts.
 	std::vector<Ref<SynthConfiguration>> sounds{ p_config };
 	const SynthLayeredConfiguration *layered = Object::cast_to<SynthLayeredConfiguration>(p_config.ptr());
 	for (int i = 0; layered != nullptr && i < layered->get_layer_count(); i++) {
 		const Ref<SynthLayer> layer = layered->get_layer(i);
 		if (layer.is_valid() && layer->get_configuration().is_valid()) {
 			sounds.push_back(layer->get_configuration());
+		}
+	}
+	const SynthDrumKitConfiguration *kit = Object::cast_to<SynthDrumKitConfiguration>(p_config.ptr());
+	for (int i = 0; kit != nullptr && i < kit->get_piece_count(); i++) {
+		const Ref<SynthDrumKitPiece> piece = kit->get_piece(i);
+		if (piece.is_valid() && piece->get_configuration().is_valid()) {
+			sounds.push_back(piece->get_configuration());
 		}
 	}
 	for (size_t s = 1; s < sounds.size(); s++) {

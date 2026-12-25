@@ -160,6 +160,9 @@ float EffectChain::process_sample(const float &sample, const Ref<SynthNoteContex
 		return sample;
 	}
 	float processed_sample = sample;
+	if (input_fade != 0) {
+		processed_sample *= next_input_gain();
+	}
 	uint32_t *peaks = stage_peaks.data();
 	record_peak(peaks[0], processed_sample);
 	for (size_t i = 0; i < count; i++) {
@@ -227,6 +230,11 @@ Ref<SynthAudioEffect> EffectChain::get_right_copy(int p_index) const {
 void EffectChain::process_stereo(float &left, float &right, const Ref<SynthNoteContext> &context) {
 	if (effect_ptrs.empty()) {
 		return;
+	}
+	if (input_fade != 0) {
+		const float gain = next_input_gain();
+		left *= gain;
+		right *= gain;
 	}
 	uint32_t *peaks = stage_peaks.data();
 	record_peak(peaks[0], left);

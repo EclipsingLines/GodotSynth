@@ -151,6 +151,13 @@ func check_as_saved(name: String, text: String, config: SynthConfiguration) -> v
 			distinct[id] = true
 		check(name + " is as the editor saves it", pattern.search_all(text).size() == distinct.size(), "save it from the editor")
 		return
+	var drum_kit := config as SynthDrumKitConfiguration
+	if drum_kit != null:
+		var drums := {}
+		for piece: SynthDrumKitPiece in drum_kit.pieces:
+			drums[piece.configuration.get_instance_id()] = true
+		check(name + " is as the editor saves it", pattern.search_all(text).size() == drums.size(), "save it from the editor")
+		return
 	var block := pattern.search(text)
 	var missing: Array[String] = []
 	for parameter: String in config.get_parameters():

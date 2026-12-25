@@ -1,6 +1,7 @@
 #include "synth_voice.h"
 #include "../effects/effect_chain.h"
 #include "../effects/synth_audio_effect.h"
+#include "../layers/synth_layered_engine.h"
 #include "audio_stream_generator_engine.h"
 #include "modulated_parameter.h"
 #include "modulation_source.h"
@@ -77,6 +78,10 @@ void SynthVoice::takeover(const Ref<SynthNoteContext> &p_context) {
 
 void SynthVoice::set_engine(const Ref<AudioStreamGeneratorEngine> &p_engine) {
 	engine = p_engine;
+	choker = Object::cast_to<SynthLayeredEngine>(engine.ptr());
+	if (choker != nullptr && !choker->has_choke_groups()) {
+		choker = nullptr;
+	}
 }
 
 Ref<AudioStreamGeneratorEngine> SynthVoice::get_engine() const {

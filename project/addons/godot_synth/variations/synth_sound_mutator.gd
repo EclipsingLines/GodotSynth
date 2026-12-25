@@ -133,16 +133,25 @@ static func measure(sound: SynthConfiguration, sample_rate: int = _RATE) -> Dict
 
 static func _seed_noise(sound: SynthConfiguration) -> void:
 	var seed_parameter := sound.get_parameter("seed")
-	if seed_parameter == null and not sound is SynthLayeredConfiguration:
+	var parted := sound is SynthLayeredConfiguration or sound is SynthDrumKitConfiguration
+	if seed_parameter == null and not parted:
 		seed_parameter = ModulatedParameter.new()
 		seed_parameter.mod_max = 16777215.0
 		sound.set_parameter("seed", seed_parameter)
 	if seed_parameter != null and seed_parameter.base_value < 1.0:
 		seed_parameter.base_value = _MEASURE_SEED
+	for part: Resource in _parts(sound):
+		if part != null and part.get("configuration") != null:
+			_seed_noise(part.get("configuration"))
+
+
+# The layers of a layered sound, or the pieces of a drum kit.
+static func _parts(sound: SynthConfiguration) -> Array:
 	if sound is SynthLayeredConfiguration:
-		for layer: SynthLayer in sound.layers:
-			if layer != null and layer.configuration != null:
-				_seed_noise(layer.configuration)
+		return (sound as SynthLayeredConfiguration).layers
+	if sound is SynthDrumKitConfiguration:
+		return (sound as SynthDrumKitConfiguration).pieces
+	return []
 
 
 # The loudness at both rates.
@@ -190,10 +199,10 @@ static func _apply_gain(sound: SynthConfiguration, gain_db: float, locks: Packed
 	sound.headroom_db = headroom
 	if absf(rest) < 0.1:
 		return
-	if sound is SynthLayeredConfiguration:
-		for layer: SynthLayer in sound.layers:
-			if layer != null:
-				layer.volume_db = clampf(layer.volume_db + rest, -60.0, 12.0)
+	if sound is SynthLayeredConfiguration or sound is SynthDrumKitConfiguration:
+		for part: Resource in _parts(sound):
+			if part != null:
+				part.set("volume_db", clampf(part.get("volume_db") + rest, -60.0, 12.0))
 		return
 	var amplitude := sound.get_parameter("amplitude")
 	if amplitude == null:

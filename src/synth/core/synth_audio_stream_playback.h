@@ -322,6 +322,7 @@ private:
 	void start_note(const SynthNoteEvent &p_event);
 	void apply_pending_until(int64_t p_frame);
 	static void clear_event(SynthNoteEvent &p_event);
+	void choke_for_new_notes();
 	void start_voice(const Ref<SynthVoice> &p_voice, const Ref<SynthNoteContext> &p_context);
 	void remove_active_voice_at(int p_index);
 	void start_voice(const Ref<SynthVoice> &p_voice, const Ref<SynthNoteContext> &p_context, bool p_keep_previous);
