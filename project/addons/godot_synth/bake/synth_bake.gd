@@ -408,7 +408,8 @@ func _describe(value: Variant, out: PackedStringArray, inside: Array) -> void:
 			var name: String = property.name
 			if not property.usage & PROPERTY_USAGE_STORAGE or name.begins_with("metadata/") \
 					or name in ["resource_local_to_scene", "resource_name", "resource_path", "resource_scene_unique_id", "script", "output_bus"] \
-					or (value is SynthSfxRecipe and name in _PLAYER_ONLY):
+					or (value is SynthSfxRecipe and name in _PLAYER_ONLY) \
+					or (value is SynthAudioEffect and name == "enabled" and value.enabled):
 				continue
 			out.append(name)
 			_describe(value.get(name), out, inside)

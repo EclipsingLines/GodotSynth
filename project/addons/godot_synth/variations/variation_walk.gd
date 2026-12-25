@@ -326,7 +326,7 @@ static func _chain_items(chain: EffectChain, path: String, out: Array[Dictionary
 	var effects := chain.get_effects()
 	for i in effects.size():
 		var effect: SynthAudioEffect = effects[i]
-		if effect == null or seen.has(effect):
+		if effect == null or not effect.enabled or seen.has(effect):
 			continue
 		seen[effect] = true
 		var parameters := effect.get_parameters()

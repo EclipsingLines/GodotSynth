@@ -31,10 +31,12 @@ EffectChain::~EffectChain() {
 
 void EffectChain::rebuild_effect_ptrs() {
 	effect_ptrs.clear();
+	effect_places.clear();
 	for (int i = 0; i < effects.size(); i++) {
 		Ref<SynthAudioEffect> effect = effects[i];
-		if (effect.is_valid()) {
+		if (effect.is_valid() && effect->is_enabled()) {
 			effect_ptrs.push_back(effect.ptr());
+			effect_places.push_back(i);
 			// Looks the names up here, so that the audio thread need not.
 			effect->can_mute_output();
 		}
@@ -136,6 +138,8 @@ Ref<EffectChain> EffectChain::duplicate() const {
 		if (effect.is_valid()) {
 			Ref<SynthAudioEffect> new_effect = effect->duplicate();
 			if (new_effect.is_valid()) {
+				// Here for every class, so that no duplicate() has to.
+				new_effect->set_enabled(effect->is_enabled());
 				new_chain->add_effect(new_effect);
 			}
 		}
@@ -227,7 +231,12 @@ void EffectChain::prepare_stereo() {
 }
 
 Ref<SynthAudioEffect> EffectChain::get_right_copy(int p_index) const {
-	return p_index >= 0 && p_index < (int)right_copies.size() ? right_copies[p_index] : Ref<SynthAudioEffect>();
+	for (size_t i = 0; i < effect_places.size() && i < right_copies.size(); i++) {
+		if (effect_places[i] == p_index) {
+			return right_copies[i];
+		}
+	}
+	return Ref<SynthAudioEffect>();
 }
 
 void EffectChain::process_stereo(float &left, float &right, const Ref<SynthNoteContext> &context) {

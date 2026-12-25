@@ -28,6 +28,9 @@ protected:
 	PackedStringArray own_parameter_names;
 	void _notification(int p_what);
 
+	// Off: the chain passes the effect over, see EffectChain.
+	bool enabled = true;
+
 	// Sample rate of the voice this effect runs in. Set by EffectChain before
 	// playback (main thread); effects use it for every time-to-samples conversion.
 	float sample_rate = 44100.0f;
@@ -96,6 +99,10 @@ public:
 public:
 	SynthAudioEffect();
 	virtual ~SynthAudioEffect();
+
+	// Main thread. A chain reads it when its effects are set or copied.
+	void set_enabled(bool p_enabled) { enabled = p_enabled; }
+	bool is_enabled() const { return enabled; }
 
 	virtual float process_sample(float sample, const Ref<SynthNoteContext> &context);
 	virtual void reset();

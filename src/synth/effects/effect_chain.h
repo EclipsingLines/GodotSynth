@@ -23,7 +23,10 @@ private:
 	// owns them. Rebuilt on the main thread by set_effects(), add_effect() and
 	// set_sample_rate() (engines call it when the chain is attached, which
 	// also picks up edits made in place to the get_effects() array).
+	// Effects that are not enabled are left out, so that nothing on the audio
+	// thread sees them. `effects` keeps them: fx<i> counts them.
 	std::vector<SynthAudioEffect *> effect_ptrs;
+	std::vector<int> effect_places; // Where each of effect_ptrs is in `effects`
 
 	// Stereo (master chain) only: for each effect that isn't is_stereo(), a
 	// second copy that processes the right channel. Null for stereo effects.
@@ -178,7 +181,7 @@ public:
 	void note_takeover();
 
 	// The copy that processes the right channel of effect p_index (an index into
-	// get_effects() of a chain without empty entries), or null.
+	// get_effects()), or null. A disabled effect has none.
 	Ref<SynthAudioEffect> get_right_copy(int p_index) const;
 
 	// Main thread: gets the chain ready for process_stereo() (creates the

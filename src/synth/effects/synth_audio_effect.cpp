@@ -5,6 +5,9 @@
 namespace godot {
 
 void SynthAudioEffect::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_enabled", "enabled"), &SynthAudioEffect::set_enabled);
+	ClassDB::bind_method(D_METHOD("is_enabled"), &SynthAudioEffect::is_enabled);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "enabled"), "set_enabled", "is_enabled");
 	ClassDB::bind_method(D_METHOD("process_sample", "sample", "context"), &SynthAudioEffect::process_sample);
 	ClassDB::bind_method(D_METHOD("reset"), &SynthAudioEffect::reset);
 	ClassDB::bind_method(D_METHOD("get_tail_length"), &SynthAudioEffect::get_tail_length);
