@@ -86,11 +86,12 @@ On the command line, with the `song.mid` of the export example above, from the r
 godot --headless --path project -s ../tools/cue_import_midi.gd -- res://song.mid --out res://imported.cue
 ```
 
-It prints one JSON line with `out`, `warnings` and `tracks` (or `error`). It exits with 1 when the music cannot be written as a cue and with 2 on bad usage. It does not overwrite a file unless given `--force`.
+It prints one JSON line with `out`, `warnings` and `tracks` (or `error`). It exits with 1 when the music cannot be written as a cue, and with 2 on bad usage (an unknown option, grid, track or instrument, a folder as `--out`), with the reason on stderr. It does not overwrite a file unless given `--force`.
 
 | Option | Meaning |
 |---|---|
-| `--map "Track=bass"` | The instrument for a track, by the track's name. `Track=none` leaves it out. Repeat for more tracks. |
+| `--map "Track=bass"` | The instrument for a track, by the track's name. `Track=drums` reads it by drum key, `Track=none` leaves it out. Repeat for more tracks. |
+| `--even-velocities` | One velocity per line, for played parts whose lists of values would be long. In the dialog: **Even out velocities**. |
 | `--grid` | `auto` (default), `straight`, `triplet`, or a number of steps per bar, such as `16`. |
 | `--catalog file.json` | Instruments of your own catalog. |
 
@@ -126,14 +127,15 @@ if midi.ok:
 
 ### Which instrument
 
-A track called like an instrument gets it. Otherwise its name (bass, pad, chord, string, arp, pluck, lead, melody), then its General MIDI program, then its register decide: low notes are a bass, chords a pad, anything else a lead. A file of format 0 is split by channel.
+A track called like an instrument gets it. Otherwise a word of its name (bass, pad, chord, string, arp, pluck, lead, melody; "Bassoon" is not "bass"), then its General MIDI program, then its register decide: low notes are a bass, chords a pad, anything else a lead. A file of format 0 is split by channel, and its title then does not decide.
 
-Channel 10 is drums, by General MIDI key: kick (35, 36), snare (38, 40), closed hat (42, 44) and open hat (46, with `decay(0.4)`). A drum instrument of your own catalog that is named for a key (`clap`, `rim`, `ride` and so on) gets it. Other keys go to the nearest of kick, snare and hat, and the warnings say which.
+Channel 10 is drums, and so is a track with drum, drums, drumkit, percussion or perc in its name, whatever its channel (a DAW clip often leaves on channel 1). Any other track can be given `drums`. The notes are read by General MIDI key: kick (35, 36), snare (38, 40), closed hat (42, 44) and open hat (46, with `decay(0.4)`). A drum instrument of your own catalog that is named for a key (`clap`, `rim`, `ride` and so on) gets it. Other keys go to the nearest of kick, snare and hat, and the warnings say which.
 
 ### Limits
 
-- **Grid.** The import is for music on a grid. A note further than 1/192 of a bar from every grid is moved and reported; past 5 % of the notes the file is refused, with the worst bars. Quantize in the DAW and export again. The finest grids in 4/4 are 32nd notes and triplet 32nds; tuplets such as quintuplets do not fit.
+- **Grid.** The import is for music on a grid. A note further than 1/192 of a bar from every grid is moved and reported; past 5 % of the notes the file is refused, with the worst bars. Quantize in the DAW and export again. Swing is not written: a light swing (54 % on 16ths) is within the tolerance and comes out straight, more is refused, and quantizing removes it. The finest grids in 4/4 are 32nd notes and triplet 32nds; tuplets such as quintuplets do not fit.
 - **One meter.** A file that changes meter is refused. Where the tempo changes inside a section, the state plays at the tempo that holds longest there, and the warnings say so. Put a marker where the tempo changes.
+- **Length.** The piece ends with the bar of its last note. A note that sounds less than a 16th into the next bar is cut there, and the length of a drum note does not count. A track that ends later than every note makes the piece that long, and the warnings name the empty bars.
 - **Sections.** A marker away from a bar line counts from the nearest one. A note that sounds past the end of its section is cut there.
 - **Left out.** Pitch bend, controllers (also the sustain pedal, so bake it into the note lengths first), program changes after the first, volume and pan.
 - **Drums** keep their place and velocity, not their length. A drum track mapped to a pitched instrument plays its key numbers as notes.

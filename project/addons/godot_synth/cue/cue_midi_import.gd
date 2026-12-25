@@ -6,12 +6,14 @@ extends RefCounted
 ## [method convert_file] and [method convert] return a [Dictionary]: [code]ok[/code],
 ## [code]source[/code] (the cue), [code]warnings[/code] (what was changed or left out),
 ## [code]error[/code] and [code]parts[/code]: one {id, name, channel, drums, notes, instrument} per
-## track, or per channel of a track that uses several.
+## track, or per channel of a track that uses several. A result that failed over the options has
+## [code]usage[/code] true. The instrument "drums" reads a part's notes by General MIDI drum key.
 ##
 ## Options, all optional:
 ## [br]- [code]grid[/code]: "auto" (default), "straight", "triplet" or a number of steps per bar.
 ## [br]- [code]map[/code]: {part name or id: instrument}. An empty instrument leaves the part out.
 ## [br]- [code]tracks[/code]: names or ids of the only parts to import.
+## [br]- [code]even_velocities[/code]: true writes one velocity per line.
 ## [br]- [code]catalog[/code]: a [CueCatalog]; without it the project's.
 ## [br]- [code]file[/code]: the name written in the header comment.
 
@@ -31,6 +33,11 @@ const MAX_STEPS := 192
 ## The most lines one track may need in a state, for notes that overlap.
 const MAX_VOICES := 32
 const DRUM_CHANNEL := 9
+## A note that sounds no further than this into a bar where nothing starts, as a part of a bar, does
+## not make the piece longer.
+const TAIL := 1.0 / 16.0
+## Track names that say drums, whatever the channel.
+const DRUM_NAMES: Array[String] = ["drum", "drums", "drumkit", "percussion", "perc"]
 ## Velocities (of 127) that differ no more than this are written as one.
 const SAME_VELOCITY := 4
 ## A longer `<...>` is written as cat() with a bar on each line.
@@ -76,7 +83,7 @@ static func _convert_midi(midi: Dictionary, options: Dictionary) -> Dictionary:
 	var parts := _parts(midi)
 	var problem := _choose_instruments(parts, options, catalog, warnings)
 	if not problem.is_empty():
-		return _failed(problem, warnings, parts)
+		return _usage_failure(problem, warnings, parts)
 	var used := parts.filter(func(part: Dictionary) -> bool: return part["instrument"] != "")
 	var total_notes := 0
 	for part: Dictionary in used:
@@ -113,24 +120,39 @@ static func _convert_midi(midi: Dictionary, options: Dictionary) -> Dictionary:
 
 	var grid := _grids(options.get("grid", "auto"), numerator)
 	if grid.has("error"):
-		return _failed(grid["error"], warnings, parts)
+		return _usage_failure(grid["error"], warnings, parts)
 	var unit: int = grid["unit"]
 
-	var last_end := last_note
+	# A track end where the last note ends says nothing of its own: only one past every note does.
+	var every_note := 0
+	for part: Dictionary in parts:
+		for note: Dictionary in part["raw"]:
+			every_note = maxi(every_note, note["off"])
+	var track_end := 0
 	for track: Dictionary in midi["tracks"]:
-		last_end = maxi(last_end, track["end_tick"])
-	if last_end / bar_ticks > MAX_BARS:
+		if track["end_tick"] > every_note + bar_ticks * TOLERANCE:
+			track_end = maxi(track_end, track["end_tick"])
+	var last_end := maxi(last_note, track_end)
+	if last_end / bar_ticks > MAX_BARS + TAIL:
 		return _failed("the file is %d bars long; the most is %d" % [ceili(last_end / bar_ticks), MAX_BARS], warnings, parts)
 
 	problem = _quantize(used, bar_ticks, grid, warnings)
 	if not problem.is_empty():
 		return _failed(problem, warnings, parts)
 
-	var units_end := 0
+	# Where the notes end. The length of a drum note says nothing, and a short tail over a bar line
+	# is how notes are played, not another bar.
+	var sounding := 1
 	for part: Dictionary in used:
+		var hits: bool = part["by_key"] or catalog.role(part["instrument"]) == "drums"
 		for note: Dictionary in part["notes"]:
-			units_end = maxi(units_end, note["off"] if not part["drums"] else note["on"] + 1)
-	var bars := maxi(1, maxi(ceili(float(units_end) / unit), ceili(last_end / bar_ticks - TOLERANCE)))
+			sounding = maxi(sounding, note["on"] / unit + 1)
+			if not hits:
+				sounding = maxi(sounding, ceili(float(note["off"]) / unit - TAIL))
+	var bars := maxi(sounding, ceili(track_end / bar_ticks - TAIL))
+	if bars > sounding:
+		var empty := "bar %d is" % bars if bars == sounding + 1 else "bars %d to %d are" % [sounding + 1, bars]
+		warnings.append("%s empty: a track of the file ends there" % empty)
 
 	var sections := _sections(midi["markers"], bar_ticks, bars, warnings)
 	_section_tempos(sections, midi["tempos"], bar_ticks, denominator, warnings)
@@ -148,6 +170,10 @@ static func _convert_midi(midi: Dictionary, options: Dictionary) -> Dictionary:
 		written = _write(sections, used, unit, numerator, denominator, flats, catalog, options, compact)
 		if written.has("error"):
 			return _failed(written["error"], warnings, parts)
+		# Far too long: no other way of writing it comes near, and each takes a while.
+		if written["source"].length() > 2 * CueValidator.MAX_SOURCE_LENGTH:
+			checked = CheckerScript.check_source(written["source"], "import", catalog.validator_catalog())
+			break
 		checked = CheckerScript.check_source(written["source"], "import", catalog.validator_catalog())
 		if not (checked["diagnostics"] as Array).any(func(diagnostic: Dictionary) -> bool:
 				return String(diagnostic["code"]).begins_with("E_LIMIT")):
@@ -166,6 +192,12 @@ static func _convert_midi(midi: Dictionary, options: Dictionary) -> Dictionary:
 
 static func _failed(message: String, warnings: Array, parts: Array) -> Dictionary:
 	return {"ok": false, "source": "", "warnings": warnings, "error": message, "parts": _public(parts)}
+
+
+static func _usage_failure(message: String, warnings: Array, parts: Array) -> Dictionary:
+	var failed := _failed(message, warnings, parts)
+	failed["usage"] = true
+	return failed
 
 
 static func _public(parts: Array) -> Array[Dictionary]:
@@ -201,7 +233,9 @@ static func _parts(midi: Dictionary) -> Array[Dictionary]:
 				unique = "%s %d" % [name, n]
 				n += 1
 			names[unique] = true
+			# Where a track has several channels, as in format 0, its name is not that of any one.
 			parts.append({"id": parts.size(), "name": unique, "track_name": track["name"], "channel": channel + 1,
+					"own_name": track["name"] if channels.size() == 1 else "",
 					"drums": channel == DRUM_CHANNEL, "program": int((track["programs"] as Dictionary).get(channel, -1)),
 					"raw": by_channel[channel]})
 	return parts
@@ -224,16 +258,22 @@ static func _choose_instruments(parts: Array[Dictionary], options: Dictionary, c
 			if map.has(key):
 				chosen = String(map[key])
 				break
+		part["by_key"] = false
 		var wanted := only.is_empty() or only.has(part["id"]) or only.has(part["name"]) or only.has(part["track_name"])
 		if not wanted or chosen == "":
 			part["instrument"] = ""
+		elif chosen == "drums" and not catalog.has_instrument("drums"):
+			part["instrument"] = "drums"   # chosen note by note
+			part["by_key"] = true
 		elif chosen != null:
 			if not catalog.has_instrument(chosen):
-				return "unknown instrument '%s'; there are: %s" % [chosen, ", ".join(catalog.instrument_names())]
+				return "unknown instrument '%s'; there are: drums, %s" % [chosen, ", ".join(catalog.instrument_names())]
 			part["instrument"] = chosen
-			part["mapped"] = true
-		elif part["drums"]:
-			part["instrument"] = "drums"   # chosen note by note
+		elif part["drums"] or _words(part["own_name"]).any(func(word: String) -> bool: return word in DRUM_NAMES):
+			part["instrument"] = "drums"
+			part["by_key"] = true
+			if not part["drums"]:
+				warnings.append("track '%s' is not on channel 10: its name says drums, so it is read by drum key" % part["name"])
 		else:
 			part["instrument"] = _instrument_for(part, catalog)
 			if part["instrument"] == "":
@@ -241,16 +281,26 @@ static func _choose_instruments(parts: Array[Dictionary], options: Dictionary, c
 	return ""
 
 
+static func _words(text: String) -> Array:
+	return RegEx.create_from_string("[a-z]+").search_all(text.to_lower()).map(
+			func(found: RegExMatch) -> String: return found.get_string())
+
+
 # By name, then General MIDI program, then what the notes look like.
 static func _instrument_for(part: Dictionary, catalog: CueCatalog) -> String:
-	var name := String(part["name"]).to_lower()
+	var name := String(part["own_name"]).to_lower()
+	var words := _words(name)
 	for instrument: String in catalog.instrument_names():
-		if catalog.role(instrument) != "drums" and name == instrument.to_lower():
+		var own := instrument.to_lower()
+		# "Kick 2" is a kick; a drum name among other words is something else.
+		var drum := catalog.role(instrument) == "drums" and not words.is_empty() \
+				and words.all(func(word: String) -> bool: return word == own)
+		if name == own or drum:
 			return instrument
 	var role := ""
 	for pair: Array in [["bass", "bass"], ["pad", "pad"], ["chord", "pad"], ["string", "pad"], ["arp", "arp"],
 			["pluck", "arp"], ["lead", "lead"], ["melody", "lead"], ["marker", "marker"]]:
-		if name.contains(pair[0]):
+		if words.has(pair[0]) or words.has(pair[0] + "s"):
 			role = pair[1]
 			break
 	var program: int = part["program"]
@@ -540,7 +590,7 @@ static func _write(sections: Array[Dictionary], parts: Array, unit: int, numerat
 	text.append("// Imported from %s. One cycle is one bar." % String(options.get("file", "a MIDI file")).replace("\n", " "))
 	for part: Dictionary in parts:
 		text.append("// Track \"%s\": %s" % [part["name"],
-				"drums, a line for each" if part["instrument"] == "drums" else part["instrument"]])
+				"drums, a line for each" if part["by_key"] else part["instrument"]])
 	text.append("tempo %s%s" % [file_bpm, meter])
 
 	var substitutes := {}
@@ -553,6 +603,7 @@ static func _write(sections: Array[Dictionary], parts: Array, unit: int, numerat
 		var to: int = section["to"] * unit
 		var lines := PackedStringArray()
 		var sounding := {}   # instrument -> [[time, +1 or -1]]
+		var even: bool = options.get("even_velocities", false)
 		for part: Dictionary in parts:
 			var groups := {}   # [instrument, ring] -> events
 			for note: Dictionary in part["notes"]:
@@ -560,7 +611,7 @@ static func _write(sections: Array[Dictionary], parts: Array, unit: int, numerat
 					continue
 				var instrument: String = part["instrument"]
 				var ring := 0.0
-				if instrument == "drums":
+				if part["by_key"]:
 					var drum := _drum(note["key"], catalog, substitutes)
 					if drum.is_empty():
 						substitutes["drum key %d has no instrument: left out" % note["key"]] = true
@@ -569,7 +620,7 @@ static func _write(sections: Array[Dictionary], parts: Array, unit: int, numerat
 					ring = drum[1]
 				var drums := catalog.role(instrument) == "drums"
 				var off: int = note["off"] - from
-				if off > to - from and not drums:
+				if off > to - from + TAIL * unit and not drums:
 					crossing += 1
 				(groups.get_or_add([instrument, ring], []) as Array).append({"on": note["on"] - from,
 						"off": mini(off, to - from), "key": note["key"], "velocity": note["velocity"]})
@@ -577,13 +628,15 @@ static func _write(sections: Array[Dictionary], parts: Array, unit: int, numerat
 				var instrument: String = group[0]
 				var drums := catalog.role(instrument) == "drums"
 				if drums:
-					lines.append(_drum_line(_evened(groups[group], compact), instrument, group[1], part["drums"], unit, bars, numerator))
+					lines.append(_drum_line(_evened(groups[group], 2 if even else compact), instrument, group[1],
+							part["by_key"], unit, bars, numerator))
 					continue
 				for note: Dictionary in groups[group]:
 					var changes: Array = sounding.get_or_add(instrument, [])
 					changes.append([note["on"], 1])
 					changes.append([note["off"], -1])
-				var voices := _voices(groups[group], flats, compact >= 1)
+				var notes: Array = _evened(groups[group], 2) if even else groups[group]
+				var voices := _voices(notes, flats, compact >= 1)
 				if voices.size() > MAX_VOICES:
 					return {"error": "track '%s' has more than %d notes that overlap each other: that is more than a cue can hold" % [
 							part["name"], MAX_VOICES]}
@@ -867,16 +920,23 @@ static func _render(constructor: String, events: Array[Dictionary], unit: int, p
 		if event["on"] < period * unit:
 			shown.append(event)
 	# Bar lines that no note sounds across.
+	var crossed := {}
+	var by_bar: Array[Array] = []
+	for bar in period:
+		by_bar.append([] as Array[Dictionary])
+	for event: Dictionary in shown:
+		by_bar[event["on"] / unit].append(event)
+		for bar in range(event["on"] / unit + 1, (event["off"] - 1) / unit + 1):
+			crossed[bar] = true
 	var lines: Array[int] = [0]
 	for bar in range(1, period):
-		var at := bar * unit
-		if not shown.any(func(event: Dictionary) -> bool: return event["on"] < at and event["off"] > at):
+		if not crossed.has(bar):
 			lines.append(bar)
 	lines.append(period)
 	if lines.size() == period + 1:
 		var bar_texts: Array[String] = []
 		for bar in period:
-			bar_texts.append(" ".join(_encode(_inside(shown, bar * unit, (bar + 1) * unit), bar * unit, (bar + 1) * unit, beats)))
+			bar_texts.append(" ".join(_encode(by_bar[bar], bar * unit, (bar + 1) * unit, beats)))
 		if bar_texts.all(func(text: String) -> bool: return text == bar_texts[0]):
 			return _quoted(constructor, bar_texts[0])
 		var items: Array = bar_texts.map(func(text: String) -> String: return _group(text))
@@ -1059,6 +1119,9 @@ static func run(args: PackedStringArray) -> Dictionary:
 		if arg == "--force":
 			force = true
 			i += 1
+		elif arg == "--even-velocities":
+			options["even_velocities"] = true
+			i += 1
 		elif arg in ["--out", "--grid", "--map", "--catalog"]:
 			if i + 1 >= args.size() or String(args[i + 1]).begins_with("--"):
 				return _usage()
@@ -1084,6 +1147,8 @@ static func run(args: PackedStringArray) -> Dictionary:
 			i += 1
 	if midi_path.is_empty() or out_path.is_empty():
 		return _usage()
+	if out_path.ends_with("/") or out_path.ends_with("\\"):
+		return _cli_error("--out names a file, not a folder: " + out_path)
 	if out_path.get_extension().to_lower() != "cue":
 		out_path += ".cue"
 	if not FileAccess.file_exists(midi_path):
@@ -1100,6 +1165,8 @@ static func run(args: PackedStringArray) -> Dictionary:
 	options["map"] = map
 
 	var result := convert_file(midi_path, options)
+	if result.get("usage", false):
+		return _cli_error(result["error"])
 	var output := {"ok": result["ok"]}
 	if result["ok"]:
 		var file := FileAccess.open(out_path, FileAccess.WRITE)
@@ -1120,7 +1187,7 @@ static func run(args: PackedStringArray) -> Dictionary:
 
 
 static func _usage() -> Dictionary:
-	return _cli_error("usage: cue_import_midi <file.mid> --out <file.cue> [--grid auto|straight|triplet|<steps>] [--map <track>=<instrument|none>]... [--catalog <instruments.json>] [--force]")
+	return _cli_error("usage: cue_import_midi <file.mid> --out <file.cue> [--grid auto|straight|triplet|<steps>] [--map <track>=<instrument|none>]... [--catalog <instruments.json>] [--even-velocities] [--force]")
 
 
 static func _cli_error(message: String) -> Dictionary:

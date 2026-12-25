@@ -17,12 +17,14 @@ var open_dialog: FileDialog
 var dialog: ConfirmationDialog
 var save_dialog: FileDialog
 var grid: OptionButton
+var even: CheckBox
 ## One per part of the file, in its order.
 var choices: Array[OptionButton] = []
 var preview: TextEdit
 var message: Label
 
 var _track_list: GridContainer
+var _track_scroll: ScrollContainer
 var _path := ""
 var _catalog: CueCatalog
 
@@ -49,6 +51,7 @@ func load_midi(path: String) -> void:
 		child.queue_free()
 	choices.clear()
 	grid.select(0)
+	even.set_pressed_no_signal(false)
 	var result := ImportScript.convert_file(path, {"catalog": _catalog})
 	for part: Dictionary in result["parts"]:
 		var label := Label.new()
@@ -56,7 +59,7 @@ func load_midi(path: String) -> void:
 		_track_list.add_child(label)
 		var choice := OptionButton.new()
 		choice.add_item(LEFT_OUT)
-		if part["drums"]:
+		if not _catalog.has_instrument(BY_KEY):
 			choice.add_item(BY_KEY)
 		for instrument: String in _catalog.instrument_names():
 			choice.add_item(instrument)
@@ -66,8 +69,13 @@ func load_midi(path: String) -> void:
 		choice.item_selected.connect(func(_index: int) -> void: refresh())
 		_track_list.add_child(choice)
 		choices.append(choice)
+	# A few tracks show in full; many scroll, so that the buttons stay on the screen.
+	_track_scroll.custom_minimum_size.y = minf(36.0 * choices.size(), 150.0)
 	_show(result)
 	if dialog.is_inside_tree():
+		var screen := DisplayServer.screen_get_usable_rect().size
+		if screen.y > 0:
+			dialog.max_size = screen
 		dialog.popup_centered_ratio(0.7)
 
 
@@ -76,10 +84,9 @@ func refresh() -> void:
 	var map := {}
 	for i in choices.size():
 		var chosen := choices[i].get_item_text(choices[i].selected)
-		# "drums" is what a drum track does by itself.
-		if chosen != BY_KEY:
-			map[i] = "" if chosen == LEFT_OUT else chosen
-	_show(ImportScript.convert_file(_path, {"catalog": _catalog, "map": map, "grid": GRIDS[grid.selected]}))
+		map[i] = "" if chosen == LEFT_OUT else chosen
+	_show(ImportScript.convert_file(_path, {"catalog": _catalog, "map": map, "grid": GRIDS[grid.selected],
+			"even_velocities": even.button_pressed}))
 
 
 ## Writes the previewed cue and opens it in the editor.
@@ -122,7 +129,8 @@ func _ask_save() -> void:
 		save_dialog.title = "Save the imported cue"
 		save_dialog.filters = PackedStringArray(["*.cue ; Cue files"])
 		save_dialog.file_selected.connect(save_to)
-		add_child(save_dialog)
+		# A child of the dialog it opens over: both are exclusive windows.
+		dialog.add_child(save_dialog)
 	save_dialog.current_file = _path.get_file().get_basename() + ".cue"
 	save_dialog.popup_centered_ratio(0.6)
 
@@ -138,9 +146,13 @@ func _build() -> void:
 	add_child(dialog)
 	var box := VBoxContainer.new()
 	dialog.add_child(box)
+	_track_scroll = ScrollContainer.new()
+	_track_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	box.add_child(_track_scroll)
 	_track_list = GridContainer.new()
 	_track_list.columns = 2
-	box.add_child(_track_list)
+	_track_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_track_scroll.add_child(_track_list)
 	var row := HBoxContainer.new()
 	box.add_child(row)
 	var label := Label.new()
@@ -151,9 +163,13 @@ func _build() -> void:
 		grid.add_item(choice)
 	grid.item_selected.connect(func(_index: int) -> void: refresh())
 	row.add_child(grid)
+	even = CheckBox.new()
+	even.text = "Even out velocities"
+	even.toggled.connect(func(_on: bool) -> void: refresh())
+	row.add_child(even)
 	preview = TextEdit.new()
 	preview.editable = false
-	preview.custom_minimum_size = Vector2(560, 220)
+	preview.custom_minimum_size = Vector2(560, 180)
 	preview.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.add_child(preview)
 	var scroll := ScrollContainer.new()
