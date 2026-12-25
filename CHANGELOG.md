@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Save and resume the music of a cue: `CuePlayer.get_position_data()` describes what is heard (state, bar, params, layers, seed, waiting switch), and `play_from()` goes on from there, or from a hand-written `{"state": "combat", "bar": 8}`, with long notes that still sound and an optional fade-in. The offline renderer takes it as `"from"` in a scenario. `SynthTransport.start()` can start at any cycle. See [Saving and resuming the music](docs/adaptive-music.md#saving-and-resuming-the-music) (`tests/test_cue_resume.gd`).
+- A timeline in the **Cue** dock: a piano roll of what the open cue will play, with its states, intros, fades and scripted events (state changes, stingers, params), playback with a playhead, and WAV export with a loudness summary, all without running the game. See [The timeline](docs/adaptive-music.md#the-timeline-see-hear-and-export-a-cue) (`tests/test_cue_timeline.gd`).
+- A second oscillator for the virtual analog engine: `VASynthConfiguration.osc_b` with its own waveform, `osc_b_pitch`, `osc_b_mix`, hard sync (`osc_b_sync`), ring modulation (`osc_b_ring`) and phase modulation of the first oscillator (`osc_b_fm`), the four amounts movable by name and by modulation. Off by default; other sounds are unchanged. See [Oscillator B](docs/engines.md#oscillator-b) (`tests/test_second_oscillator.gd`).
+- Three waveforms: Pink Noise, Brown Noise and Pitched Noise (a sample and hold that follows the note), repeatable with a note's `seed`.
+- Four preset files: `synth/sync_lead`, `struck/fm_bell`, `struck/metal_hit` and `sfx/engine_rumble`.
+- A formant engine for voices: `SynthFormantConfiguration` sings, roars and growls with the knobs `vowel`, `size`, `tension`, `breath`, `growl`, `vibrato`, `pitch` and `amplitude`, and up to six `singers` for choirs. Seven presets under `presets/voice/`, and a `.vowel()` control for cues that play a saved formant sound. See `docs/engines.md`.
+- **Variations...** on a sound or a sound-effect recipe in the inspector: a grid of eight relatives to hear, breed, mix, use (with undo) or save. `SynthSoundMutator.mutate()` and `cross()` do the same in a game. See [Variations](docs/presets.md#variations) (`tests/test_sound_variations.gd`).
 - A **Look** section under the inspector's play strip shows a note of the sound: waveform, spectrum, spectrogram and the curves of its modulated settings, over an earlier or a kept version that can be heard again. `SynthAnalyzer` gives the spectrum, spectrogram and peak frequency of samples in code. See [See what a sound does](docs/presets.md#see-what-a-sound-does) (`tests/test_sound_view.gd`).
 - Cues: `duck pad by kick to 0.4 over 0.25` dips an instrument on every hit of another and lets it swell back, with no compressor or side-chain bus. The dips are on the exact frame and the same live and rendered offline. `AudioSynthPlayer.schedule_gain_ramp` has a fourth stage (3) for it.
 - A **Sounds** dock in the editor: every synth sound and sound effect recipe of the project with its waveform and tags, to search, filter, hear with one click, drag onto a player and copy out of the addon in one step. The ready-made recipes have tags now. See [The Sounds dock](docs/presets.md#the-sounds-dock) (`tests/test_sound_browser.gd`).
@@ -28,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Three preset files for the resonator: `synth/plucked_string`, `struck/mallet` and `synth/bowed_string`.
 - Intros and outros of cue states: `intro 2:` plays once when the state is entered, before its lines and layers, and `outro 1:` when it is left, before the next state comes in. `skip outro` on a transition leaves at once. An outro that has begun is finished, then the state asked for last is entered, which may be the one just left. `sync` entry skips the intro (`tests/test_cue_sections.gd`, `tests/test_cue_sections_model.gd`).
 - `CuePlayer.change_cue()` and `change_source()`: change to another cue on the next bar (or beat, or "4 bars") of the running one without stopping the music, as a cut or an equal-power fade, with a start state and params for the new cue. The signal `cue_changed` fires when the change is heard, and `get_pending_cue()` tells what is waiting.
+- `AudioSynthPlayer.schedule_release_all(frame)`: `stop_all_notes()` at a frame of the audio clock, also while the player has a host.
 - Rules in cues: `when danger > 0.6 for 1: explore -> combat` switches state by itself as the game's params change, `state combat hold 4:` keeps a state for at least 4 bars, and `CuePlayer.rules_enabled` turns the rules off. The switch is that of `set_state()`, which still wins over a rule. A demo, `cue/demo/rules_demo.cue` (`tests/test_cue_rules.gd`).
 - `CuePlayer.get_section()` and the signal `section_changed(state, section)`: which part is playing, `"intro"`, `"body"` or `"outro"`.
 - The cue demo's `combat` state has an intro and an outro.
@@ -64,6 +72,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Macros: one game value that moves many settings of a sound. `SynthMacro` entries in `SynthConfiguration.macros`, a modulation source `SynthMacroModSource` for any parameter (engine, voice and master effects), `set_macro`, `get_macro`, `has_macro`, `get_macro_names` and `schedule_macro` on `AudioSynthPlayer`, `schedule_macro` on `SynthOfflineMixer`, and `macro.<name>` as a parameter name, also as a cue catalog target. Changes glide, for notes that are already sounding too (`tests/test_macros.gd`).
 - `CuePlayer.play_quantized(instrument, note, quant, options)`: single sound effects on the music's beat grid (`"now"`, `"beat"`, `"bar"`, `"beat/N"`), each instrument on its own player, with a longest wait, and `prepare_one_shots()`, `one_shot_bus` and `get_dropped_one_shot_count()`.
 - `CuePlayer.key` with `snap_note()` and `scale_note()`, to keep those effects in the key of the music.
+- `CuePlayer.get_upcoming_notes("")` returns the notes of every instrument at once, and each note says its `"instrument"`.
+- `CueReactive`: a node that makes a property or a shader uniform follow the notes of a cue's instruments (a light that flashes with the kick), timed by the music as it is heard, with a rise that can start before the hit. Set up in the inspector, no code and no FFT. See [Visuals that follow the music](docs/adaptive-music.md#visuals-that-follow-the-music) (`tests/test_cue_reactive.gd`).
 - The cue demo has a "Pick up coin" button.
 - Sound effects from recipes: `SynthSfxPlayer.play("coin")` plays one of 13 ready-made sounds, a little different every time, with a seed to hear a shot again, limits on simultaneous shots, and your own `SynthSfxRecipe` resources with variations and an optional second layer. `SynthSfxGenerator.make()` and `mutate()` make new ones, `SynthSfxRecipe.bake()` renders one to an `AudioStreamWAV`, and there is a demo scene (`tests/test_sfx.gd`).
 - A `seed` control on `VASynthConfiguration` voices: a note sent with a seed of 1 or more repeats sample for sample, noise included. Without one, nothing changes.
@@ -101,7 +111,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The `unison` property of `VASynthConfiguration` had no label in the inspector.
 - In mono and legato, a resonator note that rang out with a voice effect on it made the notes held under it sound again.
+- Loading or changing the cue of a `CuePlayer` no longer deletes nodes that you put under it, only its own.
 - `stop()` or `play()` on an `AudioSynthPlayer` no longer clicks when the audio thread is held up for more than 100 ms (a second `play()`, or a note after `stop()`, before it goes on still can), and `restart_stream()` with a host no longer can while the audio thread mixes in the middle of it.
 - `play()` on an `AudioSynthPlayer` that was already playing left every later note unheard.
 - A state that is switched back to while it still fades out goes on from the gain it has instead of dropping to silence, and a state left while it fades in goes down from where it got to.

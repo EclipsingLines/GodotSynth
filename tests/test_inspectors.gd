@@ -248,7 +248,7 @@ func test_source_range() -> void:
 func test_waveforms() -> void:
 	var info := property_info(LFO.new(), "wave_type")
 	var names: PackedStringArray = info.hint_string.split(",")
-	check("14 LFO waveforms offered", info.hint == PROPERTY_HINT_ENUM and names.size() == 14 and names[13] == "Sync Saw", info.hint_string)
+	check("17 LFO waveforms offered", info.hint == PROPERTY_HINT_ENUM and names.size() == 17 and names[13] == "Sync Saw" and names[16] == "Pitched Noise", info.hint_string)
 
 func _initialize() -> void:
 	test_amount_range()

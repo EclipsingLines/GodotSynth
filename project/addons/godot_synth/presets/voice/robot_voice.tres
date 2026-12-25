@@ -1,0 +1,63 @@
+[gd_resource type="SynthFormantConfiguration" format=3 uid="uid://caoobjb0jxpj2"]
+
+[sub_resource type="ADSR" id="ADSR_4fieq"]
+attack = 0.005
+decay = 0.05
+sustain_level = 1.0
+release = 0.05
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_mrx75"]
+base_value = 1.0
+mod_amount = 1.0
+source = SubResource("ADSR_4fieq")
+mod_type = 2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_gmtql"]
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_2bpsn"]
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_klccb"]
+mod_min = -48.0
+mod_max = 48.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_lx4fs"]
+base_value = 1.0
+mod_max = 4.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_q08je"]
+base_value = 1.0
+mod_min = 0.4
+mod_max = 2.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_ygwy2"]
+base_value = 0.95
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_61yop"]
+mod_max = 2.0
+
+[resource]
+vowel = 1.0
+tension = 0.95
+breath = 0.0
+vibrato = 0.0
+pitch_modulation = SubResource("ModulatedParameter_klccb")
+amplitude_modulation = SubResource("ModulatedParameter_mrx75")
+vowel_modulation = SubResource("ModulatedParameter_lx4fs")
+size_modulation = SubResource("ModulatedParameter_q08je")
+tension_modulation = SubResource("ModulatedParameter_ygwy2")
+breath_modulation = SubResource("ModulatedParameter_gmtql")
+growl_modulation = SubResource("ModulatedParameter_2bpsn")
+vibrato_modulation = SubResource("ModulatedParameter_61yop")
+headroom_db = 6.7
+parameters = {
+"amplitude": SubResource("ModulatedParameter_mrx75"),
+"breath": SubResource("ModulatedParameter_gmtql"),
+"growl": SubResource("ModulatedParameter_2bpsn"),
+"pitch": SubResource("ModulatedParameter_klccb"),
+"size": SubResource("ModulatedParameter_q08je"),
+"tension": SubResource("ModulatedParameter_ygwy2"),
+"vibrato": SubResource("ModulatedParameter_61yop"),
+"vowel": SubResource("ModulatedParameter_lx4fs")
+}
+metadata/synth_note = 48
+metadata/synth_tags = PackedStringArray("voice", "robot", "sustained")

@@ -95,6 +95,11 @@
 #include "drum/drum_synth_configuration.h"
 #include "drum/drum_synth_preset.h"
 
+// Include formant synth classes
+#include "formant/formant_engine.h"
+#include "formant/formant_synth_configuration.h"
+#include "formant/formant_synth_preset.h"
+
 // Include layered sounds
 #include "layers/synth_layered_configuration.h"
 #include "layers/synth_layered_engine.h"
@@ -259,6 +264,20 @@ void register_resonator_classes() {
 	GDREGISTER_CLASS(GlassPreset);
 }
 
+void register_formant_classes() {
+	GDREGISTER_CLASS(SynthFormantEngine);
+	GDREGISTER_CLASS(SynthFormantConfigurationPrototype);
+	GDREGISTER_CLASS(SynthFormantConfiguration);
+	GDREGISTER_ABSTRACT_CLASS(SynthFormantPreset);
+	GDREGISTER_CLASS(SynthChoirAahPreset);
+	GDREGISTER_CLASS(SynthChoirOohPreset);
+	GDREGISTER_CLASS(SynthMonsterRoarPreset);
+	GDREGISTER_CLASS(SynthCreatureGrowlPreset);
+	GDREGISTER_CLASS(SynthGhostOohPreset);
+	GDREGISTER_CLASS(SynthRobotVoicePreset);
+	GDREGISTER_CLASS(SynthCritterChirpPreset);
+}
+
 void register_drum_classes() {
 	GDREGISTER_CLASS(SynthDrumEngine);
 	GDREGISTER_CLASS(SynthDrumConfigurationPrototype);
@@ -307,6 +326,7 @@ void initialize_gdextension_types(ModuleInitializationLevel p_level) {
 		register_resonator_classes();
 
 		register_drum_classes();
+		register_formant_classes();
 
 		GDREGISTER_CLASS(SynthLayer);
 		GDREGISTER_CLASS(SynthLayeredConfiguration);

@@ -83,6 +83,59 @@ func _ready() -> void:
 
 The preset files `synth/wide_pad` and `synth/unison_lead` use it.
 
+### Oscillator B
+
+`osc_b` adds a second oscillator with its own waveform, `osc_b_waveform`. The three waveforms above are then oscillator A. It is for sync leads, bells, metallic hits, FM tones and growls. Off by default.
+
+| Property | Range | Default | Effect |
+|---|---|---|---|
+| `osc_b_pitch` | -48 to 48 semitones | 0 | Pitch of B above A. |
+| `osc_b_mix` | 0 to 1 | 0.5 | Crossfade: 0 is A alone, 1 is B alone. |
+| `osc_b_sync` | on or off | off | Hard sync: B starts its cycle again whenever A does. The note keeps A's pitch, and `osc_b_pitch` changes the tone. |
+| `osc_b_ring` | 0 to 1 | 0 | Crossfade from that mix to A times B (ring modulation). |
+| `osc_b_fm` | 0 to 12 radians | 0 | B phase modulates A: the modulation index. |
+
+```gdscript
+extends Node
+
+func _ready() -> void:
+	var config := VASynthConfiguration.new()
+	config.bottom_waveform = 3 # Saw
+	config.middle_waveform = 3
+	config.top_waveform = 3
+	config.osc_b = true
+	config.osc_b_waveform = 3
+	config.osc_b_sync = true
+	config.osc_b_mix = 1.0 # Only B is heard
+	var sweep := LFO.new()
+	sweep.rate = 0.5
+	var pitch := ModulatedParameter.new()
+	pitch.mod_min = -48.0
+	pitch.mod_max = 48.0
+	pitch.base_value = 14.0
+	pitch.mod_amount = 10.0
+	pitch.source = sweep
+	config.osc_b_pitch_modulation = pitch
+
+	var player := AudioSynthPlayer.new()
+	player.configuration = config
+	add_child(player)
+	var note := player.get_context()
+	note.note_on(48, 0.8)
+	await get_tree().create_timer(2.0).timeout
+	note.note_off(note.get_absolute_time())
+```
+
+`osc_b_pitch`, `osc_b_mix`, `osc_b_ring` and `osc_b_fm` are parameters like `pulse_width`: `set_parameter`, `schedule_parameter`, ramps, note controls and cue catalog targets reach them by name, and each has a `..._modulation` property for an LFO or envelope. `osc_b`, `osc_b_sync` and `osc_b_waveform` are fixed when voices are built.
+
+- **FM.** Sines, `osc_b_mix` 0 and `osc_b_fm` above 0 make a two-operator FM voice; `osc_b_pitch` sets the ratio (12 is 2:1, 19.02 is 3:1). B is the modulator as it sounds, whatever the mix. The smoothing of A's saw and square steps follows the speed of the modulated phase; the FM spectrum itself can still alias at high indexes and notes. Super Saw with unison is not modulated.
+- **Sync.** The restart is smoothed, which lowers aliasing by 12 to 18 dB against a plain reset in measurements at notes near 1 and 2 kHz. A high B on a high note still aliases.
+- **Waveforms.** `pulse_width` shapes B as well. Super Saw on B is one saw, Sub Square is a square an octave below B, and noise has no phase to sync. With sync and B at A's pitch or below, B does not get through its cycle: much of what is left is a constant offset, and a Sub Square never falls, which leaves only the offset.
+- **Unison.** Each copy has its own A and B, so a synced or FM sound can be stacked. Noise (of A or B) is not copied. In unison, ring at a whole ratio of the pitches (0, 12, 19 semitones) can have a constant offset that adds up over the copies; a `HighPassFilter` in the effect chain removes it.
+- **Cost.** B is computed for every unison copy, so the cost grows with the count.
+
+The preset files `synth/sync_lead`, `struck/fm_bell`, `struck/metal_hit` and `sfx/engine_rumble` use it.
+
 ### Available Waveforms
 
 - Sine
@@ -99,6 +152,17 @@ The preset files `synth/wide_pad` and `synth/unison_lead` use it.
 - Sine Fold
 - Additive
 - Sync Saw
+- Pink Noise (14)
+- Brown Noise (15)
+- Pitched Noise (16)
+
+`Noise` is white and comes from one generator that all voices share. The other three are each voice's own, so a note with a `seed` control repeats them sample for sample:
+
+- **Pink** falls 3 dB per octave: wind, rain, surf, softer hats.
+- **Brown** falls 6 dB per octave from 20 Hz up: rumble, thunder, engines.
+- **Pitched** holds a random value and draws a new one 16 times per cycle of the note, so it follows the pitch like the noise of early game consoles: low notes crackle, high notes hiss. On oscillator B it follows B's pitch.
+
+Pink and brown are about 3 to 4 dB quieter than `Noise` by RMS, and their peaks can pass 1: lower `amplitude` if they clip. An `LFO` can use the three too, as 16 random steps that are the same in every cycle.
 
 ## Layered Sounds
 
@@ -290,6 +354,80 @@ Changing `model` keeps the values; the presets hold values that suit each.
 - The hats' peak level depends on the sample rate: against 44.1 kHz it is up to 6 dB lower at 22.05 kHz and up to 4.5 dB higher at 96 kHz.
 - Hats, cymbal and cowbell use band-limited (polyBLEP) squares. At 44.1 kHz the aliases of the closed hat are 37 dB or more under its strongest harmonic, those of the cowbell 66 dB.
 - There are no choke groups yet: a closed hat does not stop an open one.
+
+## Formant Engine
+
+`SynthFormantConfiguration` is a voice with a throat: a choir "aah" under the music, a monster's roar, a growl, a ghost's "ooh", a robot, a small creature's chirp. A glottal pulse and breath noise go through five formant filters, and a few knobs say who is singing.
+
+| Parameter | Range | Meaning |
+|---|---|---|
+| `vowel` | 0..4 | 0 "a", 1 "e", 2 "i", 3 "o", 4 "u", and every blend between. Move it and the voice "talks". |
+| `size` | 0.4..2.5 | Length of the throat: 1 an adult, below a child or critter, above a giant. The pitch stays. |
+| `tension` | 0..1 | Soft and dull to pressed and buzzing. |
+| `breath` | 0..1 | Air. At 1 it is a whisper, and the vowel stays clear. |
+| `growl` | 0..1 | Roughness: every other period weaker and longer, none alike. |
+| `vibrato` | 0..2 semitones | About 5.5 Hz, coming in after 0.3 s. Default 0.15. |
+| `pitch` | semitones | Added to the note. |
+| `amplitude` | 0..1 | The envelope: a new sound has an `ADSR` on `amplitude_modulation`. |
+
+A note above the first formant of its vowel takes the formant up with it, as a soprano opens the mouth: vowels are less distinct up there, and the level stays even. A jump of `vowel` or `size` is reached within a few hundredths of a second.
+
+`singers` (1 to 6) puts several sources with their own small differences through one throat, for choirs. It costs little, as the filters run once.
+
+All knobs but `singers` have a base value (`vowel`) and a `ModulatedParameter` (`vowel_modulation`), so `set_parameter()`, ramps, note controls, LFOs, curves and macros reach them. The envelope is `amplitude_modulation.source`; the number `amplitude` is used only without one. Note-offs release it, and mono and legato voices glide. A `seed` note control repeats a note sample for sample.
+
+The preset files under `addons/godot_synth/presets/voice/` are `choir_aah`, `choir_ooh`, `monster_roar`, `creature_growl`, `ghost_ooh`, `robot_voice` and `critter_chirp`; each has a class too (`SynthMonsterRoarPreset`). The roar and the chirp end by themselves, the others sound until their note-off.
+
+### A roar from a script
+
+Put this on a creature (any `Node`). Space makes it roar, each time a little differently.
+
+```gdscript
+extends Node
+
+var voice := AudioSynthPlayer.new()
+
+func _ready() -> void:
+	var roar: SynthFormantConfiguration = load("res://addons/godot_synth/presets/voice/monster_roar.tres").duplicate(true)
+	roar.size = 2.2 # A bigger beast than the preset.
+	voice.configuration = roar
+	add_child(voice)
+	roar_once()
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_accept"):
+		roar_once()
+
+func roar_once() -> void:
+	voice.set_parameter("growl", randf_range(0.6, 0.9))
+	# The roar dies away by itself: it needs no note-off.
+	voice.get_context().note_on_deferred(randi_range(38, 43), 1.0)
+```
+
+To have it come from a place in the world, see [positional sound](positional-audio.html).
+
+### A choir in a cue
+
+Name the preset file in [your project's catalog](cue-language.html#project-catalog), `res://cue_instruments.json`:
+
+```json
+{
+	"version": 1,
+	"instruments": {
+		"choir": {"config": "res://addons/godot_synth/presets/voice/choir_aah.tres", "role": "pad", "polyphony": 8}
+	}
+}
+```
+
+A saved formant sound has a `vowel` control, which a pattern writes as `.vowel()`. This choir sings a new vowel on each chord:
+
+```cue
+tempo 72
+state calm:
+  note("<[a2,e3,c4] [f2,c3,a3] [c3,g3,e4] [g2,d3,b3]>").s("choir").vowel("<0 3 4 1>")
+```
+
+A pattern sets the vowel where a note starts. To move it from the game, also under held notes, bind it to a parameter: drop `.vowel(...)` and add the lines `param mood 0..1 = 0` and `bind choir.vowel <- mood 0..4` to the file.
 
 ## Physical Modelling: Strings and Struck Objects
 

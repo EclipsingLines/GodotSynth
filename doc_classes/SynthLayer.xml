@@ -10,7 +10,7 @@
 	</tutorials>
 	<members>
 		<member name="configuration" type="SynthConfiguration" setter="set_configuration" getter="get_configuration">
-			The sound: a [VASynthConfiguration], a [ResonatorSynthConfiguration] or a [SynthDrumConfiguration]. Its own [code]effect_chain[/code] runs on each voice of this layer. Its [code]master_effect_chain[/code], [code]headroom_db[/code], [code]soft_clip[/code], [code]voice_mode[/code], glide settings and [code]output_bus[/code] belong to the player and are [b]not used[/b] here; those of the [SynthLayeredConfiguration] count. A [SynthLayeredConfiguration] is refused.
+			The sound: a [VASynthConfiguration], a [ResonatorSynthConfiguration], a [SynthDrumConfiguration] or a [SynthFormantConfiguration]. Its own [code]effect_chain[/code] runs on each voice of this layer. Its [code]master_effect_chain[/code], [code]headroom_db[/code], [code]soft_clip[/code], [code]voice_mode[/code], glide settings and [code]output_bus[/code] belong to the player and are [b]not used[/b] here; those of the [SynthLayeredConfiguration] count. A [SynthLayeredConfiguration] is refused.
 		</member>
 		<member name="detune" type="float" setter="set_detune" getter="get_detune" default="0.0">
 			Cents added to the note, on top of [member transpose].

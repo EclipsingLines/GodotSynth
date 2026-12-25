@@ -92,6 +92,7 @@ All of them follow the note you play. The note below is the one each file is lev
 | `sfx/laser_beam` | 60 | Falling zap |
 | `sfx/water_drop` | 60 | Upward blip with an echo |
 | `sfx/wind` | 60 | Slow gusting noise, held |
+| `sfx/engine_rumble` | 33 | Saw and brown noise, shaken by [oscillator B](engines.html#oscillator-b), held |
 | `drums/kick_drum` | 36 | Low punch with a fast pitch drop |
 | `drums/snare_drum` | 48 | Noise and square snare |
 | `drums/hi_hat` | 84 | Closed hi-hat |
@@ -105,6 +106,13 @@ All of them follow the note you play. The note below is the one each file is lev
 | `drums/rimshot` | 60 | Drum engine: rimshot |
 | `drums/cowbell` | 60 | Drum engine: cowbell |
 | `drums/cymbal` | 60 | Drum engine: cymbal |
+| `voice/choir_aah` | 60 | [Formant engine](engines.html#formant-engine): choir on "a" |
+| `voice/choir_ooh` | 60 | Formant engine: soft choir on "u" |
+| `voice/monster_roar` | 40 | Formant engine: falling roar, ends by itself |
+| `voice/creature_growl` | 38 | Formant engine: held growl |
+| `voice/ghost_ooh` | 64 | Formant engine: breathy, wavering "u" |
+| `voice/robot_voice` | 48 | Formant engine: flat, tense "e" |
+| `voice/critter_chirp` | 81 | Formant engine: short chirp |
 | `synth/bass` | 36 | Warm low bass with light overdrive |
 | `synth/lead_synth` | 72 | Bright lead with vibrato and delay |
 | `synth/pad_synth` | 60 | Slow soft pad |
@@ -120,20 +128,58 @@ All of them follow the note you play. The note below is the one each file is lev
 | `struck/bell` | 72 | Long ringing bell |
 | `struck/glass` | 72 | Struck glass |
 | `synth/plucked_string` | 52 | Noise burst into a [string resonator](effects.html#string-resonator) |
+| `synth/sync_lead` | 60 | [Hard sync](engines.html#oscillator-b) lead whose tone falls after the attack |
+| `struck/fm_bell` | 72 | Two-operator FM bell |
+| `struck/metal_hit` | 60 | Clang of ring and frequency modulation |
 | `struck/mallet` | 60 | Short soft knock on a tuned bar (string resonator) |
 | `synth/bowed_string` | 60 | Held saw with vibrato bowing a string |
 
-`wide_pad`, `unison_lead`, `plucked_string`, `mallet` and `bowed_string` have no class. Each of the others is the same sound as a preset class named after it (`synth/bass` is `BassPreset`; the drum engine's start with `Synth`, so `drums/clap` is `SynthClapPreset`), turned down with `headroom_db` to a common level: held sounds (`pad`, `bass`, `lead`, `wind`) to -19 LUFS, all others to a peak of -10 dBFS. `ui_error`, `laser_beam` and `wind` are a little below that already and are left as they are. The classes are not turned down, so `preset = BassPreset.new()` is louder than the file. How loud a sound is in your game is up to you.
+`wide_pad`, `unison_lead`, `plucked_string`, `mallet`, `bowed_string`, `sync_lead`, `fm_bell`, `metal_hit` and `engine_rumble` have no class. Each of the others is the same sound as a preset class named after it (`synth/bass` is `BassPreset`; the drum engine's start with `Synth`, so `drums/clap` is `SynthClapPreset`; the formant engine's too), turned down with `headroom_db` to a common level: held sounds (those tagged `sustained`, such as `pad`, `bass`, `lead`, `wind`, `sync_lead` and `engine_rumble`) to -19 LUFS, all others to a peak of -10 dBFS. `ui_error`, `laser_beam` and `wind` are a little below that already and are left as they are. The classes are not turned down, so `preset = BassPreset.new()` is louder than the file. How loud a sound is in your game is up to you.
 
 A project that exports all resources includes these files (about 110 KB). One that exports only selected scenes or resources includes the ones you refer to; add any that you load by a path built in code to the include filter.
+
+## Variations
+
+For a sound that is nearly right: press **Variations...** on top of it in the inspector. A window opens with your sound in the middle and eight relatives around it, each with its waveform.
+
+- Click a cell to hear it. Arrows move, Enter or Space hears.
+- **How different** sets how far the next eight go, and **Keep** leaves a group of settings alone:
+  - **Pitch**: the note, pitch movement, tuned effects (the string resonator's `transpose` and `fine`) and layer tuning.
+  - **Tone**: waveforms and the engine's settings.
+  - **Envelope**: every envelope's attack, decay, sustain and release, on pitch and effects too.
+  - **Effects**: filters, echoes and the other effects.
+  - **Modulation**: every LFO, ramp and other source that is no envelope, and how strongly it moves things, wherever it is.
+- A cell marked **(same)** is the middle again: no usable relative was found there.
+- **New eight** makes eight others. **Make this the middle** (or a double click) makes eight relatives of the chosen one. **Mix the last two** puts a child of the two sounds you heard last into the middle. **Back** returns to the grid before.
+- **Use** turns the sound you opened into the chosen one, and Undo turns it back. Scenes and files that refer to it keep working. **Save as...** writes it to a new file. The sounds that come with the addon can only be saved under a new name.
+
+It works for every saved or built-in sound and for sound-effect recipes. Recipes have no **Keep** boxes and no mix.
+
+A relative is about as loud as the original (within 2 dB at 44.1 and 48 kHz). It is set with `headroom_db`, and with the amplitude only where that is not enough; a recipe's relatives with its `volume_db`. A sound whose noise is not seeded can still vary in loudness from one note to the next, as the original does.
+
+A tuned sound stays in tune. Tuned settings never move by themselves, and a pitch envelope ends where it ended before. From far to the right on, the whole sound may move by a fifth or an octave. The last step is kept in the result's `synth_variation` metadata. Sounds with a noise-wave `LFO` do not repeat: the same seed gives another result each time.
+
+**Use** keeps a link to a part in a file of its own (an effect chain, say) if the part did not change. A changed one is built into the sound, and the file is left as it was.
+
+The same works in a running game, for example for a shop where each weapon sounds a little different:
+
+```gdscript
+var swing: SynthConfiguration = load("res://addons/godot_synth/presets/struck/glass.tres")
+var weapons: Array[SynthConfiguration] = []
+for i in 5:
+	weapons.append(SynthSoundMutator.mutate(swing, 0.3, i, ["pitch"]))
+$AudioSynthPlayer.configuration = weapons[2]
+```
+
+`SynthSoundMutator.cross(a, b, seed)` mixes two sounds of the same class: each parameter comes with its modulation from one or the other, and the note stays that of `a`. Each call renders the sound to check it, so make variations while loading or on a thread.
 
 ## Contribute a sound
 
 A new sound needs no C++.
 
-1. Make a `VASynthConfiguration`, `ResonatorSynthConfiguration` or `SynthDrumConfiguration` in the inspector and shape it.
+1. Make a `VASynthConfiguration`, `ResonatorSynthConfiguration`, `SynthDrumConfiguration` or `SynthFormantConfiguration` in the inspector and shape it.
 2. In the inspector, **Add Metadata**: `synth_note` (int, the note it sounds best at) and `synth_tags` (PackedStringArray; include `sustained` if it is meant to be held).
-3. Save it from the editor as `addons/godot_synth/presets/<ui|sfx|drums|synth|struck>/<name>.tres`. Keep everything inside the file: no references to other files.
+3. Save it from the editor as `addons/godot_synth/presets/<ui|sfx|drums|synth|struck|voice>/<name>.tres`. Keep everything inside the file: no references to other files.
 4. Run `bash tests/verify.sh --no-build tests/test_preset_files.gd` (it needs a built library). If the level is off, it prints the `headroom_db` to set.
 5. Open a pull request with the file and a line in the table above.
 

@@ -218,6 +218,13 @@
 				Stopping or restarting the stream sets a running ramp to [param value] and drops the ones still waiting; pausing holds them. A ramp stays with the voices it was queued for, so voices made by assigning [member configuration] or [member polyphony] start from the configuration's value. A change for the master chain is dropped when that chain is replaced. A player runs 64 ramps at once; one more jumps to its value and is counted by [method get_ramp_overflow_count].
 			</description>
 		</method>
+		<method name="schedule_release_all">
+			<return type="bool" />
+			<param index="0" name="frame" type="int" default="-1" />
+			<description>
+				Like [method stop_all_notes], at frame [param frame] of the audio clock (see [method get_mixed_frames]), for example [code]player.schedule_release_all(player.get_mixed_frames() + 22050)[/code]. With -1 the notes are released at once. It is a single release: notes that start after that frame play. It also works while the player has a host. Returns [code]false[/code] if the queue is full, so that the call can be made again. A player that is not playing has nothing to release and returns [code]true[/code].
+			</description>
+		</method>
 		<method name="schedule_tempo">
 			<return type="bool" />
 			<param index="0" name="bpm" type="float" />

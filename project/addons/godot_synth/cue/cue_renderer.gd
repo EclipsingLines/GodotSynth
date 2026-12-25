@@ -8,6 +8,7 @@ extends RefCounted
 
 const WINDOW_CYCLES: float = 1.0 / 32.0
 const MAX_FRAMES: int = 1 << 24
+const MIX_PIECE: int = 1 << 14
 
 const ParserScript = preload("res://addons/godot_synth/cue/cue_parser.gd")
 const ValidatorScript = preload("res://addons/godot_synth/cue/cue_validator.gd")
@@ -19,10 +20,15 @@ const MidiExportScript = preload("res://addons/godot_synth/cue/cue_midi_export.g
 const RecordingSinkScript = preload("res://addons/godot_synth/cue/cue_recording_sink.gd")
 const ConductorScript = preload("res://addons/godot_synth/cue/cue_conductor.gd")
 const FanoutScript = preload("res://addons/godot_synth/cue/cue_fanout_sink.gd")
+const ResumeScript = preload("res://addons/godot_synth/cue/cue_resume.gd")
+const CostScript = preload("res://addons/godot_synth/cue/cue_cost.gd")
 const AnalysisReportScript = preload("res://addons/godot_synth/cue/cue_analysis_report.gd")
 const EventAnalysisScript = preload("res://addons/godot_synth/cue/cue_event_analysis.gd")
 
 ## {duration_cycles: 8.0, sample_rate: 44100, tail_sec: 2.0, events: []}
+## A scenario may also have "from", a position as [method CuePlayer.get_position_data] gives it:
+## the render then starts there, as [method CuePlayer.play_from] does. "duration_cycles" and the
+## "at" of the events count from that start.
 static func default_scenario() -> Dictionary:
 	return {
 		"duration_cycles": 8.0,
@@ -48,7 +54,7 @@ static func validate_scenario(scenario: Dictionary, compiled: Dictionary) -> Dic
 	for key: Variant in scenario.keys():
 		var name := String(key)
 		match name:
-			"duration_cycles", "sample_rate", "tail_sec", "events":
+			"duration_cycles", "sample_rate", "tail_sec", "events", "from":
 				pass
 			_:
 				diagnostics.append(_diag("unknown scenario key '" + name + "'"))
@@ -198,7 +204,10 @@ static func validate_scenario(scenario: Dictionary, compiled: Dictionary) -> Dic
 ##                             with intros or outros also divided at them, each with "part"
 ##   tempo_map: Array          [{start_frame, start_cycle, cps}] as SynthTransport.get_segments()
 ##   beats: int                beats in a cycle (one bar); 0 on failure
-static func render(source: String, scenario: Dictionary, catalog: CueCatalog) -> Dictionary:
+##   start_cycle: float        the cue's cycle the render starts on, 0 without "from"; the cycles
+##                             and frames of the rest of the result count from there
+## `cancelled`, when given, is asked now and then; once it says true the render stops and fails.
+static func render(source: String, scenario: Dictionary, catalog: CueCatalog, cancelled := Callable()) -> Dictionary:
 	var parsed: Dictionary = ParserScript.parse(source)
 	if not bool(parsed.get("ok", false)):
 		return _failure(parsed.get("diagnostics", []))
@@ -210,7 +219,10 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog) ->
 		if String(diagnostic.get("severity", "")) == "error":
 			return _failure(diagnostics)
 
-	var compiled: Dictionary = LibScript.compile(parsed["ast"], 0)
+	var seed_value: Variant = null
+	if scenario.get("from") is Dictionary:
+		seed_value = ResumeScript.seed_of(scenario["from"])
+	var compiled: Dictionary = LibScript.compile(parsed["ast"], 0 if seed_value == null else int(seed_value), seed_value != null)
 	var compile_errors: Array = compiled.get("errors", [])
 	if not compile_errors.is_empty():
 		for error: Dictionary in compile_errors:
@@ -231,6 +243,17 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog) ->
 		for diagnostic: Dictionary in scenario_diagnostics:
 			diagnostics.append(diagnostic)
 		return _failure(diagnostics)
+
+	var from: Dictionary = {}
+	if scenario.has("from"):
+		if not scenario["from"] is Dictionary:
+			diagnostics.append(_diag("from must be an object (got " + _value_text(scenario["from"]).left(80) + ")"))
+			return _failure(diagnostics)
+		from = ResumeScript.read(scenario["from"], compiled, source, CostScript.measure(parsed["ast"])["max_cps"])
+		if from.has("error"):
+			diagnostics.append(_diag("from: " + String(from["error"])))
+			return _failure(diagnostics)
+	var start_cycle: float = from.get("at", 0.0)
 
 	var normalized: Dictionary = validated["scenario"]
 	var duration: float = float(normalized["duration_cycles"])
@@ -269,33 +292,47 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog) ->
 	diagnostics.append_array(catalog.load_warnings(played))
 
 	var beats := float(tempo["beats"])
+	var file_bpm := float(tempo["bpm"])
+	if from.get("tempo", 0.0) > 0.0:
+		file_bpm = from["tempo"]
+		cps = file_bpm / 60.0 / beats
+		if roundi(duration / cps * float(sample_rate)) + roundi(tail_sec * float(sample_rate)) > MAX_FRAMES:
+			diagnostics.append(_diag("render too long at the tempo of from"))
+			return _failure(diagnostics)
 	var transport := SynthTransport.new()
 	transport.sample_rate = sample_rate
-	transport.reset_tempo(cps)
+	transport.reset_tempo(cps, start_cycle)
 	var recording := RecordingSinkScript.new()
 	var sinks: Array[CueSink] = [offline, recording]
 	var fanout := FanoutScript.new(sinks)
 	var conductor := ConductorScript.new(compiled, catalog, fanout, transport.cycle_to_frame, scan)
 	conductor.log_limit = 0   # the sections and the report need the whole log
+	conductor.file_bpm = file_bpm
 	var changes: bool = conductor.has_tempo_changes()
 	if changes:
 		conductor.set_cps_at = transport.set_cps_at
 		conductor.cps_at = transport.get_cps_at
-		cps = conductor.start_bpm() / 60.0 / beats
-		transport.reset_tempo(cps)
+		cps = conductor.start_bpm(from.get("state", ""), from.get("params", {})) / 60.0 / beats
+		transport.reset_tempo(cps, start_cycle)
 	else:
 		# As SynthTransport tells live players: beat 0 is cycle 0.
 		var bpm := SynthTransport.player_tempo(cps * beats * 60.0)
 		if bpm > 0.0:
-			mixer.schedule_tempo(bpm, 0, 0.0)
-	conductor.start()
+			mixer.schedule_tempo(bpm, 0, start_cycle * beats)
+	if from.is_empty():
+		conductor.start()
+	else:
+		conductor.start_at(from)
 
 	var n_windows: int = ceili(duration / WINDOW_CYCLES - 1e-9)
 	var next_event: int = 0
 	for k: int in range(n_windows):
-		var from_c: float = float(k) * WINDOW_CYCLES
-		var to_c: float = minf(float(k + 1) * WINDOW_CYCLES, duration)
-		while next_event < events.size() and float(events[next_event]["at"]) < to_c:
+		var from_c: float = start_cycle + float(k) * WINDOW_CYCLES
+		var to_c: float = start_cycle + minf(float(k + 1) * WINDOW_CYCLES, duration)
+		if cancelled.is_valid() and cancelled.call():
+			transport.free()
+			return _failure(diagnostics)
+		while next_event < events.size() and start_cycle + float(events[next_event]["at"]) < to_c:
 			var event: Dictionary = events[next_event]
 			match String(event["kind"]):
 				"set_state":
@@ -308,7 +345,7 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog) ->
 		conductor.process_window(from_c, to_c)
 	conductor.finish_ducks()
 
-	var total_frames: int = transport.cycle_to_frame(duration) + roundi(tail_sec * float(sample_rate))
+	var total_frames: int = transport.cycle_to_frame(start_cycle + duration) + roundi(tail_sec * float(sample_rate))
 	if changes:
 		if total_frames > MAX_FRAMES:
 			transport.free()
@@ -321,11 +358,24 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog) ->
 				mixer.schedule_tempo(bpm, int(segment["start_frame"]), float(segment["start_cycle"]) * beats)
 	if not scenario.has("tail_sec"):
 		total_frames = mini(MAX_FRAMES, maxi(total_frames, _envelope_end(recording.events, sample_rate)))
-	var frames: PackedVector2Array = mixer.render(total_frames)
+	var frames := _mix(mixer, total_frames, cancelled)
+	if cancelled.is_valid() and cancelled.call():
+		transport.free()
+		return _failure(diagnostics)
 	var log: Array[Dictionary] = conductor.get_log()
-	var sections: Array = _build_sections(compiled, log, duration, total_frames, transport)
+	var sections: Array = _build_sections(compiled, log, start_cycle, from.get("state", ""), start_cycle + duration, total_frames, transport)
 	var tempo_map: Array[Dictionary] = transport.get_segments()
 	transport.free()
+	# The result counts from where the render starts, so that its cycles and its frames agree.
+	if start_cycle != 0.0:
+		for entry: Dictionary in log:
+			for field: String in ["cycle", "t_sw"]:
+				if entry.has(field):
+					entry[field] = float(entry[field]) - start_cycle
+		for entry: Dictionary in sections + tempo_map:
+			for field: String in ["start_cycle", "end_cycle"]:
+				if entry.has(field):
+					entry[field] = float(entry[field]) - start_cycle
 
 	return {
 		"ok": true,
@@ -339,7 +389,20 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog) ->
 		"sections": sections,
 		"tempo_map": tempo_map,
 		"beats": int(beats),
+		"start_cycle": start_cycle,
 	}
+
+# In pieces, to look at `cancelled` between them. Whole mix chunks, so that the samples are those
+# of one call. A cue with nothing to hear has no track to mix.
+static func _mix(mixer: SynthOfflineMixer, total: int, cancelled: Callable) -> PackedVector2Array:
+	if mixer.get_track_count() == 0:
+		return PackedVector2Array()
+	if not cancelled.is_valid():
+		return mixer.render(total)
+	var frames := PackedVector2Array()
+	while frames.size() < total and not cancelled.call():
+		frames.append_array(mixer.render(mini(MIX_PIECE, total - frames.size())))
+	return frames
 
 # The frame by which the notes are over whose release or ringing decay the cue has lengthened, so
 # that the default tail does not cut them. 0 when the cue sets neither. A release starts when the
@@ -530,13 +593,13 @@ static func run(args: PackedStringArray) -> Dictionary:
 	var lines: Array[String] = [JSON.stringify(output, "", false)]
 	return {"lines": lines, "exit_code": 0, "error": ""}
 
-static func _build_sections(compiled: Dictionary, log: Array[Dictionary], duration: float, total_frames: int, transport: SynthTransport) -> Array:
+static func _build_sections(compiled: Dictionary, log: Array[Dictionary], start: float, state: String, end: float, total_frames: int, transport: SynthTransport) -> Array:
 	var sections: Array = []
 	var states: Dictionary = compiled["states"]
 	if states.is_empty():
 		return sections
-	var current := {"state": String(states.keys()[0])}
-	var current_start := 0.0
+	var current := {"state": state if state != "" else String(states.keys()[0])}
+	var current_start := start
 	# A cue with intros or outros is divided at them too, and each entry says which "part" it is.
 	var parted: bool = not (compiled["sections"] as Dictionary).is_empty()
 	for entry: Dictionary in log:
@@ -549,7 +612,7 @@ static func _build_sections(compiled: Dictionary, log: Array[Dictionary], durati
 		if parted:
 			current["part"] = String(entry["section"])
 		current_start = cycle
-	sections.append(_span(current, current_start, duration, total_frames, transport))
+	sections.append(_span(current, current_start, end, total_frames, transport))
 	return sections
 
 static func _span(what: Dictionary, start: float, end: float, end_frame: int, transport: SynthTransport) -> Dictionary:
@@ -575,6 +638,7 @@ static func _failure(diagnostics: Array) -> Dictionary:
 		"sections": [],
 		"tempo_map": [],
 		"beats": 0,
+		"start_cycle": 0.0,
 	}
 
 static func _diag(message: String) -> Dictionary:

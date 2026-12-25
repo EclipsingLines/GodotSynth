@@ -1,0 +1,63 @@
+[gd_resource type="SynthFormantConfiguration" format=3 uid="uid://mdgd68u5a41t"]
+
+[sub_resource type="ADSR" id="ADSR_kpigy"]
+attack = 0.35
+sustain_level = 0.9
+release = 0.8
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_7n307"]
+base_value = 1.0
+mod_amount = 1.0
+source = SubResource("ADSR_kpigy")
+mod_type = 2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_al2xl"]
+base_value = 0.15
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_is57f"]
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_22fu4"]
+mod_min = -48.0
+mod_max = 48.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_gj166"]
+mod_max = 4.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_c48dg"]
+base_value = 1.0
+mod_min = 0.4
+mod_max = 2.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_7oaw5"]
+base_value = 0.45
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_4rdb7"]
+base_value = 0.2
+mod_max = 2.0
+
+[resource]
+singers = 5
+tension = 0.45
+breath = 0.15
+vibrato = 0.2
+pitch_modulation = SubResource("ModulatedParameter_22fu4")
+amplitude_modulation = SubResource("ModulatedParameter_7n307")
+vowel_modulation = SubResource("ModulatedParameter_gj166")
+size_modulation = SubResource("ModulatedParameter_c48dg")
+tension_modulation = SubResource("ModulatedParameter_7oaw5")
+breath_modulation = SubResource("ModulatedParameter_al2xl")
+growl_modulation = SubResource("ModulatedParameter_is57f")
+vibrato_modulation = SubResource("ModulatedParameter_4rdb7")
+headroom_db = 5.5
+parameters = {
+"amplitude": SubResource("ModulatedParameter_7n307"),
+"breath": SubResource("ModulatedParameter_al2xl"),
+"growl": SubResource("ModulatedParameter_is57f"),
+"pitch": SubResource("ModulatedParameter_22fu4"),
+"size": SubResource("ModulatedParameter_c48dg"),
+"tension": SubResource("ModulatedParameter_7oaw5"),
+"vibrato": SubResource("ModulatedParameter_4rdb7"),
+"vowel": SubResource("ModulatedParameter_gj166")
+}
+metadata/synth_note = 60
+metadata/synth_tags = PackedStringArray("voice", "choir", "sustained")

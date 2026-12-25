@@ -19,6 +19,11 @@ const char *VASynthConfiguration::PARAM_PULSE_WIDTH = "pulse_width";
 const char *VASynthConfiguration::PARAM_SEED = "seed";
 const char *VASynthConfiguration::PARAM_UNISON_DETUNE = "unison_detune";
 const char *VASynthConfiguration::PARAM_UNISON_SPREAD = "unison_spread";
+const char *VASynthConfiguration::PARAM_OSC_B_PITCH = "osc_b_pitch";
+const char *VASynthConfiguration::PARAM_OSC_B_MIX = "osc_b_mix";
+const char *VASynthConfiguration::PARAM_OSC_B_RING = "osc_b_ring";
+const char *VASynthConfiguration::PARAM_OSC_B_FM = "osc_b_fm";
+const char *const VASynthConfiguration::OPTIONAL_NAMES[OPTIONAL_COUNT] = { "unison_detune", "unison_spread", "osc_b_pitch", "osc_b_mix", "osc_b_ring", "osc_b_fm" };
 
 void VASynthConfiguration::_bind_methods() {
 	// Bind waveform properties
@@ -78,7 +83,9 @@ void VASynthConfiguration::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "pulse_width_modulation", PROPERTY_HINT_RESOURCE_TYPE, "ModulatedParameter"),
 			"set_pulse_width_parameter", "get_pulse_width_parameter");
 
-	ADD_GROUP("Unison", "unison");
+	// The prefixes end in "_": a property that is the prefix itself would have no
+	// label in the inspector.
+	ADD_GROUP("Unison", "unison_");
 	ClassDB::bind_method(D_METHOD("set_unison", "count"), &VASynthConfiguration::set_unison);
 	ClassDB::bind_method(D_METHOD("get_unison"), &VASynthConfiguration::get_unison);
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "unison", PROPERTY_HINT_RANGE, "1,7,1"), "set_unison", "get_unison");
@@ -96,6 +103,44 @@ void VASynthConfiguration::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_unison_spread_parameter"), &VASynthConfiguration::get_unison_spread_parameter);
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "unison_spread_modulation", PROPERTY_HINT_RESOURCE_TYPE, "ModulatedParameter"),
 			"set_unison_spread_parameter", "get_unison_spread_parameter");
+	ADD_GROUP("Oscillator B", "osc_b_");
+	ClassDB::bind_method(D_METHOD("set_osc_b", "enabled"), &VASynthConfiguration::set_osc_b);
+	ClassDB::bind_method(D_METHOD("get_osc_b"), &VASynthConfiguration::get_osc_b);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "osc_b"), "set_osc_b", "get_osc_b");
+	ClassDB::bind_method(D_METHOD("set_osc_b_waveform", "type"), &VASynthConfiguration::set_osc_b_waveform);
+	ClassDB::bind_method(D_METHOD("get_osc_b_waveform"), &VASynthConfiguration::get_osc_b_waveform);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "osc_b_waveform", PROPERTY_HINT_ENUM, WAVE_ENUM_VALUES), "set_osc_b_waveform", "get_osc_b_waveform");
+	ClassDB::bind_method(D_METHOD("set_osc_b_sync", "sync"), &VASynthConfiguration::set_osc_b_sync);
+	ClassDB::bind_method(D_METHOD("get_osc_b_sync"), &VASynthConfiguration::get_osc_b_sync);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "osc_b_sync"), "set_osc_b_sync", "get_osc_b_sync");
+	ClassDB::bind_method(D_METHOD("set_osc_b_pitch", "value"), &VASynthConfiguration::set_osc_b_pitch);
+	ClassDB::bind_method(D_METHOD("get_osc_b_pitch"), &VASynthConfiguration::get_osc_b_pitch);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "osc_b_pitch", PROPERTY_HINT_RANGE, "-48,48,0.01,suffix:semitones"), "set_osc_b_pitch", "get_osc_b_pitch");
+	ClassDB::bind_method(D_METHOD("set_osc_b_pitch_parameter", "param"), &VASynthConfiguration::set_osc_b_pitch_parameter);
+	ClassDB::bind_method(D_METHOD("get_osc_b_pitch_parameter"), &VASynthConfiguration::get_osc_b_pitch_parameter);
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "osc_b_pitch_modulation", PROPERTY_HINT_RESOURCE_TYPE, "ModulatedParameter"),
+			"set_osc_b_pitch_parameter", "get_osc_b_pitch_parameter");
+	ClassDB::bind_method(D_METHOD("set_osc_b_mix", "value"), &VASynthConfiguration::set_osc_b_mix);
+	ClassDB::bind_method(D_METHOD("get_osc_b_mix"), &VASynthConfiguration::get_osc_b_mix);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "osc_b_mix", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_osc_b_mix", "get_osc_b_mix");
+	ClassDB::bind_method(D_METHOD("set_osc_b_mix_parameter", "param"), &VASynthConfiguration::set_osc_b_mix_parameter);
+	ClassDB::bind_method(D_METHOD("get_osc_b_mix_parameter"), &VASynthConfiguration::get_osc_b_mix_parameter);
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "osc_b_mix_modulation", PROPERTY_HINT_RESOURCE_TYPE, "ModulatedParameter"),
+			"set_osc_b_mix_parameter", "get_osc_b_mix_parameter");
+	ClassDB::bind_method(D_METHOD("set_osc_b_ring", "value"), &VASynthConfiguration::set_osc_b_ring);
+	ClassDB::bind_method(D_METHOD("get_osc_b_ring"), &VASynthConfiguration::get_osc_b_ring);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "osc_b_ring", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_osc_b_ring", "get_osc_b_ring");
+	ClassDB::bind_method(D_METHOD("set_osc_b_ring_parameter", "param"), &VASynthConfiguration::set_osc_b_ring_parameter);
+	ClassDB::bind_method(D_METHOD("get_osc_b_ring_parameter"), &VASynthConfiguration::get_osc_b_ring_parameter);
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "osc_b_ring_modulation", PROPERTY_HINT_RESOURCE_TYPE, "ModulatedParameter"),
+			"set_osc_b_ring_parameter", "get_osc_b_ring_parameter");
+	ClassDB::bind_method(D_METHOD("set_osc_b_fm", "value"), &VASynthConfiguration::set_osc_b_fm);
+	ClassDB::bind_method(D_METHOD("get_osc_b_fm"), &VASynthConfiguration::get_osc_b_fm);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "osc_b_fm", PROPERTY_HINT_RANGE, "0,12,0.01"), "set_osc_b_fm", "get_osc_b_fm");
+	ClassDB::bind_method(D_METHOD("set_osc_b_fm_parameter", "param"), &VASynthConfiguration::set_osc_b_fm_parameter);
+	ClassDB::bind_method(D_METHOD("get_osc_b_fm_parameter"), &VASynthConfiguration::get_osc_b_fm_parameter);
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "osc_b_fm_modulation", PROPERTY_HINT_RESOURCE_TYPE, "ModulatedParameter"),
+			"set_osc_b_fm_parameter", "get_osc_b_fm_parameter");
 	// Ends the group.
 	ADD_GROUP("", "");
 
@@ -121,7 +166,11 @@ VASynthConfiguration::VASynthConfiguration() {
 
 bool VASynthConfiguration::has_sound_parameters() const {
 	const Dictionary &all = raw_parameters();
-	return all.size() > (int)all.has(PARAM_UNISON_DETUNE) + (int)all.has(PARAM_UNISON_SPREAD);
+	int optional = 0;
+	for (const char *name : OPTIONAL_NAMES) {
+		optional += all.has(name);
+	}
+	return all.size() > optional;
 }
 
 void VASynthConfiguration::ensure_parameters() const {
@@ -179,6 +228,9 @@ Ref<AudioStreamGeneratorEngine> VASynthConfiguration::create_engine() const {
 	engine->set_middle_waveform(middle_waveform);
 	engine->set_top_waveform(top_waveform);
 	engine->set_unison(unison);
+	engine->set_osc_b(osc_b);
+	engine->set_osc_b_sync(osc_b_sync);
+	engine->set_osc_b_waveform(osc_b_waveform);
 
 	// Transfer all parameters to the engine
 	Dictionary params = get_parameters();
@@ -200,9 +252,9 @@ Ref<AudioStreamGeneratorEngine> VASynthConfiguration::create_engine() const {
 	}
 
 	// Like "seed", on every voice, so that they can be set by name.
-	for (const char *name : { PARAM_UNISON_DETUNE, PARAM_UNISON_SPREAD }) {
+	for (const char *name : OPTIONAL_NAMES) {
 		if (!params.has(name)) {
-			engine->set_parameter(name, make_unison_parameter(name));
+			engine->set_parameter(name, make_optional_parameter(name));
 		}
 	}
 
@@ -340,29 +392,40 @@ void VASynthConfiguration::set_unison(int p_count) {
 	emit_changed();
 }
 
-Ref<ModulatedParameter> VASynthConfiguration::make_unison_parameter(const String &p_name) {
+Ref<ModulatedParameter> VASynthConfiguration::make_optional_parameter(const String &p_name) {
 	Ref<ModulatedParameter> param = memnew(ModulatedParameter);
 	if (p_name == PARAM_UNISON_DETUNE) {
 		param->set_mod_max(MAX_UNISON_DETUNE);
 		param->set_base_value(DEFAULT_UNISON_DETUNE);
+	} else if (p_name == PARAM_OSC_B_PITCH) {
+		param->set_mod_min(-MAX_OSC_B_PITCH);
+		param->set_mod_max(MAX_OSC_B_PITCH);
+		param->set_base_value(0.0f);
+	} else if (p_name == PARAM_OSC_B_MIX) {
+		param->set_base_value(DEFAULT_OSC_B_MIX);
+	} else if (p_name == PARAM_OSC_B_FM) {
+		param->set_mod_max(MAX_OSC_B_FM);
+		param->set_base_value(0.0f);
+	} else if (p_name == PARAM_OSC_B_RING) {
+		param->set_base_value(0.0f);
 	}
 	return param;
 }
 
 // Without ensure_parameters(): a file that leaves parameters out keeps them out.
-Ref<ModulatedParameter> VASynthConfiguration::find_unison_parameter(const char *p_name) const {
+Ref<ModulatedParameter> VASynthConfiguration::find_optional_parameter(const char *p_name) const {
 	if (raw_parameters().has(p_name)) {
 		return raw_parameters()[p_name];
 	}
 	return Ref<ModulatedParameter>();
 }
 
-Ref<ModulatedParameter> VASynthConfiguration::require_unison_parameter(const String &p_name) {
-	for (const char *name : { PARAM_UNISON_DETUNE, PARAM_UNISON_SPREAD }) {
+Ref<ModulatedParameter> VASynthConfiguration::require_optional_parameter(const String &p_name) {
+	for (const char *name : OPTIONAL_NAMES) {
 		if (p_name == name) {
-			Ref<ModulatedParameter> param = find_unison_parameter(name);
+			Ref<ModulatedParameter> param = find_optional_parameter(name);
 			if (param.is_null()) {
-				param = make_unison_parameter(p_name);
+				param = make_optional_parameter(p_name);
 				set_parameter(name, param);
 			}
 			return param;
@@ -371,54 +434,135 @@ Ref<ModulatedParameter> VASynthConfiguration::require_unison_parameter(const Str
 	return Ref<ModulatedParameter>();
 }
 
-// The default makes no parameter, so that a sound that leaves it alone does not
-// save one.
-void VASynthConfiguration::set_unison_value(const char *p_name, float p_value) {
-	const float unset = make_unison_parameter(p_name)->get_base_value();
-	if (find_unison_parameter(p_name).is_null() && p_value == unset) {
-		return;
-	}
-	require_unison_parameter(p_name)->set_base_value(p_value);
+float VASynthConfiguration::get_optional_value(const char *p_name) const {
+	const Ref<ModulatedParameter> param = find_optional_parameter(p_name);
+	return param.is_valid() ? param->get_base_value() : make_optional_parameter(p_name)->get_base_value();
 }
 
-void VASynthConfiguration::set_unison_source(const char *p_name, const Ref<ModulatedParameter> &p_param) {
+// The default makes no parameter, so that a sound that leaves it alone does not
+// save one.
+void VASynthConfiguration::set_optional_value(const char *p_name, float p_value) {
+	if (find_optional_parameter(p_name).is_null() && p_value == make_optional_parameter(p_name)->get_base_value()) {
+		return;
+	}
+	require_optional_parameter(p_name)->set_base_value(p_value);
+}
+
+void VASynthConfiguration::set_optional_source(const char *p_name, const Ref<ModulatedParameter> &p_param) {
 	if (p_param.is_valid()) {
 		set_parameter(p_name, p_param);
 	}
 }
 
-void VASynthConfiguration::set_unison_detune(float p_cents) {
-	set_unison_value(PARAM_UNISON_DETUNE, p_cents);
+void VASynthConfiguration::set_osc_b(bool p_enabled) {
+	osc_b = p_enabled;
+	emit_changed();
+}
+
+void VASynthConfiguration::set_osc_b_sync(bool p_sync) {
+	osc_b_sync = p_sync;
+	emit_changed();
+}
+
+void VASynthConfiguration::set_osc_b_waveform(WaveHelper::WaveType p_type) {
+	osc_b_waveform = p_type;
+	emit_changed();
+}
+
+void VASynthConfiguration::set_unison_detune(float p_value) {
+	set_optional_value(PARAM_UNISON_DETUNE, p_value);
 }
 
 float VASynthConfiguration::get_unison_detune() const {
-	const Ref<ModulatedParameter> param = find_unison_parameter(PARAM_UNISON_DETUNE);
-	return param.is_valid() ? param->get_base_value() : DEFAULT_UNISON_DETUNE;
+	return get_optional_value(PARAM_UNISON_DETUNE);
 }
 
 void VASynthConfiguration::set_unison_detune_parameter(const Ref<ModulatedParameter> &p_param) {
-	set_unison_source(PARAM_UNISON_DETUNE, p_param);
+	set_optional_source(PARAM_UNISON_DETUNE, p_param);
 }
 
 Ref<ModulatedParameter> VASynthConfiguration::get_unison_detune_parameter() const {
-	return find_unison_parameter(PARAM_UNISON_DETUNE);
+	return find_optional_parameter(PARAM_UNISON_DETUNE);
 }
 
-void VASynthConfiguration::set_unison_spread(float p_spread) {
-	set_unison_value(PARAM_UNISON_SPREAD, p_spread);
+void VASynthConfiguration::set_unison_spread(float p_value) {
+	set_optional_value(PARAM_UNISON_SPREAD, p_value);
 }
 
 float VASynthConfiguration::get_unison_spread() const {
-	const Ref<ModulatedParameter> param = find_unison_parameter(PARAM_UNISON_SPREAD);
-	return param.is_valid() ? param->get_base_value() : 0.0f;
+	return get_optional_value(PARAM_UNISON_SPREAD);
 }
 
 void VASynthConfiguration::set_unison_spread_parameter(const Ref<ModulatedParameter> &p_param) {
-	set_unison_source(PARAM_UNISON_SPREAD, p_param);
+	set_optional_source(PARAM_UNISON_SPREAD, p_param);
 }
 
 Ref<ModulatedParameter> VASynthConfiguration::get_unison_spread_parameter() const {
-	return find_unison_parameter(PARAM_UNISON_SPREAD);
+	return find_optional_parameter(PARAM_UNISON_SPREAD);
+}
+
+void VASynthConfiguration::set_osc_b_pitch(float p_value) {
+	set_optional_value(PARAM_OSC_B_PITCH, p_value);
+}
+
+float VASynthConfiguration::get_osc_b_pitch() const {
+	return get_optional_value(PARAM_OSC_B_PITCH);
+}
+
+void VASynthConfiguration::set_osc_b_pitch_parameter(const Ref<ModulatedParameter> &p_param) {
+	set_optional_source(PARAM_OSC_B_PITCH, p_param);
+}
+
+Ref<ModulatedParameter> VASynthConfiguration::get_osc_b_pitch_parameter() const {
+	return find_optional_parameter(PARAM_OSC_B_PITCH);
+}
+
+void VASynthConfiguration::set_osc_b_mix(float p_value) {
+	set_optional_value(PARAM_OSC_B_MIX, p_value);
+}
+
+float VASynthConfiguration::get_osc_b_mix() const {
+	return get_optional_value(PARAM_OSC_B_MIX);
+}
+
+void VASynthConfiguration::set_osc_b_mix_parameter(const Ref<ModulatedParameter> &p_param) {
+	set_optional_source(PARAM_OSC_B_MIX, p_param);
+}
+
+Ref<ModulatedParameter> VASynthConfiguration::get_osc_b_mix_parameter() const {
+	return find_optional_parameter(PARAM_OSC_B_MIX);
+}
+
+void VASynthConfiguration::set_osc_b_ring(float p_value) {
+	set_optional_value(PARAM_OSC_B_RING, p_value);
+}
+
+float VASynthConfiguration::get_osc_b_ring() const {
+	return get_optional_value(PARAM_OSC_B_RING);
+}
+
+void VASynthConfiguration::set_osc_b_ring_parameter(const Ref<ModulatedParameter> &p_param) {
+	set_optional_source(PARAM_OSC_B_RING, p_param);
+}
+
+Ref<ModulatedParameter> VASynthConfiguration::get_osc_b_ring_parameter() const {
+	return find_optional_parameter(PARAM_OSC_B_RING);
+}
+
+void VASynthConfiguration::set_osc_b_fm(float p_value) {
+	set_optional_value(PARAM_OSC_B_FM, p_value);
+}
+
+float VASynthConfiguration::get_osc_b_fm() const {
+	return get_optional_value(PARAM_OSC_B_FM);
+}
+
+void VASynthConfiguration::set_osc_b_fm_parameter(const Ref<ModulatedParameter> &p_param) {
+	set_optional_source(PARAM_OSC_B_FM, p_param);
+}
+
+Ref<ModulatedParameter> VASynthConfiguration::get_osc_b_fm_parameter() const {
+	return find_optional_parameter(PARAM_OSC_B_FM);
 }
 
 // Preset management
