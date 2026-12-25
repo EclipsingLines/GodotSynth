@@ -243,6 +243,12 @@ func test_loops() -> void:
 			check(case[0], got.slice(6) == wanted.slice(6), str(got))
 		else:
 			check(case[0], got == wanted, str(got))
+	var file_loop := wav(counting(10))
+	file_loop.loop_mode = AudioStreamWAV.LOOP_BACKWARD
+	file_loop.loop_begin = 3
+	file_loop.loop_end = 7
+	var back := frames(render(make(file_loop), 60.0, 40.0 / SR), 20)
+	check("a backward loop of the file", back == [1, 2, 3, 4, 5, 6, 7, 8, 7, 6, 5, 8, 7, 6, 5, 8, 7, 6, 5, 8], str(back))
 	# Godot's own frames for the same file and points, past its two frames of delay.
 	var rate := int(AudioServer.get_mix_rate())
 	for mode: int in [AudioStreamWAV.LOOP_FORWARD, AudioStreamWAV.LOOP_PINGPONG]:

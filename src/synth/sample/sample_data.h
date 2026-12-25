@@ -16,7 +16,7 @@ struct SampleData {
 
 	bool is_stereo() const { return !right.empty(); }
 
-	// Main thread. The samples of a WAV stream, scaled as Godot plays them;
+	// Not the audio thread, one call at a time. The samples of a WAV stream, scaled as Godot plays them;
 	// null if it has none that can be read. Streams with the same content share
 	// one buffer. Whoever holds the last reference frees it: a configuration or
 	// an engine, both of which are destroyed on the main thread.

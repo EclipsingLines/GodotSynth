@@ -5,6 +5,7 @@
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/callable_method_pointer.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
+#include <mutex>
 
 namespace godot {
 
@@ -165,6 +166,10 @@ Ref<ModulatedParameter> SynthSampleConfiguration::get_modulation(int p_index) co
 }
 
 Ref<AudioStreamGeneratorEngine> SynthSampleConfiguration::create_engine() const {
+	// Thumbnails and variations make engines on worker threads. Never the
+	// audio thread. The lock also guards SampleData's cache.
+	static std::mutex mutex;
+	const std::lock_guard<std::mutex> lock(mutex);
 	if (!decoded) {
 		decoded = true;
 		data = SampleData::decode(sample);
