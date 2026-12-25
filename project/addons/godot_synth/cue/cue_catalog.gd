@@ -355,6 +355,9 @@ func create_configuration(name: String) -> SynthConfiguration:
 	cfg.headroom_db = cfg.headroom_db - trim_db(name)
 	if not config_path(name).is_empty():
 		_add_patch_controls(name, cfg)
+		if OS.is_debug_build():
+			# For editing the patch while the game runs: the copy keeps the file's path, and its trim.
+			cfg.set_meta(&"synth_live_trim_db", trim_db(name))
 	_find_dead_controls(name, cfg)
 	return cfg
 
