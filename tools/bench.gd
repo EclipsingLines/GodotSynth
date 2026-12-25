@@ -35,6 +35,18 @@ var only := ""
 var exact := "" # One row, by its full name
 var listing := false
 
+func tone(stereo: bool) -> AudioStreamWAV:
+	var bytes := PackedByteArray()
+	bytes.resize(44100 * 2)
+	for i in 44100:
+		bytes.encode_s16(i * 2, roundi(12000.0 * sin(TAU * 261.0 * i / 44100.0)))
+	var out := AudioStreamWAV.new()
+	out.format = AudioStreamWAV.FORMAT_16_BITS
+	out.stereo = stereo
+	out.data = bytes
+	return out
+
+
 func param(base: float, source: ModulationSource = null, amount := 0.0, low := -100000.0, high := 100000.0) -> ModulatedParameter:
 	var p := ModulatedParameter.new()
 	p.mod_min = low
@@ -184,6 +196,13 @@ func _initialize() -> void:
 		var formant := SynthFormantConfiguration.new()
 		formant.singers = singers
 		case("formant %d singer%s 16 voices" % [singers, "" if singers == 1 else "s"], formant, 16)
+	# A recording, looping, at its own speed and at another.
+	for note_offset: float in [0.0, 3.3]:
+		var sampled := SynthSampleConfiguration.new()
+		sampled.sample = tone(false)
+		sampled.loop_mode = SynthSampleConfiguration.LOOP_FORWARD
+		sampled.pitch = note_offset
+		case("sample pitch %.1f 16 voices" % note_offset, sampled, 16)
 	# Each effect in the voice chain of four voices (or once on the master).
 	case("effect baseline, no effect 4 voices", va_config(), 4)
 	var classes := Array(ClassDB.get_inheriters_from_class("SynthAudioEffect"))

@@ -36,6 +36,9 @@ static func _is_piece(resource: Resource) -> bool:
 static func _copy(resource: Resource, done: Dictionary) -> Resource:
 	if done.has(resource):
 		return done[resource]
+	# A recording is not a part to vary, and too large to copy.
+	if resource is AudioStream:
+		return resource
 	if not _is_piece(resource):
 		var path := resource.resource_path
 		return resource.duplicate(true) if path.is_empty() or "::" in path else resource
@@ -372,6 +375,9 @@ static func _value_item(out: Array[Dictionary], path: String, parameter: Modulat
 	elif name.ends_with("time") or name in _ENVELOPE_PARAMETERS or name.ends_with("rate") \
 			or range_size > 100.0 and low >= 0.0 and value > 0.0:
 		_add(out, path, parameter, property, group, "ratio", low, high, 4.0)
+	elif name == "start":
+		# Far into a recording its attack is gone.
+		_add(out, path, parameter, property, group, "linear", low, high, 0.1)
 	elif name == "unison_detune":
 		_add(out, path, parameter, property, group, "linear", low, high, 25.0)
 	elif name == "stiffness":
