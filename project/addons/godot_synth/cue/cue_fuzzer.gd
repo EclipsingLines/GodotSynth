@@ -86,6 +86,7 @@ var _transform_lets: Array[String] = []
 var _params: Array[String] = []
 var _states: Array[String] = []
 var _keyed: bool = false   # the program being made has a key in its file
+var _chorded: bool = false # and chords
 
 
 func _init(corpus_dir: String = "") -> void:
@@ -441,9 +442,11 @@ func _weighted() -> String:
 	if _chance(0.2):
 		out += "seed %s\n" % _derive("int")
 	_keyed = _chance(0.3)
+	_chorded = false
 	if _keyed:
 		out += "key%s%s%s\n" % [_derive("sp1"), _atom("scale"), _derive("sp")]
 	if _chance(0.15 if _keyed else 0.0):
+		_chorded = true
 		out += "chords%s\"%s\"\n" % [_derive("sp1"), _chords()]
 	var params := _chance(0.3)
 	if params:
@@ -561,9 +564,11 @@ func _program() -> String:
 			lines.append("param %s %s = %s" % [name, _pick(["0..1", "0..4", "1..8", "-2..2"]), _pick(["1", "0.5", "1.5"])])
 		_params.append(name)
 	_keyed = _chance(0.3)
+	_chorded = false
 	if _keyed:
 		lines.append("key " + _atom("scale"))
 	if _chance(0.15 if _keyed else 0.0):
+		_chorded = true
 		lines.append("chords \"%s\"" % _chords())
 	for i: int in range(_rng.randi_range(0, 3)):
 		var name := "v%d" % i
@@ -820,7 +825,7 @@ func _source(depth: int) -> String:
 
 
 func _call(depth: int) -> String:
-	match _rng.randi_range(0, 13):
+	match _rng.randi_range(0, 14):
 		0:
 			return "%s(%s)" % [_pick(["fast", "slow"]), _numeric(depth)]
 		1:
@@ -847,6 +852,11 @@ func _call(depth: int) -> String:
 			return "%s(%s)" % [_pick(["gain", "velocity", "legato", "gain", "n", "note"]), _numeric(depth)]
 		12:
 			return "range(%s, %s)" % [_numeric(depth), _numeric(depth)]
+		13:
+			# Mostly where it is valid: in a program with a key, and chords if it names none.
+			if _keyed or _chance(0.02):
+				var own := _chorded and _chance(0.7)
+				return "%s(%s)" % [_pick(["chord", "voiced"]), "" if own else "\"%s\"" % _chords()]
 	return "%s(%s)" % [_pick(["gain", "velocity", "legato"]), _numeric(depth)]
 
 

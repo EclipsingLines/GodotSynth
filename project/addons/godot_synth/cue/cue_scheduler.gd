@@ -5,7 +5,10 @@ extends RefCounted
 var catalog: CueCatalog
 var sink: CueSink
 var cycle_to_frame: Callable          # float cycle -> int frame (relative to cycle 0)
-var controls: Dictionary = {}         # passed to every pattern query, e.g. {"params": {"danger": 0.5}}
+## Passed to every pattern query, e.g. {"params": {"danger": 0.5}}. For chord(), "chord" is a
+## Callable(cycle) as [method CueConductor.chord_at], and "t0" is set to where the source queried
+## counts from.
+var controls: Dictionary = {}
 ## game() notes under "read" the params it read, when that dictionary is there.
 ## Called as (entries, to_c) with each window process_window() has handed to the sink: the entries
 ## of collect(), which the caller may keep. For [CueMusicClock].
@@ -93,6 +96,7 @@ func collect(from_c: float, to_c: float) -> Array[Dictionary]:
 		var stop := CueFrac.from_float(e - float(src["t0"]))
 		if skip_empty_spans and not begin.lt(stop):
 			continue
+		controls["t0"] = float(src["t0"])
 		var haps := pattern.onsets_in(begin, stop, controls)
 		var until: float = audible_until.get(src["group"], INF)
 		for hi in haps.size():
@@ -124,6 +128,7 @@ func hold_over(group: String, pattern: CuePattern, t0: float, since: float, at: 
 		to = from
 		if not begin.lt(stop):
 			continue
+		controls["t0"] = t0
 		for hap: CueHap in pattern.onsets_in(begin, stop, controls):
 			work -= 1
 			if work < 0:

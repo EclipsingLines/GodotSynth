@@ -73,6 +73,7 @@ var _stinger_src: Dictionary = {}      # name -> id of the last instance
 var _bind_last: Dictionary = {}        # "<inst>.<control>" -> last emitted mapped value
 var _current: String = ""
 var _current_srcs: PackedStringArray = []  # the state's own source and one per layer
+var _chord_cycles: Dictionary = {}    # chords pattern -> [the cycle asked last, its haps]
 var _origin: float = 0.0               # the cycle the current state's patterns count from
 var _intro_from: float = 0.0           # where its intro began; _origin without one
 var _body_due: bool = false            # its intro is followed by a body not yet recorded
@@ -174,8 +175,11 @@ func start_at(p: Dictionary) -> void:
 	_scheduled_to = at
 	_entry = _on_beat(p["entry"])
 	_switched_in = _entry > 0.0
-	_add_held_state(_current, _on_beat(p["intro_from"]), _on_beat(p["origin"]), at)
-	_spans.append({"at": _entry, "state": _current, "origin": _origin, "intro_from": _intro_from})
+	# Noted first: chord() asks for it as the notes that still sound are looked for.
+	var intro_from := _on_beat(p["intro_from"])
+	var origin := _on_beat(p["origin"])
+	_spans.append({"at": _entry, "state": _current, "origin": origin, "intro_from": intro_from})
+	_add_held_state(_current, intro_from, origin, at)
 	for name: String in params:
 		_record({"type": "param", "cycle": at, "name": name, "value": params[name]})
 	_record_section(at, "intro" if _body_due else "body")
@@ -478,10 +482,24 @@ func chord_degree_at(cycle: float) -> Variant:
 	var origin: float = span["origin"] if cycle + ON_BEAT >= float(span["origin"]) else span["intro_from"]
 	var at := cycle - origin + ON_BEAT
 	var k := floori(at)
-	for hap: CueHap in pattern.query_arc(CueFrac.new(k), CueFrac.new(k + 1)):
+	# chord() in a pattern asks for every note: the cycle asked last is kept.
+	var kept: Array = _chord_cycles.get(pattern, [])
+	if kept.is_empty() or int(kept[0]) != k:
+		kept = [k, pattern.query_arc(CueFrac.new(k), CueFrac.new(k + 1))]
+		_chord_cycles[pattern] = kept
+	for hap: CueHap in kept[1]:
 		if hap.part.begin.to_float() <= at and at < hap.part.end.to_float():
 			return floori(float(hap.value))
 	return null
+
+## What chord() in a pattern reads: [degree, parsed key] of the chord at a cycle, as
+## [method chord_degree_at] and [method key_at] have them, [] where there is no chord or no key.
+func chord_at(cycle: float) -> Array:
+	var degree: Variant = chord_degree_at(cycle)
+	var scale := scale_of(key_at(cycle))
+	if degree == null or scale.is_empty():
+		return []
+	return [int(degree), scale]
 
 func _note_span(at: float) -> void:
 	_spans.append({"at": at, "state": _current, "origin": _origin, "intro_from": _intro_from})
@@ -580,7 +598,7 @@ func _make_scheduler() -> void:
 	var params: Dictionary = compiled["params"]
 	for name: String in params:
 		defaults[name] = float(params[name]["default"])
-	scheduler.controls = {"params": defaults, "read": {}}
+	scheduler.controls = {"params": defaults, "read": {}, "chord": chord_at}
 	scheduler.skip_empty_spans = _on_beats
 	_ducker = null
 	if not (compiled.get("ducks", []) as Array).is_empty():
