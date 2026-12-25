@@ -43,6 +43,7 @@ void AudioSynthPlayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("schedule_gain_ramp", "gain", "frame", "ramp_frames", "stage"), &AudioSynthPlayer::schedule_gain_ramp, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("get_ramp_overflow_count"), &AudioSynthPlayer::get_ramp_overflow_count);
 	ClassDB::bind_method(D_METHOD("has_parameter", "name"), &AudioSynthPlayer::has_parameter);
+	ClassDB::bind_method(D_METHOD("schedule_pitch_scale_ramp", "scale", "frame", "ramp_frames"), &AudioSynthPlayer::schedule_pitch_scale_ramp);
 	ClassDB::bind_method(D_METHOD("restart_stream"), &AudioSynthPlayer::restart_stream);
 	ClassDB::bind_method(D_METHOD("play_note_on_context", "context", "note", "velocity"), &AudioSynthPlayer::play_note_on_context);
 	ClassDB::bind_method(D_METHOD("play_note_off_context", "context"), &AudioSynthPlayer::play_note_off_context);
@@ -803,6 +804,20 @@ void AudioSynthPlayer::schedule_gain_ramp(float p_gain, int64_t p_frame, int p_r
 	}
 	if (!playback->queue_gain_ramp(p_gain, p_frame, p_ramp_frames, p_stage)) {
 		UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, gain ramp dropped.");
+	}
+}
+
+void AudioSynthPlayer::schedule_pitch_scale_ramp(float p_scale, int64_t p_frame, int p_ramp_frames) {
+	ERR_FAIL_COND_MSG(p_frame < 0, "AudioSynthPlayer: frame must be >= 0.");
+	if (OutputStage::reject_non_finite(p_scale, "scale")) {
+		return;
+	}
+	if (!ensure_playback()) {
+		UtilityFunctions::push_warning("AudioSynthPlayer: no playback, pitch scale ramp dropped.");
+		return;
+	}
+	if (!playback->queue_pitch_scale_ramp(p_scale, p_frame, p_ramp_frames)) {
+		UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, pitch scale ramp dropped.");
 	}
 }
 

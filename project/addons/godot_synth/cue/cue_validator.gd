@@ -34,6 +34,7 @@ const MAX_RULES: int = 64
 const MAX_DUCKS: int = 32
 ## The longest way back up of a "duck", in bars.
 const MAX_DUCK_OVER: int = 16
+const MAX_STOP := 4   # bars a transition's "stop" may take
 const MAX_PATTERN_SIZE: int = 20000
 const MAX_TIME_RESOLUTION: int = 32000000
 ## The parts a cycle may be cut into when a signal or game() value is also used
@@ -352,6 +353,13 @@ class _Run:
 				int(node.get("to_col", _node_col(node))))
 		if node.has("glide") and float(node["glide"]) < 0.0:
 			_err("E_RANGE", "a tempo glide is a number of cycles, 0 or more", line, int(node["glide_col"]))
+		if node.has("stop"):
+			var bars := float(node["stop"])
+			if not (bars > 0.0 and bars <= MAX_STOP):
+				_err("E_RANGE", "stop is a number of bars above 0, at most %d" % MAX_STOP, line, int(node["stop_col"]))
+			if node.get("fade") != null:
+				_err("E_CLAUSE_CONFLICT", "stop winds the old state down to silence before the switch, so there is nothing for fade to cross: remove one of the two",
+						line, int(node["stop_col"]))
 		var fill: Variant = node.get("fill")
 		if fill is Dictionary:
 			_check_playing_expr(fill, playing)

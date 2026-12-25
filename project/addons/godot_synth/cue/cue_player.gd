@@ -55,6 +55,9 @@ signal upcoming_notes_changed
 ## cue up to there and before those of the new one. [param to] is the resource given to
 ## change_cue(), for change_source() one that holds the source.
 signal cue_changed(to: CueFile)
+## Emitted when the wind-down of [method tape_stop] is over and the player has stopped. Not when
+## [method stop], [method play] or a load ends it first.
+signal tape_stopped
 
 ## The cue to load as a resource. When both this and cue_path are set, this one wins.
 @export var cue: CueFile
@@ -206,6 +209,8 @@ const MAX_TEMPO_BPM := 1000.0
 const MAX_UPCOMING_CYCLES := 16.0
 ## The longest fade-in of play_from(), in seconds.
 const MAX_FADE_IN_SEC := 60.0
+## The longest [method tape_stop].
+const MAX_TAPE_STOP_SEC := 30.0
 const _PREBUFFER_STEP_SEC := 0.25
 const _PREBUFFER_WAIT_MSEC := 100   # for the mixer to take events off a full queue
 
@@ -243,6 +248,8 @@ var _scale: Dictionary = {}              # CueTheory.parse_scale(key), empty wit
 var _one_shots := CueOneShots.new()
 var _music := CueMusicClock.new()
 var _run: int = 0                        # changes with every play() and stop()
+var _tape_end: int = -1                  # the clock frame at which tape_stop() is over, -1 without one
+var _tape_tell: bool = false             # tape_stopped is due, after a tape_stop() of 0 seconds
 var _upcoming_void: bool = false
 var _told_by_stop: bool = false          # upcoming_notes_changed went out since the last _process()
 var _clock_player: AudioSynthPlayer:     # only for a cue with no sounding instrument
@@ -438,6 +445,8 @@ func _change(to: CueFile, options: Dictionary, resume: bool = false, path: Strin
 	if opts.has("error"):
 		return _change_refused("E_OPTION", "change_cue(): " + String(opts["error"]))
 	opts["resume"] = resume
+	if _tape_end >= 0:
+		return _change_refused("E_OPTION", "change_cue() while tape_stop() winds the music down: change on tape_stopped")
 	var running := _playing and is_instance_valid(transport)
 	_feed()
 	var deck := _build(to.source)
@@ -1062,6 +1071,8 @@ func _start(from: Dictionary, fade_sec: float = 0.0) -> bool:
 		_one_shots.stop()   # what waits for the beat belongs to the run that ends here
 	_drop_changes()
 	_deck.rewind()
+	_tape_end = -1
+	_tape_tell = false
 	_late_gone = 0
 	_run += 1
 	_music.reset()
@@ -1113,6 +1124,73 @@ func stop() -> void:
 		_told_by_stop = true
 		_tell_upcoming()
 
+## Stops the cue as a tape or a record that is switched off: from as soon as the look-ahead allows,
+## all of the music gets slower and lower until nothing is left, over [param seconds] (at most 30).
+## The player is then stopped as by [method stop] and [signal tape_stopped] comes. Returns false
+## before [method play].
+##
+## Under 0.05 seconds it is [method stop] at once, with the signal on the next frame. While it winds
+## down, a second call changes nothing, and [method set_state], [method stinger],
+## [method set_tempo], [method change_cue] and [method play_quantized] are refused. [method play]
+## and [method stop] end it at once. It waits while the player is paused. A change of cue that was
+## waiting is dropped.
+func tape_stop(seconds: float = 1.0) -> bool:
+	if not _loaded or not _playing or conductor == null or not is_instance_valid(transport):
+		push_warning("CuePlayer: tape_stop before play")
+		return false
+	if not (is_finite(seconds) and seconds >= 0.0):
+		push_warning("CuePlayer: tape_stop() takes 0 or more seconds, not %s" % seconds)
+		return false
+	if _tape_end >= 0:
+		return true
+	if seconds < 0.05:
+		stop()
+		_tape_tell = true
+		return true
+	_drop_waiting_change()
+	_pump()   # the first window, where none has been made yet
+	var at := maxf(_deck.made_to, _deck.from_cycle)
+	var length := minf(seconds, MAX_TAPE_STOP_SEC) * transport.get_cps_at(at)
+	var from := transport.cycle_to_absolute_frame(at)
+	var frames := transport.cycle_to_absolute_frame(at + length) - from
+	_tape_end = from + frames
+	var ramp := roundi(float(frames) * (1.0 - CueConductor.WIND_SCALE))
+	conductor.wind_down(at, length)
+	for group: String in _deck.sink.groups:
+		conductor.sink.pitch_ramp(group, CueConductor.WIND_SCALE, from - transport.origin_frame, ramp)
+	# Cues that are still ringing out and one-shots that wait fall with it, on their own clocks.
+	var others: Array = _one_shots.players.values()
+	for old: CueDeck in _old:
+		others.append_array(old.all_players())
+	for player: Variant in others:
+		if is_instance_valid(player) and player.has_stream_playback():
+			player.schedule_pitch_scale_ramp(CueConductor.WIND_SCALE,
+					player.get_mixed_frames() + maxi(0, from - transport.now_frame()), ramp)
+	var fade := roundi(float(frames) * CueConductor.WIND_FADE)
+	_deck.fade_out(_tape_end - fade, fade)
+	_deck.cap = at + length
+	_upcoming_void = true
+	_pump()
+	return true
+
+# For tape_stop(): a cue that waits for its boundary is not wanted any more, unless it is heard.
+func _drop_waiting_change() -> void:
+	if _after != null:
+		_free_deck(_after)
+		_after = null
+	if _next == null:
+		return
+	if _next_committed and _next.transport.now_frame() >= _next.transport.origin_frame:
+		_hand_over()
+	else:
+		_drop_next()
+
+func _refused_by_tape(what: String) -> bool:
+	if _tape_end < 0:
+		return false
+	push_warning("CuePlayer: %s() while tape_stop() winds the music down" % what)
+	return true
+
 func _tell_upcoming() -> void:
 	_upcoming_void = false
 	# Every answer is void now; the queries for the next ones note again what they read.
@@ -1151,6 +1229,8 @@ func _make_conductor(deck: CueDeck, compiled: Dictionary) -> CueConductor:
 # stop() without its signal, for leaving the tree.
 func _halt() -> void:
 	_run += 1
+	_tape_end = -1
+	_tape_tell = false
 	_music.reset()
 	_announce.clear()
 	_upcoming_void = false
@@ -1180,6 +1260,8 @@ func _halt() -> void:
 func set_state(name: String) -> bool:
 	if not _loaded or not _playing or conductor == null:
 		push_warning("CuePlayer: set_state before play")
+		return false
+	if _refused_by_tape("set_state"):
 		return false
 	return _request_state(name)
 
@@ -1219,6 +1301,8 @@ func get_pending_state() -> String:
 func stinger(name: String) -> bool:
 	if not _loaded or not _playing or conductor == null:
 		push_warning("CuePlayer: stinger before play")
+		return false
+	if _refused_by_tape("stinger"):
 		return false
 	var accepted := conductor.stinger(name)
 	if accepted:
@@ -1261,6 +1345,8 @@ func get_param(name: String) -> float:
 func set_tempo(bpm: float) -> bool:
 	if not _loaded or not is_instance_valid(transport) or conductor == null:
 		push_warning("CuePlayer: set_tempo before load")
+		return false
+	if _refused_by_tape("set_tempo"):
 		return false
 	if not (bpm > 0.0 and bpm <= MAX_TEMPO_BPM):   # also false for NaN
 		push_warning("CuePlayer: tempo must be above 0 and at most %d, got %f" % [int(MAX_TEMPO_BPM), bpm])
@@ -1653,7 +1739,7 @@ func prepare_one_shots(instruments: PackedStringArray) -> bool:
 ## -1.0 if not scheduled; the output latency comes on top, as for the music), "note" (after
 ## snapping), "on_grid" (false when it plays at once), "frame" (its frame on [member transport]'s
 ## clock, -1 while stopped) and "reason": "" or "merged" when scheduled, else "not_in_tree",
-## "bad_argument", "bad_quant", "unknown_instrument", "paused", "not_playing", "too_late", "full"
+## "bad_argument", "bad_quant", "unknown_instrument", "paused", "not_playing", "tape_stop", "too_late", "full"
 ## or "failed".
 func play_quantized(instrument: String, note: int, quant: String = "beat/4", options: Dictionary = {}) -> Dictionary:
 	var result: Dictionary = {"scheduled": false, "delay": -1.0, "note": note, "on_grid": false, "frame": -1, "reason": ""}
@@ -1665,6 +1751,8 @@ func play_quantized(instrument: String, note: int, quant: String = "beat/4", opt
 		else:
 			_one_shots.warn_once("play_quantized() needs a note of 0..127, got %d" % note)
 		return _refused(result, "bad_argument")
+	if _tape_end >= 0:
+		return _refused(result, "tape_stop")
 	var opts := _one_shots.read_options(options)
 	if opts.is_empty():
 		return _refused(result, "bad_argument")
@@ -1793,6 +1881,10 @@ func _process(_delta: float) -> void:
 	# What stop() told at once counts for this frame: the next telling waits one.
 	var told := _told_by_stop
 	_told_by_stop = false
+	if _tape_tell:
+		_tape_tell = false
+		tape_stopped.emit()
+		return
 	if not _playing or not is_instance_valid(transport): # other code may have freed the children
 		if not _playing and _upcoming_void and not told:
 			_tell_upcoming()
@@ -1823,6 +1915,11 @@ func _process(_delta: float) -> void:
 			_old.remove_at(i)
 	if _upcoming_void and not told:
 		_tell_upcoming()
+		if not is_instance_valid(self) or _run != run:
+			return
+	if _tape_end >= 0 and transport.now_frame() >= _tape_end:
+		stop()
+		tape_stopped.emit()
 
 func _get_property_list() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []

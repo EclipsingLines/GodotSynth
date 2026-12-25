@@ -61,6 +61,9 @@ public:
 	// As AudioSynthPlayer::schedule_macro.
 	bool schedule_macro(int p_track, const String &p_name, float p_value, int64_t p_frame);
 	bool schedule_gain_ramp(int p_track, float p_gain, int64_t p_frame, int p_ramp_frames, int p_stage = 0);
+	// As AudioSynthPlayer::schedule_pitch_scale_ramp and schedule_release_all.
+	bool schedule_pitch_scale_ramp(int p_track, float p_scale, int64_t p_frame, int p_ramp_frames);
+	bool schedule_release_all(int p_track, int64_t p_frame);
 	// As AudioSynthPlayer::schedule_tempo, for every track.
 	bool schedule_tempo(double p_bpm, int64_t p_frame, double p_beat);
 	PackedVector2Array render(int p_frames);

@@ -40,6 +40,8 @@ class SynthConfiguration;
  * GAIN_RAMP ramps one of the playback's output gains to `value` over
  * `ramp_frames` frames starting at `frame` (0 = a step). One that arrives late
  * still ends on `frame + ramp_frames` (see LATE_GAIN_RAMP_FRAMES).
+ *
+ * PITCH_RAMP does the same for the scale of the voices' pitch (see PITCH_SCALE_MIN).
  */
 struct SynthNoteEvent {
 	enum Type {
@@ -55,6 +57,7 @@ struct SynthNoteEvent {
 		GAIN_RAMP, ///< Ramp the output gain of stage `gain_stage` to `value` over `ramp_frames` frames, starting at `frame`.
 		SET_MACRO, ///< Send macro `macro` to `value`, over its smoothing time or `ramp_frames` if longer, from `frame` on.
 		SET_TEMPO, ///< The tempo is `bpm` from `frame` on; `beat` is the position at `anchor_frame`, or NaN to go on.
+		PITCH_RAMP, ///< Ramp the pitch scale of the voices to `value` over `ramp_frames` frames, starting at `frame`.
 	};
 
 	Type type = START_VOICE;
@@ -78,7 +81,7 @@ struct SynthNoteEvent {
 	uint8_t gain_stage = 0; // GAIN_RAMP
 	uint8_t macro = 0; // SET_MACRO: the slot
 	union {
-		int32_t ramp_frames = 0; // GAIN_RAMP, RAMP_PARAMETER
+		int32_t ramp_frames = 0; // GAIN_RAMP, PITCH_RAMP, RAMP_PARAMETER
 		int32_t slot; // SET_NOTE_PARAMETER
 	};
 };
@@ -100,6 +103,12 @@ public:
 	static const int GAIN_STAGES = 4;
 	// A gain ramp that arrives late is shortened to end on time, but not below this.
 	static const int LATE_GAIN_RAMP_FRAMES = 256;
+	// The range a pitch scale ramp is clamped to.
+	static constexpr float PITCH_SCALE_MIN = 0.01f;
+	static constexpr float PITCH_SCALE_MAX = 4.0f;
+	// A running pitch scale ramp gives the voices a new pitch every this many
+	// frames, counted from its start, so that block sizes do not matter.
+	static const int PITCH_RAMP_BLOCK = 16;
 
 	// The sum over the playbacks of the process (see SynthStats). The counters
 	// include those of playbacks that have been freed.
@@ -270,6 +279,9 @@ private:
 	static constexpr double PITCH_GLIDE_SECONDS = 0.02;
 	static const int PITCH_CHUNK = 64;
 	float pitch_target = 0.0f; // Semitones, audio thread
+	// PITCH_RAMP events: a linear ramp of a scale, on top of the rate. Audio thread.
+	GainStage pitch_ramp;
+	float pitch_ramp_offset = 0.0f; // Semitones, of the block being rendered
 
 	// A host (see synth_speaker.h). While there is one the node's own output is
 	// silent and each rendered block is kept for the host to copy, mixed to mono.
@@ -411,6 +423,8 @@ public:
 	// Queues a GAIN_RAMP at p_frame (absolute mixed_frames; < 0 means next block).
 	// Returns false when the queue is full.
 	bool queue_gain_ramp(float p_gain, int64_t p_frame, int p_ramp_frames, int p_stage = 0);
+	// The same for a PITCH_RAMP.
+	bool queue_pitch_scale_ramp(float p_scale, int64_t p_frame, int p_ramp_frames);
 
 	// AudioStreamPlayback implementation
 	virtual void _start(double p_from_pos = 0.0) override;

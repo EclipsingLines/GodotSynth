@@ -7,6 +7,8 @@ extends CueSink
 ## layer_gain_ramp: the same, for a layer's group
 ## level_gain_ramp: {type: "level_gain_ramp", track, gain, frame, ramp_frames}
 ## duck_gain_ramp: the same as level_gain_ramp, for "duck"
+## pitch_ramp: {type: "pitch_ramp", group, scale, frame, ramp_frames}
+## release: {type: "release", group, frame}
 ## muted_note: as note, for a note of a layer that is off
 var events: Array[Dictionary] = []
 
@@ -67,3 +69,9 @@ func duck_gain_ramp(track: String, gain: float, frame: int, ramp_frames: int) ->
 func muted_note(track: String, note_number: float, velocity: float, on_frame: int, off_frame: int, controls: Dictionary) -> void:
 	note(track, note_number, velocity, on_frame, off_frame, controls)
 	events.back()["type"] = "muted_note"
+
+func pitch_ramp(group: String, scale: float, frame: int, ramp_frames: int) -> void:
+	events.append({"type": "pitch_ramp", "group": group, "scale": scale, "frame": frame, "ramp_frames": ramp_frames})
+
+func release(group: String, frame: int) -> void:
+	events.append({"type": "release", "group": group, "frame": frame})

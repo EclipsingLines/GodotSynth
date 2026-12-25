@@ -26,7 +26,7 @@ A state contains lines of exactly two spaces and then an expression, all playing
 | `param` | `param name lo..hi = default` or `param name = default` | A numeric game parameter. The range defaults to `0..1`, and the default must be inside the range. |
 | `state` | `state name [hold B] [tempo BPM]:` then lines | A named section. Each line is exactly two spaces and an expression. The state plays the stack of its lines. |
 | `layer` | `layer name when param > number [margin M] [fade F]:` then lines | Inside a state, after two spaces; the lines of the layer start with four spaces. Heard only while the condition holds. `<` works too. |
-| `transition` | `transition from -> to [on Q] [fade F] [tempo G] [sync] [skip outro] [fill expr]` | A switch rule. `from` is a state name or `*`. The optional clauses appear in the order `on`, `fade`, `tempo`, `sync`, `skip outro`, `fill`. With `sync` the new state enters in phase instead of starting over. |
+| `transition` | `transition from -> to [on Q] [fade F] [tempo G] [sync] [skip outro] [stop B] [fill expr]` | A switch rule. `from` is a state name or `*`. The optional clauses appear in the order `on`, `fade`, `tempo`, `sync`, `skip outro`, `stop`, `fill`. With `sync` the new state enters in phase instead of starting over. `stop B` winds the old state down like a tape that is switched off, over `B` bars (at most 4) before the switch; it cannot be combined with `fade`. |
 | `when` | `when param > number [for B]: from -> to` | Switches state by itself. `<` works too; `from` may be `*`; `B` is in bars. |
 | `duck` | `duck target by trigger [to G] [over B]` | The target dips on every hit of the trigger. |
 | `stinger` | `stinger name [on Q] [len L]: expr` | A one-shot pattern played for `L` cycles (default 1). |
@@ -232,7 +232,7 @@ A cue that would be too heavy to play is rejected when it is loaded. Ordinary ga
 | `s("kick")` at column 0 inside a state | `  s("kick")` | A layer needs exactly two spaces. |
 | A tab before a layer | Two spaces before a layer | Tabs are not indentation in a cue. |
 | `s("kick")` before any state | Put the layer inside a state | A layer outside a state is invalid. |
-| `transition a -> b fade 1 on bar` | `transition a -> b on bar fade 1` | Clauses go `on`, then `fade`, then `tempo`, then `sync`, then `skip outro`, then `fill`. |
+| `transition a -> b fade 1 on bar` | `transition a -> b on bar fade 1` | Clauses go `on`, then `fade`, then `tempo`, then `sync`, then `skip outro`, then `stop`, then `fill`. |
 | `gain(1.)` | `gain(1)` or `gain(1.0)` | A decimal point needs digits after it. |
 | `s("kick").sustain(0.5)` | `s("kick").decay(0.5)` | Drums have no `sustain`: use only the controls the table lists for the instrument. |
 

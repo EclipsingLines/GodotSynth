@@ -335,6 +335,18 @@ bool SynthAudioStreamPlayback::queue_gain_ramp(float p_gain, int64_t p_frame, in
 	return push_event(event);
 }
 
+bool SynthAudioStreamPlayback::queue_pitch_scale_ramp(float p_scale, int64_t p_frame, int p_ramp_frames) {
+	if (OutputStage::reject_non_finite(p_scale, "scale")) {
+		return false;
+	}
+	SynthNoteEvent event;
+	event.type = SynthNoteEvent::PITCH_RAMP;
+	event.frame = p_frame;
+	event.value = p_scale;
+	event.ramp_frames = MAX(0, p_ramp_frames);
+	return push_event(event);
+}
+
 SynthNoteEvent SynthAudioStreamPlayback::tempo_event(double p_bpm, int64_t p_frame, double p_beat) {
 	SynthNoteEvent event;
 	event.type = SynthNoteEvent::SET_TEMPO;
@@ -574,6 +586,21 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 		case SynthNoteEvent::SET_MASTER_CHAIN:
 			// Applied in process_events and never queued as pending.
 			break;
+		case SynthNoteEvent::PITCH_RAMP: {
+			if (OutputStage::is_non_finite(p_event.value)) {
+				break;
+			}
+			// A new ramp goes on from the scale there is.
+			pitch_ramp.start = pitch_ramp.current;
+			pitch_ramp.target = CLAMP(p_event.value, PITCH_SCALE_MIN, PITCH_SCALE_MAX);
+			if (p_event.ramp_frames <= 0) {
+				pitch_ramp.current = pitch_ramp.target;
+				pitch_ramp.ramp_total = 0;
+			} else {
+				pitch_ramp.ramp_total = p_event.ramp_frames;
+				pitch_ramp.ramp_pos = 0;
+			}
+		} break;
 		case SynthNoteEvent::GAIN_RAMP: {
 			if (OutputStage::is_non_finite(p_event.value)) {
 				break; // CLAMP lets NaN through, and the gain would stay NaN.
@@ -686,8 +713,8 @@ void SynthAudioStreamPlayback::process_events(int64_t p_block_start) {
 		}
 		// A late ramp still ends on its frame: the ramp after it starts from there.
 		// A gain keeps a few milliseconds of it, or the rest of the way would click.
-		if (late && (event.type == SynthNoteEvent::RAMP_PARAMETER || event.type == SynthNoteEvent::GAIN_RAMP || event.type == SynthNoteEvent::SET_MACRO)) {
-			const int32_t shortest = event.type == SynthNoteEvent::GAIN_RAMP ? MIN(event.ramp_frames, LATE_GAIN_RAMP_FRAMES) : 0;
+		if (late && (event.type == SynthNoteEvent::RAMP_PARAMETER || event.type == SynthNoteEvent::GAIN_RAMP || event.type == SynthNoteEvent::PITCH_RAMP || event.type == SynthNoteEvent::SET_MACRO)) {
+			const int32_t shortest = event.type == SynthNoteEvent::GAIN_RAMP || event.type == SynthNoteEvent::PITCH_RAMP ? MIN(event.ramp_frames, LATE_GAIN_RAMP_FRAMES) : 0;
 			event.ramp_frames = (int32_t)MAX((int64_t)shortest, event.ramp_frames - (p_block_start - event.frame));
 		}
 
@@ -980,6 +1007,15 @@ void SynthAudioStreamPlayback::render(AudioFrame *p_buffer, float p_rate_scale, 
 				break;
 			}
 		}
+		// A pitch scale ramp holds one pitch for PITCH_RAMP_BLOCK frames of its own
+		// count, and ends on its frame.
+		float ramped = pitch_ramp.current;
+		if (pitch_ramp.ramp_total != 0) {
+			const int into = pitch_ramp.ramp_pos % PITCH_RAMP_BLOCK;
+			ramped = pitch_ramp.at(-into);
+			frames = MIN(frames, MIN(PITCH_RAMP_BLOCK - into, pitch_ramp.ramp_total - pitch_ramp.ramp_pos));
+		}
+		pitch_ramp_offset = ramped == 1.0f ? 0.0f : (float)(12.0 * std::log2((double)ramped));
 		const bool voiced = active_voice_count > 0;
 		mix_chunk(p_buffer + done, frames, position);
 		// After the output stage, silent chunks too, so that the level falls.
@@ -995,6 +1031,7 @@ void SynthAudioStreamPlayback::render(AudioFrame *p_buffer, float p_rate_scale, 
 				sounded_until = position + last + 1;
 			}
 		}
+		pitch_ramp.advance(frames);
 		done += frames;
 	}
 	// Every frame this call mixed, silent or not. Kept out of mix_chunk, which
@@ -1051,7 +1088,7 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames, int
 		const Ref<SynthVoice> &voice = active_voices[i];
 
 		if (voice.is_valid()) {
-			voice->follow_pitch(pitch_target, pitch_step);
+			voice->follow_pitch(pitch_target, pitch_step, pitch_ramp_offset);
 			voice->follow_tempo(tempo, p_position, sample_rate);
 			if (tap != nullptr) {
 				SynthNoteContext *note = voice->get_context_ptr();
