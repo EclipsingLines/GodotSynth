@@ -223,9 +223,13 @@ func _test_options() -> void:
 	check("now is not full because grid notes wait", at_once["scheduled"], str(at_once))
 	var too_far: Dictionary = cp.play_quantized("kick", 61, "bar", {"snap": false, "max_wait": 0.0, "play_if_later": true})
 	check("nor is a note too far from the grid", too_far["scheduled"] and not too_far["on_grid"], str(too_far))
+	# No mix in between: a note that has started no longer waits, and does not count.
+	AudioServer.lock()
 	for i in voices:
 		cp.play_quantized("kick", 70 + i, "now", {"snap": false})
-	check("notes at once still have a limit", cp.play_quantized("kick", 90, "now", {"snap": false})["reason"] == "full")
+	var over: Dictionary = cp.play_quantized("kick", 90, "now", {"snap": false})
+	AudioServer.unlock()
+	check("notes at once still have a limit", over["reason"] == "full", str(over))
 	var copy: Node = cp.duplicate()
 	check("duplicate() does not copy the sound effect players",
 			copy.get_children(true).all(func(c: Node) -> bool: return not String(c.name).begins_with("one_shot_")),
