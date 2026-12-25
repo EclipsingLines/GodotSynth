@@ -127,20 +127,20 @@ if midi.ok:
 
 ### Which instrument
 
-A track called like an instrument gets it. Otherwise a word of its name (bass, pad, chord, string, arp, pluck, lead, melody; "Bassoon" is not "bass"), then its General MIDI program, then its register decide: low notes are a bass, chords a pad, anything else a lead. A file of format 0 is split by channel, and its title then does not decide.
+A track called like an instrument gets it, and so does one with one drum's name among its words ("Kick 2", "Snare Drum", "Bass Drum" for the kick, "HiHat"). Otherwise a word of its name (bass, pad, chord, string, arp, arpeggio, pluck, lead, melody; "SynthBass" is two words, "Bassoon" is not "bass"), then its General MIDI program, then its register decide: low notes are a bass, chords a pad, anything else a lead. A file of format 0 is split by channel, and its title then does not decide.
 
-Channel 10 is drums, and so is a track with drum, drums, drumkit, percussion or perc in its name, whatever its channel (a DAW clip often leaves on channel 1). Any other track can be given `drums`. The notes are read by General MIDI key: kick (35, 36), snare (38, 40), closed hat (42, 44) and open hat (46, with `decay(0.4)`). A drum instrument of your own catalog that is named for a key (`clap`, `rim`, `ride` and so on) gets it. Other keys go to the nearest of kick, snare and hat, and the warnings say which.
+Channel 10 is drums, and so is a track with drum, drums, drumkit, percussion or perc in its name, unless it names one drum or is "Steel Drums", whatever its channel (a DAW clip often leaves on channel 1). Any other track can be given `drums`. The notes are read by General MIDI key: kick (35, 36), snare (38, 40), closed hat (42, 44) and open hat (46, with `decay(0.4)`). A drum instrument of your own catalog that is named for a key (`clap`, `rim`, `ride` and so on) gets it. Other keys go to the nearest of kick, snare and hat, and the warnings say which.
 
 ### Limits
 
 - **Grid.** The import is for music on a grid. A note further than 1/192 of a bar from every grid is moved and reported; past 5 % of the notes the file is refused, with the worst bars. Quantize in the DAW and export again. Swing is not written: a light swing (54 % on 16ths) is within the tolerance and comes out straight, more is refused, and quantizing removes it. The finest grids in 4/4 are 32nd notes and triplet 32nds; tuplets such as quintuplets do not fit.
 - **One meter.** A file that changes meter is refused. Where the tempo changes inside a section, the state plays at the tempo that holds longest there, and the warnings say so. Put a marker where the tempo changes.
-- **Length.** The piece ends with the bar of its last note. A note that sounds less than a 16th into the next bar is cut there, and the length of a drum note does not count. A track that ends later than every note makes the piece that long, and the warnings name the empty bars.
+- **Length.** The piece ends with the bar of its last note. A note that sounds no more than a 16th note into the next bar is cut there, without a warning, and the length of a drum note does not count. A track that ends later than every note, or on a bar line past every drum hit and pitched note, makes the piece that long, and the warnings name the empty bars.
 - **Sections.** A marker away from a bar line counts from the nearest one. A note that sounds past the end of its section is cut there.
 - **Left out.** Pitch bend, controllers (also the sustain pedal, so bake it into the note lengths first), program changes after the first, volume and pan.
 - **Drums** keep their place and velocity, not their length. A drum track mapped to a pitched instrument plays its key numbers as notes.
 - **Voices.** An instrument plays a few notes at once (4 on `pad` and `bass`, 6 on `lead`): past that the warnings say so.
-- **Size.** A cue has [limits](cue-language.html#10-safety-limits) on its length and on what it costs to play, and six or so busy lines in a state can reach them. A heavy file is first written with note lengths as `legato()` and fewer lines, which keeps the music, then with one velocity per line. If that is still too much, the import says so: add markers to make shorter sections, or import fewer tracks.
+- **Size.** A cue has [limits](cue-language.html#10-safety-limits) on its length and on what it costs to play, and six or so busy lines in a state can reach them. A heavy file is first written with note lengths as `legato()` and fewer lines, which keeps the music, then with one velocity per line. Where the first form is far too long, the second is skipped. If that is still too much, the import says so: add markers to make shorter sections, or import fewer tracks.
 - **Files.** Formats 0 and 1 with ticks per quarter note, up to 8 MB and 200000 events. A cue holds at most 512 bars and 20000 notes, and in practice far fewer.
 
 ## Play with a MIDI keyboard

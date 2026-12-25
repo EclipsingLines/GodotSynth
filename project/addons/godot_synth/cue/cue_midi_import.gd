@@ -33,11 +33,11 @@ const MAX_STEPS := 192
 ## The most lines one track may need in a state, for notes that overlap.
 const MAX_VOICES := 32
 const DRUM_CHANNEL := 9
-## A note that sounds no further than this into a bar where nothing starts, as a part of a bar, does
-## not make the piece longer.
-const TAIL := 1.0 / 16.0
 ## Track names that say drums, whatever the channel.
 const DRUM_NAMES: Array[String] = ["drum", "drums", "drumkit", "percussion", "perc"]
+## Words of a track name, and the role they stand for.
+const ROLE_WORDS: Array = [["bass", "bass"], ["pad", "pad"], ["chord", "pad"], ["string", "pad"], ["arp", "arp"],
+		["arpeggio", "arp"], ["arpeggiator", "arp"], ["pluck", "arp"], ["lead", "lead"], ["melody", "lead"], ["marker", "marker"]]
 ## Velocities (of 127) that differ no more than this are written as one.
 const SAME_VELOCITY := 4
 ## A longer `<...>` is written as cat() with a bar on each line.
@@ -117,6 +117,9 @@ static func _convert_midi(midi: Dictionary, options: Dictionary) -> Dictionary:
 	if numerator > 32:
 		return _failed("a meter of %d/%d has too many beats for a cue" % [numerator, denominator], warnings, parts)
 	var bar_ticks := tpq * 4.0 * numerator / denominator
+	# A 16th note, in bars. A note that sounds no further than this into a bar where nothing starts
+	# does not make the piece longer.
+	var tail := minf(denominator / (16.0 * numerator), 0.5)
 
 	var grid := _grids(options.get("grid", "auto"), numerator)
 	if grid.has("error"):
@@ -124,16 +127,24 @@ static func _convert_midi(midi: Dictionary, options: Dictionary) -> Dictionary:
 	var unit: int = grid["unit"]
 
 	# A track end where the last note ends says nothing of its own: only one past every note does.
+	# One on a bar line is where a clip was cut, so there the length of a drum note does not count.
 	var every_note := 0
+	var every_pitched := 0
 	for part: Dictionary in parts:
+		var hits: bool = part["by_key"] or catalog.role(part["instrument"]) == "drums" \
+				or (part["instrument"] == "" and part["drums"])
 		for note: Dictionary in part["raw"]:
 			every_note = maxi(every_note, note["off"])
+			every_pitched = maxi(every_pitched, note["on"] if hits else note["off"])
+	var slack := bar_ticks * TOLERANCE
 	var track_end := 0
 	for track: Dictionary in midi["tracks"]:
-		if track["end_tick"] > every_note + bar_ticks * TOLERANCE:
-			track_end = maxi(track_end, track["end_tick"])
+		var end: int = track["end_tick"]
+		var on_a_line := absf(end - roundf(end / bar_ticks) * bar_ticks) <= slack
+		if end > every_note + slack or (on_a_line and end > every_pitched + slack):
+			track_end = maxi(track_end, end)
 	var last_end := maxi(last_note, track_end)
-	if last_end / bar_ticks > MAX_BARS + TAIL:
+	if last_end / bar_ticks > MAX_BARS + tail:
 		return _failed("the file is %d bars long; the most is %d" % [ceili(last_end / bar_ticks), MAX_BARS], warnings, parts)
 
 	problem = _quantize(used, bar_ticks, grid, warnings)
@@ -148,8 +159,8 @@ static func _convert_midi(midi: Dictionary, options: Dictionary) -> Dictionary:
 		for note: Dictionary in part["notes"]:
 			sounding = maxi(sounding, note["on"] / unit + 1)
 			if not hits:
-				sounding = maxi(sounding, ceili(float(note["off"]) / unit - TAIL))
-	var bars := maxi(sounding, ceili(track_end / bar_ticks - TAIL))
+				sounding = maxi(sounding, ceili(float(note["off"]) / unit - tail))
+	var bars := maxi(sounding, ceili(track_end / bar_ticks - tail))
 	if bars > sounding:
 		var empty := "bar %d is" % bars if bars == sounding + 1 else "bars %d to %d are" % [sounding + 1, bars]
 		warnings.append("%s empty: a track of the file ends there" % empty)
@@ -166,18 +177,18 @@ static func _convert_midi(midi: Dictionary, options: Dictionary) -> Dictionary:
 	# written again more compactly, first without losing anything.
 	var written := {}
 	var checked := {}
-	for compact in 3:
+	var compact := 0
+	while compact < 3:
 		written = _write(sections, used, unit, numerator, denominator, flats, catalog, options, compact)
 		if written.has("error"):
 			return _failed(written["error"], warnings, parts)
-		# Far too long: no other way of writing it comes near, and each takes a while.
-		if written["source"].length() > 2 * CueValidator.MAX_SOURCE_LENGTH:
-			checked = CheckerScript.check_source(written["source"], "import", catalog.validator_catalog())
-			break
+		# Far too long: the form between comes nowhere near and takes a while, so on to the shortest.
+		var far: bool = written["source"].length() > 2 * CueValidator.MAX_SOURCE_LENGTH
 		checked = CheckerScript.check_source(written["source"], "import", catalog.validator_catalog())
 		if not (checked["diagnostics"] as Array).any(func(diagnostic: Dictionary) -> bool:
 				return String(diagnostic["code"]).begins_with("E_LIMIT")):
 			break
+		compact = 2 if far and compact == 0 else compact + 1
 	var source: String = written["source"]
 	warnings.append_array(written["warnings"])
 	for diagnostic: Dictionary in checked["diagnostics"]:
@@ -269,7 +280,7 @@ static func _choose_instruments(parts: Array[Dictionary], options: Dictionary, c
 			if not catalog.has_instrument(chosen):
 				return "unknown instrument '%s'; there are: drums, %s" % [chosen, ", ".join(catalog.instrument_names())]
 			part["instrument"] = chosen
-		elif part["drums"] or _words(part["own_name"]).any(func(word: String) -> bool: return word in DRUM_NAMES):
+		elif part["drums"] or (_named_drum(part["own_name"], catalog) == "" and _says_kit(part["own_name"])):
 			part["instrument"] = "drums"
 			part["by_key"] = true
 			if not part["drums"]:
@@ -281,25 +292,49 @@ static func _choose_instruments(parts: Array[Dictionary], options: Dictionary, c
 	return ""
 
 
+# The words of a name, "SynthBass" being two.
 static func _words(text: String) -> Array:
-	return RegEx.create_from_string("[a-z]+").search_all(text.to_lower()).map(
+	var apart := RegEx.create_from_string("([a-z])([A-Z])").sub(text, "$1 $2", true)
+	return RegEx.create_from_string("[a-z]+").search_all(apart.to_lower()).map(
 			func(found: RegExMatch) -> String: return found.get_string())
+
+
+static func _says_kit(name: String) -> bool:
+	var words := _words(name)
+	# Steel drums play tunes.
+	return not words.has("steel") and words.any(func(word: String) -> bool: return word in DRUM_NAMES)
+
+
+# The one drum instrument a name is about ("Kick 2", "Snare Drum", "Bass Drum", "HiHat"), or "".
+static func _named_drum(name: String, catalog: CueCatalog) -> String:
+	var words := _words(name)
+	var named: Array[String] = []
+	for instrument: String in catalog.instrument_names():
+		var own := instrument.to_lower()
+		if catalog.role(instrument) == "drums" and (name.to_lower() == own or words.has(own) or words.has(own + "s")):
+			named.append(instrument)
+	for i in words.size() - 1:
+		if words[i] == "bass" and words[i + 1] in ["drum", "drums"] and catalog.has_instrument("kick") and not named.has("kick"):
+			named.append("kick")
+	# Among the words of a melodic instrument it is something else: "Kick Bass" is a bass.
+	var melodic := ROLE_WORDS.any(func(pair: Array) -> bool: return words.has(pair[0]) or words.has(pair[0] + "s"))
+	if words.has("drum") or words.has("drums"):
+		melodic = false
+	return named[0] if named.size() == 1 and not melodic else ""
 
 
 # By name, then General MIDI program, then what the notes look like.
 static func _instrument_for(part: Dictionary, catalog: CueCatalog) -> String:
 	var name := String(part["own_name"]).to_lower()
-	var words := _words(name)
+	var words := _words(part["own_name"])
 	for instrument: String in catalog.instrument_names():
-		var own := instrument.to_lower()
-		# "Kick 2" is a kick; a drum name among other words is something else.
-		var drum := catalog.role(instrument) == "drums" and not words.is_empty() \
-				and words.all(func(word: String) -> bool: return word == own)
-		if name == own or drum:
+		if name == instrument.to_lower():
 			return instrument
+	var drum := _named_drum(part["own_name"], catalog)
+	if drum != "":
+		return drum
 	var role := ""
-	for pair: Array in [["bass", "bass"], ["pad", "pad"], ["chord", "pad"], ["string", "pad"], ["arp", "arp"],
-			["pluck", "arp"], ["lead", "lead"], ["melody", "lead"], ["marker", "marker"]]:
+	for pair: Array in ROLE_WORDS:
 		if words.has(pair[0]) or words.has(pair[0] + "s"):
 			role = pair[1]
 			break
@@ -580,6 +615,7 @@ static func _left_out(midi: Dictionary, warnings: Array[String]) -> void:
 static func _write(sections: Array[Dictionary], parts: Array, unit: int, numerator: int, denominator: int,
 		flats: bool, catalog: CueCatalog, options: Dictionary, compact: int) -> Dictionary:
 	var warnings: Array[String] = []
+	var tail := minf(denominator / (16.0 * numerator), 0.5)
 	if compact >= 1:
 		warnings.append("the music is heavy for a cue: note lengths are written as legato() to keep it within the limits")
 	if compact >= 2:
@@ -620,7 +656,7 @@ static func _write(sections: Array[Dictionary], parts: Array, unit: int, numerat
 					ring = drum[1]
 				var drums := catalog.role(instrument) == "drums"
 				var off: int = note["off"] - from
-				if off > to - from + TAIL * unit and not drums:
+				if off > to - from + tail * unit and not drums:
 					crossing += 1
 				(groups.get_or_add([instrument, ring], []) as Array).append({"on": note["on"] - from,
 						"off": mini(off, to - from), "key": note["key"], "velocity": note["velocity"]})

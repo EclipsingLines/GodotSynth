@@ -49,6 +49,7 @@ func _run() -> void:
 	test_refusals()
 	test_length()
 	test_drum_tracks()
+	test_long_song()
 	test_instruments_and_limits()
 	test_random_songs()
 	test_round_trip()
@@ -531,6 +532,22 @@ func test_length() -> void:
 	kicks.append([46, 4 * BAR - 240, 4 * BAR + 480])
 	result = Import.convert(midi({"drums": kicks}), {"catalog": catalog})
 	check("length: the length of a drum note adds no bar", bars_of(result) == 4, str(result))
+	# A 16th of a beat further than the grid takes away: the length rule has to see it.
+	result = Import.convert(midi({"pad": [[60, 0, 2 * BAR], [62, 2 * BAR, 4 * BAR + 160]]}), {"catalog": catalog})
+	check("length: a tail under a 16th is cut without a word", bars_of(result) == 4
+			and not str(result["warnings"]).contains("cut"), str(result))
+	# A drum note held to the end of the clip does not hide where the clip ends.
+	result = Import.convert(midi({"drums": [[36, 0, 60], [36, BAR, BAR + 60], [49, 2 * BAR, 4 * BAR]]}), {"catalog": catalog})
+	check("length: a held drum note leaves the end of the track its say", bars_of(result) == 4
+			and str(result["warnings"]).contains("bar 4 is empty"), str(result))
+	# A 16th is a 16th in any meter: 1/12 of a bar of 3/4, 1/24 of one of 12/8.
+	for meter: Array in [[3, 4, 2880, 240, 320], [12, 8, 5760, 240, 320]]:
+		var ends: Array = []
+		for over: int in [meter[3], meter[4]]:
+			result = Import.convert(midi({"pad": [[60, 0, meter[2]], [62, meter[2], 2 * meter[2] + over]]},
+					func(file: MidiFile) -> void: file.add_time_signature(0, meter[0], meter[1])), {"catalog": catalog})
+			ends.append(bars_of(result))
+		check("length: the tail in %d/%d is a 16th note" % [meter[0], meter[1]], ends == [2, 3], str(ends))
 	result = Import.convert(midi({"pad": [[60, 0, BAR], [62, BAR, 2 * BAR + BAR / 2]]}), {"catalog": catalog})
 	check("length: a note half way into a bar keeps it", bars_of(result) == 3, str(result))
 	# The end of the track beyond the notes is a length of its own.
@@ -561,6 +578,43 @@ func test_drum_tracks() -> void:
 	check("drums: any track can be mapped to drums", result["ok"] and "s(\"hat*4\")" in lines_of(result), str(result))
 	result = Import.convert(midi({"Kick": [[60, 0, 60]]}), {"catalog": catalog})
 	check("drums: a track called like a drum instrument gets it", result["ok"] and lines_of(result) == ["s(\"kick\")"], str(result))
+	var high: Array = [[60, 0, 60]]
+	var names := {"Kick Drum": "kick", "Bass Drum": "kick", "Snare Drum 2": "snare", "HiHat": "hat", "Steel Drums": "lead",
+			"DrumKit": "drums", "Kick and Snare Drums": "drums", "Kick Bass": "bass"}
+	for track_name: String in names:
+		var got: Array = part_instruments({track_name: high})
+		check("drums: '%s' is %s" % [track_name, names[track_name]], got == [names[track_name]], str(got))
+
+
+# Six minutes of six parts with velocities as played: far too long as written, fine evened out.
+func test_long_song() -> void:
+	var random := RandomNumberGenerator.new()
+	random.seed = 7
+	var tracks := {"drums": [], "bass": [], "pad": [], "lead": [], "arp": [], "counter": []}
+	var loud := func() -> int: return 90 + random.randi_range(0, 12)
+	for bar in 192:
+		var t := bar * BAR
+		var base: int = [36, 41, 43, 38][bar % 4]
+		for i in 4:
+			tracks["drums"].append([36, t + i * 960, t + i * 960 + 60, loud.call()])
+		for i in 8:
+			tracks["drums"].append([42, t + i * 480 + 240, t + i * 480 + 300, loud.call()])
+			tracks["bass"].append([base, t + i * 480, t + i * 480 + 480, loud.call()])
+			tracks["lead"].append([base + 36 + [0, 3, 5, 7, 10][random.randi_range(0, 4)], t + i * 480, t + i * 480 + 480, loud.call()])
+		for i in 16:
+			tracks["arp"].append([base + 24 + [0, 7, 12, 3][i % 4], t + i * 240, t + i * 240 + 240, loud.call()])
+		for key: int in [base + 24, base + 27, base + 31]:
+			tracks["pad"].append([key, t, t + BAR, 80])
+		for i in 4:
+			tracks["counter"].append([base + 31 + i, t + i * 960, t + i * 960 + 960, loud.call()])
+	var bytes := midi(tracks, func(file: MidiFile) -> void:
+		file.add_tempo(0, 468750)
+		for i in 12:
+			file.add_marker(i * 16 * BAR, "part %d" % i))
+	var result := Import.convert(bytes, {"catalog": catalog})
+	check("a long song with played velocities imports, evened out", result["ok"]
+			and str(result["warnings"]).contains("evened out") and String(result["source"]).contains("state part_11:"),
+			str(result["error"]))
 
 
 func part_instruments(tracks: Dictionary, extra: Callable = Callable()) -> Array:
@@ -581,6 +635,10 @@ func test_instruments_and_limits() -> void:
 	var result := Import.convert(raw, {"catalog": catalog})
 	check("instruments: a format 0 title does not decide for its channels", result["ok"]
 			and result["parts"].map(func(part: Dictionary) -> String: return part["instrument"]) == ["lead", "lead"], str(result))
+	var camel := {"SubBass": "bass", "SynthBass": "bass", "Arpeggio": "arp", "WarmPad": "pad"}
+	for track_name: String in camel:
+		var got: Array = part_instruments({track_name: high})
+		check("instruments: '%s' is %s" % [track_name, camel[track_name]], got == [camel[track_name]], str(got))
 	var pad: Array = part_instruments({"x": high}, Callable())
 	var file := MidiFile.new()
 	file.add_note(file.add_track("x"), 0, 84, 100, 0, 960)
@@ -638,7 +696,8 @@ func test_instruments_and_limits() -> void:
 		result = Import.convert(midi({"lead": notes}), {"catalog": catalog})
 		check("off the grid: %d of 40 %s" % [stray, "pass" if stray == 1 else "are refused"], result["ok"] == (stray == 1), str(result["error"]))
 
-	var legato: Array = [[60, 0, 990], [62, 960, 1950], [64, 1920, 2880]]
+	# 80 ticks over: the grid keeps it, so only the trim makes one voice of it.
+	var legato: Array = [[60, 0, 1040], [62, 960, 2000], [64, 1920, 2880]]
 	result = Import.convert(midi({"lead": legato}), {"catalog": catalog})
 	check("legato playing is one voice", result["ok"] and lines_of(result).size() == 1, str(lines_of(result)))
 
@@ -662,6 +721,13 @@ func test_instruments_and_limits() -> void:
 	var started := Time.get_ticks_msec()
 	result = Import.convert(midi({"lead": many}), {"catalog": catalog})
 	check("a heavy file is refused quickly", not result["ok"] and Time.get_ticks_msec() - started < 4000,
+			"%d ms %s" % [Time.get_ticks_msec() - started, result["error"]])
+	many.clear()
+	for i in 18600:
+		many.append([40 + i * 7 % 41, i * 120, i * 120 + 120 * (1 + i % 3), 60 + i % 50])
+	started = Time.get_ticks_msec()
+	result = Import.convert(midi({"lead": many}), {"catalog": catalog})
+	check("a file of 18600 notes is refused quickly", not result["ok"] and Time.get_ticks_msec() - started < 12000,
 			"%d ms %s" % [Time.get_ticks_msec() - started, result["error"]])
 
 
@@ -807,6 +873,15 @@ func test_command_line() -> void:
 			and FileAccess.get_file_as_string(DIR.path_join("tuba.cue")).contains(".s(\"tuba\")"), str(own))
 	var evened: Dictionary = Import.run(PackedStringArray([midi_path, "--out", DIR.path_join("z.cue"), "--even-velocities"]))
 	check("command line: --even-velocities", evened["exit_code"] == 0, str(evened))
+	written = FileAccess.open(DIR.path_join("loud.mid"), FileAccess.WRITE)
+	written.store_buffer(midi({"lead": [[60, 0, 960, 40], [62, 960, 1920, 120]]}))
+	written.close()
+	Import.run(PackedStringArray([DIR.path_join("loud.mid"), "--out", DIR.path_join("loud.cue")]))
+	Import.run(PackedStringArray([DIR.path_join("loud.mid"), "--out", DIR.path_join("even.cue"), "--even-velocities"]))
+	check("command line: --even-velocities writes one value",
+			FileAccess.get_file_as_string(DIR.path_join("loud.cue")).contains(".velocity(\"")
+			and FileAccess.get_file_as_string(DIR.path_join("even.cue")).contains(".velocity(0.63)"),
+			FileAccess.get_file_as_string(DIR.path_join("even.cue")))
 	var missing: Dictionary = Import.run(PackedStringArray([DIR.path_join("no.mid"), "--out", out]))
 	var refused: Dictionary = Import.run(PackedStringArray([midi_path, "--out", DIR.path_join("x.cue"), "--map", "Low=none"]))
 	check("command line: exit codes", done["exit_code"] == 2 and missing["exit_code"] == 2 and refused["exit_code"] == 1
@@ -862,6 +937,14 @@ func test_dialog() -> void:
 			dialog.grid.item_selected.emit(i)
 	check("dock: the grid choice is used", dialog.preview.text == "" and dialog.message.text.contains("off the grid")
 			and kept != "", dialog.message.text)
+	var loud := FileAccess.open(DIR.path_join("loud.mid"), FileAccess.WRITE)
+	loud.store_buffer(midi({"lead": [[60, 0, 960, 40], [62, 960, 1920, 120]]}))
+	loud.close()
+	dialog.load_midi(DIR.path_join("loud.mid"))
+	var varied: String = dialog.preview.text
+	dialog.even.button_pressed = true
+	check("dock: Even out velocities is used", varied.contains(".velocity(\"")
+			and dialog.preview.text.contains(".velocity(0.63)"), dialog.preview.text)
 	dialog.load_midi(midi_path)
 	choose(dialog.choices[0], "pad")
 	var saved: Array = []
