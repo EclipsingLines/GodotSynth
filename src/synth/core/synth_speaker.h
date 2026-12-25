@@ -128,6 +128,7 @@ public:
 
 	// Call when the extension shuts down, as SynthAudioStreamPlayback::keep_remaining_alive().
 	static void keep_remaining_alive();
+	static bool has_remaining();
 };
 
 } // namespace godot

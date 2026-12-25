@@ -229,6 +229,11 @@ int SynthDriverPlayback::_mix(AudioFrame *p_buffer, float p_rate_scale, int p_fr
 	return p_frames;
 }
 
+bool SynthDriverPlayback::has_remaining() {
+	std::lock_guard<std::mutex> lock(live_mutex);
+	return !live.empty();
+}
+
 void SynthDriverPlayback::keep_remaining_alive() {
 	std::lock_guard<std::mutex> lock(live_mutex);
 	for (RefCounted *object : live) {
