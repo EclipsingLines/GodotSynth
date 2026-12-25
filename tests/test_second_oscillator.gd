@@ -321,9 +321,6 @@ func test_unison_mean() -> void:
 		["synced sine -12", SINE, SINE, {"osc_b_mix": 1.0, "osc_b_sync": true, "osc_b_pitch": -12.0}],
 		["synced sub square +17", SINE, SUB_SQUARE, {"osc_b_mix": 1.0, "osc_b_sync": true, "osc_b_pitch": 17.0}],
 		["synced triangle +9", SINE, 2, {"osc_b_mix": 1.0, "osc_b_sync": true, "osc_b_pitch": 9.0}],
-		["ring of sines, synced at 0", SINE, SINE, {"osc_b_ring": 1.0, "osc_b_sync": true}],
-		["ring of saws, synced at an octave", SAW, SAW, {"osc_b_ring": 1.0, "osc_b_sync": true, "osc_b_pitch": 12.0}],
-		["ring of squares, synced +7", SQUARE, SQUARE, {"osc_b_ring": 1.0, "osc_b_sync": true, "osc_b_pitch": 7.0}],
 		["saws an octave apart", SAW, SAW, {"osc_b_pitch": 12.0}],
 		["ring of noise and noise", NOISE, PINK, {"osc_b_ring": 1.0}],
 	]
@@ -341,6 +338,40 @@ func test_unison_mean() -> void:
 			ok = ok and absf(means.back()) < 0.05 and absf(levels.back()) < 1.0
 		check("unison: %s keeps its mean and level" % entry[0], ok, "mean %s, dB %s" % [means, levels])
 
+# The offset of synced ring stays in: nothing may switch on or off with FM or with
+# a wave that comes into A's blend.
+func test_unison_ring_no_switch() -> void:
+	var decay := ADSR.new()
+	decay.attack = 0.001
+	decay.decay = 0.5
+	decay.sustain_level = 0.0
+	for blend: bool in [false, true]:
+		var moves: Array[float] = []
+		for count: int in [1, 7]:
+			var config := dual(SINE, SINE, {"osc_b_ring": 1.0, "osc_b_sync": true, "unison": count})
+			if blend:
+				config.top_waveform = 10 # Pulse Train
+				config.waveform_modulation = param(0.5, 0.0, 1.0, lfo(3.0), 0.3)
+			else:
+				config.osc_b_fm_modulation = param(0.0, 0.0, 12.0, decay, 2.0)
+			var out := render(config, 1.0, 57.0)
+			moves.append((low_jump(out) if blend else step(out, int(0.2 * SR))) / LEVEL)
+		check("unison: synced ring has no step when %s" % ("a Pulse Train comes into A" if blend else "FM ends"),
+				moves[1] <= sqrt(7.0) * moves[0] + 0.05, str(moves))
+
+# The mean of a synced B is worked out again when the pitch or the width moves.
+func test_unison_mean_follows() -> void:
+	for entry: Array in [[SINE, -12.0, "osc_b_pitch", 7.0], [SQUARE, 7.0, "pulse_width", 0.8], [SAW, -5.0, "osc_b_pitch", 3.0]]:
+		var means: Array[float] = []
+		for count: int in [1, 7]:
+			var config := dual(SINE, entry[0], {"osc_b_mix": 1.0, "osc_b_sync": true, "osc_b_pitch": entry[1], "unison": count})
+			var out := play(config, [[57, 0.0, 2.0]], 2.0, [[entry[2], entry[3], 0.5]])
+			var sum := 0.0
+			for i in range(int(0.6 * SR), out.size()):
+				sum += 0.5 * (out[i].x + out[i].y)
+			means.append(sum / (out.size() - int(0.6 * SR)) / LEVEL)
+		check("unison: synced wave %d keeps its mean after %s moves" % [entry[0], entry[2]], absf(means[1] - means[0]) < 0.05, str(means))
+
 # Pulse Train and Sync Saw have steps inside their cycle: synced too, their mean
 # is left as that of a whole cycle.
 func test_unison_many_steps() -> void:
@@ -353,7 +384,7 @@ func test_unison_many_steps() -> void:
 				means.append(mean(render(config, 2.0, 57.0)) / LEVEL)
 			check("unison: synced wave %d at %+.0f gains no offset" % [wave, entry[0]], absf(means[1] - means[0]) < 0.05, str(means))
 
-# Without sync nothing is predicted: 7 copies have at most the offset that
+# Nothing is predicted for the product: 7 copies have at most the offset that
 # copies in step add up to.
 func test_unison_free_ring() -> void:
 	var cases: Array = [["ring after a change of pitch to 0", SINE, {"osc_b_pitch": 7.0}, [["osc_b_pitch", 0.0, 0.5]]]]
@@ -654,6 +685,8 @@ func _initialize() -> void:
 	test_unison_mean()
 	test_unison_many_steps()
 	test_unison_free_ring()
+	test_unison_ring_no_switch()
+	test_unison_mean_follows()
 	test_unison_synced_sweep()
 	test_unison_and_glide()
 	test_seed_and_voices()

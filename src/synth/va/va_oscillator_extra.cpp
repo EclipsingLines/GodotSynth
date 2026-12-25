@@ -137,72 +137,38 @@ void VAOscillatorEngine::update_extra(const Ref<SynthNoteContext> &context) {
 	}
 }
 
-// The means of B and of A times B over A's cycle. A synced B is cut off in the
-// middle of its own, and there it is integrated between the corners and steps of
-// both waves, so that it follows a sweep smoothly. A free B keeps the mean of
-// its wave, and its product with A is left alone: where the two stand to each
-// other depends on the past of the note.
+// The mean of B over A's cycle. A synced B is cut off in the middle of its own,
+// and there it is integrated between its corners and steps, so that it follows a
+// sweep smoothly. The mean of A times B is left in: taking it out only where it
+// is known would switch it on and off under a playing note.
 void VAOscillatorEngine::update_shared_means() {
 	Extra &x = *extra;
 	const float pulse_width = CLAMP(cached_pulse_width, 0.01f, 0.99f);
-	const float morph = cached_morph_position;
-	if (OutputStage::is_non_finite(pulse_width) || OutputStage::is_non_finite(morph)) {
+	if (OutputStage::is_non_finite(pulse_width) || (x.ratio == x.mean_from[0] && pulse_width == x.mean_from[1])) {
 		return;
 	}
-	// Phase modulation changes the mean of the product in a way not worked out here.
-	const bool ringing = x.ring > 0.0f && x.depth == 0.0f;
-	const float from[5] = { x.ratio, pulse_width, morph, ringing ? 1.0f : 0.0f, x.mix > 0.0f ? 1.0f : 0.0f };
-	bool same = true;
-	for (int k = 0; k < 5; k++) {
-		same = same && from[k] == x.mean_from[k];
-		x.mean_from[k] = from[k];
-	}
-	if (same) {
-		return;
-	}
+	x.mean_from[0] = x.ratio;
+	x.mean_from[1] = pulse_width;
 	x.mean_b = 0.0f;
-	x.mean_ab = 0.0f;
-	if (is_any_noise(x.wave) || (x.mix <= 0.0f && x.ring <= 0.0f)) {
+	if (is_any_noise(x.wave)) {
 		return;
 	}
 	const WaveHelper::WaveType shape = x.wave == WaveHelper::SUPER_SAW ? WaveHelper::SAW : (x.wave == WaveHelper::SUB_SQUARE ? WaveHelper::SQUARE : x.wave);
 	const float ratio = x.ratio * (x.wave == WaveHelper::SUB_SQUARE ? 0.5f : 1.0f);
 	// The waves with no corner or step but at the pulse width and the end of the
 	// cycle. The others have more, which the integration below would miss.
-	const auto integrable = [](WaveHelper::WaveType p_type) {
-		return p_type == WaveHelper::SINE || p_type == WaveHelper::SQUARE || p_type == WaveHelper::TRIANGLE || p_type == WaveHelper::SAW || p_type == WaveHelper::PULSE;
-	};
-	if (!x.sync || !integrable(shape)) {
+	const bool integrable = shape == WaveHelper::SINE || shape == WaveHelper::SQUARE || shape == WaveHelper::TRIANGLE || shape == WaveHelper::SAW || shape == WaveHelper::PULSE;
+	if (!x.sync || !integrable) {
 		x.mean_b = x.wave == WaveHelper::SUPER_SAW ? 0.0f : WaveHelper::get_wave_mean(x.wave, pulse_width);
 		return;
 	}
-
-	const bool lower = morph <= 0.5f;
-	const float t = lower ? morph * 2.0f : (morph - 0.5f) * 2.0f;
-	const float weights[3] = { lower ? 1.0f - t : 0.0f, lower ? t : 1.0f - t, lower ? 0.0f : t };
-	const WaveHelper::WaveType types[3] = { bottom_waveform, middle_waveform, top_waveform };
-	// The product only for such waves in A too. (A's sub square is left out also
-	// because the copies do not agree on where its half-rate cycle is.)
-	bool product = ringing;
-	bool in_product[3] = {};
-	for (int k = 0; k < 3; k++) {
-		if (weights[k] != 0.0f && types[k] != WaveHelper::SUPER_SAW && !is_any_noise(types[k])) {
-			in_product[k] = true;
-			product = product && integrable(types[k]);
-		}
-	}
-
 	static const float nodes[3] = { 0.1127017f, 0.5f, 0.8872983f }; // Gauss-Legendre
 	static const float shares[3] = { 5.0f / 18.0f, 8.0f / 18.0f, 5.0f / 18.0f };
-	float sum_b = 0.0f;
-	float sum_ab = 0.0f;
+	float sum = 0.0f;
 	float at = 0.0f;
 	for (int segment = 0; segment < 256 && at < 1.0f - 1.0e-6f; segment++) {
 		float to = MIN(1.0f, at + 0.125f);
-		// A's corner, and B's next one: its pulse width or the end of its cycle.
-		if (pulse_width > at + 1.0e-6f) {
-			to = MIN(to, pulse_width);
-		}
+		// B's next corner: its pulse width or the end of its cycle.
 		const float cycle = std::floor(at * ratio + 1.0e-5f);
 		const float width = (cycle + pulse_width) / ratio;
 		const float next = width > at + 1.0e-6f ? width : (cycle + 1.0f) / ratio;
@@ -211,24 +177,11 @@ void VAOscillatorEngine::update_shared_means() {
 		}
 		for (int n = 0; n < 3; n++) {
 			const float p = at + (to - at) * nodes[n];
-			const float b = WaveHelper::get_wave_sample(p * ratio, shape, pulse_width);
-			const float area = (to - at) * shares[n];
-			sum_b += area * b;
-			if (!product) {
-				continue;
-			}
-			float a = 0.0f;
-			for (int k = 0; k < 3; k++) {
-				if (in_product[k]) {
-					a += weights[k] * WaveHelper::get_wave_sample(p, types[k], pulse_width);
-				}
-			}
-			sum_ab += area * a * b;
+			sum += (to - at) * shares[n] * WaveHelper::get_wave_sample(p * ratio, shape, pulse_width);
 		}
 		at = to;
 	}
-	x.mean_b = sum_b;
-	x.mean_ab = sum_ab;
+	x.mean_b = sum;
 }
 
 float VAOscillatorEngine::next_colour(Extra::Noise &p_noise, WaveHelper::WaveType p_type, float p_increment) {
@@ -398,7 +351,7 @@ void VAOscillatorEngine::extra_sample(float morph_position, float pulse_width, f
 	// Noise of A times noise of B is one for all copies too.
 	float noise_product = 0.0f;
 	if (u != nullptr) {
-		dc = (1.0f - ring) * ((1.0f - mix) * u->dc + mix * x.mean_b) + ring * x.mean_ab;
+		dc = (1.0f - ring) * ((1.0f - mix) * u->dc + mix * x.mean_b);
 		noise_product = single_a * single_b;
 		if (x.fresh_phase && x.osc_b) {
 			// Each copy's B starts where it would be had it run along with its A.

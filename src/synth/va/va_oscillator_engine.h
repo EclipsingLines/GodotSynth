@@ -121,12 +121,11 @@ private:
 		float bases[4] = {};
 		bool bad = false; // One of them is NaN or infinite
 
-		// What the unison copies share besides A's mean, taken out of each and
-		// added once: the mean of B as it is played and of A times B; and what
-		// they were worked out from.
+		// The mean of a synced B as it is played: with A's, what the unison copies
+		// share and what is taken out of each and added once. And the ratio and
+		// pulse width it was worked out from.
 		float mean_b = 0.0f;
-		float mean_ab = 0.0f;
-		float mean_from[5] = { -1.0f, -1.0f, -1.0f, -1.0f, -1.0f };
+		float mean_from[2] = { -1.0f, -1.0f };
 
 		float phase[MAX_COPIES] = {};
 		float pending[MAX_COPIES] = {}; // PolyBLEP left for the next sample
