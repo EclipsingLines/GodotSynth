@@ -1,0 +1,82 @@
+[gd_resource type="VASynthConfiguration" format=3 uid="uid://cp7jgelx413eq"]
+
+[sub_resource type="ADSR" id="ADSR_bym7r"]
+attack = 0.2
+sustain_level = 0.9
+release = 0.4
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_l5fb0"]
+mod_amount = 1.0
+mod_max = 0.6
+source = SubResource("ADSR_bym7r")
+mod_type = 2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_en1qu"]
+base_value = 700.0
+mod_min = 20.0
+mod_max = 20000.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_ybb7w"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_olq6p"]
+
+[sub_resource type="LowPassFilter" id="LowPassFilter_1wytb"]
+cutoff_base_value = 700.0
+cutoff_parameter = SubResource("ModulatedParameter_en1qu")
+key_tracking = 0.5
+resonance_parameter = SubResource("ModulatedParameter_olq6p")
+gain_parameter = SubResource("ModulatedParameter_ybb7w")
+
+[sub_resource type="EffectChain" id="EffectChain_0wcdn"]
+effects = Array[SynthAudioEffect]([SubResource("LowPassFilter_1wytb")])
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_5f3yn"]
+base_value = 1.5
+mod_max = 12.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_mo3cv"]
+base_value = 0.3
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_80d3q"]
+base_value = 0.35
+
+[sub_resource type="LFO" id="LFO_2j13h"]
+rate = 11.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_77x50"]
+mod_amount = 0.4
+mod_min = -48.0
+mod_max = 48.0
+source = SubResource("LFO_2j13h")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_6ksqn"]
+base_value = 0.5
+
+[resource]
+bottom_waveform = 3
+middle_waveform = 15
+top_waveform = 16
+waveform = 0.35
+waveform_modulation = SubResource("ModulatedParameter_80d3q")
+amplitude_modulation = SubResource("ModulatedParameter_l5fb0")
+pitch_modulation = SubResource("ModulatedParameter_77x50")
+pulse_width_modulation = SubResource("ModulatedParameter_6ksqn")
+osc_b = true
+osc_b_waveform = 9
+osc_b_mix = 0.3
+osc_b_mix_modulation = SubResource("ModulatedParameter_mo3cv")
+osc_b_fm = 1.5
+osc_b_fm_modulation = SubResource("ModulatedParameter_5f3yn")
+effect_chain = SubResource("EffectChain_0wcdn")
+parameters = {
+"amplitude": SubResource("ModulatedParameter_l5fb0"),
+"osc_b_fm": SubResource("ModulatedParameter_5f3yn"),
+"osc_b_mix": SubResource("ModulatedParameter_mo3cv"),
+"pitch": SubResource("ModulatedParameter_77x50"),
+"pulse_width": SubResource("ModulatedParameter_6ksqn"),
+"waveform": SubResource("ModulatedParameter_80d3q")
+}
+metadata/synth_note = 33
+metadata/synth_tags = PackedStringArray("sfx", "engine", "sustained", "noisy")

@@ -66,6 +66,7 @@ All of them follow the note you play. The note below is the one each file is lev
 | `sfx/laser_beam` | 60 | Falling zap |
 | `sfx/water_drop` | 60 | Upward blip with an echo |
 | `sfx/wind` | 60 | Slow gusting noise, held |
+| `sfx/engine_rumble` | 33 | Saw and brown noise, shaken by [oscillator B](engines.html#oscillator-b), held |
 | `drums/kick_drum` | 36 | Low punch with a fast pitch drop |
 | `drums/snare_drum` | 48 | Noise and square snare |
 | `drums/hi_hat` | 84 | Closed hi-hat |
@@ -94,10 +95,13 @@ All of them follow the note you play. The note below is the one each file is lev
 | `struck/bell` | 72 | Long ringing bell |
 | `struck/glass` | 72 | Struck glass |
 | `synth/plucked_string` | 52 | Noise burst into a [string resonator](effects.html#string-resonator) |
+| `synth/sync_lead` | 60 | [Hard sync](engines.html#oscillator-b) lead whose tone falls after the attack |
+| `struck/fm_bell` | 72 | Two-operator FM bell |
+| `struck/metal_hit` | 60 | Clang of ring and frequency modulation |
 | `struck/mallet` | 60 | Short soft knock on a tuned bar (string resonator) |
 | `synth/bowed_string` | 60 | Held saw with vibrato bowing a string |
 
-`wide_pad`, `unison_lead`, `plucked_string`, `mallet` and `bowed_string` have no class. Each of the others is the same sound as a preset class named after it (`synth/bass` is `BassPreset`; the drum engine's start with `Synth`, so `drums/clap` is `SynthClapPreset`), turned down with `headroom_db` to a common level: held sounds (`pad`, `bass`, `lead`, `wind`) to -19 LUFS, all others to a peak of -10 dBFS. `ui_error`, `laser_beam` and `wind` are a little below that already and are left as they are. The classes are not turned down, so `preset = BassPreset.new()` is louder than the file. How loud a sound is in your game is up to you.
+`wide_pad`, `unison_lead`, `plucked_string`, `mallet`, `bowed_string`, `sync_lead`, `fm_bell`, `metal_hit` and `engine_rumble` have no class. Each of the others is the same sound as a preset class named after it (`synth/bass` is `BassPreset`; the drum engine's start with `Synth`, so `drums/clap` is `SynthClapPreset`), turned down with `headroom_db` to a common level: held sounds (those tagged `sustained`, such as `pad`, `bass`, `lead`, `wind`, `sync_lead` and `engine_rumble`) to -19 LUFS, all others to a peak of -10 dBFS. `ui_error`, `laser_beam` and `wind` are a little below that already and are left as they are. The classes are not turned down, so `preset = BassPreset.new()` is louder than the file. How loud a sound is in your game is up to you.
 
 A project that exports all resources includes these files (about 110 KB). One that exports only selected scenes or resources includes the ones you refer to; add any that you load by a path built in code to the include filter.
 

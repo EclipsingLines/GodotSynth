@@ -39,7 +39,7 @@ On Linux, MIDI needs an ALSA sound device (`/dev/snd`).
 
 ## Features
 
-- **Virtual Analog Synthesis**: High-quality oscillators with multiple waveform types
+- **Virtual Analog Synthesis**: High-quality oscillators with multiple waveform types, white, pink, brown and pitched noise, unison, and a [second oscillator](docs/engines.md#oscillator-b) with hard sync, ring modulation and FM
 - **Drum Engine**: kick, snare, hats, clap, tom, rimshot, cowbell and cymbal from a few knobs. See [the engine guide](docs/engines.md#drum-engine)
 - **Physical Modelling**: Plucked strings and struck objects (guitar, harp, marimba, bell, glass), with a helper that sounds rigid body collisions. See [the engine guide](docs/engines.md#physical-modelling-strings-and-struck-objects)
 - **Extensive Modulation System**: ADSR envelopes, LFOs, velocity tracking, keyboard tracking, and note duration modulation

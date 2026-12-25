@@ -9,6 +9,11 @@ const Analysis = preload("res://addons/godot_synth/cue/cue_audio_analysis.gd")
 ## hit by its sample peak in dBFS.
 const HELD_LUFS := -19.0
 const HIT_PEAK_DBFS := -10.0
+## The settings of a virtual analog sound that have no parameter until one is set: {name: range}.
+const OPTIONAL_TARGETS: Dictionary[String, Vector2] = {
+		"unison_detune": Vector2(0.0, 100.0), "unison_spread": Vector2(0.0, 1.0),
+		"osc_b_pitch": Vector2(-48.0, 48.0), "osc_b_mix": Vector2(0.0, 1.0),
+		"osc_b_ring": Vector2(0.0, 1.0), "osc_b_fm": Vector2(0.0, 12.0)}
 const RATE := 44100
 const HITS := 25
 ## Targets that a configuration's parameter list may not name. Only those the sound has are offered.
@@ -84,13 +89,15 @@ static func targets(cfg: SynthConfiguration, used: Array = []) -> Array[Dictiona
 		found.append({"target": extra, "label": extra, "class": "",
 					"key": extra.get_slice(".", extra.get_slice_count(".") - 1), "min": 0.0,
 					"max": 1.0 if extra in ["pan", "amplitude.source.sustain"] else 5.0})
-	# A unison sound has these also before either is set.
+	# A unison sound, or one with oscillator B, has these also before they are set.
 	var va := cfg as VASynthConfiguration
-	if va != null and va.unison > 1:
-		for name: String in ["unison_detune", "unison_spread"]:
-			if not found.any(func(info: Dictionary) -> bool: return info["target"] == name):
+	if va != null:
+		for name: String in OPTIONAL_TARGETS:
+			var wanted := va.osc_b if name.begins_with("osc_b") else va.unison > 1
+			if wanted and not found.any(func(info: Dictionary) -> bool: return info["target"] == name):
+				var limits: Vector2 = OPTIONAL_TARGETS[name]
 				found.append({"target": name, "label": "%s (%s)" % [name.capitalize(), name], "class": "",
-						"key": name, "min": 0.0, "max": 100.0 if name == "unison_detune" else 1.0})
+						"key": name, "min": limits.x, "max": limits.y})
 	var listed := found.map(func(info: Dictionary) -> String: return info["target"])
 	for target: Variant in used:
 		if target is String and not target in listed:
@@ -112,7 +119,7 @@ static func value_of(cfg: SynthConfiguration, target: String) -> Variant:
 		return null
 	if target == "pan":
 		return 0.5
-	if target in ["unison_detune", "unison_spread"]:
+	if target in OPTIONAL_TARGETS:
 		return cfg.get(target)
 	if target.begins_with("macro."):
 		var macro := macro_of(cfg, target.trim_prefix("macro."))

@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Save and resume the music of a cue: `CuePlayer.get_position_data()` describes what is heard (state, bar, params, layers, seed, waiting switch), and `play_from()` goes on from there, or from a hand-written `{"state": "combat", "bar": 8}`, with long notes that still sound and an optional fade-in. The offline renderer takes it as `"from"` in a scenario. `SynthTransport.start()` can start at any cycle. See [Saving and resuming the music](docs/adaptive-music.md#saving-and-resuming-the-music) (`tests/test_cue_resume.gd`).
 - A timeline in the **Cue** dock: a piano roll of what the open cue will play, with its states, intros, fades and scripted events (state changes, stingers, params), playback with a playhead, and WAV export with a loudness summary, all without running the game. See [The timeline](docs/adaptive-music.md#the-timeline-see-hear-and-export-a-cue) (`tests/test_cue_timeline.gd`).
+- A second oscillator for the virtual analog engine: `VASynthConfiguration.osc_b` with its own waveform, `osc_b_pitch`, `osc_b_mix`, hard sync (`osc_b_sync`), ring modulation (`osc_b_ring`) and phase modulation of the first oscillator (`osc_b_fm`), the four amounts movable by name and by modulation. Off by default; other sounds are unchanged. See [Oscillator B](docs/engines.md#oscillator-b) (`tests/test_second_oscillator.gd`).
+- Three waveforms: Pink Noise, Brown Noise and Pitched Noise (a sample and hold that follows the note), repeatable with a note's `seed`.
+- Four preset files: `synth/sync_lead`, `struck/fm_bell`, `struck/metal_hit` and `sfx/engine_rumble`.
 - Cues: `duck pad by kick to 0.4 over 0.25` dips an instrument on every hit of another and lets it swell back, with no compressor or side-chain bus. The dips are on the exact frame and the same live and rendered offline. `AudioSynthPlayer.schedule_gain_ramp` has a fourth stage (3) for it.
 - A **Sounds** dock in the editor: every synth sound and sound effect recipe of the project with its waveform and tags, to search, filter, hear with one click, drag onto a player and copy out of the addon in one step. The ready-made recipes have tags now. See [The Sounds dock](docs/presets.md#the-sounds-dock) (`tests/test_sound_browser.gd`).
 - Layered sounds: a `SynthLayeredConfiguration` plays up to four sounds (`SynthLayer`: virtual analog or resonator, with key and velocity ranges, `transpose`, `detune`, `volume_db`) as one instrument, with an effect chain on their sum and their parameters as `layer<i>.<name>`. Three preset files: `drums/click_kick`, `synth/sub_pad` and `struck/bell_string`. See [Layered Sounds](docs/engines.md#layered-sounds) `AudioStreamGeneratorEngine` gained `resolve_parameter()` and `duplicate_engine()` (`tests/test_layers.gd`).
@@ -105,6 +108,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The `unison` property of `VASynthConfiguration` had no label in the inspector.
 - In mono and legato, a resonator note that rang out with a voice effect on it made the notes held under it sound again.
 - Loading or changing the cue of a `CuePlayer` no longer deletes nodes that you put under it, only its own.
 - `stop()` or `play()` on an `AudioSynthPlayer` no longer clicks when the audio thread is held up for more than 100 ms (a second `play()`, or a note after `stop()`, before it goes on still can), and `restart_stream()` with a host no longer can while the audio thread mixes in the middle of it.
