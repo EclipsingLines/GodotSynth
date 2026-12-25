@@ -300,6 +300,204 @@ func check_traces() -> void:
 	check("a layer is read at its own note", not up.is_empty() and is_equal_approx(up.high, keyed.get_value(note)),
 			"%s %f" % [up.get("high"), keyed.get_value(note)])
 
+# A saw through a master low pass whose cutoff has the source.
+func master_config(source: ModulationSource) -> VASynthConfiguration:
+	var config := make_config()
+	config.amplitude_modulation.source.release = 1.0
+	var filter := LowPassFilter.new()
+	var cutoff: ModulatedParameter = filter.get_parameters()["cutoff"]
+	cutoff.base_value = 100.0
+	cutoff.mod_amount = 8000.0
+	cutoff.source = source
+	var chain := EffectChain.new()
+	chain.add_effect(filter)
+	config.master_effect_chain = chain
+	return config
+
+# The curve of the master cutoff after key-up must be the cutoff that sounds there:
+# a fixed one of that value gives the same audio.
+func check_master() -> void:
+	var envelope := ADSR.new()
+	envelope.attack = 0.01
+	envelope.sustain_level = 1.0
+	envelope.release = 0.05
+	var cases := [["an envelope", envelope, 60.0, 1.0], ["the velocity", VelocityModSource.new(), 60.0, 0.1],
+			["a low key", KeyboardTrackingModSource.new(), 24.0, 0.8],
+			["a high key", KeyboardTrackingModSource.new(), 96.0, 0.8]]
+	for case: Array in cases:
+		var config := master_config(case[1])
+		var copy := Render.copy_of(config)
+		var trace := Plot.find_trace({"traces": Traces.sample(copy, SynthAnalyzer.create_trace_note(copy),
+				case[2], case[3], 0.3, 0.8, 81, PackedStringArray())}, "master0.cutoff")
+		var fixed := Render.copy_of(config)
+		var cutoff: ModulatedParameter = fixed.master_effect_chain.get_effects()[0].get_parameters()["cutoff"]
+		cutoff.source = null
+		cutoff.base_value = trace.values[55]
+		var heard := SynthOfflineRenderer.render_note_stereo(config, case[2], case[3], 0.8, 0.3, RATE)
+		var same := SynthOfflineRenderer.render_note_stereo(fixed, case[2], case[3], 0.8, 0.3, RATE)
+		var worst := 0.0
+		var top := 0.0
+		for i in range(int(RATE * 0.5), int(RATE * 0.6)):
+			worst = maxf(worst, absf(heard[i].x - same[i].x))
+			top = maxf(top, absf(heard[i].x))
+		check("the master curve of %s is what is heard" % case[0], top > 0.01 and worst < top * 0.02,
+				"%f: %f of %f" % [trace.values[55], worst, top])
+	# One source for a voice setting and a master setting: each keeps its own course.
+	var shared := master_config(envelope)
+	var voice := LowPassFilter.new()
+	var own: ModulatedParameter = voice.get_parameters()["cutoff"]
+	own.mod_amount = 8000.0
+	own.source = envelope
+	var chain := EffectChain.new()
+	chain.add_effect(voice)
+	shared.effect_chain = chain
+	var both := traces_of(shared, 0.3, 0.8, 81)
+	var voiced := Plot.find_trace({"traces": both}, "fx0.cutoff")
+	var mastered := Plot.find_trace({"traces": both}, "master0.cutoff")
+	check("a source shared with the voice is read apart for the master",
+			voiced.values[55] < 1100.0 and mastered.values[55] > 8000.0,
+			"%f %f" % [voiced.values[55], mastered.values[55]])
+
+func macro_named(name: String, value: float) -> SynthMacro:
+	var macro := SynthMacro.new()
+	macro.set_macro_name(name)
+	macro.default_value = value
+	return macro
+
+func view_of(config: SynthConfiguration) -> View:
+	var view := View.new(audition, config, 1.0)
+	view.size = Vector2(250.0, 400.0)
+	root.add_child(view)
+	return view
+
+func check_macro_edits() -> void:
+	for layered: bool in [false, true]:
+		var sound := make_config()
+		var macro := macro_named("bright", 0.1)
+		sound.macros = [macro]
+		var held := SynthMacroModSource.new()
+		held.macro = "bright"
+		sound.pitch_modulation.source = held
+		sound.pitch_modulation.mod_amount = 12.0
+		var config: SynthConfiguration = sound
+		if layered:
+			var layer := SynthLayer.new()
+			layer.configuration = sound
+			config = SynthLayeredConfiguration.new()
+			config.layers = [layer]
+		var name := "layer0.pitch" if layered else "pitch"
+		var view := view_of(config)
+		view.set_open(true)
+		await settle(view)
+		var before: float = Plot.find_trace(view.get_versions()[0], name).get("high", -1.0)
+		edit(func() -> void: macro.default_value = 0.9)
+		await settle(view)
+		var after: float = Plot.find_trace(view.get_versions()[0], name).get("high", -1.0)
+		check("a macro's new default is drawn (%s)" % ("layer" if layered else "plain"),
+				view.requests == 2 and absf(before - 1.2) < 0.01 and absf(after - 10.8) < 0.01,
+				"%d renders, %f then %f" % [view.requests, before, after])
+		view.free()
+
+# A job that takes a while and says when it is done.
+class SlowJob extends RefCounted:
+	var cancelled := false
+	var finished := false
+
+	func run() -> void:
+		OS.delay_msec(300)
+		finished = true
+
+func check_small() -> void:
+	var sound := make_config()
+	var random := SynthRandomModSource.new()
+	sound.pitch_modulation.source = random
+	var layered := SynthLayeredConfiguration.new()
+	var layers: Array[SynthLayer] = []
+	for i in 3:
+		var layer := SynthLayer.new()
+		layer.configuration = sound.duplicate_deep(Resource.DEEP_DUPLICATE_ALL)
+		layers.append(layer)
+	layers[2].key_low = 72
+	layered.layers = layers
+	var copy := Render.copy_of(layered)
+	var skipped := PackedStringArray()
+	var names := Traces.sample(copy, SynthAnalyzer.create_trace_note(copy), 60.0, 0.8, 0.2, 0.3, 10,
+			skipped).map(func(trace: Dictionary) -> String: return trace.name)
+	check("random sources of later layers are named, not drawn", names.has("layer0.pitch")
+			and not names.has("layer1.pitch") and "\n".join(skipped).contains("layer1.pitch"), "%s %s" % [names, skipped])
+	check("a layer the note does not reach has no curves", not names.has("layer2.amplitude")
+			and names.has("layer1.amplitude") and "\n".join(skipped).contains("layer2"), "%s %s" % [names, skipped])
+	layers[1].velocity_high = 0.5
+	copy = Render.copy_of(layered)
+	names = Traces.sample(copy, SynthAnalyzer.create_trace_note(copy), 72.0, 0.8, 0.2, 0.3, 10,
+			PackedStringArray()).map(func(trace: Dictionary) -> String: return trace.name)
+	check("nor one outside the velocity, and one inside the keys has", names.has("layer2.amplitude")
+			and not names.has("layer1.amplitude"), str(names))
+
+	var offset := PackedFloat32Array()
+	offset.resize(30)
+	offset.fill(0.3)
+	check("a constant offset has no frequency", SynthAnalyzer.get_peak_frequency(offset, RATE) == 0.0,
+			str(SynthAnalyzer.get_peak_frequency(offset, RATE)))
+
+	# Row 0 is the lowest: it belongs at the bottom of the picture.
+	var levels := PackedFloat32Array()
+	levels.resize(Render.COLUMNS * Render.ROWS)
+	levels.fill(-140.0)
+	for column in Render.COLUMNS:
+		levels[column] = -6.0
+	var image := Plot.map_image({"seconds": 1.0, "spectrogram": levels}, {}, false)
+	check("the spectrogram has low at the bottom", image.get_pixel(5, Render.ROWS - 1).a > 0.5
+			and image.get_pixel(5, 0).a == 0.0)
+	var rect := Rect2(0.0, 0.0, 400.0, 100.0)
+	var points := Plot.spectrum_points(SynthAnalyzer.get_spectrum(sine(16384, 1000.0)), rect)
+	var highest := points[0]
+	for point in points:
+		if point.y < highest.y:
+			highest = point
+	var expected := 400.0 * log(1000.0 / 30.0) / log(16000.0 / 30.0)
+	check("1 kHz is where the spectrum's axis says", absf(highest.x - expected) < 3.0, "%f %f" % [highest.x, expected])
+
+	var wide: SynthConfiguration = load(PRESETS + "synth/wide_pad.tres")
+	var job := Render.new()
+	job.prepare(Render.make_version(wide, 60, 0.8, 0.3, 0.5))
+	var version := job.versions[0]
+	check("the worker renders copies, not the stored version", version.render_config != version.config
+			and version.trace_config != version.config and version.trace_config != version.render_config)
+	var frames := SynthOfflineRenderer.render_note_stereo(Render.copy_of(wide), 60.0, 0.8, 0.5, 0.3, RATE)
+	var mean := 0.0
+	for frame in frames:
+		mean = maxf(mean, absf(0.5 * (frame.x + frame.y)))
+	job.run()
+	check("the picture is the mean of the two channels", absf(version.peak - mean) < 0.001, "%f %f" % [version.peak, mean])
+
+	var runner: Node = load(DIR + "sound_runner.gd").new()
+	root.add_child(runner)
+	var slow := SlowJob.new()
+	runner.submit(1, slow, func(_job: RefCounted) -> void: pass)
+	runner.free()
+	check("removing the runner waits for its task", slow.finished)
+
+func check_playback() -> void:
+	var view := view_of(make_config())
+	audition.activate(view._config)
+	audition.play_other(Render.copy_of(view._config), 60, 0.8, 0.1, 0.3)
+	var started := audition.get_player().playing
+	check("the other version stops by itself", started
+			and await wait_for(func() -> bool: return not audition.get_player().playing), str(started))
+	view.set_open(true)
+	await settle(view)
+	view.set_kept(true)
+	edit(func() -> void: view._config.amplitude_modulation.source.release = 0.2)
+	await settle(view)
+	view.set_tab(Plot.Tab.MOVEMENT)
+	var movement := view.status.text
+	view.set_tab(Plot.Tab.WAVE)
+	check("the text names the earlier version as it is drawn", movement.contains("Paler")
+			and not movement.contains("Orange") and view.status.text.contains("Orange"),
+			"%s / %s" % [movement, view.status.text])
+	view.free()
+
 func wait_for(condition: Callable) -> bool:
 	var deadline := Time.get_ticks_msec() + DEADLINE_MSEC
 	while not condition.call():
@@ -434,6 +632,12 @@ func check_view() -> void:
 	check("a rebuilt inspector stays open on its tab without rendering", view.is_open() and view.tabs.selected == 3
 			and view.requests == 0 and is_same(view.get_versions()[0], shown), str(view.requests))
 
+	var tab := view.tabs.selected
+	await check_macro_edits()
+	await check_playback()
+	check_small()
+	view.set_tab(tab)
+
 	edit(func() -> void: config.amplitude_modulation.source.decay = 0.3)
 	await wait_for(func() -> bool: return view.requests == 1)
 	strip.free()
@@ -531,6 +735,7 @@ func _initialize() -> void:
 	check_traces()
 	check_copy()
 	check_map()
+	check_master()
 	await check_view()
 	await check_presets()
 	if failures.is_empty():

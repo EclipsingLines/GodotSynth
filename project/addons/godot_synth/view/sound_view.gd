@@ -314,7 +314,19 @@ func _memory() -> Dictionary:
 
 func _signature() -> Dictionary:
 	var snapshot := Changes.take(_config)
-	return {"live": snapshot.live, "structural": snapshot.structural}
+	# The change finder leaves macro defaults out, as players take them over by
+	# themselves. The picture is drawn with them.
+	var sounds: Array = [_config]
+	if _config is SynthLayeredConfiguration:
+		for layer: SynthLayer in (_config as SynthLayeredConfiguration).layers:
+			if layer != null and layer.configuration != null:
+				sounds.append(layer.configuration)
+	var defaults := []
+	for sound: SynthConfiguration in sounds:
+		for macro: SynthMacro in sound.macros:
+			if macro != null:
+				defaults.append(macro.default_value)
+	return {"live": snapshot.live, "structural": snapshot.structural, "macros": defaults}
 
 
 # Until a hold time is chosen, it follows the envelope.
@@ -373,7 +385,9 @@ func _summary(now: Dictionary, before: Dictionary, kept: bool) -> String:
 		return ""
 	var lines := "%s, velocity %.2f" % [Keys.note_name(now.note), now.velocity]
 	if not before.is_empty():
-		lines += ". Orange: %s." % ("the kept version" if kept else "before the last edit")
+		# Movement keeps each curve's colour.
+		var mark := "Paler, wider lines" if plot.tab == Plot.Tab.MOVEMENT else "Orange"
+		lines += ". %s: %s." % [mark, "the kept version" if kept else "before the last edit"]
 	if plot.tab == Plot.Tab.MOVEMENT:
 		for line: String in now.skipped:
 			lines += "\n" + line

@@ -281,7 +281,11 @@ func _draw() -> void:
 			# Lets the earlier outline show through.
 			_lines(wave_lines(present, rect, seconds, peak), Color(present_color(light), 0.8))
 			var top := "full height %s" % level_text(linear_to_db(maxf(peak, 1.0e-7)))
-			draw_string(font, Vector2(3.0, rect.position.y + font_size), top, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, faint)
+			# A loud outline reaches the top: the text gets a ground of its own.
+			var ground := font.get_string_size(top, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size)
+			draw_rect(Rect2(rect.position, ground + Vector2(6.0, 0.0)),
+					Color(1, 1, 1, 0.8) if light else Color(0, 0, 0, 0.75))
+			draw_string(font, Vector2(3.0, rect.position.y + font_size), top, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, text)
 		Tab.SPECTROGRAM:
 			if _map == null:
 				_map = ImageTexture.create_from_image(map_image(present, ghost, light))

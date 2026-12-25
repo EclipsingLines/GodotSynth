@@ -22,7 +22,7 @@
 			<return type="SynthNoteContext" />
 			<param index="0" name="config" type="SynthConfiguration" />
 			<description>
-				Returns a [SynthNoteContext] to read the modulation of [param config] with [method ModulatedParameter.get_value], as an offline render would: macros are at their defaults and random sources draw the same values. It changes [param config] (its macro sources are connected to the defaults), so pass a copy made with [code]duplicate_deep(Resource.DEEP_DUPLICATE_ALL)[/code]. Returns [code]null[/code] without a sound. Call it on the main thread.
+				Returns a [SynthNoteContext] to read the modulation of [param config] with [method ModulatedParameter.get_value], as an offline render would: macros are at their defaults and random sources draw the same values (not those of the second and later layers of a layered sound). It changes [param config] (its macro sources are connected to the defaults), so pass a copy made with [code]duplicate_deep(Resource.DEEP_DUPLICATE_ALL)[/code]. Returns [code]null[/code] without a sound. Call it on the main thread.
 			</description>
 		</method>
 		<method name="get_peak_frequency" qualifiers="static">
@@ -30,7 +30,7 @@
 			<param index="0" name="samples" type="PackedFloat32Array" />
 			<param index="1" name="sample_rate" type="float" />
 			<description>
-				The frequency in Hz of the strongest peak, between the bins of the transform. For a steady tone it is within a fraction of a hertz; with several it is the loudest, which need not be the pitch of a note. Returns 0 for silence. At most 32768 samples are transformed at once; longer input is averaged.
+				The frequency in Hz of the strongest peak, between the bins of the transform. A constant offset is ignored. The transform covers [code]n[/code] samples, the largest power of two that is not above the length (from 64 to 32768), and finds frequencies from about [code]4 * sample_rate / n[/code] up: at 44100 Hz, about 350 Hz for 1000 samples, 45 Hz for 4096. Lower ones read wrong. For a steady tone above that, with 2048 samples or more, the result is within a fraction of a hertz; with several it is the loudest, which need not be the pitch of a note. Returns 0 for silence. At most 32768 samples are transformed at once; longer input is averaged.
 			</description>
 		</method>
 		<method name="get_spectrogram" qualifiers="static">

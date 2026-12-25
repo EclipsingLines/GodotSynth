@@ -239,9 +239,21 @@ float SynthAnalyzer::get_peak_frequency(const PackedFloat32Array &p_samples, flo
 	while (size < 32768 && (int64_t)size * 2 <= p_samples.size()) {
 		size <<= 1;
 	}
-	const std::vector<double> power = mean_power(p_samples, size);
+	// A constant offset is not a frequency, and in a short input the window
+	// would spread it far above 0 Hz.
+	double sum = 0.0;
+	for (int64_t i = 0; i < p_samples.size(); i++) {
+		sum += std::isfinite(p_samples[i]) ? p_samples[i] : 0.0f;
+	}
+	const float offset_level = p_samples.is_empty() ? 0.0f : (float)(sum / p_samples.size());
+	PackedFloat32Array centred = p_samples.duplicate();
+	float *values = centred.ptrw();
+	for (int64_t i = 0; i < centred.size(); i++) {
+		values[i] = std::isfinite(values[i]) ? values[i] - offset_level : 0.0f;
+	}
+	const std::vector<double> power = mean_power(centred, size);
 	int best = 0;
-	// Not DC or its neighbour: an offset is not a frequency.
+	// Not DC or its neighbour.
 	for (int k = 2; k < size / 2; k++) {
 		if (power[k] > power[best] || (best == 0 && power[k] > 1.0e-14)) {
 			best = k;

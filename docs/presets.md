@@ -46,13 +46,13 @@ Open **Look** under the play strip of any `SynthConfiguration` in the inspector.
 - **Wave**: the loudness over the note's life, release included.
 - **Spectrum**: which frequencies are there. A dull sound stops early on the right; a rumble shows on the left.
 - **Spectrogram**: the same over time, low at the bottom. A filter sweep is a shape that moves.
-- **Movement**: the values of the settings that have a modulation source, as the voice reads them. A flat line is a setting that does not move. **Show** chooses which to draw.
+- **Movement**: the values of the settings that have a modulation source, as they are read while the note plays. Master chain settings do not follow the note: that chain always reads note 60 at full velocity, held. A flat line is a setting that does not move. **Show** chooses which to draw.
 
 **Hold** is how long the key is down in the picture. The dashed line marks where it is let go. Point at the picture to read the time, frequency or level there.
 
 The orange picture behind is the sound before your last edit. Press **Keep** to compare with the version you see now instead, however much you change after it, and **Hear kept** to hear it. **Play** and **Once** always play the sound as it is.
 
-The picture includes the effects and the master chain. A macro is at its default, and a source that follows the sound's level (`SynthLevelModSource`) has no curve. A long note or a heavy patch is cut after a few seconds.
+The picture includes the effects and the master chain. A macro is at its default. A source that follows the sound's level (`SynthLevelModSource`) has no curve, nor does a random source in the second or a later layer, nor a layer the note does not reach. A long note or a heavy patch is cut after a few seconds.
 
 In code, [SynthAnalyzer](https://github.com/EclipsingLines/GodotSynth/blob/main/doc_classes/SynthAnalyzer.xml) reads samples the same way. A bar display of a rendered note:
 
