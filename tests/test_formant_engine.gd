@@ -241,6 +241,20 @@ func test_levels() -> void:
 			largest = maxf(largest, peak(out))
 	check("level is even over vowels and notes", highest - lowest < 4.0, "%.2f to %.2f dB" % [lowest, highest])
 	check("below full scale", largest < 0.95, "peak %.3f" % largest)
+	# A bright voice on a small throat, where the upper formants count most: every
+	# harmonic under them is added up, and for the lowest notes, which have more
+	# than are added one by one, an estimate stands in for the rest.
+	var off := 0.0
+	var loud := -100.0
+	for size: float in [0.4, 0.6]:
+		for vowel in 5:
+			var sound := make({"size": size, "vowel": vowel, "tension": 1.0})
+			for note: int in [45, 57]:
+				off = maxf(off, absf(db(rms(render(sound, note, 0.6))) + 15.92))
+			for note: int in [24, 28]:
+				loud = maxf(loud, db(rms(render(sound, note, 0.6))))
+	check("bright small throats are at the level", off < 0.25, "%.2f dB off" % off)
+	check("and their lowest notes are not louder", loud < -15.6, "%.2f dBFS" % loud)
 	var growls: Array[float] = []
 	for note: int in [38, 50, 62]:
 		growls.append(db(rms(render(make({"growl": 0.9, "vowel": 3.4}), note, 1.5))))
@@ -344,6 +358,27 @@ func test_moves() -> void:
 					worst.y = maxf(worst.y, found.y)
 		check("jump of %s to %s: no burst" % entry, worst.x < 4.0 and worst.y < 0.9,
 				"%+.2f dB (%s), peak %.3f" % [worst.x, where, worst.y])
+
+# A pitch that changes at once takes the first formant with it above middle C or
+# so: the output must not step where its filter moves.
+func test_pitch_steps() -> void:
+	# The old note rings on under the new one for a moment, which makes the steps
+	# of the two add up: some way over either is no step of its own.
+	for legato: bool in [true, false]:
+		var worst := 0.0
+		var where := ""
+		for vowel: int in [0, 2, 4]:
+			var sound := make({"vowel": vowel})
+			if legato:
+				sound.voice_mode = SynthConfiguration.VOICE_LEGATO
+			for pair: Array in [[84, 72], [72, 60], [60, 72], [72, 84], [87, 75], [57, 69], [69, 67], [76, 81], [81, 76]]:
+				var out := moved(sound, pair[0], pair[1]) if legato else moved(sound, pair[0], 0, "pitch", pair[1] - pair[0])
+				var held := maxf(largest_step(out, int(0.15 * SR), int(0.29 * SR)), largest_step(out, int(0.5 * SR), int(0.65 * SR)))
+				var ratio := largest_step(out, int(0.299 * SR), int(0.33 * SR)) / held
+				if ratio > worst:
+					worst = ratio
+					where = "%s %d to %d" % [VOWELS[vowel], pair[0], pair[1]]
+		check("%s: no step in the output" % ("legato" if legato else "pitch jumps"), worst < 1.6, "%.2f times the held notes' (%s)" % [worst, where])
 
 # A strong vibrato takes a high note on and off a formant.
 func test_high_vibrato() -> void:
@@ -694,6 +729,7 @@ func _initialize() -> void:
 	test_levels()
 	test_level_range()
 	test_moves()
+	test_pitch_steps()
 	test_high_vibrato()
 	test_details()
 	test_aliasing()

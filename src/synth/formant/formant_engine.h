@@ -46,8 +46,10 @@ private:
 
 	// A state variable band-pass (trapezoidal), stable while it moves.
 	struct Resonator {
-		float a1 = 0.0f, a2 = 0.0f, a3 = 0.0f, k = 1.0f;
+		float a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
 		float s1 = 0.0f, s2 = 0.0f;
+		// The band-pass's share of the output, its damping (width over frequency)
+		// included: that moves with the formant too, and must not step either.
 		float gain = 0.0f, gain_step = 0.0f;
 		float process(float p_input) {
 			const float v3 = p_input - s2;
@@ -55,7 +57,7 @@ private:
 			const float v2 = s2 + a2 * s1 + a3 * v3;
 			s1 = 2.0f * v1 - s1;
 			s2 = 2.0f * v2 - s2;
-			return v1 * k;
+			return v1;
 		}
 	};
 

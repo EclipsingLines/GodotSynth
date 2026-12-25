@@ -451,11 +451,11 @@ void SynthFormantEngine::update_controls(const Ref<SynthNoteContext> &p_context)
 		for (int i = 0; i < FORMANTS; i++) {
 			Resonator &resonator = bank[i];
 			const float g = std::tan(PI_F * formant_hertz[i] * inv_rate);
-			resonator.k = formant_width[i] / formant_hertz[i];
-			resonator.a1 = 1.0f / (1.0f + g * (g + resonator.k));
+			const float k = formant_width[i] / formant_hertz[i];
+			resonator.a1 = 1.0f / (1.0f + g * (g + k));
 			resonator.a2 = g * resonator.a1;
 			resonator.a3 = g * resonator.a2;
-			const float gain = (i & 1) ? -formant_level[i] : formant_level[i];
+			const float gain = ((i & 1) ? -formant_level[i] : formant_level[i]) * k;
 			resonator.gain_step = fresh ? 0.0f : (gain - resonator.gain) * inv_period;
 			if (fresh) {
 				resonator.gain = gain;
