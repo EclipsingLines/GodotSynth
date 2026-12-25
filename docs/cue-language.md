@@ -67,7 +67,7 @@ bind pad.lpf <- danger 400..4000
 | `state` | `state name [hold B] [tempo BPM]:` then lines, named layers, an intro and an outro | Each line is exactly two spaces and then an expression. Blank and comment lines may sit between lines. The state plays the `stack` of its lines. It may also hold named layers, one intro and one outro. A file needs at least one state (`E_NO_STATE`), and the first state declared is the initial one. |
 | `layer` | `layer name when param > number [margin M] [fade F]:` then lines | Inside a state, indented by two spaces; its lines are indented by four. Heard only while the condition holds. `<` works too. See [Layers](#layers). |
 | `intro`, `outro` | `intro N:` or `outro N:` then lines | Inside a state, indented by two spaces; its lines are indented by four. `N` is a whole number of bars, 1 or more. See [Intro and outro](#intro-and-outro). |
-| `transition` | `transition from -> to [on Q] [fade F] [tempo G] [sync] [skip outro] [stop B] [fill expr]` | A switch rule. `from` is a state name or `*`; the clauses are optional and in that order. `stop B` [winds the old state down](#tape-stop) over `B` bars. `tempo G` [glides](#tempo) to the new state's tempo over `G` cycles. |
+| `transition` | `transition from -> to [on Q] [fade F] [tempo G] [sync] [skip outro] [stop B] [stutter B [into N]] [fill expr]` | A switch rule. `from` is a state name or `*`; the clauses are optional and in that order. `stop B` [winds the old state down](#tape-stop) over `B` bars, `stutter B` [repeats a slice of it](#stutter). `tempo G` [glides](#tempo) to the new state's tempo over `G` cycles. |
 | `stinger` | `stinger name [on Q] [len L]: expr` | A one-shot quantized pattern played for `len` cycles (default 1). |
 | `when` | `when param > number [for B]: from -> to` | A [rule](#rules-when) that switches state by itself. `<` works too, `from` may be `*`, and `B` is in bars. |
 | `bind` | `bind inst.control <- param [lo..hi]` | Continuously maps a param onto an instrument control. The control range defaults to the catalog's range for that control. A change glides there over the scheduling window (see below). |
@@ -83,7 +83,7 @@ Every keyword, with the form it is written in:
 | `let` | `let name = expr` | Names a pattern or a transform, to use further down. |
 | `param` | `param name [lo..hi] = default` | A number the game can set. The range is 0..1 when left out. |
 | `state` | `state name [hold bars] [tempo bpm]:` | A state of the music. Its lines follow, indented two spaces, with layers, an intro and an outro among them. |
-| `transition` | `transition from -> to [on quant] [fade cycles] [tempo cycles] [sync] [skip outro] [stop bars] [fill expr]` | How to switch between states. from may be * for any state. |
+| `transition` | `transition from -> to [on quant] [fade cycles] [tempo cycles] [sync] [skip outro] [stop bars | stutter bars [into n]] [fill expr]` | How to switch between states. from may be * for any state. |
 | `stinger` | `stinger name [on quant] [len cycles]: expr` | A short phrase the game can play over the music. |
 | `bind` | `bind instrument.control <- param [lo..hi]  |  bind tempo <- param lo..hi` | Makes a param move an instrument's control, or the tempo (between two numbers of BPM, read on each beat). |
 | `on` | `on quant` | When a transition or stinger happens: now, beat, bar, N beats or N bars. |
@@ -315,6 +315,33 @@ transition combat -> game_over on bar stop 0.5
 - **Changes of mind.** Until the wind-down begins, a new request replaces the pending one. **A wind-down that has begun is finished**: a later request only changes which state follows at the switch, without the `fade` of its rule. Asking for the state that is winding down brings it back the same way, at full speed. Rules (`when`) wait until the switch.
 - **Other clauses.** `fade` cannot be used with `stop` (`E_CLAUSE_CONFLICT`): there is nothing left to cross-fade. `sync`, `fill` and `tempo` work at the switch as without `stop`: a `sync` successor counts on as if the music had not slowed down. `skip outro` leaves the outro out, and the wind-down is then of the state itself.
 - To stop the whole cue this way, call [`CuePlayer.tape_stop()`](adaptive-music.html#tape-stop).
+
+### Stutter
+
+The beat repeat before a drop: `stutter B into N` makes the state that is left hang on one slice. Over the last `B` bars before the switch it repeats the first `N`th of that span `N` times, ta-ta-ta-ta, and then the new state hits.
+
+```cue
+tempo 128
+state build:
+  s("kick*4")
+  s("hat*8").gain(0.6)
+  n("0 2 4 7 9 7 4 2").scale("A3:minor").s("lead")
+
+state drop:
+  s("kick*4, ~ snare ~ snare")
+  note("a1*8").s("bass")
+
+transition build -> drop on bar stutter 1 into 8
+```
+
+- **Which notes.** The slice is `B / N` of a bar. Every note of the old state (its lines and layers, or its outro where that is what plays) that starts in the first slice of the span sounds again in each of the others, with the same pitch, velocity and controls, random ones too, and none lasts past the end of its slice. Its other notes in the span are not played. A note that already sounds when the span begins goes on to its own end. An instrument with nothing in the slice is silent for the span. It repeats notes, not audio, so it is the same with every instrument, live and in a render, and release tails and effects ring on as usual.
+- **The numbers.** `B` is more than 0 and at most 4. `N` is a whole number from 2 to 64. Without `into` the slices are an eighth of a bar (`N` is 8 times `B`, at least 2). Both words stay free as names.
+- **The switch keeps its time**, and so do the position, the bar and the beat.
+- **Not repeated:** stingers, the transition's `fill`, the new state, and states still fading from an earlier switch. `bind` goes on moving, `duck` ducks on the repeated hits, and a layer that is switched on or off during the span fades in the repeats as it would in the notes. A `game()` value is the one the slice had when the stutter began.
+- **A late request.** The slices are counted back from the switch and keep their length, so if less than `B` bars are left there are fewer of them, on the same grid. With less than two left there is no stutter.
+- **Changes of mind.** Until the stutter begins, a new request replaces the pending one. **A stutter that has begun is finished**: a later request only changes which state follows at the switch. Rules (`when`) wait until the switch.
+- **Other clauses.** `stop` and `stutter` cannot both be used (`E_CLAUSE_CONFLICT`). With `fade`, the fade still begins at the switch: the old state stutters up to it and then fades out playing its own notes again. `sync`, `fill`, `tempo` and `skip outro` work as without.
+- The game can do the same to the whole cue at any time with [`CuePlayer.stutter()`](adaptive-music.html#stutter).
 
 ### Layers
 

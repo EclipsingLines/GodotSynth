@@ -13,6 +13,7 @@ const FanoutScript = preload("res://addons/godot_synth/cue/cue_fanout_sink.gd")
 const ConductorScript = preload("res://addons/godot_synth/cue/cue_conductor.gd")
 const RendererScript = preload("res://addons/godot_synth/cue/cue_renderer.gd")
 const PlayerScript = preload("res://addons/godot_synth/cue/cue_player.gd")
+const RecorderScript = preload("res://addons/godot_synth/live/synth_live_recorder.gd")
 
 const FRAMES := 88200   # a bar of 2 s
 
@@ -548,6 +549,23 @@ func check_player(at: Node) -> void:
 	check("player: refused while a tape stop runs", not cp.stutter())
 	cp.stop()
 	check("player: refused when stopped", not cp.stutter())
+	# The dock's saved session says the call, and renders as it was played.
+	clock = 0
+	cp.play()
+	var recorder := RecorderScript.new()
+	run_to(cp, cp.transport.origin_frame + 2000)
+	recorder.update(cp)
+	cp.stutter(0.5, 4)
+	run_to(cp, cp.transport.origin_frame + 2 * cp.transport.sample_rate)
+	recorder.update(cp)
+	var session: Dictionary = recorder.session(cp)
+	var said: Array = (session.get("scenario", {}) as Dictionary).get("events", []).filter(func(e: Dictionary) -> bool: return e.has("stutter"))
+	var replay := render(CUE, session.get("scenario", {}))
+	var replayed: Array = (replay.get("events", []) as Array).filter(func(e: Dictionary) -> bool: return e["type"] == "note") \
+			.slice(0, 16).map(func(e: Dictionary) -> int: return int(e["note"]))
+	check("player: a saved session has the call and renders it", said.size() == 1 and said[0]["stutter"] == 0.5 and said[0]["into"] == 4
+			and replay["ok"] and replayed.slice(4, 12) == [44, 45, 44, 45, 44, 45, 44, 45], "%s %s %s" % [said, replayed, replay.get("diagnostics")])
+	cp.stop()
 	# A transition's stutter is not foretold as the plain notes.
 	clock = 0
 	cp.play()
