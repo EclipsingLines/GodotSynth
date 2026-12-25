@@ -75,6 +75,52 @@ class Export:
 			summary = ReportScript.build(result, roles, cue_name)["summary"]
 
 
+## The preview again with its stems, one file per instrument, and its mix.
+class Stems:
+	extends Job
+	const RendererScript = preload("res://addons/godot_synth/cue/cue_renderer.gd")
+
+	var source: String
+	var scenario: Dictionary
+	var catalog: CueCatalog
+	var dir: String
+	var prefix: String
+	## {files, silent, clipped, error} of save_stems(), {error} when the render failed.
+	var saved: Dictionary = {}
+
+	func run() -> void:
+		var result := RendererScript.render(source, scenario, catalog, is_cancelled, {"stems": true})
+		if cancelled:
+			return
+		if not result["ok"]:
+			saved = {"error": "; ".join((result["diagnostics"] as Array).map(func(d: Dictionary) -> String: return d["message"]))}
+			return
+		# With the mix of this render: another render of the cue has other noise, so the stems
+		# add up to this file only.
+		saved = RendererScript.save_stems(result["stems"], result["sample_rate"], dir, prefix, false, is_cancelled, result["frames"])
+
+
+class Loop:
+	extends Job
+	const RendererScript = preload("res://addons/godot_synth/cue/cue_renderer.gd")
+
+	var source: String
+	var options: Dictionary
+	var catalog: CueCatalog
+	var path: String
+	var result: Dictionary = {}
+	var error: String = ""
+
+	func run() -> void:
+		result = RendererScript.render_loop(source, options, catalog, is_cancelled)
+		if cancelled:
+			return
+		if not result["ok"]:
+			error = "; ".join((result["diagnostics"] as Array).map(func(d: Dictionary) -> String: return d["message"]))
+		elif RendererScript.save_loop_wav(result["frames"], result["sample_rate"], path) != OK:
+			error = "cannot write " + path
+
+
 var _running: Job
 var _waiting: Job
 var _task: int = -1

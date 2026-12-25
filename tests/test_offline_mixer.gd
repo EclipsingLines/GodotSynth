@@ -113,5 +113,32 @@ func _initialize() -> void:
 	check("dense schedule renders", peak_in(dout, 0, 70000) > 0.0001, "peak %f" % peak_in(dout, 0, 70000))
 	check("dense schedule: no late events", dense.get_late_event_count() == 0, str(dense.get_late_event_count()))
 
+	_test_stems()
+
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
 	quit(0 if failures.is_empty() else 1)
+
+# render_stems(): the tracks of render(), one by one.
+func _test_stems() -> void:
+	var mix := build(true).render(22050)
+	var split := build(true)
+	var stems := split.render_stems(22050)
+	check("one stem per track", stems.size() == 2 and stems[0].size() == 22050 and stems[1].size() == 22050, str(stems.size()))
+	check("stems count the frames", split.get_mixed_frames() == 22050, str(split.get_mixed_frames()))
+	var summed := PackedVector2Array()
+	summed.resize(22050)
+	for stem: PackedVector2Array in stems:
+		for i: int in 22050:
+			summed[i] += stem[i]
+	check("stems sum to render() bit for bit", summed == mix, "")
+	check("stems in add_track order", stems[0] == build(false).render(22050) and first_nonzero(stems[1]) >= ON_B,
+			str(first_nonzero(stems[1])))
+	# Pieces that are whole mix chunks give the samples of one call.
+	var pieces := build(true)
+	var first: Array[PackedVector2Array] = pieces.render_stems(16384)
+	var rest: Array[PackedVector2Array] = pieces.render_stems(22050 - 16384)
+	for track: int in 2:
+		first[track].append_array(rest[track])
+	check("stems in pieces", first[0] == stems[0] and first[1] == stems[1], "")
+	var none := build(true).render_stems(0)
+	check("no frames, empty stems", none.size() == 2 and none[0].is_empty(), str(none.size()))

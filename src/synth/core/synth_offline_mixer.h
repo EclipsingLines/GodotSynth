@@ -9,6 +9,7 @@
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
+#include <godot_cpp/variant/typed_array.hpp>
 #include <vector>
 
 namespace godot {
@@ -46,6 +47,10 @@ private:
 	// The slot of a macro the track's configuration has, or -1 with a warning.
 	static int find_macro(const Track &p_track, const String &p_name);
 	void push_due_events(Track &r_track, int64_t p_until_frame);
+	// Mixes p_frames. Each track is added into p_outputs[track], or all into p_outputs[0] when
+	// there is only one output, in track order.
+	void mix(int p_frames, Vector2 *const *p_outputs, size_t p_output_count);
+	bool can_render(int p_frames) const;
 	// Queues one SET_PARAMETER or RAMP_PARAMETER; false for bad arguments.
 	bool queue_parameter(int p_type, int p_track, const String &p_name, float p_value, int64_t p_frame, int64_t p_ramp_frames);
 
@@ -67,7 +72,11 @@ public:
 	// As AudioSynthPlayer::schedule_tempo, for every track.
 	bool schedule_tempo(double p_bpm, int64_t p_frame, double p_beat);
 	PackedVector2Array render(int p_frames);
+	// One array per track, in add_track order: what render() would have summed.
+	TypedArray<PackedVector2Array> render_stems(int p_frames);
 	int64_t get_mixed_frames() const;
+	// The longest silence the effects can leave before an echo, in seconds.
+	double get_echo_gap() const;
 	int get_track_count() const;
 	int64_t get_late_event_count() const; // sum over the tracks' playbacks
 	int64_t get_stolen_note_count() const; // sum over the tracks
