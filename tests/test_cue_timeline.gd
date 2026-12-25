@@ -528,6 +528,8 @@ func test_panel() -> void:
 	check("the WAV holds every frame of the render", wav != null and wav.data == expected,
 			"%d of %d bytes" % [0 if wav == null else wav.data.size(), expected.size()])
 
+	for old: String in DirAccess.get_files_at(DIR + "/stems"):
+		DirAccess.remove_absolute(DIR + "/stems/" + old) # of an earlier run
 	timeline.export_stems(DIR + "/stems")
 	await rendered()
 	await frames(2)

@@ -129,7 +129,8 @@ var stream := AudioStreamSynchronized.new()
 var files := DirAccess.get_files_at("res://forest_stems")
 var names: Array[String] = []
 for file: String in files:
-	if file.ends_with(".wav"):
+	# The dock writes the mix beside the stems: with it, everything would play twice.
+	if file.ends_with(".wav") and not file.ends_with("_mix.wav"):
 		names.append(file)
 stream.stream_count = names.size()
 for i: int in names.size():
