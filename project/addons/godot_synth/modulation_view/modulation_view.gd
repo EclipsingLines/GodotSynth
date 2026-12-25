@@ -115,10 +115,26 @@ func fill_targets(menu: PopupMenu, entries: Array[Dictionary]) -> void:
 		if entries[i].group != group:
 			group = entries[i].group
 			menu.add_separator(group)
-		menu.add_item(entries[i].label, i)
+		menu.add_item(_target_name(entries[i]), i)
+		menu.set_item_tooltip(menu.item_count - 1, _target_tip(entries[i]))
 	if entries.is_empty():
 		menu.add_item("No free parameter")
 		menu.set_item_disabled(0, true)
+
+
+# Says before the change that it lands in another file.
+func _target_name(entry: Dictionary) -> String:
+	var files := Model.external_files(config, entry)
+	if files.is_empty():
+		return entry.label
+	return "%s (in %s)" % [entry.label,
+			", ".join(Array(files).map(func(path: String) -> String: return path.get_file()))]
+
+
+func _target_tip(entry: Dictionary) -> String:
+	var files := Model.external_files(config, entry)
+	return "" if files.is_empty() \
+			else "Saved in %s: a change there is one for every sound that uses it." % ", ".join(files)
 
 
 func _entry(parameter: ModulatedParameter) -> Dictionary:
@@ -185,7 +201,7 @@ func refresh() -> void:
 	var shape: Array = [read_only]
 	for entry: Dictionary in routed:
 		var parameter: ModulatedParameter = entry.parameter
-		var control := Model.amount_control(parameter)
+		var control := Model.amount_control(parameter, entry.name)
 		shape.append([parameter, parameter.source, entry.label, entry.key, entry.enabled, uses[parameter.source],
 				Model.external_files(config, entry), control.bounds, control.log])
 	for i in children.size():
@@ -276,7 +292,8 @@ func show_drop_targets(from: ModulatedParameter) -> void:
 	drop_targets.add_child(flow)
 	for entry: Dictionary in Model.targets(config, from.source.get_class()):
 		var spot := Button.new()
-		spot.text = entry.label
+		spot.text = _target_name(entry)
+		spot.tooltip_text = _target_tip(entry)
 		spot.focus_mode = Control.FOCUS_NONE
 		var parameter: ModulatedParameter = entry.parameter
 		spot.set_drag_forwarding(Callable(),

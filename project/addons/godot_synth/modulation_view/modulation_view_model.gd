@@ -27,8 +27,23 @@ const SOURCES: Array = [
 # Sources that follow a note. The master chain starts none.
 const NOTE_BASED: PackedStringArray = ["ADSR", "VelocityModSource", "KeyboardTrackingModSource",
 		"NoteDurationModSource", "ArticulationModSource"]
-# Sources that give values below 0 as well as above.
-const BIPOLAR: PackedStringArray = ["LFO", "SynthRandomModSource"]
+# On the amplitude these take from the loudness instead of shaping it from silence: they
+# can be 0 for as long as they like (Level for ever, as it follows the sound itself).
+const DUCKS: PackedStringArray = ["SynthLevelModSource", "SynthMacroModSource", "KeyboardTrackingModSource",
+		"SynthRandomModSource"]
+# Sources that change under a note. A setting read at the note's start never hears them.
+const UNDER_A_NOTE: PackedStringArray = ["ADSR", "LFO", "SynthCurveModSource", "SynthStepModSource",
+		"NoteDurationModSource", "SynthLevelModSource"]
+# Filters whose gain does nothing.
+const NO_GAIN: PackedStringArray = ["LowPassFilter", "HighPassFilter", "BandPassFilter"]
+# Settings read when a note starts: the resonator's exciter, and where a sample begins.
+const EXCITER: PackedStringArray = ["brightness", "noise", "pick_position"]
+# Settings one mode of the resonator does not use.
+const STRING_ONLY: PackedStringArray = ["pick_position", "stiffness"]
+const MODAL_ONLY: PackedStringArray = ["material", "strike_position"]
+# Settings of a sample that are heard only while it is granular.
+const GRAINS: PackedStringArray = ["speed", "position", "grain_size", "overlap", "spray", "pitch_spray",
+		"grain_spread"]
 # Parameters in semitones, where a quarter of the range would be wild.
 const SEMITONES: PackedStringArray = ["pitch", "transpose", "osc_b_pitch"]
 # Parameters that make a sound louder as they rise: a new modulation takes from them.
@@ -139,9 +154,25 @@ static func routings(config: SynthConfiguration) -> Array[Dictionary]:
 	return parameters(config).filter(func(entry: Dictionary) -> bool: return entry.parameter.source != null)
 
 
-# Whether a new source of this class can go on the parameter.
+# Whether a new source of this class can go on the parameter, and be heard there.
 static func accepts(entry: Dictionary, type: String) -> bool:
-	return not (entry.master and type in NOTE_BASED)
+	if entry.master and type in NOTE_BASED:
+		return false
+	var owner: Object = entry.owner
+	if entry.name == "gain" and owner.get_class() in NO_GAIN:
+		return false
+	if owner is ResonatorSynthConfiguration:
+		if entry.name in (MODAL_ONLY if owner.get("mode") == 0 else STRING_ONLY):
+			return false
+		if entry.name in EXCITER and type in UNDER_A_NOTE:
+			return false
+	if owner is SynthSampleConfiguration:
+		if entry.name in GRAINS and not owner.get("granular"):
+			return false
+		if entry.name == "start" and type in UNDER_A_NOTE:
+			return false
+	# A silent sound has no level to follow.
+	return not (type == "SynthLevelModSource" and entry.name == "amplitude" and entry.parameter.base_value <= 0.0)
 
 
 # The parameters a source of this class can be added to.
@@ -191,12 +222,21 @@ static func file_of(resource: Resource) -> String:
 	return resource.resource_path
 
 
+# The file a resource is saved in when that is not the sound's own, or "". A part of
+# another file ("b.tres::LowPassFilter_x") names that file.
+static func outside(config: SynthConfiguration, resource: Resource) -> String:
+	if resource == null or resource == config:
+		return ""
+	var file := resource.resource_path.get_slice("::", 0)
+	return "" if file == config.resource_path.get_slice("::", 0) else file
+
+
 # The files other than the sound's own that a change of this routing would write to.
 static func external_files(config: SynthConfiguration, entry: Dictionary) -> PackedStringArray:
 	var out := PackedStringArray()
 	for resource: Resource in [entry.parameter, entry.owner, entry.chain]:
-		var path := file_of(resource)
-		if path != "" and resource != config and not path in out:
+		var path := outside(config, resource)
+		if path != "" and not path in out:
 			out.append(path)
 	return out
 
@@ -229,9 +269,10 @@ static func create(type: String, entry: Dictionary, config: SynthConfiguration) 
 			source.set("rate", 5.0)
 			source.set("amplitude", 1.0)
 		"NoteDurationModSource":
-			# Equal times: one ramp from 0 to 1.
-			source.set("max_time", 1.0)
-			source.set("attack_time", 1.0)
+			# Equal times: one ramp from 0 to 1. A struck sound is over before a second is.
+			var ramp := 0.2 if _is_hit_loudness(entry) else 1.0
+			source.set("max_time", ramp)
+			source.set("attack_time", ramp)
 		"SynthCurveModSource":
 			var curve := Curve.new()
 			curve.add_point(Vector2(0.0, 1.0))
@@ -245,6 +286,9 @@ static func create(type: String, entry: Dictionary, config: SynthConfiguration) 
 			source.set("loop", true)
 		"SynthRandomModSource":
 			source.set("rate", 6.0)
+			# Around the base value; on the loudness only downwards from it.
+			source.set("min_value", 0.0 if entry.name == "amplitude" else -1.0)
+			source.set("max_value", 1.0)
 		"SynthLevelModSource":
 			source.set("sensitivity", 4.0)
 		"SynthMacroModSource":
@@ -254,23 +298,53 @@ static func create(type: String, entry: Dictionary, config: SynthConfiguration) 
 	return source
 
 
-# {mod_type, mod_amount} for a new source on the parameter: enough to be heard, and no more.
-static func defaults(entry: Dictionary, type: String) -> Dictionary:
+# The loudness of a sound that is struck and dies away by itself.
+static func _is_hit_loudness(entry: Dictionary) -> bool:
+	return entry.name == "amplitude" and (entry.owner is SynthDrumConfiguration
+			or entry.owner is ResonatorSynthConfiguration)
+
+
+# {mod_type, mod_amount, invert_mod} for a new source on the parameter: enough to be
+# heard, and no more. A source that goes both ways stays inside the limits, around the
+# base value; where that sits at a limit, the invert switch turns it to one side.
+static func defaults(entry: Dictionary, source: ModulationSource, invert: bool = false) -> Dictionary:
 	var parameter: ModulatedParameter = entry.parameter
+	var type := source.get_class()
 	var base := parameter.base_value
 	var low := parameter.mod_min
 	var high := parameter.mod_max
 	var name: String = entry.name
-	# A loudness that the source shapes, from silence up to where it was.
-	if name == "amplitude" and not type in BIPOLAR:
-		return {"mod_type": InspectorMath.ABSOLUTE, "mod_amount": base if base > 0.0 else 1.0}
+	var range := InspectorMath.source_range(source)
+	# What the engine counts with: the source, or 1 - source.
+	var values := Vector2(1.0 - range.y, 1.0 - range.x) if invert else range
+	var both_ways := values.x < 0.0 and values.y > 0.0
+	if name == "amplitude" and not both_ways:
+		if base > 0.0 and (type in DUCKS or type == "NoteDurationModSource" and _is_hit_loudness(entry)):
+			return _settings(InspectorMath.ADDITIVE, -0.5 * base / maxf(values.y, 1.0), invert)
+		# A loudness that the source shapes, from silence up to where it was.
+		return _settings(InspectorMath.ABSOLUTE, base if base > 0.0 else 1.0, invert)
+
+	var wide := low > 0.0 and high / low >= RackModel.LOG_RATIO
 	var amount := (high - low) * 0.25
 	if name in SEMITONES:
 		amount = {"LFO": 0.4, "SynthRandomModSource": 0.5, "SynthStepModSource": 7.0}.get(type, 3.0)
-	elif low > 0.0 and high / low >= RackModel.LOG_RATIO:
-		amount = maxf(base, low) * 3.0 # Two octaves up
-	var up := high - base
-	var down := base - low
+	elif wide:
+		# Two octaves up, or to 0.4 and 1.6 times the base around it.
+		amount = maxf(base, low) * (0.6 if both_ways else 3.0)
+	var up := maxf(high - base, 0.0)
+	var down := maxf(base - low, 0.0)
+	if both_ways:
+		var room := minf(up / values.y, down / -values.x) * 0.9
+		if room >= amount * 0.25:
+			return _settings(InspectorMath.ADDITIVE, minf(amount, room), invert)
+		# At a limit: all of the swing goes to the side that has room.
+		invert = not invert
+		values = Vector2(1.0 - values.y, 1.0 - values.x)
+		var reach := maxf(values.y, 0.001)
+		if up >= down:
+			return _settings(InspectorMath.ADDITIVE, minf(amount, up * 0.9) / reach, invert)
+		return _settings(InspectorMath.ADDITIVE, -minf(amount, down * 0.9) / reach, invert)
+
 	var fall := name in LOUDER and down >= up * 0.25 and down > 0.0
 	if fall:
 		amount = -minf(amount, down)
@@ -280,29 +354,31 @@ static func defaults(entry: Dictionary, type: String) -> Dictionary:
 		amount = minf(amount, up) if up > 0.0 else amount
 		if name in LOUDER:
 			amount *= 0.5
-	return {"mod_type": InspectorMath.ADDITIVE, "mod_amount": amount}
+	return _settings(InspectorMath.ADDITIVE, amount / maxf(values.y, 1.0), invert)
+
+
+static func _settings(type: int, amount: float, invert: bool) -> Dictionary:
+	return {"mod_type": type, "mod_amount": amount, "invert_mod": invert}
 
 
 # What gives a parameter a new source, as the changes of one undo step:
 # [object, property, value, previous].
-static func added(entry: Dictionary, source: ModulationSource) -> Array:
-	var parameter: ModulatedParameter = entry.parameter
-	var settings := defaults(entry, source.get_class())
-	return _changes(parameter, {"mod_type": settings.mod_type, "mod_amount": settings.mod_amount,
-			"invert_mod": false, "source": source})
+static func added(entry: Dictionary, source: ModulationSource, invert: bool = false) -> Array:
+	var settings := defaults(entry, source, invert)
+	settings.source = source
+	return _changes(entry.parameter, settings)
 
 
 # An independent copy of a source on another parameter. One that has a source keeps its
 # amount and type: only the source is exchanged.
 static func copied(from: ModulatedParameter, entry: Dictionary) -> Array:
 	var source := from.source.duplicate(true) as ModulationSource
+	# A curve saved by itself would otherwise be the same one in the copy.
+	if source is SynthCurveModSource and source.get("curve") != null:
+		source.set("curve", (source.get("curve") as Curve).duplicate(true))
 	if entry.parameter.source != null:
 		return _changes(entry.parameter, {"source": source})
-	var changes := added(entry, source)
-	for change: Array in changes:
-		if change[1] == "invert_mod":
-			change[2] = from.invert_mod
-	return changes
+	return added(entry, source, from.invert_mod)
 
 
 static func removed(parameter: ModulatedParameter) -> Array:
@@ -317,13 +393,14 @@ static func _changes(object: Object, values: Dictionary) -> Array:
 
 
 # The amount slider: {bounds, step, log}.
-static func amount_control(parameter: ModulatedParameter) -> Dictionary:
+static func amount_control(parameter: ModulatedParameter, name: String = "") -> Dictionary:
 	var limits := InspectorMath.amount_range(parameter.mod_type, parameter.mod_min, parameter.mod_max)
 	var step := RackModel.step_for(limits)
 	var bounds := InspectorMath.fit_bounds(limits, parameter.mod_amount, step)
 	var wide := parameter.mod_min > 0.0 and parameter.mod_max / parameter.mod_min >= RackModel.LOG_RATIO
+	# Semitones too: a vibrato is a small part of their range.
 	return {"bounds": bounds, "step": step,
-			"log": wide and parameter.mod_type != InspectorMath.MULTIPLICATIVE}
+			"log": (wide or name in SEMITONES) and parameter.mod_type != InspectorMath.MULTIPLICATIVE}
 
 
 # Slider positions, 0 to 1. A logarithmic amount slider is fine around 0 on both sides.

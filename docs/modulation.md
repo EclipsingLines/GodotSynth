@@ -43,10 +43,12 @@ The white bar in the visualizer indicates the base value, the blue area represen
 With the editor plugin enabled, every `SynthConfiguration` in the inspector has a **Modulation** section under the play strip. It answers "what moves in this sound?": one row for each parameter that has a source, grouped as the signal goes (the sound itself, voice effects, master effects).
 
 - A row reads *source* → *parameter*, with the modulation type, an **Invert** switch and the amount. The bar under the slider is the parameter's whole range: the coloured part is what the source moves it over, the white mark is the base value.
-- **Add modulation**: pick a source, then a parameter that has none. It starts with settings you can hear. An envelope on the amplitude shapes it from silence up to the old base value (type Absolute); other modulations are Additive.
+- **Add modulation**: pick a source, then a parameter that has none. It starts with settings you can hear.
+  - A source that goes both ways, such as an LFO, moves around the base value and stays inside the limits. Where the base value sits at a limit, **Invert** turns the swing to one side.
+  - An envelope or velocity on the amplitude shapes it from silence up to the old base value (type Absolute). Level, macro, key tracking and random take from the loudness instead, so the sound never falls silent for good.
 - Click a source, or use the **⋮** menu, to edit its own settings (times, rate, steps) in the inspector. The menu also opens the parameter, copies the source to another parameter, and removes it.
 - Drag a source onto another row, or onto one of the names that appear while you drag, to put an independent copy there. A row that had a source keeps its amount and type.
-- **shared** means that two parameters use one source object, so an edit changes both. Each voice still has its own copy for each parameter. A row also names a file when the effect or the source is saved on its own and other sounds may use it.
+- **shared** means that two parameters use one source object, so an edit changes both. Each voice still has its own copy for each parameter. A row also names a file when the effect or the source is saved in another file and other sounds may use it; the menus say so before the change.
 - Every change is one undo step. The section stores nothing in the sound.
 
 So for "make the filter follow an envelope": add a filter to `effect_chain`, then **Add modulation > Envelope > Cutoff**. In a script the same is:
@@ -83,6 +85,7 @@ func _ready() -> void:
 What the section leaves out:
 
 - The master chain plays no notes, so envelopes, velocity, key tracking, note time and articulation are not offered there.
+- Settings that would do nothing are not offered: the gain of a low, high or band pass filter, the settings the resonator's other mode uses, grain settings of a sample that is not granular, and, for sources that change under a note, settings read when it starts. Some settings of a drum are not used by every model.
 - **Macro** is offered once the sound has a `SynthMacro` in `macros`. It moves nothing while the macro is 0.
 - The volume and pan of layers and drum kit pieces take no source. A layered sound or a kit lists the sounds inside with their number of modulations; click one to open it.
 - A virtual analog sound's unison and oscillator B settings appear once they are set to something other than their default.

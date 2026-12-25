@@ -8,6 +8,7 @@ const Model := preload(DIR + "modulation_view_model.gd")
 const View := preload(DIR + "modulation_view.gd")
 const Row := preload(DIR + "modulation_view_row.gd")
 const Undo := preload(DIR + "modulation_view_undo.gd")
+const InspectorMath := preload("res://addons/godot_synth/inspectors/inspector_math.gd")
 const PRESETS := "res://addons/godot_synth/presets"
 const PATH := "user://test_modulation_view.tres"
 const OTHER := "user://test_modulation_view_fx.tres"
@@ -131,13 +132,19 @@ func check_presets() -> void:
 	check("opening the section changes no preset", changed.is_empty(), str(changed))
 
 # A sound of this class with a voice filter and a master delay.
-func dressed(type: String) -> SynthConfiguration:
+func dressed(kind: String) -> SynthConfiguration:
+	var type := kind.get_slice(" ", 0)
 	var config := ClassDB.instantiate(type) as SynthConfiguration
+	if kind.ends_with(" modal"):
+		config.set("mode", 1)
+	if kind.ends_with(" granular"):
+		config.set("granular", true)
 	config.get_parameters()
 	if config is VASynthConfiguration:
+		# Three different waves, or the position between them is not heard.
 		config.bottom_waveform = 3
-		config.middle_waveform = 3
-		config.top_waveform = 3
+		config.middle_waveform = 1
+		config.top_waveform = 0
 	if config is SynthSampleConfiguration:
 		var wav := AudioStreamWAV.new()
 		var data := PackedByteArray()
@@ -181,9 +188,20 @@ func dressed_inside() -> VASynthConfiguration:
 	config.top_waveform = 3
 	return config
 
+# Through the mixer: there a level follower hears the sound, as in a game.
 func render(config: SynthConfiguration) -> PackedVector2Array:
 	seed(1)
-	return SynthOfflineRenderer.render_note_stereo(config, 52.0, 0.7, 0.5, 0.2)
+	var mixer := SynthOfflineMixer.new()
+	mixer.init(44100)
+	var track := mixer.add_track(config)
+	mixer.schedule_note(track, 52.0, 0.6, 0, 22050)
+	return mixer.render(30870)
+
+func energy(frames: PackedVector2Array) -> float:
+	var sum := 0.0
+	for frame: Vector2 in frames:
+		sum += frame.x * frame.x + frame.y * frame.y
+	return sqrt(sum / maxf(frames.size(), 1.0))
 
 # [finite, frames at full scale, peak]
 func measure(frames: PackedVector2Array) -> Array:
@@ -214,73 +232,136 @@ func entry_of(config: SynthConfiguration, key: String) -> Dictionary:
 			return entry
 	return {}
 
-# Add, undo and redo every source class on every engine, and listen to what it does.
+# Add, undo and redo every source class on every target of every engine, and listen to it.
 func check_sources() -> void:
 	var sources := Model.source_types()
 	check("a name and a description for every source", Array(sources).all(func(type: String) -> bool:
 			return Model.description(type) != ""), str(sources))
-	for type: String in config_types():
+	for type: String in config_types() + ["ResonatorSynthConfiguration modal", "SynthSampleConfiguration granular"]:
 		var probe := dressed(type)
-		var own := probe.get_parameters()
-		var keys := PackedStringArray(["fx0.cutoff"] if probe.create_engine() != null else [])
-		for key: String in ["amplitude", "pitch"]:
-			if own.has(key):
-				keys.append(key)
-		keys.append("master.fx0.mix")
+		if probe.create_engine() == null:
+			continue
+		# The parameters have to be free; presets put envelopes on the amplitude.
+		var keys := PackedStringArray()
+		for entry: Dictionary in Model.parameters(probe):
+			if not entry.options and not entry.name in Model.NOT_TARGETS and not entry.name in ["oversampling", "taps"]:
+				keys.append(entry.key)
 		var steps_wrong := PackedStringArray()
 		var sound_wrong := PackedStringArray()
-		var silent := PackedStringArray()
+		var lost := PackedStringArray()
+		var unchanged := PackedStringArray()
 		var tried := 0
-		for source_type: String in sources:
-			for key: String in keys:
+		for key: String in keys:
+			var freed := func() -> SynthConfiguration:
 				var config := dressed(type)
-				# The parameter has to be free; presets put envelopes on the amplitude.
 				var parameter: ModulatedParameter = entry_of(config, key).parameter
 				if parameter.source != null:
 					parameter.base_value = 1.0
 					parameter.source = null
+				return config
+			var dry := render(freed.call())
+			var was := measure(dry)
+			for source_type: String in sources:
+				var config: SynthConfiguration = freed.call()
 				var entry := entry_of(config, key)
 				if not Model.accepts(entry, source_type):
 					continue
 				tried += 1
-				var listens: bool = config.create_engine() != null
-				var dry := render(config) if listens else PackedVector2Array()
-				var before := [parameter.source, parameter.mod_amount, parameter.mod_type, parameter.invert_mod]
+				var parameter: ModulatedParameter = entry.parameter
+				var values := func() -> Array:
+					return [parameter.source, parameter.mod_amount, parameter.mod_type, parameter.invert_mod]
+				var before: Array = values.call()
 				var view := view_of(config)
 				var count := view.rows.size()
 				view.add(source_type, parameter)
-				var after := [parameter.source, parameter.mod_amount, parameter.mod_type, parameter.invert_mod]
+				var after: Array = values.call()
 				var ok: bool = parameter.source != null and parameter.source.get_class() == source_type \
 						and view.rows.size() == count + 1 and parameter.mod_amount != 0.0
 				history.undo()
 				view.refresh()
-				ok = ok and [parameter.source, parameter.mod_amount, parameter.mod_type, parameter.invert_mod] == before \
-						and view.rows.size() == count
+				ok = ok and values.call() == before and view.rows.size() == count
 				history.redo()
 				view.refresh()
-				ok = ok and [parameter.source, parameter.mod_amount, parameter.mod_type, parameter.invert_mod] == after \
-						and view.rows.size() == count + 1
+				ok = ok and values.call() == after and view.rows.size() == count + 1
 				view.free()
 				if not ok:
 					steps_wrong.append("%s on %s" % [source_type, key])
-				if not listens:
-					continue
 				var wet := render(config)
-				var was := measure(dry)
 				var now := measure(wet)
+				var what := "%s/%s" % [source_type, key]
 				if not now[0] or now[1] > was[1] or now[2] > maxf(was[2] * 2.0, 1.0):
-					sound_wrong.append("%s on %s: %s after %s" % [source_type, key, now, was])
+					sound_wrong.append("%s: %s after %s" % [what, now, was])
+				if energy(wet) < energy(dry) * 0.15 or now[2] < 0.02:
+					lost.append("%s: rms %.4f of %.4f" % [what, energy(wet), energy(dry)])
 				if difference(dry, wet) < 0.002:
-					silent.append("%s/%s" % [source_type, key])
-		check("%s: add, undo and redo of every source" % type, tried > 10 and steps_wrong.is_empty(),
+					unchanged.append(what)
+		check("%s: add, undo and redo of every source on every target" % type, tried > 30 and steps_wrong.is_empty(),
 				"%d tried, %s" % [tried, steps_wrong])
-		if probe.create_engine() == null:
-			continue
-		check("%s: finite and not clipped harder" % type, sound_wrong.is_empty(), str(sound_wrong))
-		# A note's articulation is 1 unless the game says otherwise: on the loudness that
-		# is what was there before.
-		var unheard := Array(silent).filter(func(s: String) -> bool: return s != "ArticulationModSource/amplitude")
+		check("%s: finite and not clipped harder (%d)" % [type, tried], sound_wrong.is_empty(), str(sound_wrong))
+		check("%s: none goes silent" % type, lost.is_empty(), str(lost))
+		var unheard := Array(unchanged).filter(func(what: String) -> bool: return not unheard_here(type, what))
 		check("%s: every new modulation is heard" % type, unheard.is_empty(), str(unheard))
+
+# What cannot be heard with this probe: a half second note, its pitch and settings.
+const UNHEARD: Dictionary = {
+	# A note's articulation is 1 unless the game says otherwise.
+	"": ["ArticulationModSource/amplitude"],
+	# Read from the note's end on, when a source that runs once is over.
+	"ResonatorSynthConfiguration": ["ADSR/release", "SynthCurveModSource/release",
+			"KeyboardTrackingModSource/stiffness"],
+	"ResonatorSynthConfiguration modal": ["ADSR/release", "LFO/release", "SynthCurveModSource/release",
+			"SynthRandomModSource/release", "NoteDurationModSource/damping"],
+	# The kick has no snap, and a hit is over before a slow ramp has moved.
+	"SynthDrumConfiguration": ["*/snap", "KeyboardTrackingModSource/drive", "NoteDurationModSource/drive",
+			"NoteDurationModSource/tone", "NoteDurationModSource/fx0.resonance"],
+}
+
+func unheard_here(type: String, what: String) -> bool:
+	var listed: Array = UNHEARD[""] + UNHEARD.get(type, [])
+	return what in listed or "*/" + what.get_slice("/", 1) in listed
+
+# A source that goes both ways stays inside the limits wherever the base value sits.
+func check_swing() -> void:
+	var wrong := PackedStringArray()
+	var tried := 0
+	for type: String in config_types():
+		var config := dressed(type)
+		for entry: Dictionary in Model.parameters(config):
+			var parameter: ModulatedParameter = entry.parameter
+			parameter.source = null
+			for source_type: String in Model.source_types():
+				if entry.options or not Model.accepts(entry, source_type):
+					continue
+				for at: float in [0.0, 0.02, 0.25, 0.5, 0.75, 0.98, 1.0, -1.0]:
+					var usual := parameter.base_value
+					var low := parameter.mod_min
+					var high := parameter.mod_max
+					if at >= 0.0:
+						# Evenly over the octaves of a wide range.
+						parameter.base_value = low * pow(high / low, at) if low > 0.0 and high / low >= 100.0 \
+								else lerpf(low, high, at)
+					var source := Model.create(source_type, entry, config)
+					var settings := Model.defaults(entry, source)
+					var range := InspectorMath.source_range(source)
+					var values := Vector2(1.0 - range.y, 1.0 - range.x) if settings.invert_mod else range
+					var both_ways := range.x < 0.0 and range.y > 0.0
+					if both_ways:
+						tried += 1
+						var slack := (high - low) * 0.0001
+						for m: float in [values.x, values.y]:
+							var value: float = parameter.base_value + m * settings.mod_amount
+							if value < low - slack or value > high + slack or settings.mod_amount == 0.0:
+								wrong.append("%s on %s at %f: %f" % [source_type, entry.key, parameter.base_value, value])
+					parameter.base_value = usual
+	check("a source that goes both ways is not cut off at any base", tried > 500 and wrong.is_empty(),
+			"%d tried, %d wrong, %s" % [tried, wrong.size(), wrong.slice(0, 8)])
+	var config := dressed("VASynthConfiguration")
+	var cutoff := entry_of(config, "fx0.cutoff")
+	for base: float in [300.0, 1000.0, 5000.0]:
+		cutoff.parameter.base_value = base
+		var lfo := Model.defaults(cutoff, Model.create("LFO", cutoff, config))
+		check("a wobble around %d Hz" % base, lfo.mod_amount >= base * 0.5 and lfo.mod_amount <= base * 0.75
+				and not lfo.invert_mod, str(lfo))
 
 func check_model() -> void:
 	var config := dressed("VASynthConfiguration")
@@ -298,13 +379,35 @@ func check_model() -> void:
 			and "master.fx0.mix" in names.call("LFO") and "fx0.cutoff" in names.call("ADSR"))
 	check("a modulated parameter is no target", not "amplitude" in names.call("LFO"))
 	var pitch := entry_of(config, "pitch")
-	var vibrato := Model.defaults(pitch, "LFO")
+	var vibrato := Model.defaults(pitch, Model.create("LFO", pitch, config))
 	check("a gentle vibrato", vibrato.mod_amount > 0.0 and vibrato.mod_amount <= 0.5, str(vibrato))
-	var sweep := Model.defaults(cutoff, "ADSR")
+	var sweep := Model.defaults(cutoff, ADSR.new())
 	check("a sweep of two octaves", is_equal_approx(sweep.mod_amount, 3000.0), str(sweep))
 	cutoff.parameter.base_value = 20000.0
-	check("downwards from the top", Model.defaults(cutoff, "ADSR").mod_amount < 0.0)
+	check("downwards from the top", Model.defaults(cutoff, ADSR.new()).mod_amount < 0.0)
 	var control := Model.amount_control(cutoff.parameter)
+	var semitones := Model.amount_control(pitch.parameter, "pitch")
+	check("a fine slider for semitones", semitones.log and absf(Model.from_position(0.55, semitones)) < 0.6,
+			str(Model.from_position(0.55, semitones)))
+	for key: String in ["output_gain", "feedback", "resonance"]:
+		var kinds := {"output_gain": "FoldbackDistortion", "feedback": "DelayEffect", "resonance": "LowPassFilter"}
+		var fx: SynthAudioEffect = ClassDB.instantiate(kinds[key])
+		var parameter: ModulatedParameter = fx.get_parameter(key)
+		parameter.base_value = lerpf(parameter.mod_min, parameter.mod_max, 0.5)
+		var entry := {"name": key, "parameter": parameter, "owner": fx, "master": false}
+		check("a new source takes from " + key, Model.defaults(entry, ADSR.new()).mod_amount < 0.0)
+	var low := {"name": "gain", "parameter": LowPassFilter.new().get_parameter("gain"), "owner": LowPassFilter.new(),
+			"master": false}
+	var bell := {"name": "brightness", "parameter": ModulatedParameter.new(), "owner": ResonatorSynthConfiguration.new(),
+			"master": false}
+	check("nothing is offered that does nothing", not Model.accepts(low, "LFO") and not Model.accepts(bell, "ADSR")
+			and Model.accepts(bell, "VelocityModSource"))
+	var drum := dressed("SynthDrumConfiguration")
+	var hit := entry_of(drum, "amplitude")
+	var ramp := Model.create("NoteDurationModSource", hit, drum)
+	check("note time is quick on a drum", ramp.get("max_time") < 0.5 and Model.defaults(hit, ramp).mod_amount < 0.0)
+	hit.parameter.base_value = 0.0
+	check("no level follower on a silent amplitude", not Model.accepts(hit, "SynthLevelModSource"))
 	check("a fine slider around 0", control.log and Model.from_position(0.5, control) == 0.0
 			and absf(Model.from_position(0.75, control)) < 300.0 and absf(Model.from_position(1.0, control) - 19980.0) < 1.0
 			and absf(Model.to_position(Model.from_position(0.2, control), control) - 0.2) < 0.001)
@@ -350,23 +453,75 @@ func check_layers() -> void:
 		check("which opens it", opened == [inside])
 		view.free()
 
-func mouse(at: Vector2, pressed: bool) -> void:
+func mouse(at: Vector2, pressed: bool, to: Viewport = root) -> void:
 	var event := InputEventMouseButton.new()
 	event.button_index = MOUSE_BUTTON_LEFT
 	event.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed else 0
 	event.pressed = pressed
 	event.position = at
 	event.global_position = at
-	root.push_input(event, true)
+	to.push_input(event, true)
 
-func motion(at: Vector2, by: Vector2 = Vector2.ZERO) -> void:
+func motion(at: Vector2, by: Vector2 = Vector2.ZERO, to: Viewport = root) -> void:
 	var event := InputEventMouseMotion.new()
 	event.relative = by
 	event.screen_relative = by
 	event.button_mask = MOUSE_BUTTON_MASK_LEFT
 	event.position = at
 	event.global_position = at
-	root.push_input(event, true)
+	to.push_input(event, true)
+
+# The chip of a row dragged onto one of the names that appear, with the mouse. In a viewport
+# of its own: a drop goes to what the pointer is over, and a headless window is 64 pixels.
+func real_drop(commit: Callable, config: SynthConfiguration, from: ModulatedParameter, to: ModulatedParameter) -> void:
+	actions.clear()
+	var screen := SubViewport.new()
+	screen.size = Vector2i(500, 1200)
+	root.add_child(screen)
+	var view := View.new(config)
+	view.commit = commit
+	screen.add_child(view)
+	view.size = Vector2(500, 1200)
+	screen.notification(Node.NOTIFICATION_VP_MOUSE_ENTER)
+	for i in 3:
+		await process_frame
+	var chip: Button = view.rows.filter(func(r: Row) -> bool: return r.parameter == from)[0].chip
+	var start := chip.get_global_rect().get_center()
+	mouse(start, true, screen)
+	motion(start + Vector2(30.0, 0.0), Vector2(30.0, 0.0), screen)
+	for i in 4:
+		await process_frame
+	var spot: Button = null
+	for button: Button in view.drop_targets.get_child(1).get_children():
+		if button.text == "Pitch":
+			spot = button
+	var at := spot.get_global_rect().get_center()
+	motion(at, at - start, screen)
+	mouse(at, false, screen)
+	await process_frame
+	await process_frame
+	check("a drop on a name copies there", actions == ["Copy LFO"] and to.source is LFO and to.source != from.source
+			and not view.drop_targets.visible, "%s %s" % [actions, to.source])
+	screen.free()
+	if not actions.is_empty():
+		history.undo()
+
+func arrows(view: View, parameter: ModulatedParameter) -> void:
+	actions.clear()
+	await process_frame
+	await process_frame
+	var spin: SpinBox = view.rows.filter(func(r: Row) -> bool: return r.parameter == parameter)[0].spin
+	var kept := parameter.mod_amount
+	var arrow := spin.get_global_rect().position + Vector2(spin.size.x - 6.0, spin.size.y * 0.25)
+	mouse(arrow, true)
+	for i in 6:
+		motion(arrow + Vector2(0.0, -10.0 * (i + 1)), Vector2(0.0, -10.0))
+	mouse(arrow + Vector2(0.0, -60.0), false)
+	check("one undo step per drag of the number's arrows", actions == ["Set amount"] and parameter.mod_amount != kept
+			and not spin.get_line_edit().is_editing(), "%s %f" % [actions, parameter.mod_amount])
+	history.undo()
+	view.refresh()
+	actions.clear()
 
 func check_view() -> void:
 	var config := dressed("VASynthConfiguration")
@@ -417,6 +572,32 @@ func check_view() -> void:
 	view.refresh()
 
 	# A change made elsewhere shows without new rows.
+	# A new source starts without the old one's invert switch, a copy takes its source's.
+	var fresh := entry_of(config, "pulse_width")
+	fresh.parameter.invert_mod = true
+	view.add("ADSR", width)
+	check("add clears an old invert", not width.invert_mod)
+	history.undo()
+	view.refresh()
+	check("and undo brings it back", width.invert_mod)
+	width.invert_mod = false
+	cutoff.invert_mod = true
+	view.copy_source(cutoff, width)
+	check("a copy keeps invert", width.source != null and width.invert_mod)
+	history.undo()
+	cutoff.invert_mod = false
+	view.refresh()
+
+	# The audition strip listens for this.
+	var told := [0]
+	var listen := func() -> void: told[0] += 1
+	pitch.changed.connect(listen)
+	view.add("LFO", pitch)
+	check("an edit is told", told[0] > 0)
+	pitch.changed.disconnect(listen)
+	history.undo()
+	view.refresh()
+
 	row = view.rows[1]
 	cutoff.source.rate = 2.0
 	cutoff.mod_amount = 700.0
@@ -445,6 +626,9 @@ func check_view() -> void:
 	var spots: Array = view.drop_targets.get_child(1).get_children().map(func(b: Button) -> String: return b.text)
 	check("drop targets are offered", view.drop_targets.visible and "Pitch" in spots and not "Amplitude" in spots, str(spots))
 	view.drop_targets.hide()
+	await real_drop(view.commit, config, cutoff, pitch)
+	view.refresh()
+	await arrows(view, cutoff)
 	var amplitude: ModulatedParameter = entry_of(config, "amplitude").parameter
 	var data := {"type": View.DRAG_TYPE, "view": view.get_instance_id(), "from": cutoff}
 	check("drop on a row of another source", view.rows[0]._can_drop(Vector2.ZERO, data)
@@ -570,11 +754,64 @@ func check_files() -> void:
 	view = view_of(shared)
 	check("and the row says so", view.rows.any(func(r: Row) -> bool:
 			return r.find_children("*", "Label", true, false).any(func(l: Label) -> bool: return OTHER.get_file() in l.text)))
+	var manager := Manager.new(history)
+	view.commit = Undo.record.bind(manager, shared)
+	view.fill_add_menu()
+	var names := PackedStringArray()
+	var submenu := view.add_button.get_popup().get_item_submenu_node(1)
+	for i in submenu.item_count:
+		names.append(submenu.get_item_text(i))
+	check("the menu names the file first", "Resonance (Low Pass Filter 1) (in %s)" % OTHER.get_file() in names, str(names))
 	view.copy_source(entry.parameter, entry_of(shared, "pitch").parameter)
+	check("the step is in the sound's history", manager.context == shared)
 	check("a copy from it is independent", entry_of(shared, "pitch").parameter.source != entry.parameter.source
 			and entry_of(shared, "pitch").parameter.source.resource_path == "")
 	view.free()
+
+	# An effect that is part of another sound's file.
+	var borrowed := LowPassFilter.new()
+	borrowed.resource_path = "res://b.tres::LowPassFilter_x"
+	shared.set("effect_chain", chain_of([borrowed]))
+	check("a part of another file is named", Model.external_files(shared, entry_of(shared, "fx0.cutoff"))
+			== PackedStringArray(["res://b.tres"]))
+	shared.take_over_path("res://b.tres")
+	check("a part of the sound's own file is not", Model.external_files(shared, entry_of(shared, "fx0.cutoff")).is_empty())
+
+	var chain := chain_of([LowPassFilter.new()])
+	ResourceSaver.save(chain, OTHER)
+	chain.take_over_path(OTHER)
+	var other := dressed("VASynthConfiguration")
+	other.set("effect_chain", chain)
+	check("a chain in a file is named", Model.external_files(other, entry_of(other, "fx0.cutoff"))
+			== PackedStringArray([OTHER]))
+
+	var lfo := LFO.new()
+	ResourceSaver.save(lfo, OTHER)
+	lfo.take_over_path(OTHER)
+	other = dressed("VASynthConfiguration")
+	entry_of(other, "pitch").parameter.source = lfo
+	view = view_of(other)
+	check("a source in a file is named", view.rows.any(func(r: Row) -> bool:
+			return r.find_children("*", "Label", true, false).any(
+					func(l: Label) -> bool: return "source from " + OTHER.get_file() in l.text)))
+	view.free()
+
+	var curve := Curve.new()
+	curve.add_point(Vector2(0.0, 1.0))
+	ResourceSaver.save(curve, OTHER)
+	curve.take_over_path(OTHER)
+	other = dressed("VASynthConfiguration")
+	var drawn := SynthCurveModSource.new()
+	drawn.curve = curve
+	entry_of(other, "pitch").parameter.source = drawn
+	view = view_of(other)
+	view.copy_source(entry_of(other, "pitch").parameter, entry_of(other, "pulse_width").parameter)
+	var twin: SynthCurveModSource = entry_of(other, "pulse_width").parameter.source
+	check("a copy takes its own curve", twin.curve != curve and twin.curve.resource_path == ""
+			and twin.curve.point_count == 1)
+	view.free()
 	DirAccess.remove_absolute(OTHER)
+	check("imported files are read-only", Model.is_read_only(load("res://icon.svg"), ""))
 
 	check("read-only as the inspector has it", not Model.is_read_only(Resource.new(), "")
 			and not Model.is_read_only(load(PRESETS + "/synth/bass.tres"), ""))
@@ -609,6 +846,9 @@ func check_plugin() -> void:
 	check("the plugin adds the section and takes it away", "modulation_view_inspector_plugin.gd" in text
 			and "add_inspector_plugin(modulation_view_inspector)" in text
 			and text.get_slice("func _exit_tree", 1).get_slice("\nfunc ", 0).contains("modulation_view_inspector]"))
+	text = FileAccess.get_file_as_string(DIR + "modulation_view_inspector_plugin.gd")
+	check("the section is read-only and follows undo in the editor", "view.read_only = Model.is_read_only(" in text
+			and "Refresh.watch(view.refresh)" in text and "Refresh.unwatch(view.refresh)" in text)
 
 func _initialize() -> void:
 	check_plugin()
@@ -617,6 +857,7 @@ func _initialize() -> void:
 	check_edges()
 	check_layers()
 	check_sources()
+	check_swing()
 	await check_view()
 	check_files()
 	await check_doc()

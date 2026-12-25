@@ -101,7 +101,7 @@ func _init(p_view: Control, p_entry: Dictionary, shared: int, files: PackedStrin
 	if not files.is_empty():
 		notes.append("in " + ", ".join(Array(files).map(func(path: String) -> String: return path.get_file())))
 		tips.append("Saved in its own file (%s): a change here changes it for every sound that uses that file." % ", ".join(files))
-	var outside := Model.file_of(source)
+	var outside := Model.outside(_view.config, source)
 	if outside != "":
 		notes.append("source from " + outside.get_file())
 		tips.append("The source is the file %s. Opening and editing it changes every sound that uses it." % outside)
@@ -153,7 +153,7 @@ func _init(p_view: Control, p_entry: Dictionary, shared: int, files: PackedStrin
 	track.add_child(slider)
 	bar = RangeBar.new(parameter, scale_by)
 	track.add_child(bar)
-	_control = Model.amount_control(parameter)
+	_control = Model.amount_control(parameter, entry.name)
 	spin.step = _control.step
 	spin.min_value = _control.bounds.x
 	spin.max_value = _control.bounds.y
