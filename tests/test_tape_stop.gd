@@ -182,6 +182,22 @@ func echo() -> DelayEffect:
 	delay.mix = 0.5
 	return delay
 
+# Two seconds of a 441 Hz sine as a WAV that plays to its end, whatever the note does.
+func recording() -> SynthSampleConfiguration:
+	var bytes := PackedByteArray()
+	bytes.resize(SR * 4)
+	for i in SR * 2:
+		bytes.encode_s16(i * 2, roundi(sin(TAU * i / 100.0) * 16000.0))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = SR
+	wav.data = bytes
+	var out := SynthSampleConfiguration.new()
+	out.sample = wav
+	out.root_note = 69
+	out.one_shot = true
+	return out
+
 # Notes of [on, off] on one track of `sound`, silenced at `at` (-1: not), then `later` notes queued.
 func silenced(sound: SynthConfiguration, notes: Array, at: int, later: Array = [], total: int = 44100) -> PackedVector2Array:
 	var m := SynthOfflineMixer.new()
@@ -216,10 +232,20 @@ func test_silence() -> void:
 	for i in range(10000, 44100):
 		off = maxf(off, absf(after[i].x - fresh[i].x))
 	check("a note asked for after it, on its frame, is untouched", off < 0.001 and loudest(after, 10000, 12000) > 0.05, str(off))
-	for row: Array in [["drum", SynthDrumConfiguration.new()], ["resonator", ResonatorSynthConfiguration.new()], ["formant", SynthFormantConfiguration.new()]]:
+	for row: Array in [["drum", SynthDrumConfiguration.new()], ["resonator", ResonatorSynthConfiguration.new()],
+			["formant", SynthFormantConfiguration.new()], ["one-shot recording", recording()]]:
 		var out := silenced(row[1], [[0, 8000]], 2000, [[20000, 28000]])
 		check("%s: silent, then the next note sounds" % row[0], loudest(out, 2000, 20000) == 0.0 and loudest(out, 20000, 28000) > 0.001,
 				"%f %f" % [loudest(out, 2000, 20000), loudest(out, 20000, 28000)])
+	# A recording follows the ramp as an oscillator does.
+	var mixer := SynthOfflineMixer.new()
+	mixer.init(SR)
+	var track := mixer.add_track(recording())
+	mixer.schedule_note(track, 69.0, 1.0, 0, -1)
+	mixer.schedule_pitch_scale_ramp(track, 0.5, 11025, 0)
+	var played := mixer.render(33075)
+	check("a recording plays an octave down at half the scale", absf(hertz(played, 2000, 10000) - 441.0) < 2.0
+			and absf(hertz(played, 13000, 33000) - 220.5) < 1.0, "%f %f" % [hertz(played, 2000, 10000), hertz(played, 13000, 33000)])
 	# What it costs: a block of 512 frames with a reverb and a 2 s delay to empty.
 	var long := echo()
 	long.delay_time = 2.0
