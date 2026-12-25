@@ -61,6 +61,7 @@ var failures := 0
 var clock := 0
 var cp: CuePlayer
 var recording: CueRecordingSink
+var late_sent := 0
 var got: Array = []
 var catalog: CueCatalog
 
@@ -79,6 +80,7 @@ func _make(source: String) -> CuePlayer:
 		cp.free()
 	clock = 0
 	got = []
+	recording = null
 	cp = PlayerScript.new()
 	cp.set_process(false)
 	root.add_child(cp)
@@ -96,6 +98,7 @@ func _make(source: String) -> CuePlayer:
 
 # Records what the conductor sends from now on: after play() or play_from(), before a frame.
 func _record() -> void:
+	late_sent = 0
 	recording = CueRecordingSink.new()
 	cp.conductor.sink = CueFanoutSink.new([cp.conductor.sink, recording])
 	cp.conductor.scheduler.sink = cp.conductor.sink
@@ -104,7 +107,18 @@ func _run_to_cycle(c: float) -> void:
 	var target: int = cp.transport.origin_frame + cp.transport.cycle_to_frame(c)
 	while clock < target:
 		clock = mini(clock + 1000, target)
+		var sent := recording.events.size() if recording != null else 0
 		cp._process(0.0)
+		if recording != null:
+			_count_late(sent)
+
+# Events sent for a frame that had passed on this script's clock. The players count theirs by
+# the audio thread's clock, which runs on by itself while a slow machine works through a test.
+func _count_late(from: int) -> void:
+	for i in range(from, recording.events.size()):
+		var e := recording.events[i]
+		if cp.transport.origin_frame + int(e.get("on_frame", e.get("frame", 0))) < clock:
+			late_sent += 1
 
 func _render(source: String, scenario: Dictionary) -> Dictionary:
 	var out: Dictionary = CueRenderer.render(source, scenario, catalog)
@@ -256,7 +270,8 @@ func _test_play_from() -> void:
 	check("beats and bars go on from the bar", got.size() == 9 and got[0] == [7, 0] and got[8] == [9, 0], str(got))
 	check("layers that were on are on at full gain", recording.of_type("layer_gain_ramp").any(func(e: Dictionary) -> bool:
 			return e["group"] == "fight#drums" and e["gain"] == 1.0 and e["ramp_frames"] == 0), str(recording.of_type("layer_gain_ramp")))
-	check("no late events", cp.get_late_event_count() == 0 and cp.get_skipped_note_count() == 0, "%d %d" % [cp.get_late_event_count(), cp.get_skipped_note_count()])
+	check("no late events", late_sent == 0 and recording.events.size() > 50 and cp.get_skipped_note_count() == 0,
+			"%d of %d, %d skipped" % [late_sent, recording.events.size(), cp.get_skipped_note_count()])
 	# The chords count from where the state's lines began, bar 5: bar 9 has the first chord again.
 	check("the chord is that of the bar", cp.get_chord(9.5) == PackedInt32Array([48, 51, 55]), str(cp.get_chord(9.5)))
 	# Between the threshold and the margin a layer stays as it was.
