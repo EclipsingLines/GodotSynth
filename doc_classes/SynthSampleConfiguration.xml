@@ -50,6 +50,21 @@
 		<member name="effect_chain" type="EffectChain" setter="set_effect_chain" getter="get_effect_chain">
 			Effects of each voice.
 		</member>
+		<member name="grain_size" type="float" setter="set_base_value" getter="get_base_value" default="0.08">
+			How long a grain is, 0.005 to 1 seconds. No longer than half of what a file that does not loop lasts at the note's pitch. Short grains cost more, and cannot line up low tones (see [member spray]). Read when a grain starts.
+		</member>
+		<member name="grain_size_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] of [member grain_size].
+		</member>
+		<member name="grain_spread" type="float" setter="set_base_value" getter="get_base_value" default="0.0">
+			Random place of each grain between left and right, 0 to 1, at equal power. A mono file makes stereo voices only if this is above 0 or has a modulation source when the voice is made.
+		</member>
+		<member name="grain_spread_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] of [member grain_spread].
+		</member>
+		<member name="granular" type="bool" setter="set_granular" getter="get_granular" default="false">
+			Plays the recording in grains: a note is a stream of short overlapping pieces of the file, read around a playhead. That sets speed and pitch apart, and can freeze or scatter a sound. With the other grain settings at their defaults a granular note sounds as a plain one. Set it before assigning the configuration to a player; the other grain settings are heard only with it.
+		</member>
 		<member name="loop_begin" type="int" setter="set_loop_begin" getter="get_loop_begin" default="0">
 			First point of the loop in frames of the file, unless [member loop_mode] is [constant LOOP_FROM_FILE].
 		</member>
@@ -60,7 +75,13 @@
 			Whether and how a note loops.
 		</member>
 		<member name="one_shot" type="bool" setter="set_one_shot" getter="get_one_shot" default="false">
-			Note-offs are ignored: a note plays the file to its end, once, without its loop. An envelope on the amplitude with no sustain still ends it earlier.
+			Note-offs are ignored: a note plays the file to its end, once, without its loop. An envelope on the amplitude with no sustain still ends it earlier. With [member granular] and a [member speed] of 0 or a modulated one, the end may never come, so note-offs count again.
+		</member>
+		<member name="overlap" type="float" setter="set_base_value" getter="get_base_value" default="4.0">
+			How many grains sound at once on average, 1 to 8. The level stays about the same. Read when a grain starts.
+		</member>
+		<member name="overlap_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] of [member overlap].
 		</member>
 		<member name="parameters" type="Dictionary" setter="" getter="get_parameters" overrides="SynthConfiguration" />
 		<member name="pitch" type="float" setter="set_base_value" getter="get_base_value" default="0.0">
@@ -68,6 +89,18 @@
 		</member>
 		<member name="pitch_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
 			The pitch parameter.
+		</member>
+		<member name="pitch_spray" type="float" setter="set_base_value" getter="get_base_value" default="0.0">
+			Random pitch of each grain, up to this many semitones either way (0 to 24). Above 0, grains are no longer lined up with each other.
+		</member>
+		<member name="pitch_spray_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] of [member pitch_spray].
+		</member>
+		<member name="position" type="float" setter="set_base_value" getter="get_base_value" default="0.0">
+			Added to the playhead where each grain starts, in lengths of the file (-1 to 1). It does not move the playhead or end the note: an LFO, a macro or a curve can scan a frozen file with it. Held inside the file, or wrapped into the loop.
+		</member>
+		<member name="position_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] of [member position].
 		</member>
 		<member name="reverse" type="bool" setter="set_reverse" getter="get_reverse" default="false">
 			Plays the file backwards. The loop covers the same frames.
@@ -77,6 +110,18 @@
 		</member>
 		<member name="sample" type="AudioStreamWAV" setter="set_sample" getter="get_sample">
 			The recording.
+		</member>
+		<member name="speed" type="float" setter="set_base_value" getter="get_base_value" default="1.0">
+			How fast the playhead moves through the file, -4 to 4: 1 as recorded, 0 frozen, negative backwards. It does not change the pitch. With a negative speed a note's [member start] counts from the end. Without a loop the note ends when the playhead leaves the file; a modulated speed (a source with a [code]mod_amount[/code] other than 0) waits there instead.
+		</member>
+		<member name="speed_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] of [member speed].
+		</member>
+		<member name="spray" type="float" setter="set_base_value" getter="get_base_value" default="0.0">
+			Random offset of each grain from the playhead, up to this many seconds either way (0 to 1). At 0 each grain is lined up with the one before, so that tones keep their pitch: at any speed from 40 Hz with the default [member grain_size] of 0.08, from 50 Hz at 0.02, from 110 Hz at 0.01, from 200 Hz at 0.005 (about twice as high when frozen within half a grain of an end of the file). Above 0 they scatter, and tonal sounds blur.
+		</member>
+		<member name="spray_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] of [member spray].
 		</member>
 		<member name="start" type="float" setter="set_base_value" getter="get_base_value" default="0.0">
 			Where in the file a note begins, 0 to 1 of its length (of the reversed file with [member reverse]). Read when the note starts, so velocity or random sources can vary it. A start inside the file fades in over 1 ms.
