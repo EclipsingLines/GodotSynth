@@ -20,6 +20,8 @@ var off_f := 0
 var rate := 0
 var early := false
 var seen_active := false
+var sampled := false # A frame fell inside the note.
+var tries := 0
 
 func check(name: String, ok: bool, detail: String) -> void:
 	print(("PASS " if ok else "FAIL ") + name + ": " + detail)
@@ -170,11 +172,21 @@ func _process(delta: float) -> bool:
 			var stop: int = live_sink.origin_frame + off_f
 			if m < start - 2048 and on:
 				early = true
-			if m > start + 4096 and m < stop - 2048 and ctx.get_note_state() == ACTIVE:
-				seen_active = true
+			if m > start + 4096 and m < stop - 2048:
+				sampled = true
+				if ctx.get_note_state() == ACTIVE:
+					seen_active = true
 			if m > stop + 4096:
+				# A main thread held up over the whole note has seen nothing of it:
+				# play it again.
+				if not sampled and tries < 4:
+					tries += 1
+					live_sink.origin_frame = player_a.get_mixed_frames() + int(1.0 * rate)
+					live_sink.note("g/bass", 69.4, 1.0, on_f, off_f, {"pulse_width": 0.3})
+					return false
 				check("not active before origin + on_frame", not early, "")
-				check("active between on and off", seen_active, "")
+				check("active between on and off", seen_active,
+						"" if sampled else "no frame fell inside the note in %d tries: the main thread stalls" % (tries + 1))
 				check("released after off_frame", not ctx.is_note_on(), "state %d" % ctx.get_note_state())
 				return finish()
 	return false
