@@ -171,6 +171,57 @@ music.play()
 - The tail is rendered until the sound has been quiet for longer than the longest gap the delays can leave. A sound that has not died 30 s after the last bar is cut off there, and the output says so.
 - A folded loop can be louder than the cue. If it goes over full scale, the output says so.
 
+### Check the mix
+
+**Check mix** in the Cue dock's toolbar renders every state of the open tab, saved or not, and says in plain sentences what would go wrong. It only runs when you press it and can be cancelled. The demo cues take 2 to 15 seconds; three states with six instruments each at 60 BPM took half a minute, and a long, slow cue with many states takes minutes. Click a finding to go to its line. After an edit the result says that the text has changed since.
+
+It warns about:
+
+- **Clipping:** the instruments of a state add up to more than full scale. In a game every instrument is its own `AudioSynthPlayer`, so this means that a bus at volume 0 dB gets too much. The finding names the instruments that add most and how far to turn them down with `trim_db` in [your instrument catalog](#3-play-your-own-patches). A single instrument that is over full scale by itself is cut off by its own player and gets its own warning. Noise (in drums, for example) differs every time, so for a sound with noise the suggested cut leaves 2 dB of room, and an overshoot under 0.5 dB is listed as information, not as a warning: it comes and goes.
+- **A silent state:** it has lines, but nothing is heard. A state written as `silence` is left alone.
+- **Cut notes:** all voices of an instrument were busy. Release tails count.
+
+It also lists the loudness of each state in LUFS and how far apart they are, each instrument's peak and voices, and about what it costs in percent of real time. The cost is a rough guide: it is measured on your machine, and the editor uses the debug library.
+
+What is rendered: every state by itself from its start, its intro included, with `when` rules off. Once with the params at their defaults, and once turned up so that the layers are on (a param that a layer needs low is set low). Each state plays 8 bars after its intro, or up to 32 when the later of those 32 bars have notes that the first ones lack. A state that is too long or slow to keep in memory (about 3 minutes of audio, less with many instruments) is cut short, and the check says so. A state that is silent in what was rendered but has a note later is only listed as silent for its first bars. Each stinger is asked for once, at the start of the second bar of the first state, and rendered from where its quant starts it; one that starts or ends after bar 33 is listed as not or only partly checked. **Not** checked: transition fills, outros, crossfades between two states, params in between, bus and player volumes, and your game's other sounds. No warnings does not mean that it sounds good.
+
+The same check from the command line, for example in CI. It takes files and folders:
+
+```
+godot --headless --path project -s ../tools/cue_mix_check.gd -- res://addons/godot_synth/cue/demo/forest_demo.cue
+```
+
+The exit code is 0 without warnings, 1 with warnings and 2 for wrong usage or a cue with errors. `--json` prints one line per file. `--max-spread <lu>` and `--target <lufs>` (within 2 LU) turn loudness into warnings. `--bars <n>`, `--sample-rate <hz>`, `--no-cost` and `--catalog <file>` change what is rendered and listed. In your own project, copy `tools/cue_mix_check.gd` next to your project files and run it with `-s res://cue_mix_check.gd`, or call `CueMixCheck.run(source, CueCatalog.load_project())`.
+
+For this cue:
+
+```
+tempo 120
+
+state explore:
+  s("hat*4").gain(0.5)
+  n("<0 2>").scale("D4:minor").s("pad")
+
+state combat:
+  s("kick*4")
+  s("snare*4")
+  note("[48,55,60,63]").s("lead")
+
+state ruins:
+  s("hat*8").gain(0)
+```
+
+it says (the instrument lines and costs are cut here):
+
+```
+res://example.cue: 2 warnings
+  warning: line 10: State "combat": 14 notes of "lead" cut off, as all its 6 voices were busy. Raise its "polyphony" in the instrument catalog, shorten its release, or play fewer notes at once.
+  warning: line 12: State "ruins" is silent: it has lines, but nothing is heard with its params at their defaults or turned up. Look for a gain of 0, a mask or a pattern of rests.
+  info: line 3: The states are 6.5 LU apart, from "explore" at -19.1 LUFS to "combat" at -12.6 LUFS.
+  state explore: -19.1 LUFS, peak -10.6 dBFS (8 bars)
+  state combat: -12.6 LUFS, peak -1.9 dBFS (8 bars)
+  state ruins: too short or quiet for LUFS, peak -120.0 dBFS (8 bars)
+```
 ## 2. Change state
 
 ```gdscript
