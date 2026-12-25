@@ -401,7 +401,7 @@ func _change(to: CueFile, options: Dictionary) -> Array[Dictionary]:
 	if not running:
 		var carried := _carried_params(deck)
 		carried.merge(params, true)
-		_unload(deck)
+		_unload()
 		_install(deck)
 		_state_preset = opts["state"]
 		for name: String in carried:
@@ -1062,8 +1062,10 @@ func judge(quant: String = "beat", time_usec: int = -1) -> float:
 
 ## The notes of the catalog instrument [param instrument] that will be heard within the next
 ## [param cycles] cycles (at most MAX_UPCOMING_CYCLES), for showing them before they sound.
+## [param instrument] "" asks for every instrument at once, silent ones included; the notes then
+## come in no particular order.
 ##
-## Returns {"notes": an Array of {"cycle", "note", "velocity"} in the order they are heard,
+## Returns {"notes": an Array of {"cycle", "note", "velocity", "instrument"} in the order they are heard,
 ## "until_cycle": the cycle up to which this answer is complete}. Compare "cycle" with
 ## [method get_heard_cycle]. The notes are those that then sound, random choices included.
 ## "until_cycle" is short of what was asked while a state switch is waiting (it stops where the
@@ -1078,7 +1080,7 @@ func get_upcoming_notes(instrument: String, cycles: float = 2.0) -> Dictionary:
 	var out := {"notes": notes, "until_cycle": 0.0}
 	if not _playing or not is_instance_valid(transport) or not is_finite(cycles):
 		return out
-	if not catalog.has_instrument(instrument):
+	if instrument != "" and not catalog.has_instrument(instrument):
 		_one_shots.warn_once("unknown instrument '%s'" % instrument)
 		return out
 	var end := get_heard_cycle() + clampf(cycles, 0.0, MAX_UPCOMING_CYCLES)
@@ -1619,13 +1621,15 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	_halt()
 
-# `keep`: a deck whose nodes are children already and stay.
-func _unload(keep: CueDeck = null) -> void:
+# Removes the nodes of the loaded cue and of the ones that fade or wait. Other children are the user's.
+func _unload() -> void:
 	var was_playing := _playing
+	var own: Array[Node] = []
+	for deck: CueDeck in _decks():
+		own.append_array(deck.nodes())
 	_halt()
-	var kept: Array = keep.nodes() if keep != null else []
-	for child: Node in get_children(): # the one-shot players are internal: they stay
-		if child in kept:
+	for child: Node in own:
+		if not is_instance_valid(child) or child.get_parent() != self:
 			continue
 		var in_tree := child.is_inside_tree()
 		remove_child(child)

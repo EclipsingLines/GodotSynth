@@ -63,6 +63,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Macros: one game value that moves many settings of a sound. `SynthMacro` entries in `SynthConfiguration.macros`, a modulation source `SynthMacroModSource` for any parameter (engine, voice and master effects), `set_macro`, `get_macro`, `has_macro`, `get_macro_names` and `schedule_macro` on `AudioSynthPlayer`, `schedule_macro` on `SynthOfflineMixer`, and `macro.<name>` as a parameter name, also as a cue catalog target. Changes glide, for notes that are already sounding too (`tests/test_macros.gd`).
 - `CuePlayer.play_quantized(instrument, note, quant, options)`: single sound effects on the music's beat grid (`"now"`, `"beat"`, `"bar"`, `"beat/N"`), each instrument on its own player, with a longest wait, and `prepare_one_shots()`, `one_shot_bus` and `get_dropped_one_shot_count()`.
 - `CuePlayer.key` with `snap_note()` and `scale_note()`, to keep those effects in the key of the music.
+- `CuePlayer.get_upcoming_notes("")` returns the notes of every instrument at once, and each note says its `"instrument"`.
+- `CueReactive`: a node that makes a property or a shader uniform follow the notes of a cue's instruments (a light that flashes with the kick), timed by the music as it is heard, with a rise that can start before the hit. Set up in the inspector, no code and no FFT. See [Visuals that follow the music](docs/adaptive-music.md#visuals-that-follow-the-music) (`tests/test_cue_reactive.gd`).
 - The cue demo has a "Pick up coin" button.
 - Sound effects from recipes: `SynthSfxPlayer.play("coin")` plays one of 13 ready-made sounds, a little different every time, with a seed to hear a shot again, limits on simultaneous shots, and your own `SynthSfxRecipe` resources with variations and an optional second layer. `SynthSfxGenerator.make()` and `mutate()` make new ones, `SynthSfxRecipe.bake()` renders one to an `AudioStreamWAV`, and there is a demo scene (`tests/test_sfx.gd`).
 - A `seed` control on `VASynthConfiguration` voices: a note sent with a seed of 1 or more repeats sample for sample, noise included. Without one, nothing changes.
@@ -101,6 +103,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - In mono and legato, a resonator note that rang out with a voice effect on it made the notes held under it sound again.
+- Loading or changing the cue of a `CuePlayer` no longer deletes nodes that you put under it, only its own.
 - `stop()` or `play()` on an `AudioSynthPlayer` no longer clicks when the audio thread is held up for more than 100 ms (a second `play()`, or a note after `stop()`, before it goes on still can), and `restart_stream()` with a host no longer can while the audio thread mixes in the middle of it.
 - `play()` on an `AudioSynthPlayer` that was already playing left every later note unheard.
 - A state that is switched back to while it still fades out goes on from the gain it has instead of dropping to silence, and a state left while it fades in goes down from where it got to.
