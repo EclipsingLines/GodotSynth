@@ -121,6 +121,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Quitting while a synth was sounding, or just after, could still crash Godot now and then (about 1 or 2 of 100 times): its audio thread mixed the last bit of sound after the extension had shut down. The extension now waits for that mix first, 0.3 seconds at most.
 - The `unison` property of `VASynthConfiguration` had no label in the inspector.
 - In mono and legato, a resonator note that rang out with a voice effect on it made the notes held under it sound again.
 - Loading or changing the cue of a `CuePlayer` no longer deletes nodes that you put under it, only its own.
