@@ -14,7 +14,8 @@ struct QoaMemory {
 
 #define QOA_IMPLEMENTATION
 #define QOA_NO_STDIO
-#define QOA_MALLOC(sz) QoaMemory{ malloc(sz) }
+#define QOA_MALLOC(sz) \
+	QoaMemory { malloc(sz) }
 #define QOA_FREE(p) free(p)
 #include "../ext/qoa.h"
 

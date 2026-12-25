@@ -1,8 +1,8 @@
 #include "synth_layered_engine.h"
 #include "synth_layered_configuration.h"
 #include <cmath>
-#include <godot_cpp/core/class_db.hpp>
 #include <cstring>
+#include <godot_cpp/core/class_db.hpp>
 
 namespace godot {
 
