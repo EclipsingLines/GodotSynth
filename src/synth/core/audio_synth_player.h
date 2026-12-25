@@ -69,6 +69,7 @@ private:
 	// Voice pool management. The audio thread picks the voice of each note.
 	int polyphony = 8; // Default polyphony
 	StealPolicy steal_policy = STEAL_QUIETEST;
+	bool load_shedding = true;
 	Ref<SynthVoicePool> voice_pool;
 	int64_t next_voice_id = 1; // Unique, monotonically increasing note/voice id
 	uint64_t collected_at_msec = 0;
@@ -203,6 +204,8 @@ public:
 	int get_polyphony() const;
 	void set_steal_policy(StealPolicy p_policy);
 	StealPolicy get_steal_policy() const { return steal_policy; }
+	void set_load_shedding(bool p_enabled);
+	bool is_load_shedding() const { return load_shedding; }
 
 	Ref<SynthNoteContext> get_context();
 
@@ -223,6 +226,7 @@ public:
 	// Notes of the current playback that were cut off, or with STEAL_DROP_NEW not
 	// played, because every voice was busy. Counted when the new note starts.
 	int64_t get_stolen_note_count() const;
+	int64_t get_shed_note_count() const;
 	// Counters of the current playback (0 until it exists): output samples the
 	// clip stage had to limit, and NaN/inf samples silenced.
 	int64_t get_clipped_sample_count() const;

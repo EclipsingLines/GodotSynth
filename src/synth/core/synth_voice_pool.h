@@ -150,8 +150,9 @@ public:
 
 	// Audio thread: the voice for a note that starts now, null to drop the note.
 	// r_stolen says that the voice still plays a note, which is cut off. Looks at
-	// each voice once and allocates nothing.
-	const Ref<SynthVoice> *choose(bool &r_stolen);
+	// each voice once and allocates nothing. p_full: the load limit allows no more
+	// voices, so one that sounds is taken. r_limited: a free one was left for that.
+	const Ref<SynthVoice> *choose(bool &r_stolen, bool p_full, bool &r_limited);
 };
 
 } // namespace godot

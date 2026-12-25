@@ -130,7 +130,9 @@ func declared(cls: String) -> Dictionary:
 		accessors[str(ClassDB.class_get_property_setter(cls, name))] = true
 		accessors[str(ClassDB.class_get_property_getter(cls, name))] = true
 	for method: Dictionary in ClassDB.class_get_method_list(cls, true):
-		out["method"][method["name"]] = accessors.has(method["name"])
+		# A leading underscore is for the tests only, and doctool leaves it out.
+		if not str(method["name"]).begins_with("_"):
+			out["method"][method["name"]] = accessors.has(method["name"])
 	for info: Dictionary in ClassDB.class_get_signal_list(cls, true):
 		out["signal"][info["name"]] = true
 	for constant: String in ClassDB.class_get_integer_constant_list(cls, true):

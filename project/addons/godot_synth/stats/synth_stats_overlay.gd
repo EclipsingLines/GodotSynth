@@ -72,6 +72,10 @@ func refresh() -> void:
 		"voices %d" % stats["voices"],
 		"late %d  stolen %d" % [stats["late_events"], stats["stolen_notes"]],
 	])
+	var limit: float = SynthStats.get_load_limit()
+	if limit > 0.0:
+		lines.append("limit %d %%  shed %d%s" % [roundi(limit * 100.0), stats["shed_notes"],
+				"  (acting)" if stats["limited_playbacks"] > 0 else ""])
 	var warning: bool = load_peak > warning_load
 	if lines != _lines or warning != _warning:
 		_lines = lines

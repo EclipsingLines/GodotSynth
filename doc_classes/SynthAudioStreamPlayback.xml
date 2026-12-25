@@ -78,6 +78,12 @@
 				Internal: see [method AudioSynthPlayer.get_ramp_overflow_count].
 			</description>
 		</method>
+		<method name="get_shed_note_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Internal: see [method AudioSynthPlayer.get_shed_note_count].
+			</description>
+		</method>
 		<method name="get_stolen_note_count" qualifiers="const">
 			<return type="int" />
 			<description>

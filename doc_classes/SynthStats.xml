@@ -9,11 +9,25 @@
 	<tutorials>
 	</tutorials>
 	<methods>
+		<method name="get_load_limit" qualifiers="static">
+			<return type="float" />
+			<description>
+				The load limit, 0 when there is none. See [method set_load_limit].
+			</description>
+		</method>
 		<method name="get_totals" qualifiers="static">
 			<return type="Dictionary" />
 			<description>
-				Returns [code]dsp_load[/code], [code]dsp_load_peak[/code], [code]voices[/code], [code]playbacks[/code] (those rendering now), [code]stolen_notes[/code], [code]late_events[/code], [code]clipped_samples[/code], [code]non_finite_samples[/code], [code]ramp_overflows[/code] and [code]pending_events[/code].
+				Returns [code]dsp_load[/code], [code]dsp_load_peak[/code], [code]voices[/code], [code]playbacks[/code] (those rendering now), [code]stolen_notes[/code], [code]late_events[/code], [code]clipped_samples[/code], [code]non_finite_samples[/code], [code]ramp_overflows[/code], [code]pending_events[/code], [code]shed_notes[/code] (see [method AudioSynthPlayer.get_shed_note_count]) and [code]limited_playbacks[/code] (those the load limit is holding back now).
 				The loads add up, as the audio server renders one playback after the other on one thread. The summed peak is an upper bound: the single peaks need not fall in the same block. A stopped or paused synth leaves the loads and voices half a second after it was last rendered. The counters are totals since the game started and do not fall when a player is freed.
+			</description>
+		</method>
+		<method name="set_load_limit" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="limit" type="float" />
+			<description>
+				Sets the most of its time the synths may take to render, all of them together, on the scale of [code]dsp_load[/code] in [method get_totals] (0.6 is 60 %). Above it they fade out voices by themselves, those missed least first: voices that only ring out effects, then released notes (the quietest first), then the oldest held ones. Every synth keeps one voice. New notes still sound, on a voice taken from an older one (with [constant AudioSynthPlayer.STEAL_DROP_NEW] they are dropped). Voices are given back step by step once the load is well below the limit. A faded note reads as finished, as a stolen one does.
+				0, the default, switches it off. It holds for the whole game until set again. Offline renders and bakes are never limited. See [member AudioSynthPlayer.load_shedding] to exempt a player. It cannot help when one voice alone, or a master effect chain, takes more than the limit.
 			</description>
 		</method>
 	</methods>

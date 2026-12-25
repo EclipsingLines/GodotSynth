@@ -10,6 +10,8 @@ const VOICES: StringName = &"Synth/Voices"
 const STOLEN_NOTES: StringName = &"Synth/Stolen notes"
 const LATE_EVENTS: StringName = &"Synth/Late events"
 const CLIPPED_SAMPLES: StringName = &"Synth/Clipped samples"
+const SHED_NOTES: StringName = &"Synth/Shed notes"
+const LIMITED_SYNTHS: StringName = &"Synth/Limited synths"
 
 const _KEYS: Dictionary[StringName, String] = {
 	DSP_LOAD: "dsp_load",
@@ -17,6 +19,8 @@ const _KEYS: Dictionary[StringName, String] = {
 	STOLEN_NOTES: "stolen_notes",
 	LATE_EVENTS: "late_events",
 	CLIPPED_SAMPLES: "clipped_samples",
+	SHED_NOTES: "shed_notes",
+	LIMITED_SYNTHS: "limited_playbacks",
 }
 
 ## Adds the monitors. Those that are there already stay.
