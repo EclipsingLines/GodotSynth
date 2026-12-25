@@ -106,11 +106,23 @@ A project that exports all resources includes these files (about 110 KB). One th
 For a sound that is nearly right: press **Variations...** on top of it in the inspector. A window opens with your sound in the middle and eight relatives around it, each with its waveform.
 
 - Click a cell to hear it. Arrows move, Enter or Space hears.
-- **How different** sets how far the next eight go, and **Keep** leaves a group of settings alone: pitch, tone, envelope, effects or modulation.
+- **How different** sets how far the next eight go, and **Keep** leaves a group of settings alone:
+  - **Pitch**: the note, pitch movement, tuned effects (the string resonator's `transpose` and `fine`) and layer tuning.
+  - **Tone**: waveforms and the engine's settings.
+  - **Envelope**: every envelope's attack, decay, sustain and release, on pitch and effects too.
+  - **Effects**: filters, echoes and the other effects.
+  - **Modulation**: every LFO, ramp and other source that is no envelope, and how strongly it moves things, wherever it is.
+- A cell marked **(same)** is the middle again: no usable relative was found there.
 - **New eight** makes eight others. **Make this the middle** (or a double click) makes eight relatives of the chosen one. **Mix the last two** puts a child of the two sounds you heard last into the middle. **Back** returns to the grid before.
 - **Use** turns the sound you opened into the chosen one, and Undo turns it back. Scenes and files that refer to it keep working. **Save as...** writes it to a new file. The sounds that come with the addon can only be saved under a new name.
 
-It works for every saved or built-in sound and for sound-effect recipes. Recipes have no **Keep** boxes and no mix. A relative is about as loud as the original: the difference is set with `headroom_db`, and with the amplitude only where that is not enough. It keeps the note of a tuned sound, except far to the right, where it may move by a fifth or an octave. The last step is kept in the result's `synth_variation` metadata.
+It works for every saved or built-in sound and for sound-effect recipes. Recipes have no **Keep** boxes and no mix.
+
+A relative is about as loud as the original (within 2 dB at 44.1 and 48 kHz). It is set with `headroom_db`, and with the amplitude only where that is not enough; a recipe's relatives with its `volume_db`. A sound whose noise is not seeded can still vary in loudness from one note to the next, as the original does.
+
+A tuned sound stays in tune. Tuned settings never move by themselves, and a pitch envelope ends where it ended before. From far to the right on, the whole sound may move by a fifth or an octave. The last step is kept in the result's `synth_variation` metadata. Sounds with a noise-wave `LFO` do not repeat: the same seed gives another result each time.
+
+**Use** keeps a link to a part in a file of its own (an effect chain, say) if the part did not change. A changed one is built into the sound, and the file is left as it was.
 
 The same works in a running game, for example for a shop where each weapon sounds a little different:
 
@@ -122,7 +134,7 @@ for i in 5:
 $AudioSynthPlayer.configuration = weapons[2]
 ```
 
-`SynthSoundMutator.cross(a, b, seed)` mixes two sounds of the same class. Each call renders the sound to check it, so make variations while loading or on a thread.
+`SynthSoundMutator.cross(a, b, seed)` mixes two sounds of the same class: each parameter comes with its modulation from one or the other, and the note stays that of `a`. Each call renders the sound to check it, so make variations while loading or on a thread.
 
 ## Contribute a sound
 

@@ -14,11 +14,11 @@ const _MIDDLE := 4
 const _CELL_SIZE := Vector2i(176, 88)
 const _HISTORY := 30
 const _LOCK_TIPS := {
-	"pitch": "The note, pitch movement and layer tuning stay as they are.",
+	"pitch": "The note, pitch movement, tuned effects and layer tuning stay as they are.",
 	"tone": "Waveforms and the engine's settings stay as they are.",
-	"envelope": "Attack, decay and release stay as they are.",
+	"envelope": "Every envelope's attack, decay, sustain and release stay, on pitch and effects too.",
 	"effects": "Filters, echoes and the other effects stay as they are.",
-	"modulation": "LFOs, ramps and how strongly things move stay as they are.",
+	"modulation": "Every LFO, ramp and other source that is no envelope, and how strongly it moves things, stays.",
 }
 
 var amount_slider := HSlider.new()
@@ -34,10 +34,12 @@ var buttons: Array[Button] = []
 
 var _sounds: Array[Resource] = []
 var _images: Array[Image] = []
+var _same: Array[bool] = [] # A plain copy of the middle.
 var _history: Array[Dictionary] = []
 var _heard: Array[int] = [] # The last two cells heard, for Mix.
 var _selected := _MIDDLE
 var _seed := 0
+var _last_seed := 0 # The highest used: Back does not lead to old ones again.
 var _batch_amount := 0.25
 var _batch_locks := PackedStringArray()
 var _job: _Job
@@ -52,6 +54,7 @@ func _init() -> void:
 	name = "Variations"
 	_sounds.resize(9)
 	_images.resize(9)
+	_same.resize(9)
 	var top := HBoxContainer.new()
 	var label := Label.new()
 	label.text = "How different"
@@ -128,6 +131,7 @@ func open(sound: Resource, use_refusal: String = "") -> void:
 	_heard.clear()
 	_sounds.fill(null)
 	_images.fill(null)
+	_same.fill(false)
 	_use_refusal = use_refusal
 	var config := sound as SynthConfiguration
 	var recipe := sound as SynthSfxRecipe
@@ -141,6 +145,7 @@ func open(sound: Resource, use_refusal: String = "") -> void:
 		_sounds[_MIDDLE] = _Walk.copy(sound)
 	_selected = _MIDDLE
 	_seed = randi() % 100000
+	_last_seed = _seed
 	_batch(null)
 	status.text = use_refusal if playable else "This has no sound to vary."
 
@@ -149,7 +154,7 @@ func new_eight() -> void:
 	if _sounds[_MIDDLE] == null:
 		return
 	_remember()
-	_seed += 1
+	_next_seed()
 	_clear_around()
 	_batch(null)
 
@@ -164,10 +169,11 @@ func make_middle(cell: int) -> void:
 		return
 	_remember()
 	var image := _images[cell]
-	_seed += 1
+	_next_seed()
 	_clear_around()
 	_sounds[_MIDDLE] = sound
 	_images[_MIDDLE] = image
+	_same[_MIDDLE] = false
 	_selected = _MIDDLE
 	_heard.clear()
 	_batch(null)
@@ -180,7 +186,7 @@ func mix() -> void:
 	var a := _sounds[_heard[0]]
 	var b := _sounds[_heard[1]]
 	_remember()
-	_seed += 1
+	_next_seed()
 	_sounds.fill(null)
 	_images.fill(null)
 	_selected = _MIDDLE
@@ -198,6 +204,7 @@ func back() -> void:
 	_cancel()
 	var state: Dictionary = _history.pop_back()
 	_sounds.assign(state.sounds)
+	_same.assign(state.same)
 	_images.assign(state.images)
 	_seed = state.seed
 	_batch_amount = state.amount
@@ -256,10 +263,16 @@ func _emit_selected(to: Signal) -> void:
 
 
 func _remember() -> void:
-	_history.append({"sounds": _sounds.duplicate(), "images": _images.duplicate(), "seed": _seed,
+	_history.append({"sounds": _sounds.duplicate(), "images": _images.duplicate(), "same": _same.duplicate(),
+			"seed": _seed,
 			"amount": _batch_amount, "locks": _batch_locks})
 	if _history.size() > _HISTORY:
 		_history.pop_front()
+
+
+func _next_seed() -> void:
+	_last_seed += 1
+	_seed = _last_seed
 
 
 func _clear_around() -> void:
@@ -327,6 +340,7 @@ func _process(_delta: float) -> void:
 		var cell: int = entry[0]
 		_sounds[cell] = entry[1]
 		_images[cell] = entry[2]
+		_same[cell] = entry[3]
 	if completed:
 		WorkerThreadPool.wait_for_task_completion(_task)
 		_task = -1
@@ -353,7 +367,13 @@ func _refresh() -> void:
 		var title := "Your sound" if _history.is_empty() else "Middle"
 		if i != _MIDDLE:
 			title = str(i + 1 if i < _MIDDLE else i)
-		button.text = title if _sounds[i] != null else title + " ..."
+		if _sounds[i] == null:
+			title += " ..."
+		elif _same[i] and i != _MIDDLE:
+			title += " (same)"
+		button.text = title
+		button.tooltip_text = "Nothing usable was found here: this is the middle again." \
+				if _same[i] and i != _MIDDLE else ""
 		var image := _images[i]
 		button.icon = ImageTexture.create_from_image(image) if image != null else null
 		button.disabled = _sounds[i] == null

@@ -10,7 +10,8 @@ extends RefCounted
 ## var relative := SynthSoundMutator.mutate(blade, 0.25, 7)
 ## $AudioSynthPlayer.configuration = relative
 ## [/codeblock]
-## The same sound, amount, seed, locks and engine give the same result. The sound
+## The same sound, amount, seed, locks and engine give the same result (an [LFO] with
+## the noise wave is random each time, so sounds with one may not repeat). The sound
 ## given is never changed, and the result shares no setting with it (a [Curve] in a
 ## file of its own is shared). Every result is rendered to check it and to bring its
 ## loudness close to the original's, which takes a moment: make them while loading
@@ -18,16 +19,23 @@ extends RefCounted
 ##
 ## [b]Locks[/b] are groups of settings to leave exactly as they are:
 ## [code]"pitch"[/code], [code]"tone"[/code] (waveforms and the engine's settings),
-## [code]"envelope"[/code], [code]"effects"[/code] and [code]"modulation"[/code].
+## [code]"envelope"[/code] (every envelope, on pitch and effects too),
+## [code]"effects"[/code] and [code]"modulation"[/code] (every LFO, ramp and other source
+## that is no envelope, and how strongly it moves things, wherever it is).
 
 const LOCKS: Array[String] = ["pitch", "tone", "envelope", "effects", "modulation"]
 ## The loudness of a result is at most this far from the original's, in dB.
-const LEVEL_TOLERANCE_DB: float = 1.5
+const LEVEL_TOLERANCE_DB: float = 2.0
 
 const _Thumbnail := preload("../thumbnails/sound_thumbnail.gd")
 const _Walk := preload("variation_walk.gd")
 const _ATTEMPTS := 6
-const _RATE := 22050
+# Loudness is set at the first rate and checked at the second: the two a game plays
+# at, so that a resonance high up is heard by the check too.
+const _RATE := 44100
+const _HIGH_RATE := 48000
+# Tighter than the tolerance, to leave room for the second rate.
+const _AIM_DB := 1.5
 # A measuring render repeats its noise with this seed.
 const _MEASURE_SEED := 1234
 
@@ -50,13 +58,13 @@ static func mutate(sound: SynthConfiguration, amount: float, mutation_seed: int,
 	var by := clampf(amount, 0.0, 1.0) if is_finite(amount) else 0.0
 	if by == 0.0:
 		return copy(sound)
-	var reference := measure(sound)
+	var reference := _reference(sound)
 	for attempt in _ATTEMPTS:
 		# The last tries stay closer, so that a delicate sound still gets a relative.
 		var strength := by * (1.0 if attempt < 3 else 1.0 - 0.25 * (attempt - 2))
 		var out := copy(sound)
 		_Walk.mutate(out, strength, [mutation_seed, attempt], locks)
-		if reference.is_empty() or _level(out, reference):
+		if reference.is_empty() or _level(out, reference, locks):
 			out.set_meta("synth_variation", {"seed": mutation_seed, "amount": by})
 			return out
 	push_warning("SynthSoundMutator: no usable variation at seed %d; this is a copy." % mutation_seed)
@@ -72,12 +80,12 @@ static func cross(a: SynthConfiguration, b: SynthConfiguration, cross_seed: int,
 	if a == null or b == null or a.get_class() != b.get_class() or a.create_engine() == null:
 		push_warning("SynthSoundMutator: cross() needs two sounds of the same class.")
 		return null
-	var reference := measure(a)
+	var reference := _reference(a)
 	var other := copy(b)
 	for attempt in _ATTEMPTS:
 		var out := copy(a)
 		_Walk.cross(out, other, [cross_seed, attempt], locks)
-		if reference.is_empty() or _level(out, reference):
+		if reference.is_empty() or _level(out, reference, locks):
 			out.set_meta("synth_variation", {"seed": cross_seed, "cross": true})
 			return out
 	push_warning("SynthSoundMutator: no usable mix at seed %d; this is a copy of the first." % cross_seed)
@@ -88,13 +96,13 @@ static func cross(a: SynthConfiguration, b: SynthConfiguration, cross_seed: int,
 ## with [code]level[/code] (the loudest 50 ms, dB RMS), [code]peak[/code] (dB) and
 ## [code]tail[/code] (the last 100 ms of the render, dB under the peak). Empty when
 ## the sound is silent or renders bad samples.
-static func measure(sound: SynthConfiguration) -> Dictionary:
+static func measure(sound: SynthConfiguration, sample_rate: int = _RATE) -> Dictionary:
 	var probe := copy(sound)
 	_seed_noise(probe)
 	var span := _Thumbnail.times(probe)
 	var frames := SynthOfflineRenderer.render_note_stereo(probe, _Thumbnail.note_of(probe), 1.0,
-			span.x + 1.0, span.y, _RATE)
-	var window := _RATE / 20
+			span.x + 1.0, span.y, sample_rate)
+	var window := sample_rate / 20
 	var powers := PackedFloat32Array()
 	powers.resize(frames.size())
 	var peak := 0.0
@@ -113,7 +121,7 @@ static func measure(sound: SynthConfiguration) -> Dictionary:
 	if peak < 0.001:
 		return {}
 	var last := 0.0
-	var count := mini(_RATE / 10, frames.size())
+	var count := mini(sample_rate / 10, frames.size())
 	for i in range(frames.size() - count, frames.size()):
 		last += powers[i]
 	return {
@@ -137,11 +145,24 @@ static func _seed_noise(sound: SynthConfiguration) -> void:
 				_seed_noise(layer.configuration)
 
 
+# The loudness at both rates.
+static func _reference(sound: SynthConfiguration) -> Dictionary:
+	var out := measure(sound)
+	if not out.is_empty():
+		out.high = measure(sound, _HIGH_RATE)
+	return out
+
+
+# Never above full scale, also if the original is.
+static func _ceiling(levels: Dictionary) -> float:
+	return clampf(levels.peak, -0.2, -0.1)
+
+
 # Brings the loudness of sound to the reference's: by headroom_db, which is one
 # number in a saved file, and by the amplitude only where that is not enough.
 # False if the sound cannot be used.
-static func _level(sound: SynthConfiguration, reference: Dictionary) -> bool:
-	var ceiling := maxf(reference.peak, -0.2)
+static func _level(sound: SynthConfiguration, reference: Dictionary, locks: PackedStringArray = []) -> bool:
+	var ceiling := _ceiling(reference)
 	var levels := measure(sound)
 	for pass_number in 3:
 		if levels.is_empty() or levels.level < reference.level - 30.0:
@@ -150,16 +171,19 @@ static func _level(sound: SynthConfiguration, reference: Dictionary) -> bool:
 			return false # It goes on where the original ends.
 		var off: float = reference.level - levels.level
 		var gain := minf(off, ceiling - levels.peak)
-		if absf(off) <= LEVEL_TOLERANCE_DB and levels.peak <= ceiling + 0.05:
-			return true
-		if pass_number == 2 or absf(off - gain) > LEVEL_TOLERANCE_DB:
+		if absf(off) <= _AIM_DB and levels.peak <= ceiling:
+			var high := measure(sound, _HIGH_RATE)
+			return not high.is_empty() and not reference.high.is_empty() \
+					and absf(high.level - reference.high.level) <= LEVEL_TOLERANCE_DB \
+					and high.peak <= _ceiling(reference.high)
+		if pass_number == 2 or absf(off - gain) > _AIM_DB:
 			return false
-		_apply_gain(sound, gain)
+		_apply_gain(sound, gain, locks)
 		levels = measure(sound)
 	return false
 
 
-static func _apply_gain(sound: SynthConfiguration, gain_db: float) -> void:
+static func _apply_gain(sound: SynthConfiguration, gain_db: float, locks: PackedStringArray) -> void:
 	# Turning up takes back headroom first.
 	var headroom := clampf(snappedf(sound.headroom_db - gain_db, 0.1), 0.0, 24.0)
 	var rest := gain_db - (sound.headroom_db - headroom)
@@ -177,5 +201,6 @@ static func _apply_gain(sound: SynthConfiguration, gain_db: float) -> void:
 	var factor := db_to_linear(rest)
 	if amplitude.mod_type != 2: # Absolute: the base value is not heard.
 		amplitude.base_value = minf(amplitude.base_value * factor, amplitude.mod_max)
-	if amplitude.source != null and amplitude.mod_type != 1: # Multiplicative.
+	var kept := "modulation" in locks and not (amplitude.source is ADSR or amplitude.source is SynthCurveModSource)
+	if amplitude.source != null and not kept and amplitude.mod_type != 1: # Multiplicative.
 		amplitude.mod_amount = minf(amplitude.mod_amount * factor, amplitude.mod_max)

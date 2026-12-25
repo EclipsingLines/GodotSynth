@@ -14,7 +14,9 @@ const _SHIFTS: Array[float] = [-12.0, -7.0, 7.0, 12.0]
 # The level of a sound is set apart (see SynthSoundMutator).
 const _LEVELS: Array[String] = ["seed", "output_gain", "gain_db", "level", "makeup"]
 const _ENVELOPE_PARAMETERS: Array[String] = ["decay", "release"]
-const _PITCH_PARAMETERS: Array[String] = ["pitch", "chord_type", "inversion"]
+# The note of a sound and what is tuned against it: semitones, cents and chord steps.
+const _TUNED: Array[String] = ["pitch", "chord_type", "inversion", "transpose", "fine", "detune",
+		"unison_detune"]
 
 
 # --- Copying -----------------------------------------------------------------
@@ -96,7 +98,7 @@ static func mutate(sound: SynthConfiguration, by: float, salt: Array, locks: Pac
 	if by >= 0.7 and rng.randf() < (by - 0.6):
 		shift = _SHIFTS[rng.randi() % _SHIFTS.size()]
 	for item: Dictionary in items(sound):
-		if item.group not in locks:
+		if item.rule != "parameter" and not _locked(item.groups, locks):
 			_move(item, by, _rng(salt, item.draw), shift)
 
 
@@ -107,7 +109,14 @@ static func cross(out: SynthConfiguration, other: SynthConfiguration, salt: Arra
 		others[item.key] = item
 	for item: Dictionary in items(out):
 		# The note stays that of the first sound.
-		if item.group in locks or item.rule == "transpose" or not others.has(item.key):
+		if item.rule == "transpose" or not others.has(item.key):
+			continue
+		if item.rule == "parameter":
+			_cross_parameter(item, others[item.key].object, _rng(salt, item.unit).randf(), locks)
+			continue
+		# Parameters and their sources are mixed whole, above.
+		if item.object is ModulatedParameter or item.object is ModulationSource \
+				or _locked(item.groups, locks):
 			continue
 		var draw := _rng(salt, item.unit).randf()
 		if draw < 0.4:
@@ -117,6 +126,70 @@ static func cross(out: SynthConfiguration, other: SynthConfiguration, salt: Arra
 		if draw >= 0.8 and mine is float:
 			theirs = lerpf(mine, theirs, 0.5)
 		item.object.set(item.property, theirs)
+
+
+static func _locked(groups: Array, locks: PackedStringArray) -> bool:
+	return groups.any(func(group: String) -> bool: return group in locks)
+
+
+# A source, its depth, type and range mean something only together, so they come
+# from one parent. Only the base values of two alike parameters are blended.
+static func _cross_parameter(item: Dictionary, theirs: ModulatedParameter, draw: float,
+		locks: PackedStringArray) -> void:
+	var mine: ModulatedParameter = item.object
+	if draw < 0.4 or _locked(item.groups, locks):
+		return
+	var tuned: bool = item.name in _TUNED
+	if draw >= 0.8:
+		if not tuned and item.name != "amplitude" and mine.mod_type == theirs.mod_type \
+				and mine.mod_min == theirs.mod_min and mine.mod_max == theirs.mod_max:
+			mine.base_value = lerpf(mine.base_value, theirs.base_value, 0.5)
+		return
+	for source: ModulationSource in [mine.source, theirs.source]:
+		# A macro belongs to its own sound.
+		if source is SynthMacroModSource or source != null and _kind(source) in locks:
+			if not tuned and mine.source == null and theirs.source == null:
+				mine.base_value = theirs.base_value
+			return
+	if tuned and not (_settles_on_base(mine) and _settles_on_base(theirs)
+			and mine.base_value >= theirs.mod_min and mine.base_value <= theirs.mod_max):
+		return
+	mine.mod_min = theirs.mod_min
+	mine.mod_max = theirs.mod_max
+	mine.mod_type = theirs.mod_type
+	mine.invert_mod = theirs.invert_mod
+	mine.mod_amount = theirs.mod_amount
+	mine.source = copy(theirs.source)
+	if not tuned:
+		mine.base_value = theirs.base_value
+
+
+static func _kind(source: ModulationSource) -> String:
+	if source is ADSR or source is SynthCurveModSource and not source.loop:
+		return "envelope"
+	return "modulation"
+
+
+# Whether what a source adds to a pitch is gone once it has run its course, so that
+# its depth can be changed without changing the note that is settled on.
+static func _settles_on_base(parameter: ModulatedParameter) -> bool:
+	var source := parameter.source
+	if source == null:
+		return true
+	var held := 1.0 # Steps, chance, the keyboard: whatever they give is a note.
+	if source is ADSR:
+		held = source.sustain_level
+	elif source is NoteDurationModSource:
+		held = source.min_value if source.invert else source.max_value
+	elif source is SynthCurveModSource and not source.loop:
+		held = source.curve.sample(1.0) if source.curve != null else 0.0
+	elif source is LFO:
+		held = 0.0 # It swings around the note.
+	if parameter.invert_mod:
+		held = 1.0 - held
+	if parameter.mod_type == 3: # Gate.
+		return held <= 0.5
+	return is_zero_approx(held) or parameter.mod_amount == 0.0
 
 
 static func _rng(salt: Array, key: String) -> RandomNumberGenerator:
@@ -167,20 +240,28 @@ static func _within(wanted: float, value: float, item: Dictionary) -> float:
 static func items(sound: SynthConfiguration) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	_sound_items(sound, "", out, {}, true)
-	return out
+	# The level an envelope holds is part of the note where it moves a pitch.
+	var pinned := {}
+	for item: Dictionary in out:
+		if item.rule == "parameter" and item.name in _TUNED and item.object.source != null:
+			pinned[item.object.source] = true
+	return out.filter(func(item: Dictionary) -> bool:
+		return item.rule != "sustain" or not pinned.has(item.object))
 
 
 static func _add(out: Array[Dictionary], unit: String, object: Object, property: String, group: String,
-		rule: String, low: float = 0.0, high: float = 0.0, span: float = 0.0, draw: String = "") -> void:
+		rule: String, low: float = 0.0, high: float = 0.0, span: float = 0.0, draw: String = "",
+		also: String = "") -> void:
 	var key := unit + "." + property
 	out.append({"key": key, "unit": unit, "draw": draw if not draw.is_empty() else key,
-			"object": object, "property": property, "group": group, "rule": rule,
+			"object": object, "property": property,
+			"groups": [group] if also.is_empty() else [group, also], "rule": rule,
 			"low": low, "high": high, "span": span})
 
 
 static func _choice(out: Array[Dictionary], unit: String, object: Object, property: String,
-		group: String, pool: Array[int], chance: float) -> void:
-	_add(out, unit, object, property, group, "choice", 0.0, 0.0, chance)
+		group: String, pool: Array[int], chance: float, also: String = "") -> void:
+	_add(out, unit, object, property, group, "choice", 0.0, 0.0, chance, "", also)
 	out.back().pool = pool
 
 
@@ -218,8 +299,6 @@ static func _sound_items(sound: SynthConfiguration, path: String, out: Array[Dic
 			var at := "%s/layer%d of %d" % [path, i, layers.size()]
 			_add(out, at + "/volume", layer, "volume_db", "tone", "linear", -60.0, 6.0, 5.0)
 			_add(out, at + "/transpose", layer, "transpose", "pitch", "transpose", -48.0, 48.0)
-			if layer.detune != 0.0:
-				_add(out, at + "/detune", layer, "detune", "pitch", "linear", -100.0, 100.0, 6.0)
 			_sound_items(layer.configuration, at + "/", out, seen, false)
 
 
@@ -246,30 +325,38 @@ static func _parameter_items(parameter: ModulatedParameter, name: String, path: 
 		return
 	seen[parameter] = true
 	var group := forced
-	if group.is_empty():
-		group = "pitch" if name in _PITCH_PARAMETERS else \
-				("envelope" if name in _ENVELOPE_PARAMETERS else "tone")
+	if name in _TUNED:
+		group = "pitch"
+	elif group.is_empty():
+		group = "envelope" if name in _ENVELOPE_PARAMETERS else "tone"
+	_add(out, path, parameter, "", group, "parameter")
+	out.back().name = name
+	var kind := _kind(parameter.source) if parameter.source != null else ""
+	# An LFO, a ramp and the like move things: their depth is kept by that lock too.
+	var moving := "modulation" if kind == "modulation" else ""
 	var absolute := parameter.source != null and parameter.mod_type == _ABSOLUTE
-	if name == "amplitude":
-		# Its envelope and tremolo are moved below; how loud is not.
-		pass
-	elif name == "pitch":
-		if top:
-			_add(out, path, parameter, "base_value", group, "transpose", parameter.mod_min, parameter.mod_max)
-		var reach := parameter.mod_max - parameter.mod_min
-		if parameter.source != null:
-			_add(out, path, parameter, "mod_amount", group, "interval", -reach, reach)
-	else:
+	if name in _TUNED:
+		# Tuned settings stay; only the whole sound moves, by its pitch.
+		if name == "pitch":
+			if top:
+				_add(out, path, parameter, "base_value", group, "transpose", parameter.mod_min, parameter.mod_max)
+			if parameter.source != null and _settles_on_base(parameter):
+				var reach := parameter.mod_max - parameter.mod_min
+				_add(out, path, parameter, "mod_amount", group, "interval", -reach, reach, 0.0, "", moving)
+	# The amplitude's envelope and tremolo are moved below; how loud is not.
+	elif name != "amplitude":
 		if not absolute:
 			_value_item(out, path, parameter, "base_value", name, group)
 		if parameter.source != null:
 			var amount_group := group if forced != "" or absolute else "modulation"
 			if absolute:
 				_value_item(out, path, parameter, "mod_amount", name, amount_group)
+				if not moving.is_empty() and out.back().property == "mod_amount":
+					out.back().groups.append(moving)
 			else:
 				var reach := maxf(parameter.mod_max - parameter.mod_min, absf(parameter.mod_amount))
-				_add(out, path, parameter, "mod_amount", amount_group, "ratio", -reach, reach, 3.0)
-	_source_items(parameter.source, path + "/source", forced if forced != "" else group, out, seen)
+				_add(out, path, parameter, "mod_amount", amount_group, "ratio", -reach, reach, 3.0, "", moving)
+	_source_items(parameter.source, path + "/source", group if group == "pitch" else forced, out, seen)
 
 
 static func _value_item(out: Array[Dictionary], path: String, parameter: ModulatedParameter,
@@ -296,28 +383,29 @@ static func _value_item(out: Array[Dictionary], path: String, parameter: Modulat
 		_add(out, path, parameter, property, group, "linear", low, high, 0.5 * range_size)
 
 
-static func _source_items(source: ModulationSource, path: String, group: String,
+# forced is the group of the parameter it moves, where that has a lock of its own
+# ("pitch", "effects"): the source is then kept by that one and by its kind's.
+static func _source_items(source: ModulationSource, path: String, forced: String,
 		out: Array[Dictionary], seen: Dictionary) -> void:
 	if source == null or seen.has(source):
 		return
 	seen[source] = true
 	path += "/" + source.get_class()
-	var fixed := group in ["pitch", "effects"]
-	var envelope := group if fixed else "envelope"
-	var movement := group if fixed else "modulation"
+	var group := forced if not forced.is_empty() else _kind(source)
+	var also := _kind(source) if not forced.is_empty() else ""
 	if source is ADSR:
-		_add(out, path, source, "attack", envelope, "ratio", 0.0005, 5.0, 6.0)
-		_add(out, path, source, "decay", envelope, "ratio", 0.005, 8.0, 4.0)
-		_add(out, path, source, "release", envelope, "ratio", 0.005, 8.0, 4.0)
-		_add(out, path, source, "sustain_level", envelope, "sustain", 0.0, 1.0)
+		_add(out, path, source, "attack", group, "ratio", 0.0005, 5.0, 6.0, "", also)
+		_add(out, path, source, "decay", group, "ratio", 0.005, 8.0, 4.0, "", also)
+		_add(out, path, source, "release", group, "ratio", 0.005, 8.0, 4.0, "", also)
+		_add(out, path, source, "sustain_level", group, "sustain", 0.0, 1.0, 0.0, "", also)
 	elif source is SynthCurveModSource:
-		_add(out, path, source, "duration", envelope, "ratio", 0.01, 10.0, 3.0)
+		_add(out, path, source, "duration", group, "ratio", 0.01, 10.0, 3.0, "", also)
 	elif source is LFO:
-		_add(out, path, source, "rate", movement, "ratio", 0.02, 40.0, 4.0)
-		_choice(out, path, source, "wave_type", movement, _LFO_WAVES, 0.5)
+		_add(out, path, source, "rate", group, "ratio", 0.02, 40.0, 4.0, "", also)
+		_choice(out, path, source, "wave_type", group, _LFO_WAVES, 0.5, also)
 	elif source is NoteDurationModSource:
 		# One draw for both, so that a ramp keeps its shape.
-		_add(out, path, source, "attack_time", movement, "ratio", 0.001, 30.0, 3.0, path)
-		_add(out, path, source, "max_time", movement, "ratio", 0.001, 30.0, 3.0, path)
+		_add(out, path, source, "attack_time", group, "ratio", 0.001, 30.0, 3.0, path, also)
+		_add(out, path, source, "max_time", group, "ratio", 0.001, 30.0, 3.0, path, also)
 	elif source is SynthStepModSource or source is SynthRandomModSource:
-		_add(out, path, source, "rate", movement, "ratio", 0.02, 100.0, 3.0)
+		_add(out, path, source, "rate", group, "ratio", 0.02, 100.0, 3.0, "", also)

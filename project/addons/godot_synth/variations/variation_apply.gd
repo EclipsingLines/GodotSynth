@@ -32,15 +32,12 @@ static func steps(target: Resource, variant: Resource) -> Array[Dictionary]:
 			continue
 		var value: Variant = from.get(name)
 		var old: Variant = target.get(name)
-		# A missing object cannot be put back by a setter that ignores null.
-		if value == null or info.type == TYPE_OBJECT and old == null and name != "effect_chain" \
-				and name != "master_effect_chain" and name != "layer" and name != "configuration":
-			continue
-		if typeof(value) != typeof(old) or value != old:
+		# Null too: what was added since the sound was opened goes.
+		if (typeof(value) != typeof(old) or value != old) and not _same_file(old, value):
 			out.append({"method": "set", "do": [name, value], "undo": [name, old]})
 	for name: String in parameters:
 		var value: ModulatedParameter = from.call("get_parameter", name)
-		if value != null:
+		if value != null and not _same_file(parameters[name], value):
 			out.append({"method": "set_parameter", "do": [name, value], "undo": [name, parameters[name]]})
 	var metas: Array[StringName] = from.get_meta_list()
 	for name: StringName in target.get_meta_list():
@@ -52,6 +49,15 @@ static func steps(target: Resource, variant: Resource) -> Array[Dictionary]:
 		if typeof(value) != typeof(old) or value != old:
 			out.append({"method": "set_meta", "do": [name, value], "undo": [name, old]})
 	return out
+
+
+# Whether old lives in a file of its own and the new value says the same: the link
+# to the file is then kept.
+static func _same_file(old: Variant, value: Variant) -> bool:
+	if not old is Resource or not value is Resource:
+		return false
+	var path: String = old.resource_path
+	return not path.is_empty() and not "::" in path and describe(old) == describe(value)
 
 
 ## A text of everything in a sound, to see whether it was changed.

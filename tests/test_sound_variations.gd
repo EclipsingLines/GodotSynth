@@ -6,6 +6,7 @@ extends SceneTree
 const ADDON := "res://addons/godot_synth/"
 const Walk := preload("res://addons/godot_synth/variations/variation_walk.gd")
 const Apply := preload("res://addons/godot_synth/variations/variation_apply.gd")
+const Job := preload("res://addons/godot_synth/variations/variation_job.gd")
 const Panel_ := preload("res://addons/godot_synth/variations/variations_panel.gd")
 
 var failures := 0
@@ -20,11 +21,20 @@ func _run() -> void:
 	_test_basics()
 	_test_locks()
 	_test_tuning()
+	_test_tuned_effects()
+	_test_pitch_envelopes()
+	_test_modulation_lock()
+	_test_high_rates()
+	_test_cross_modulation()
+	_test_recipe_levels()
+	_test_guards()
+	_test_links()
 	_test_drum_model()
 	_test_cross()
 	_test_layers_and_macros()
 	_test_use()
 	await _test_panel()
+	await _test_panel_settings()
 	print("%d failure(s)" % failures)
 	quit(1 if failures > 0 else 0)
 
@@ -60,7 +70,6 @@ func _test_all_presets() -> void:
 	for name: String in names:
 		var sound := _sound(name)
 		var before := Apply.describe(sound)
-		var reference := SynthSoundMutator.measure(sound)
 		for i in 3:
 			var out := SynthSoundMutator.mutate(sound, [0.2, 0.5, 1.0][i], 11 + i)
 			total += 1
@@ -69,10 +78,11 @@ func _test_all_presets() -> void:
 				continue
 			if Apply.describe(out) == before:
 				same += 1
-			var levels := SynthSoundMutator.measure(out)
-			if levels.is_empty() or absf(levels.level - reference.level) > 2.0 \
-					or levels.peak > maxf(reference.peak, 0.0) + 0.1:
-				bad.append("%s %d %s / %s" % [name, i, levels, reference])
+			for rate: int in [44100, 48000]:
+				var was := SynthSoundMutator.measure(sound, rate)
+				var levels := SynthSoundMutator.measure(out, rate)
+				if levels.is_empty() or absf(levels.level - was.level) > 2.0 or levels.peak >= 0.0:
+					bad.append("%s %d %d %s / %s" % [name, i, rate, levels, was])
 		if Apply.describe(sound) != before:
 			changed.append(name)
 	_check("presets_found", names.size() >= 30, str(names.size()))
@@ -144,7 +154,9 @@ func _test_locks() -> void:
 					now[item.key] = item.object.get(item.property)
 				for item: Dictionary in Walk.items(sound):
 					var differs: bool = now.get(item.key) != item.object.get(item.property)
-					if item.group == lock:
+					if item.rule == "parameter":
+						continue
+					if lock in item.groups:
 						moved += int(differs)
 					else:
 						others += int(differs)
@@ -153,7 +165,8 @@ func _test_locks() -> void:
 	var groups := {}
 	for name: String in ["synth/unison_lead", "sfx/wind"]:
 		for item: Dictionary in Walk.items(_sound(name)):
-			groups[item.group] = true
+			for group: String in item.groups:
+				groups[group] = true
 	_check("all_groups_present", groups.size() == SynthSoundMutator.LOCKS.size(), str(groups.keys()))
 
 
@@ -366,3 +379,230 @@ func _test_panel() -> void:
 	panel.open(sound)
 	panel.free()
 	_check("panel_freed_while_busy", true)
+
+
+func _test_tuned_effects() -> void:
+	for name: String in ["synth/plucked_string", "struck/mallet"]:
+		var sound := _sound(name)
+		var moved := PackedStringArray()
+		var varied := 0
+		for amount: float in [0.25, 0.5, 1.0]:
+			for i in 8:
+				var locks := PackedStringArray(["pitch"] if i % 2 == 0 else [])
+				var out := SynthSoundMutator.mutate(sound, amount, i, locks)
+				varied += int(out.get_meta("synth_variation", {}).get("seed") == i)
+				for tuned: String in ["transpose", "fine"]:
+					if _string_value(out, tuned) != _string_value(sound, tuned):
+						moved.append("%s %s %d" % [tuned, amount, i])
+				var shift: float = out.get_parameter("pitch").base_value - sound.get_parameter("pitch").base_value
+				if shift != 0.0 and (amount < 0.7 or not locks.is_empty() or not absf(shift) in [7.0, 12.0]):
+					moved.append("pitch %s %d: %f" % [amount, i, shift])
+		_check("tuned_effects_keep_the_note_" + name.get_file(), moved.is_empty(), str(moved))
+		_check("tuned_effects_still_vary_" + name.get_file(), varied >= 18, "%d of 24" % varied)
+
+
+func _string_value(sound: SynthConfiguration, parameter: String) -> float:
+	for effect: SynthAudioEffect in sound.effect_chain.get_effects():
+		if effect is SynthStringResonator:
+			return effect.get_parameter(parameter).base_value
+	return NAN
+
+
+# The pitch a held note has settled on, from 1.6 s on.
+func _settled(sound: SynthConfiguration) -> float:
+	var samples := SynthOfflineRenderer.render_note(sound, 69, 1.0, 2.6, -1.0, 44100)
+	var first := 0.0
+	var last := 0.0
+	var count := -1
+	for i in range(70560, samples.size()):
+		if samples[i - 1] < 0.0 and samples[i] >= 0.0:
+			var at := i - 1 + samples[i - 1] / (samples[i - 1] - samples[i])
+			if count < 0:
+				first = at
+			count += 1
+			last = at
+	return count * 44100.0 / (last - first) if count > 0 else 0.0
+
+
+func _test_pitch_envelopes() -> void:
+	for scoop: float in [1.5, 2.0]:
+		var sound := VASynthConfiguration.new()
+		sound.set_meta("synth_note", 69)
+		var amplitude := ADSR.new()
+		amplitude.sustain_level = 0.8
+		sound.amplitude_modulation.source = amplitude
+		sound.amplitude_modulation.mod_type = 2
+		sound.amplitude_modulation.mod_amount = 0.5
+		var pitch := sound.get_parameter("pitch")
+		pitch.base_value = -scoop
+		pitch.source = ADSR.new()
+		pitch.source.sustain_level = 1.0
+		pitch.mod_amount = scoop
+		var worst := 0.0
+		for amount: float in [0.25, 0.5, 1.0]:
+			for i in 8:
+				var out := SynthSoundMutator.mutate(sound, amount, 20 + i, PackedStringArray(["tone"]))
+				var shift: float = out.get_parameter("pitch").base_value - pitch.base_value
+				worst = maxf(worst, absf(1200.0 * log(_settled(out) / 440.0) / log(2.0) - 100.0 * shift))
+		_check("pitch_envelope_settles_in_tune_%s" % scoop, worst < 3.0, "%.1f cents" % worst)
+
+
+func _test_modulation_lock() -> void:
+	var moved := PackedStringArray()
+	var envelopes := PackedStringArray()
+	var seen := 0
+	for name: String in _presets():
+		var sound := _sound(name)
+		for i in 3:
+			for lock: String in ["modulation", "envelope"]:
+				var out := Walk.copy(sound) as SynthConfiguration
+				Walk.mutate(out, 1.0, [i], PackedStringArray([lock]))
+				var theirs := {}
+				for item: Dictionary in Walk.items(out):
+					theirs[item.key] = item.object
+				for item: Dictionary in Walk.items(sound):
+					var source: ModulationSource = item.object.source if item.rule == "parameter" else null
+					if source == null:
+						continue
+					var other: ModulatedParameter = theirs[item.key]
+					if lock == "modulation" and not (source is ADSR):
+						seen += 1
+						if other.mod_amount != item.object.mod_amount or Apply.describe(other.source) != Apply.describe(source):
+							moved.append(name + " " + item.key)
+					elif lock == "envelope" and source is ADSR and Apply.describe(other.source) != Apply.describe(source):
+						envelopes.append(name + " " + item.key)
+	_check("modulation_lock_keeps_what_moves", moved.is_empty() and seen > 20, "%d %s" % [seen, moved])
+	_check("envelope_lock_keeps_every_envelope", envelopes.is_empty(), str(envelopes))
+
+
+func _test_high_rates() -> void:
+	var sound := _sound("drums/hi_hat")
+	var out := SynthSoundMutator.mutate(sound, 1.0, 4)
+	for rate: int in [44100, 48000]:
+		var a := SynthSoundMutator.measure(sound, rate)
+		var b := SynthSoundMutator.measure(out, rate)
+		_check("loud_resonance_is_caught_%d" % rate, absf(a.level - b.level) <= 2.0 and b.peak < 0.0, "%s %s" % [a, b])
+
+
+func _test_cross_modulation() -> void:
+	for pair: Array in [["synth/lead_synth", "drums/kick_drum"], ["synth/bowed_string", "sfx/water_drop"]]:
+		var a := _sound(pair[0])
+		var b := _sound(pair[1])
+		var wrong := PackedStringArray()
+		for i in 16:
+			var child := Walk.copy(a) as SynthConfiguration
+			Walk.cross(child, Walk.copy(b), [i], PackedStringArray())
+			var mine := child.get_parameter("pitch")
+			if mine.base_value != a.get_parameter("pitch").base_value:
+				wrong.append("base %d" % i)
+			if _modulation(mine) != _modulation(a.get_parameter("pitch")) \
+					and _modulation(mine) != _modulation(b.get_parameter("pitch")):
+				wrong.append("%d: %s" % [i, _modulation(mine)])
+		_check("cross_keeps_a_depth_with_its_source_" + pair[1].get_file(), wrong.is_empty(), str(wrong))
+
+
+func _modulation(parameter: ModulatedParameter) -> String:
+	return "%s %f %d %s" % [Apply.describe(parameter.source), parameter.mod_amount, parameter.mod_type, parameter.invert_mod]
+
+
+func _test_recipe_levels() -> void:
+	var off := PackedStringArray()
+	var copies := 0
+	for name: String in ["coin", "laser", "switch", "explosion"]:
+		var recipe := Walk.copy(load(ADDON + "sfx/recipes/%s.tres" % name)) as SynthSfxRecipe
+		for part: SynthSfxRecipe in recipe.parts():
+			part.volume_db -= 12.0
+		for i in 3:
+			var out: SynthSfxRecipe = Job.relative_recipe(recipe, 0.3, i)
+			copies += int(not out.has_meta("synth_variation"))
+			for rate: int in [44100, 48000]:
+				var a: Dictionary = Job._recipe_levels(recipe, rate)
+				var b: Dictionary = Job._recipe_levels(out, rate)
+				if absf(a.level - b.level) > 2.0 or b.peak >= 0.0:
+					off.append("%s %d %d: %.1f" % [name, i, rate, b.level - a.level])
+	_check("recipe_relatives_keep_its_loudness", off.is_empty() and copies <= 2, "%d copies %s" % [copies, off])
+
+
+func _test_guards() -> void:
+	# A delay's feedback stays clear of the limit.
+	var sound := _sound("synth/bass").duplicate(true) as SynthConfiguration
+	var delay := DelayEffect.new()
+	delay.feedback_parameter.base_value = 0.6
+	var chain := EffectChain.new()
+	chain.add_effect(delay)
+	sound.effect_chain = chain
+	var most := 0.0
+	for i in 60:
+		var out := Walk.copy(sound) as SynthConfiguration
+		Walk.mutate(out, 1.0, [i], PackedStringArray())
+		most = maxf(most, out.effect_chain.get_effects()[0].get_parameter("feedback").base_value)
+	var limit := delay.feedback_parameter.mod_max
+	_check("feedback_stays_under_its_limit", most <= 0.85 * limit + 0.001 and most > 0.6, "%f of %f" % [most, limit])
+	# A relative that rings on where the original ends is not accepted.
+	var short := _sound("ui/ui_hover")
+	var reference: Dictionary = SynthSoundMutator._reference(short)
+	var endless := Walk.copy(short) as SynthConfiguration
+	var envelope := endless.get_parameter("amplitude").source as ADSR
+	envelope.sustain_level = 1.0
+	envelope.release = 8.0
+	_check("an_endless_relative_is_refused", not SynthSoundMutator._level(endless, reference))
+
+
+func _test_links() -> void:
+	var path := "user://variation_chain.tres"
+	ResourceSaver.save(Walk.copy(_sound("synth/bass").effect_chain), path)
+	var target := Walk.copy(_sound("synth/bass")) as SynthConfiguration
+	target.effect_chain = load(path)
+	for step: Dictionary in Apply.steps(target, Walk.copy(target)):
+		Callable(target, step.method).bindv(step.do).call()
+	_check("use_keeps_a_link_to_an_unchanged_file", target.effect_chain.resource_path == path)
+	var plain := Walk.copy(_sound("synth/bass")) as SynthConfiguration
+	plain.effect_chain = null
+	for step: Dictionary in Apply.steps(target, plain):
+		Callable(target, step.method).bindv(step.do).call()
+	_check("use_takes_away_what_was_added", target.effect_chain == null)
+	DirAccess.remove_absolute(path)
+
+
+func _test_panel_settings() -> void:
+	var panel := Panel_.new()
+	root.add_child(panel)
+	var sound := _sound("synth/bass")
+	panel.open(sound)
+	await _wait(panel)
+	panel.lock_boxes["envelope"].button_pressed = true
+	panel.lock_boxes["tone"].button_pressed = true
+	panel.amount_slider.value = 0.8
+	panel.new_eight()
+	await _wait(panel)
+	var broken := 0
+	var amounts := {}
+	var theirs := {}
+	for item: Dictionary in Walk.items(sound):
+		theirs[item.key] = item.object.get(item.property)
+	for i: int in [0, 1, 2, 3, 5, 6, 7, 8]:
+		var cell := panel.get_sound(i) as SynthConfiguration
+		amounts[cell.get_meta("synth_variation", {}).get("amount")] = true
+		for item: Dictionary in Walk.items(cell):
+			if item.rule != "parameter" and ("envelope" in item.groups or "tone" in item.groups):
+				broken += int(item.object.get(item.property) != theirs[item.key])
+	_check("panel_keep_boxes_reach_the_cells", broken == 0, str(broken))
+	_check("panel_slider_reaches_the_cells", amounts.keys() == [0.8], str(amounts.keys()))
+	# New eight after Back are new ones.
+	var second := Apply.describe(panel.get_sound(0))
+	panel.back()
+	await _wait(panel)
+	panel.new_eight()
+	await _wait(panel)
+	_check("panel_new_eight_after_back_is_new", Apply.describe(panel.get_sound(0)) != second)
+	# A grid left while it was being made is finished by Back.
+	panel.new_eight()
+	panel.new_eight()
+	panel.back()
+	await _wait(panel)
+	_check("panel_back_finishes_an_unfinished_grid", _filled(panel) == 9, str(_filled(panel)))
+	panel.new_eight()
+	var job: RefCounted = panel._job
+	OS.delay_msec(20) # The task is in its first cell.
+	panel.free()
+	_check("panel_freed_waits_for_its_task", job.returned)
