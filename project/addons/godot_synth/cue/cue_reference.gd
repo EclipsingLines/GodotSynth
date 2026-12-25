@@ -77,7 +77,7 @@ const SETTINGS: Dictionary = {
 		"help": "The key of the cue, or under a state's header of that state: what scale() without an argument and the game's sound effects use.",
 		"example": "key D:minor"},
 	"chords": {"statement": true, "form": "chords \"degrees\"",
-		"help": "The chords the game's sound effects can follow, as degrees of the key, at the top of the file or under a state's header.",
+		"help": "The chords that chord() and the game's sound effects follow, as degrees of the key, at the top of the file or under a state's header.",
 		"example": "chords \"<0 5 3 4>\""},
 	"when": {"statement": true, "form": "when param > number [for bars]: from -> to",
 		"help": "Switches state by itself when a param passes a limit (> or <). from may be * for any state. The first rule that applies wins.",

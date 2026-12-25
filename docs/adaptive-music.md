@@ -382,6 +382,33 @@ With cue files, pass the resource: `music.change_cue(preload("res://music/boss.c
 - The call makes the new cue's players, which takes a few milliseconds for each, more for a large cue. The running cue is kept fed meanwhile. Starting them also holds up the mixer for a moment (about 1 ms for 7 instruments, 5 to 8 ms for 42, on one test machine): try a very large cue on the slowest device you target.
 - `stop()`, `play()` and `load_cue()` drop a waiting change and whatever is still fading.
 
+## One progression for the whole cue
+
+Give the cue a key and chords, and write the parts with `chord()` or `voiced()` instead of note names. Change the `chords` line, and pad, arpeggio and bass all move with it. A state may have chords of its own.
+
+```cue
+tempo 96
+key D:minor
+chords "<0 5 2 6>"
+
+let pad = n("[0,1,2]").voiced().s("pad")
+let bass = n("0 ~ 0 2").chord().transpose(-12).s("bass")
+
+state explore:
+  pad
+  bass
+
+state combat:
+  chords "<0 6 5 6>"
+  pad
+  bass
+  n("0 1 2 3 2 1 2 1").chord().s("arp")
+
+transition * -> combat on bar
+```
+
+`n("0")` is the root of the chord, `1` the third, `2` the fifth. The sound effects of [section 9](#9-sound-effects-in-key-and-on-the-beat) with `"snap": "chord"` land on the same chord. See [Playing the chords](cue-language.html#playing-the-chords) for the rules.
+
 ## Ducking: music that pumps
 
 `duck` dips an instrument on every hit of another and lets it swell back. There is no compressor and no side-chain bus: the cue knows every hit before it sounds, so the dip starts on the hit's own frame, and an offline render is the same as live.

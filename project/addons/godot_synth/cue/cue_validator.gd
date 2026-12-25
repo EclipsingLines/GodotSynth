@@ -416,7 +416,17 @@ class _Run:
 						_check_chords(item["chords"])
 		any_key = any_key or file_key
 
-		var bare_lets: Dictionary = {}   # let -> its first scale() without an argument, or {}
+		var any_chords := file_chords != null
+		var state_chords: Dictionary = {}   # state -> whether it has chords of its own
+		for item: Variant in items:
+			if item is Dictionary and String(item.get("type", "")) == "state":
+				state_chords[String(item.get("name", ""))] = item.has("chords")
+				any_chords = any_chords or item.has("chords")
+
+		# Per need, let -> the first use of it that the let reads, or {}: "scale" is scale() without
+		# a scale, which needs a key; "chord" is chord() or voiced(), which needs a key too; "song"
+		# is one of those without a progression, which needs chords.
+		var uses := {"scale": {}, "chord": {}, "song": {}}
 		var reported: Dictionary = {}
 		for item: Variant in items:
 			if not (item is Dictionary):
@@ -424,17 +434,21 @@ class _Run:
 			var node: Dictionary = item
 			var roots: Array = []
 			var keyed := file_key
+			var chorded := file_chords != null
 			var where := "add key D:minor at the top of the file or under the state's header"
+			var chords_where := "add chords \"<0 5 3 4>\" at the top of the file or under the state's header"
 			match String(node.get("type", "")):
 				"let":
-					var bare := _bare_scale(node.get("expr"), bare_lets)
-					bare_lets[String(node.get("name", ""))] = bare
-					# With no key in the file at all, a let that nothing plays is wrong too.
-					if not any_key:
-						roots = [node.get("expr")]
+					for need: String in uses:
+						uses[need][String(node.get("name", ""))] = _first_use(node.get("expr"), uses[need], need)
+					# With none in the file at all, a let that nothing plays is wrong too.
+					keyed = any_key
+					chorded = any_chords
+					roots = [node.get("expr")]
 				"state":
 					var name := String(node.get("name", ""))
 					keyed = file_key or bool(keyed_states[name])
+					chorded = chorded or bool(state_chords[name])
 					roots = (node.get("layers", []) as Array).duplicate()
 					for block: Dictionary in node.get("blocks", []):
 						roots.append_array(block.get("lines", []))
@@ -447,36 +461,55 @@ class _Run:
 							_node_line(own), _node_col(own))
 				"stinger":
 					where = "a stinger plays in the file's key: add key D:minor at the top of the file"
+					chords_where = "a stinger needs the file's chords: add chords \"<0 5 3 4>\" at the top of the file"
 					roots = [node.get("expr")]
 				"transition":
-					keyed = file_key or bool(keyed_states.get(String(node.get("to", "")), false))
+					var to := String(node.get("to", ""))
+					keyed = file_key or bool(keyed_states.get(to, false))
+					chorded = chorded or bool(state_chords.get(to, false))
 					roots = [node.get("fill")]
-			if keyed:
-				continue
 			for root: Variant in roots:
-				var bare := _bare_scale(root, bare_lets)
-				if not bare.is_empty() and not reported.has(bare):
-					reported[bare] = true
-					_err("E_NO_KEY", "scale() without a scale needs a key: %s, or name the scale, as in scale(\"C:minor\")" % where,
-						_node_line(bare), _node_col(bare))
+				if not keyed:
+					var bare := _first_use(root, uses["scale"], "scale")
+					if not bare.is_empty() and not reported.has(bare):
+						reported[bare] = true
+						_err("E_NO_KEY", "scale() without a scale needs a key: %s, or name the scale, as in scale(\"C:minor\")" % where,
+							_node_line(bare), _node_col(bare))
+				if not chorded:
+					var song := _first_use(root, uses["song"], "song")
+					if not song.is_empty() and not reported.has(song):
+						reported[song] = true
+						var called := String(song.get("name", ""))
+						_err("E_NO_CHORDS", "%s() without a progression needs chords: %s, or give one, as in %s(\"<0 3 4>\")" % [called, chords_where, called],
+							_node_line(song), _node_col(song))
+				# Where there are chords without a key, the chords have said so already.
+				if not keyed:
+					var chord := _first_use(root, uses["chord"], "chord")
+					if not chord.is_empty() and not reported.has(chord) \
+							and not (chorded and (chord.get("args", []) as Array).is_empty()):
+						reported[chord] = true
+						_err("E_NO_KEY", "%s() needs a key: %s" % [chord.get("name", ""), where],
+							_node_line(chord), _node_col(chord))
 
-	# The first scale without an argument that an expression reads, itself or through a let, or {}.
-	func _bare_scale(node: Variant, bare_lets: Dictionary) -> Dictionary:
+	# The first call in an expression, itself or through a let, that needs what `need` names (see
+	# _check_keys), or {}.
+	func _first_use(node: Variant, lets_found: Dictionary, need: String) -> Dictionary:
 		if not (node is Dictionary):
 			return {}
 		var expr: Dictionary = node
 		var name := String(expr.get("name", ""))
-		if String(expr.get("type", "")) == "name":
-			if bare_lets.has(name):
-				return bare_lets[name]
-			return expr if name == "scale" else {}
-		if String(expr.get("type", "")) != "call":
+		var is_name := String(expr.get("type", "")) == "name"
+		if is_name and lets_found.has(name):
+			return lets_found[name]
+		if not is_name and String(expr.get("type", "")) != "call":
 			return {}
 		var args: Array = expr.get("args", [])
-		if name == "scale" and args.is_empty():
+		var wanted := name == "scale" and args.is_empty() if need == "scale" \
+				else CueLib.CHORD_METHODS.has(name) and (need == "chord" or args.is_empty())
+		if wanted:
 			return expr
 		for part: Variant in [expr.get("receiver")] + args:
-			var found := _bare_scale(part, bare_lets)
+			var found := _first_use(part, lets_found, need)
 			if not found.is_empty():
 				return found
 		return {}
@@ -859,13 +892,17 @@ class _Run:
 		return "unknown"
 
 	func _check_string_call(name: String, args: Array) -> void:
-		if name != "s" and name != "scale" and name != "game":
+		var chords := CueLib.CHORD_METHODS.has(name)
+		if name != "s" and name != "scale" and name != "game" and not chords:
 			return
 		for arg: Variant in args:
 			if not (arg is Dictionary):
 				continue
 			var string_node: Dictionary = arg
 			if String(string_node.get("type", "")) != "string":
+				continue
+			if chords:
+				_check_chord(string_node.get("mini"), string_node)
 				continue
 			var atoms: Array[Dictionary] = []
 			_pattern_atoms(string_node.get("mini"), atoms)
@@ -967,7 +1004,7 @@ class _Run:
 		_scan_n_scale(node, scan)
 		var first: Dictionary = scan["first"]
 		if not first.is_empty() and not bool(scan["scale"]):
-			_warn("W_N_WITHOUT_SCALE", "n() is used without scale()",
+			_warn("W_N_WITHOUT_SCALE", "n() is used without scale() or chord()",
 				_node_line(first), _node_col(first))
 
 	func _scan_n_scale(node: Variant, scan: Dictionary) -> void:
@@ -977,7 +1014,7 @@ class _Run:
 		if String(expr.get("type", "")) != "call":
 			return
 		var name := String(expr.get("name", ""))
-		if name == "scale":
+		if name == "scale" or CueLib.CHORD_METHODS.has(name):
 			scan["scale"] = true
 		if name == "n" and (scan["first"] as Dictionary).is_empty():
 			scan["first"] = expr

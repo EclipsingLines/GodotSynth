@@ -97,6 +97,10 @@ const FUNCTIONS: Dictionary = {
 		"help": "Reads the numbers as degrees of a root:mode scale, or with no argument of the state's key.", "example": "n(\"0 2 4\").scale(\"D:dorian\")"},
 	"transpose": {"kind": "method", "min_args": 1, "max_args": 1, "arg_kinds": ["numeric"],
 		"help": "Moves the notes by semitones.", "example": "note(\"c4 e4\").transpose(12)"},
+	"chord": {"kind": "method", "min_args": 0, "max_args": 1, "arg_kinds": ["string"],
+		"help": "Reads the numbers as notes of the chord playing, or of a progression given here: 0 root, 1 third, 2 fifth, 3 the root an octave up. Needs a key.", "example": "n(\"0 1 2 3\").chord(\"<0 3 4>\")"},
+	"voiced": {"kind": "method", "min_args": 0, "max_args": 1, "arg_kinds": ["string"],
+		"help": "Like chord(), with the chord's notes kept in the octave from the key's root up, so that changes move by small steps. Needs a key.", "example": "n(\"[0,1,2]\").voiced(\"<0 5 3 4>\")"},
 	"add": {"kind": "method", "min_args": 1, "max_args": 1, "arg_kinds": ["numeric"],
 		"help": "Adds to the numbers: scale degrees before scale(), semitones after it.", "example": "n(\"0 2 4\").add(\"<0 3>\").scale(\"C:minor\")"},
 	"gain": {"kind": "method", "min_args": 1, "max_args": 1, "arg_kinds": ["numeric"],
@@ -142,7 +146,14 @@ const CONTROL_METHODS: Array[String] = [
 
 ## Method names that stay free for a cue's own names, which could use them before the
 ## method existed.
-const FREE_NAMES: Array[String] = ["vowel"]
+const FREE_NAMES: Array[String] = ["vowel", "chord", "voiced"]
+
+## The methods that read the numbers as notes of a chord.
+const CHORD_METHODS: Array[String] = ["chord", "voiced"]
+
+## Where chord() reads from: the progression given to it, the chords of the state the line belongs
+## to, or, in a stinger, those of the state playing.
+enum ChordsOf { ARGUMENT, STATE, PLAYING }
 
 ## The margin of a layer without one, as a part of its param's range.
 const DEFAULT_MARGIN := 0.05
@@ -196,6 +207,7 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 
 	# "key" is the one in effect where an expression is compiled, what scale() without an argument
 	# reads. A let that reads it is "keyed": compiled once more for each other key it is used in.
+	# "chords" is the same for chord() without one, and a let that reads them is also "chorded".
 	var file_key := ""
 	var state_keys: Dictionary = {}
 	var file_chords: Variant = null
@@ -212,14 +224,24 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 			var own: Variant = item.get("key")
 			state_keys[String(item.get("name", ""))] = String(own["text"]) if own != null else file_key
 
-	var ctx := {"seed": seed_value, "site_counter": 0, "lets": {}, "errors": [],
-			"key": file_key, "keyed": false, "keyed_lets": {}}
 	var chords: Dictionary = {}   # state -> the pattern of its chords' degrees
 	var chord_sites := CHORD_SITES
 	var shared_chords: CuePattern = null
 	if file_chords != null:
 		chord_sites += 1
 		shared_chords = _chords(file_chords, seed_value, chord_sites)
+	for item: Variant in items:
+		if not (item is Dictionary) or String(item.get("type", "")) != "state":
+			continue
+		if (item as Dictionary).has("chords"):
+			chord_sites += 1
+			chords[String(item.get("name", ""))] = _chords(item["chords"], seed_value, chord_sites)
+		elif shared_chords != null:
+			chords[String(item.get("name", ""))] = shared_chords
+
+	var ctx := {"seed": seed_value, "site_counter": 0, "lets": {}, "errors": [],
+			"key": file_key, "chords": shared_chords, "stinger": false,
+			"keyed": false, "chorded": false, "keyed_lets": {}}
 	var lets: Dictionary = {}
 	var states: Dictionary = {}
 	var named: Dictionary = {}   # state -> Array of its named layers
@@ -252,9 +274,12 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 				var name := String(node.get("name", ""))
 				var first_site := int(ctx["site_counter"])
 				ctx["keyed"] = false
+				ctx["chorded"] = false
 				var value := _eval(node.get("expr", {}), ctx)
 				if ctx["keyed"]:
-					ctx["keyed_lets"][name] = {"node": node.get("expr", {}), "site": first_site, "by_key": {file_key: value}}
+					var keyed := {"node": node.get("expr", {}), "site": first_site, "chorded": ctx["chorded"], "by_key": {}}
+					keyed["by_key"][_let_variant(keyed, ctx)] = value
+					ctx["keyed_lets"][name] = keyed
 				ctx["lets"][name] = value
 				lets[name] = value
 			"param":
@@ -266,11 +291,7 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 			"state":
 				var name := String(node.get("name", ""))
 				ctx["key"] = state_keys[name]
-				if node.has("chords"):
-					chord_sites += 1
-					chords[name] = _chords(node["chords"], seed_value, chord_sites)
-				elif shared_chords != null:
-					chords[name] = shared_chords
+				ctx["chords"] = chords.get(name)
 				states[name] = _layer_stack(node.get("layers", []), ctx)
 				if node.has("hold"):
 					holds[name] = float(node["hold"])
@@ -299,9 +320,12 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 						"pattern": _layer_stack(section["lines"], ctx),
 					}
 				ctx["key"] = file_key
+				ctx["chords"] = shared_chords
 			"stinger":
 				var name := String(node.get("name", ""))
+				ctx["stinger"] = true
 				var pattern := _eval(node.get("expr", {}), ctx)
+				ctx["stinger"] = false
 				if not (pattern is CuePattern):
 					_error(ctx, node.get("expr"), "E_KIND", "stinger must be a pattern")
 					pattern = CuePattern.silence()
@@ -316,8 +340,10 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 				if fill_node != null:
 					# A fill is heard from the switch on: it plays in the key of where it leads.
 					ctx["key"] = state_keys.get(String(node.get("to", "")), file_key)
+					ctx["chords"] = chords.get(String(node.get("to", "")), shared_chords)
 					fill = _eval(fill_node, ctx)
 					ctx["key"] = file_key
+					ctx["chords"] = shared_chords
 					if not (fill is CuePattern):
 						_error(ctx, fill_node, "E_KIND", "transition fill must be a pattern")
 						fill = null
@@ -453,6 +479,13 @@ static func _eval(node: Variant, ctx: Dictionary) -> Variant:
 			_error(ctx, expr, "E_KIND", "unsupported expression")
 			return CuePattern.silence()
 
+# What a keyed let was compiled for, where `ctx` uses it.
+static func _let_variant(keyed: Dictionary, ctx: Dictionary) -> String:
+	var chords: CuePattern = ctx["chords"]
+	if not keyed["chorded"] or chords == null:
+		return ctx["key"]
+	return "%s %d %s" % [ctx["key"], chords.get_instance_id(), ctx["stinger"]]
+
 static func _eval_name(node: Dictionary, ctx: Dictionary) -> Variant:
 	var name := String(node.get("name", ""))
 	var let_value: Dictionary = ctx["lets"]
@@ -461,8 +494,10 @@ static func _eval_name(node: Dictionary, ctx: Dictionary) -> Variant:
 		if keyed == null:
 			return let_value[name]
 		ctx["keyed"] = true
+		if keyed["chorded"]:
+			ctx["chorded"] = true
 		var by_key: Dictionary = keyed["by_key"]
-		var key: String = ctx["key"]
+		var key := _let_variant(keyed, ctx)
 		if not by_key.has(key):
 			# Compiled again from the same random site, so that only the notes differ.
 			var site := int(ctx["site_counter"])
@@ -507,6 +542,16 @@ static func _eval_call(node: Dictionary, ctx: Dictionary) -> Variant:
 		_next_site(ctx)
 		ctx["keyed"] = true
 		argv = [CuePattern.pure(ctx["key"])]
+	elif CHORD_METHODS.has(name):
+		# Taken now: ctx goes on to other states, and this may be a transform applied later.
+		ctx["keyed"] = true
+		if count == 0:
+			ctx["chorded"] = true
+			var chords: CuePattern = ctx["chords"]
+			argv = [chords if chords != null else CuePattern.silence(), ctx["key"],
+					ChordsOf.PLAYING if ctx["stinger"] else ChordsOf.STATE]
+		else:
+			argv = [argv[0], ctx["key"], ChordsOf.ARGUMENT]
 
 	var kind := String(entry.get("kind", ""))
 	if receiver == null:
@@ -563,6 +608,8 @@ static func _eval_arg(name: String, node: Variant, kind: String, ctx: Dictionary
 		return _game_arg(node, ctx)
 	if name == "scale":
 		return _scale_arg(node, ctx)
+	if CHORD_METHODS.has(name):
+		return _string_pattern(node, ctx, _numeric_atom)
 	if kind == "numeric":
 		return _numeric_arg(node, ctx)
 	if kind == "pattern":
@@ -859,6 +906,8 @@ static func _apply(name: String, recv: CuePattern, argv: Array, ctx: Dictionary,
 			return _apply_control(recv, argv[0], name)
 		"scale":
 			return _scale_apply(recv, _as_pattern(argv[0]))
+		"chord", "voiced":
+			return _chord_apply(recv, argv[0], argv[1], argv[2], name == "voiced")
 		"transpose":
 			return _transpose_apply(recv, argv[0], false)
 		"add":
@@ -1067,6 +1116,74 @@ static func _scale_apply(recv: CuePattern, scale_pat: CuePattern) -> CuePattern:
 		d.erase("n")
 		d["note"] = midi
 		return d)
+
+## The MIDI note number [param index] of the chord on [param degree] of a parsed scale: 0 the root,
+## 1 the third, 2 the fifth, 3 the root an octave up, -1 the fifth an octave down. "voiced" counts
+## the chord's notes from the key's root up instead, so 0 is the lowest and not always the root.
+static func chord_note(degree: int, index: int, scale: Dictionary, voiced: bool) -> int:
+	var step := posmod(index, 3)
+	var octave := (index - step) / 3
+	if not voiced:
+		return CueTheory.degree_to_midi(degree + 2 * step + scale.steps.size() * octave, scale)
+	var root: int = scale.root_midi
+	var notes: Array[int] = []
+	for i in 3:
+		notes.append(root + posmod(CueTheory.degree_to_midi(degree + 2 * i, scale) - root, 12))
+	notes.sort()
+	return notes[step] + 12 * octave
+
+# chord() and voiced(). `progression` holds degrees of `key`: the argument, or the chords and key of
+# the state the line belongs to, whatever plays at the time looked up. It counts as the pattern does,
+# which for a state's lines, layers and intro is how its chords count; an outro and a fill start
+# later, and have the state's count in controls["count"] (see CueScheduler). A stinger asks the
+# player for the chord playing (controls["chord"]).
+static func _chord_apply(recv: CuePattern, progression: CuePattern, key: String, from: ChordsOf, voiced: bool) -> CuePattern:
+	var own_scale := CueTheory.parse_scale(key)
+	# Only a progression given as an argument depends on nothing but time, so only it may be cached.
+	var pure := from == ChordsOf.ARGUMENT and progression.time_only
+	var inner := recv.query if pure else CuePattern.cached(recv).query
+	var q := func(state: Dictionary) -> Array[CueHap]:
+		var out: Array[CueHap] = []
+		var controls: Dictionary = state["controls"]
+		for h: CueHap in inner.call(state):
+			if not (h.value is Dictionary and (h.value as Dictionary).has("n")):
+				out.append(h)
+				continue
+			var t: CueFrac = h.part.begin
+			if h.whole != null:
+				t = h.whole.begin
+			var degree := 0
+			var scale := own_scale
+			if from == ChordsOf.PLAYING and controls.has("chord"):
+				var found: Array = (controls["chord"] as Callable).call(float(controls["t0"]) + t.to_float())
+				if found.is_empty():
+					continue
+				degree = found[0]
+				scale = found[1]
+			else:
+				if from == ChordsOf.STATE and not (controls.get("count", []) as Array).is_empty():
+					t = t.add(CueFrac.from_float(_count_shift(controls, t.to_float())))
+				var hits: Array[CueHap] = progression.query.call(CuePattern.make_state(CueSpan.new(t, t), controls))
+				if hits.is_empty() or not bool(scale.get("ok", false)):
+					continue
+				degree = floori(float(hits[0].value))
+			var d: Dictionary = (h.value as Dictionary).duplicate()
+			d["note"] = chord_note(degree, floori(float(d["n"])), scale, voiced)
+			d.erase("n")
+			out.append(CueHap.new(h.whole, h.part, d))
+		return out
+	var pattern := CuePattern.new(q)
+	pattern.time_only = pure and recv.time_only
+	pattern.sliceable = pure and recv.sliceable
+	pattern.grid = recv.grid
+	return pattern
+
+# What to add to a time of a source that starts after its state's chords began to count: they count
+# from the start of the intro, and again from the start of the body.
+static func _count_shift(controls: Dictionary, t: float) -> float:
+	var t0 := float(controls["t0"])
+	var count: Array = controls["count"]   # [intro_from, origin]
+	return t0 - float(count[1] if t0 + t + CueConductor.ON_BEAT >= float(count[1]) else count[0])
 
 static func _transpose_apply(recv: CuePattern, amount: Variant, add_mode: bool) -> CuePattern:
 	var amount_pat := _to_pattern(amount)

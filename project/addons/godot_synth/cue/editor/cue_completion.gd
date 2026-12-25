@@ -187,7 +187,8 @@ static func _function(name: String, called: bool) -> Dictionary:
 	if function["max_args"] == 0:
 		# A method is written with parentheses, a signal or "silence" without.
 		return _entry(name, kind, name + ("()" if function["kind"] == "method" else ""), 0, label)
-	if function["arg_kinds"] == ["string"]:
+	# chord() is usually written without its argument, and an empty string would not parse.
+	if function["arg_kinds"] == ["string"] and not name in CueLib.CHORD_METHODS:
 		return _entry(name, kind, name + "(\"\")", 2, label)
 	return _entry(name, kind, name + "()", 1, label)
 

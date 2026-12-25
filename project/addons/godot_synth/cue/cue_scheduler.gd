@@ -5,7 +5,10 @@ extends RefCounted
 var catalog: CueCatalog
 var sink: CueSink
 var cycle_to_frame: Callable          # float cycle -> int frame (relative to cycle 0)
-var controls: Dictionary = {}         # passed to every pattern query, e.g. {"params": {"danger": 0.5}}
+## Passed to every pattern query, e.g. {"params": {"danger": 0.5}}. For chord(), "t0" is set to
+## where the source queried counts from and "count" to what [method set_count] gave it, [] without;
+## "chord" is a Callable(cycle) as [method CueConductor.chord_at], for stingers.
+var controls: Dictionary = {}
 ## game() notes under "read" the params it read, when that dictionary is there.
 ## Called as (entries, to_c) with each window process_window() has handed to the sink: the entries
 ## of collect(), which the caller may keep. For [CueMusicClock].
@@ -41,6 +44,14 @@ func _init(p_catalog: CueCatalog, p_sink: CueSink, p_cycle_to_frame: Callable) -
 func add_source(id: String, group: String, pattern: CuePattern, t0: float, start: float, end: float = INF) -> void:
 	remove_source(id)
 	_sources.append({"id": id, "group": group, "pattern": pattern, "t0": t0, "start": start, "end": end})
+
+## For an outro or a fill, which start after their state's chords began to count: the chords count
+## from [param intro_from], and again from [param origin].
+func set_count(id: String, intro_from: float, origin: float) -> void:
+	for src in _sources:
+		if src["id"] == id:
+			src["count"] = [intro_from, origin]
+			return
 
 func has_source(id: String) -> bool:
 	for src in _sources:
@@ -93,6 +104,8 @@ func collect(from_c: float, to_c: float) -> Array[Dictionary]:
 		var stop := CueFrac.from_float(e - float(src["t0"]))
 		if skip_empty_spans and not begin.lt(stop):
 			continue
+		controls["t0"] = float(src["t0"])
+		controls["count"] = src.get("count", [])
 		var haps := pattern.onsets_in(begin, stop, controls)
 		var until: float = audible_until.get(src["group"], INF)
 		for hi in haps.size():
@@ -124,6 +137,8 @@ func hold_over(group: String, pattern: CuePattern, t0: float, since: float, at: 
 		to = from
 		if not begin.lt(stop):
 			continue
+		# What is held over are the notes of intros, states and layers, which count from t0.
+		controls["count"] = []
 		for hap: CueHap in pattern.onsets_in(begin, stop, controls):
 			work -= 1
 			if work < 0:

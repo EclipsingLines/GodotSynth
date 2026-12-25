@@ -279,6 +279,7 @@ func test_accept() -> void:
 	accepts(a + "sin¦", "sine", a + "sine¦")
 	accepts(a + "s(\"a\").ev¦", "every", a + "s(\"a\").every(¦)")
 	accepts(a + "s(\"a\").sc¦", "scale", a + "s(\"a\").scale(\"¦\")")
+	accepts(a + "s(\"a\").cho¦", "chord", a + "s(\"a\").chord(¦)")
 	accepts(a + "s(\"ki¦\")", "kick", a + "s(\"kick¦\")")
 	accepts(a + "s(\"ki¦ck\")", "kick", a + "s(\"kick¦\")", true)
 	accepts(a + "s(\"ki¦ck\")", "kick", a + "s(\"kick¦ck\")")
@@ -447,7 +448,7 @@ func test_help() -> void:
 			missing.append(name)
 		var example: String = function["example"]
 		var layer := example if not example.begins_with("sine.") else "s(\"hat\").gain(%s)" % example
-		var diagnostics: Array = CheckerScript.check_source("param danger = 0\nstate a:\n  %s\n" % layer, "",
+		var diagnostics: Array = CheckerScript.check_source("key C:major\nparam danger = 0\nstate a:\n  %s\n" % layer, "",
 				example_catalog().validator_catalog())["diagnostics"]
 		if not diagnostics.is_empty() or not example.contains(name):
 			missing.append("example of %s: %s" % [name, diagnostics])
@@ -535,7 +536,7 @@ func test_help() -> void:
 
 # The events of the first eight cycles of a layer.
 func events(layer: String) -> PackedStringArray:
-	var parsed: Dictionary = ParserScript.parse("param danger = 0.5\nstate a:\n  %s\n" % layer)
+	var parsed: Dictionary = ParserScript.parse("key C:major\nparam danger = 0.5\nstate a:\n  %s\n" % layer)
 	var out := PackedStringArray()
 	if not parsed["ok"]:
 		return out

@@ -96,7 +96,7 @@ Every keyword, with the form it is written in:
 | `bars` | `on N bars` | At the next bar whose number is a multiple of N. |
 | `beats` | `on N beats` | At the next beat that is a multiple of N. |
 | `key` | `key root:mode` | The key of the cue, or under a state's header of that state: what scale() without an argument and the game's sound effects use. |
-| `chords` | `chords "degrees"` | The chords the game's sound effects can follow, as degrees of the key, at the top of the file or under a state's header. |
+| `chords` | `chords "degrees"` | The chords that chord() and the game's sound effects follow, as degrees of the key, at the top of the file or under a state's header. |
 | `when` | `when param > number [for bars]: from -> to` | Switches state by itself when a param passes a limit (> or <). from may be * for any state. The first rule that applies wins. |
 | `for` | `for bars` | How long the condition of a rule must have held. Left out: not at all. |
 | `hold` | `state name hold bars:` | How long the state stays at least, from where it is entered, before a rule can leave it. set_state() is not held back. |
@@ -157,6 +157,7 @@ Patterned arguments: every numeric argument of a method accepts a number, a mini
 | `almostNever` | method | `almostNever(transform)` | Applies the transform to about 10 % of the events. |
 | `attack` | method | `attack(numeric)` | Seconds the note takes to reach full level. Instruments with an envelope have it. |
 | `cat` | constructor | `cat(pattern...)` | Plays one pattern per cycle, in turn. |
+| `chord` | method | `chord([string])` | Reads the numbers as notes of the chord playing, or of a progression given here: 0 root, 1 third, 2 fifth, 3 the root an octave up. Needs a key. |
 | `decay` | method | `decay(numeric)` | Seconds from full level down to the sustain level. On drums and arp it is how long the hit rings, however short the note: a longer one opens a hi-hat. |
 | `degrade` | method | `degrade()` | Drops about half the events, seeded. |
 | `degradeBy` | method | `degradeBy(numeric)` | Drops events with this probability, seeded. |
@@ -211,6 +212,7 @@ Patterned arguments: every numeric argument of a method accepts a number, a mini
 | `transpose` | method | `transpose(numeric)` | Moves the notes by semitones. |
 | `tri` | signal | `tri` | A triangle wave from 0 to 1, one period per cycle. |
 | `velocity` | method | `velocity(numeric)` | How hard the notes are played, 0 to 1 (default 0.8). |
+| `voiced` | method | `voiced([string])` | Like chord(), with the chord's notes kept in the octave from the key's root up, so that changes move by small steps. Needs a key. |
 | `vowel` | method | `vowel(numeric)` | The vowel sung: 0 a, 1 e, 2 i, 3 o, 4 u, and blends between. On saved formant sounds of yours (no built-in instrument has it). |
 <!-- END GENERATED: functions -->
 
@@ -389,7 +391,7 @@ bind tempo <- hurry 100..150
 
 ### Key and chords
 
-A cue says its key once, and both its patterns and the game's sound effects use it.
+A cue says its key and chords once, and both its patterns and the game's sound effects use them.
 
 ```cue
 key D:minor
@@ -411,8 +413,42 @@ transition explore -> victory on bar
 
 - `key` takes what `scale()` takes, `root[octave]:mode`, without quotes. A state's own `key` and `chords` stand directly under its header, `key` first, indented by two spaces; a state without them has the file's.
 - `scale()` with no argument reads the key of the state that plays it: `riff` sounds in D minor in `explore` and in F major in `victory`, with the same random choices. Its layers, intro and outro use the state's key too. A transition's fill uses the key of the state it leads to. A stinger uses the file's key, as it may play over any state. With no key where one is needed, the cue does not load (`E_NO_KEY`). `scale("C:minor")` works as before.
-- `chords` is [mini-notation](#4-mini-notation) of whole numbers, degrees of the key counted from 0, one chord at a time. The chord on degree `d` is the notes `d`, `d+2` and `d+4` of the key: `0` in D minor is D F A. It changes no pattern; the game reads it, see [sound effects](adaptive-music.html#9-sound-effects-in-key-and-on-the-beat). A rest (`~`) means no chord.
+- `chords` is [mini-notation](#4-mini-notation) of whole numbers, degrees of the key counted from 0, one chord at a time. The chord on degree `d` is the notes `d`, `d+2` and `d+4` of the key: `0` in D minor is D F A. A rest (`~`) means no chord. Patterns play the chords with [`chord()`](#playing-the-chords), and the game reads them for its [sound effects](adaptive-music.html#9-sound-effects-in-key-and-on-the-beat).
 - **At a switch** the new state's key and chords count from the switch point, at the start of a crossfade too. The chords count with the lines of the part that is playing: from the start of an intro, again from the start of the body, and on through an outro. With `sync` they count on as the patterns do.
+
+#### Playing the chords
+
+`chord()` reads the numbers of `n()` as notes of the chord that is playing, where `scale()` reads them as degrees of the key. Write the progression once, and pads, arpeggios and basses follow it in every state.
+
+```cue
+key D:minor
+chords "<0 5 2 6>"
+
+state explore:
+  n("[0,1,2]").chord().s("pad")
+  n("0 1 2 3 2 1").chord().s("arp")
+  n("0 ~ 0 2").chord().transpose(-12).s("bass")
+```
+
+| Number | Note of the chord | In D minor on degree 0 |
+|---|---|---|
+| `0` | root | D3 |
+| `1` | third | F3 |
+| `2` | fifth | A3 |
+| `3` | root, an octave up | D4 |
+| `-1` | fifth, an octave down | A2 |
+
+- **Result.** Notes, as after `scale()`. `add()` and `transpose()` after `chord()` are semitones; `add()` before it moves through the chord's notes.
+- **Which chord.** That of the state the line belongs to, counted as its `chords` are: in its intro, body, outro and layers, and after a `sync` switch. Written last among the calls that change time, `chord()` gives the chord `get_chord()` names where the note starts, except during a crossfade (below). A note that sounds on into the next chord keeps its pitch.
+- **Order.** `chord()` takes the chord at its own place in the chain, as `scale("<..>")` does. Write it after `slow`, `fast`, `early`, `late`, `off` and `cat`: `n("0 1 2 3").slow(2).chord()` plays two bars in the chords heard over them, and `cat(n("0 1"), n("2 1")).chord()` follows the chords bar by bar. Written before them, `chord()` picks the notes first and they are then moved, chords and all: `n("0 1 2 3").chord().slow(2)` stretches the progression with the notes. It is still the state's own progression and key, going on from where the state began, not those of a state played before or after.
+- **Stingers** play over any state, so their `chord()` follows the chord of the state playing. They still need a file-wide `chords` and `key`.
+- **Fills** play the chords and key of the state they lead to.
+- **Fades.** During a crossfade the old state keeps its own chords and key while it fades out, as its `scale()` lines do, although `get_chord()` already names the new state's.
+- **A progression of its own.** `chord("<0 3 4>")` reads this one, in the state's key. It is an ordinary pattern: it counts like any other in its line, and `get_chord()` does not know it.
+- **Close voicing.** `voiced()` is `chord()` with the chord's notes kept between the key's root and the octave above, so that a pad moves by small steps and does not jump with the root. `0` is then the lowest note, not always the root: the chords of the example become D F A, D F Bb, F A C and E G C. It takes a progression too.
+- **Without chords.** A rest in `chords` silences the notes that start on it; events without `n` are not touched. `chord()` without a progression where there are no chords is an error (`E_NO_CHORDS`), and without a key `E_NO_KEY`.
+- **`CuePlayer.key`**, set by the game, moves its sound effects but not the cue's patterns.
+- **Triads only.** There are no seventh chords and no altered notes; `scale()` or `note()` play those.
 
 ## 7. Diagnostics
 
@@ -429,7 +465,8 @@ Every diagnostic is `{code, message, line, col, severity}` with 1-based line and
 | `E_UNKNOWN_PARAM` | `game()`, a bind, a layer or a rule names a param that is not declared. |
 | `E_UNKNOWN_SCALE` | A `scale()` string or a `key` names an unknown scale. |
 | `E_NO_KEY` | `chords`, or `scale()` without an argument, where there is no key. |
-| `E_CHORD` | Something in `chords` is not a whole number, or two chords at once. |
+| `E_NO_CHORDS` | `chord()` or `voiced()` without a progression, where there are no chords. |
+| `E_CHORD` | Something in `chords`, or in the progression of `chord()`, is not a whole number, or two chords at once. |
 | `E_ARITY` | A function is called with too few or too many arguments. |
 | `E_ARG_TYPE` | An argument has the wrong type, for example a number where a string is required. |
 | `E_KIND` | A pattern is used where a transform is required, or the other way round. |
