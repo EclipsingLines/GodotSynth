@@ -298,6 +298,9 @@ func _checkpoint_at_start(player: CuePlayer) -> void:
 			from = {"state": start["state"], "position": start["asked"], "entry": start["entry"],
 					"origin": start["origin"], "intro_from": start["intro_from"],
 					"params": (start["params"] as Dictionary).duplicate(), "layers": (start["layers"] as Array).duplicate()}
+			for key: String in ["visit", "timer"]:
+				if start.get(key, 0) > 0:
+					from[key] = start[key]
 			if start["to"] != "":
 				from["to"] = start["to"]
 				if float(start["switch"]) >= 0.0:

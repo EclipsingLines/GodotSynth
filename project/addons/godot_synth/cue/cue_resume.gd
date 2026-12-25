@@ -14,7 +14,8 @@ const MAX_BARS := 1_000_000.0
 const MIN_TEMPO_BPM := 1.0
 
 const _KEYS: Array[String] = ["version", "cue", "state", "section", "position", "bar", "entry",
-		"origin", "intro_from", "params", "layers", "to", "switch", "seed", "tempo", "key"]
+		"origin", "intro_from", "params", "layers", "to", "switch", "seed", "tempo", "key",
+		"visit", "timer"]
 const _EPS := 1.0e-6
 # More than prebuffer() reaches ahead at any tempo.
 const _AHEAD_BARS := 64
@@ -53,13 +54,23 @@ static func describe(conductor: CueConductor, source: String, heard: float, file
 		"layers": Array(conductor.get_layers_on()),
 		"seed": seed_value if absi(seed_value) <= _EXACT else str(seed_value),
 	}
+	# Only a cue with "after" rules reads them: which alternative this visit takes, and from when
+	# its time counts where rules were turned on in the state.
+	var after := (compiled.get("rules", []) as Array).any(func(rule: Dictionary) -> bool: return rule.has("after"))
+	if after and int(span["visit"]) > 0:
+		out["visit"] = int(span["visit"])
+	var timer := conductor.get_timer_from()
+	# It can be past "position": the rules were turned on in what is scheduled and not yet heard.
+	if after and timer > float(span["at"]):
+		out["timer"] = timer
 	# A switch that is scheduled but not heard yet, or one that waits. What a rule has waiting is
-	# left to the rules.
+	# left to the rules, unless its "stop" or "stutter" has begun. Where the switch is scheduled,
+	# what the game has asked for is saved, and what rules have done further on is not.
 	var to := conductor.get_pending_state()
 	if not span["last"]:
-		if to == "":
-			to = conductor.get_state()
-	elif conductor.rules_enabled and conductor.is_pending_by_rule():
+		if to == "" or conductor.is_pending_by_rule():
+			to = conductor.state_asked_after(span["index"])
+	elif conductor.rules_enabled and conductor.is_pending_by_rule() and not conductor.is_gesture_begun():
 		to = ""
 	if to != "":
 		out["to"] = to
@@ -117,13 +128,19 @@ static func read(data: Dictionary, compiled: Dictionary, source: String, max_cps
 
 	if data.has("bar") and data.has("position"):
 		return _error("it has both \"bar\" and \"position\"")
-	for name: String in ["bar", "position", "entry", "origin", "intro_from"]:
+	for name: String in ["bar", "position", "entry", "origin", "intro_from", "timer"]:
 		if data.has(name) and not _is_position(data[name]):
 			return _error("\"%s\" is not a number of bars from 0 to %d" % [name, int(MAX_BARS)])
 	var position := float(data.get("position", data.get("bar", 0.0)))
 	var entry := float(data.get("entry", 0.0))
 	if entry > position + _EPS:
 		return _error("\"entry\" is after the position")
+	var timer := float(data.get("timer", 0.0))
+	if timer > position + _AHEAD_BARS:
+		return _error("\"timer\" is too far after the position")
+	var visit: Variant = data.get("visit", 0)
+	if not (visit is int or visit is float) or not (visit >= 0 and visit <= _EXACT) or float(visit) != floorf(float(visit)):
+		return _error("\"visit\" is not a whole number of 0 or more")
 	var intro: Dictionary = (compiled.get("sections", {}) as Dictionary).get(state, {}).get("intro", {})
 	var intro_bars := float(intro.get("bars", 0))
 	# Without them, the state was entered at "entry" and has played its intro from there.
@@ -205,6 +222,8 @@ static func read(data: Dictionary, compiled: Dictionary, source: String, max_cps
 		"layers": layers,
 		"to": to,
 		"switch": due,
+		"visit": int(visit),
+		"timer": timer,
 		"tempo": tempo,
 		"key": key,
 		"seed": seed_value,
