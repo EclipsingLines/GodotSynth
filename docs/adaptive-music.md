@@ -379,6 +379,46 @@ godot --headless --path project -s ../tools/cue_render.gd -- res://addons/godot_
 
 The summary of the analysis lists each switch with the line of the rule that asked for it. The [language reference](cue-language.html#rules-when) has the exact rules.
 
+## Music that moves on by itself
+
+Some changes need no game at all: a boss intro that moves on to the fight, a fight that alternates between two parts, a victory tune that returns after 4 bars. Write them as `after` rules:
+
+```cue
+tempo 120
+key D:minor
+
+state boss_intro:
+  s("snare*16").gain(saw.range(0.1, 0.7))
+state boss:
+  s("kick*4")
+  n("0 0 3 4").scale("D2:minor").s("bass")
+state boss_break:
+  s("kick ~ ~ ~")
+state boss_rage:
+  s("kick*8")
+  n("7 4 2 0").scale("D4:minor").s("lead")
+state victory:
+  n("0 2 4 7").scale("D4:minor").s("lead")
+state explore:
+  n("<0 2 4 2>").scale().s("pad")
+
+transition * -> victory on beat
+transition boss_break -> boss_rage on bar stutter 1
+
+after 2: boss_intro -> boss
+after 8: boss -> boss_break | boss_rage@2
+after 2: boss_break -> boss_rage
+after 8: boss_rage -> boss
+after 4: victory -> explore
+```
+
+```gdscript
+music.play()                 # starts in boss_intro; the fight goes on by itself
+music.set_state("victory")   # when the boss falls; "explore" follows 4 bars later
+```
+
+Which way an alternative goes is drawn from the cue's `seed`: the same seed gives the same music, and `cue_render` and the timeline show what the game will play. The [language reference](cue-language.html#timed-switches-after) has the exact rules.
+
 ## Tape stop
 
 The player dies and the music winds down like a record that is switched off:
@@ -569,7 +609,7 @@ Sound effects played with `play_quantized` are not ducked and do not trigger. Th
 
 ## Saving and resuming the music
 
-A save game can bring the music back where it was: the same state, the same bar, the same params and the same random choices, instead of the cue from its start. `get_position_data()` describes what is heard now, and `play_from()` goes on from there. Paste this on a node next to your `CuePlayer`:
+A save game can bring the music back where it was: the same state, the same bar, the same params and the same random choices (an [`after`](#music-that-moves-on-by-itself) leaves at the same bar, for the same state), instead of the cue from its start. `get_position_data()` describes what is heard now, and `play_from()` goes on from there. Paste this on a node next to your `CuePlayer`:
 
 ```gdscript
 extends Node
@@ -605,9 +645,9 @@ The limits:
 
 - Data from a cue whose text has changed since, comments included, is refused. `play_from()` then returns false with a warning and nothing changes. So is data with a wrong value in it.
 - A crossfade or a tempo glide that was under way is over. Stingers, fills and `play_quantized` notes are not restored, and neither is a `change_cue()` that was waiting: save the cue you want to load.
-- Saved during an outro, the state plays its lines to the next switch point and then the outro again. A switch that was waiting is asked for again and comes on the bar it was due (after the replayed outro, for a state with one). One that a `when` rule had waiting is left to the rule.
+- Saved during an outro, the state plays its lines to the next switch point and then the outro again. A switch that was waiting is asked for again and comes on the bar it was due (after the replayed outro, for a state with one). One that a `when` or `after` rule had waiting is left to the rule, unless its `stop` or `stutter` had begun. What the game has asked for is saved, also while an earlier switch is still on its way.
 - A long note that still sounds at the start, such as a pad in its third bar, is played anew with what is left of its length, so its attack is heard again. Drums are not, nor notes with less than an eighth of a bar left, nor notes that began more than 16 bars back. Echoes and reverb tails begin empty, and so does a duck that was under way.
-- `hold` counts from where the state was entered. The `for` of a `when` rule counts anew.
+- `hold` and the time of an `after` count from where the state was entered, or an `after` from where the rules were last turned on. The `for` of a `when` rule counts anew.
 - A position is at most 1000000 bars.
 
 To hear what a player heard, give the saved data to the offline renderer as `"from"` in a scenario:

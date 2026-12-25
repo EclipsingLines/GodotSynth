@@ -94,7 +94,7 @@ class _Parser:
 		return program
 
 	func _parse_statement() -> Variant:
-		var keyword := _match_word(["tempo", "seed", "let", "param", "transition", "stinger", "bind", "state", "key", "chords", "when", "duck"])
+		var keyword := _match_word(["tempo", "seed", "let", "param", "transition", "stinger", "bind", "state", "key", "chords", "when", "after", "duck"])
 		if keyword == "":
 			# A layer header at column 0: the likeliest way to get here with these letters.
 			if not error.is_empty() and text.substr(pos, 6) == "layer ":
@@ -129,6 +129,8 @@ class _Parser:
 				return _parse_chords(keyword_pos)
 			"when":
 				return _parse_rule(keyword_pos)
+			"after":
+				return _parse_after(keyword_pos)
 			"duck":
 				return _parse_duck(keyword_pos)
 		return null
@@ -563,6 +565,71 @@ class _Parser:
 		})
 		return _make_node("rule", keyword_pos, condition)
 
+	# after BARS: FROM -> STATE [@W] [| STATE [@W]]... . A from of * is CueValidator's to refuse.
+	func _parse_after(keyword_pos: int) -> Variant:
+		var bars_col := _col_at(pos)
+		var bars := _number(true)
+		if not error.is_empty():
+			return null
+		_sp()
+		var rest := text.substr(pos, 4)
+		_expect(":")
+		if not error.is_empty():
+			if rest.begins_with("bar") or rest.begins_with("beat"):
+				error["message"] += ": after takes a number of bars alone, as in after 8: intro -> verse"
+			return null
+		_sp()
+		var from_pos := pos
+		var from := "*"
+		if _peek() == "*":
+			pos += 1
+		else:
+			from = _ident()
+			if not error.is_empty():
+				return null
+		_sp()
+		_expect("->")
+		if not error.is_empty():
+			return null
+		var targets: Array = []
+		while true:
+			_sp()
+			var to_pos := pos
+			var to := _ident()
+			if not error.is_empty():
+				return null
+			var target := {"to": to, "to_col": _col_at(to_pos), "weight": null, "weight_col": 0}
+			targets.append(target)
+			_sp()
+			if _peek() == "@":
+				pos += 1
+				_sp()
+				target["weight_col"] = _col_at(pos)
+				var weight := _number(true)
+				if not error.is_empty():
+					return null
+				target["weight"] = weight["value"]
+				_sp()
+			if _peek() != "|":
+				break
+			pos += 1
+		var tail := pos
+		_end_of_line()
+		if not error.is_empty():
+			var word := text.substr(tail, text.find("\n", tail) - tail).strip_edges().replace("\t", " ").get_slice(" ", 0)
+			if word.begins_with(","):
+				error["message"] += ": alternatives are separated by |, as in a -> b | c"
+			elif word in ["on", "fade", "sync", "skip", "stop", "stutter", "fill"]:
+				error["message"] += ": a rule takes no %s; the switch is that of the transition, as in transition %s -> %s on bar" % [word, from, targets[0]["to"]]
+			return null
+		return _make_node("after", keyword_pos, {
+			"bars": bars["value"],
+			"bars_col": bars_col,
+			"from": from,
+			"from_col": _col_at(from_pos),
+			"targets": targets,
+		})
+
 	# duck TARGET|* by TRIGGER [to LEVEL] [over BARS]
 	func _parse_duck(keyword_pos: int) -> Variant:
 		var target_pos := pos
@@ -792,6 +859,9 @@ class _Parser:
 	# Whether the line at `line_pos` reads as a rule, however far it is indented.
 	func _at_rule(line_pos: int) -> bool:
 		var words := text.substr(line_pos, text.find("\n", line_pos) - line_pos).strip_edges().replace("\t", " ")
+		if words.begins_with("after "):
+			var timed := words.substr(6).strip_edges()
+			return timed.contains(":") and timed.contains("->") and timed.get_slice(":", 0).strip_edges().is_valid_float()
 		if not words.begins_with("when "):
 			return false
 		words = words.substr(5).strip_edges()

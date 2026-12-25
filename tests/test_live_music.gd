@@ -130,6 +130,7 @@ func _run() -> void:
 	test_session_play_from_data()
 	test_session_rules_and_tape()
 	test_session_late_in_outro()
+	test_session_after()
 	test_message()
 	await test_over_the_debugger()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
@@ -626,6 +627,53 @@ func test_session_play_from() -> void:
 			and is_equal_approx(from.get("params", {}).get("heat", 0.0), 0.9), str(from))
 	var again := rendered(path, CUE)
 	check("replayed: play_from", same(live, again, 12.0), "%s %s" % [live, again])
+	drop(cp)
+
+
+# "after" rules choose between states by the visit: a session, whole or from a position, takes the
+# same way.
+func test_session_after() -> void:
+	var source := """seed 5
+tempo 240
+state a:
+  s("hat*4")
+state b:
+  s("kick*4")
+state c:
+  s("snare*4")
+after 2: a -> b | c
+after 2: b -> a | c
+after 2: c -> a | b
+"""
+	for late: bool in [false, true]:
+		fresh()
+		var cp := make(source)
+		if late:
+			cp.conductor.log_limit = 8
+			play_and_watch(cp, 13.0, [], false)
+		poll()
+		var live := play_and_watch(cp, 24.0 if late else 14.0, [])
+		var path := save("after")
+		var scenario: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+		var from: Dictionary = scenario.get("from", {})
+		var since := float(from.get("position", 0.0))
+		var later := func(e: Array) -> bool: return float(e[1]) >= since
+		var again := rendered(path, source)
+		check("after rules replay%s" % (" from a position" if late else ""), live.size() >= 5 and from.has("visit") == late
+				and same(live.filter(later), again.filter(later), 24.0 if late else 14.0), "%s %s %s" % [from, live, again])
+		drop(cp)
+	# Started by play_from on a later visit: the session says which.
+	fresh()
+	var cp := make(source, "Music", false)
+	cp.play_from({"state": "a", "bar": 2, "visit": 7})
+	cp._process(0.0)
+	poll()
+	var live := play_and_watch(cp, 8.0, [])
+	var path := save("after_from")
+	var from: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path)).get("from", {})
+	var again := rendered(path, source)
+	check("after rules replay a play_from", live.size() >= 3 and from.get("visit") == 7 and same(live, again, 9.0),
+			"%s %s %s" % [from, live, again])
 	drop(cp)
 
 

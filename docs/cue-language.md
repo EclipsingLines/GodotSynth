@@ -49,7 +49,7 @@ bind pad.lpf <- danger 400..4000
 - The language is line-oriented: a statement ends at a newline. The loader appends a final newline to the file and strips `\r`.
 - A comment starts with `//` and runs to the end of the line. There are no block comments.
 - Identifiers match `[a-zA-Z_][a-zA-Z0-9_]*`. Function names are camelCase (`degradeBy`), and user names (let, state, param, stinger) match `[a-z_][a-z0-9_]*` and must not be a keyword or a library function (`E_RESERVED`); `vowel` is the one function whose name stays free.
-- Keywords are `tempo seed let param state transition stinger bind on fade fill len now beat bar bars beats`. `layer`, `when`, `margin`, `sync`, `intro`, `outro`, `skip`, `key` and `chords` mean something only where a layer header, a section header, a transition or a [key or chords line](#key-and-chords) has them, and stay free as names.
+- Keywords are `tempo seed let param state transition stinger bind on fade fill len now beat bar bars beats`. `layer`, `when`, `after`, `margin`, `sync`, `intro`, `outro`, `skip`, `key` and `chords` mean something only where a layer header, a section header, a transition or a [key or chords line](#key-and-chords) has them, and stay free as names.
 - Numbers match `-?[0-9]+(\.[0-9]+)?`.
 - Strings are double-quoted, have no escapes and no newlines, and every string is mini-notation: a name such as `"danger"` or a scale such as `"C:minor"` is a one-atom mini sequence.
 - Whitespace between tokens is free, but newlines are only allowed inside `( ... )` and before a continuation line that starts with `.`.
@@ -70,6 +70,7 @@ bind pad.lpf <- danger 400..4000
 | `transition` | `transition from -> to [on Q] [fade F] [tempo G] [sync] [skip outro] [stop B] [stutter B [into N]] [fill expr]` | A switch rule. `from` is a state name or `*`; the clauses are optional and in that order. `stop B` [winds the old state down](#tape-stop) over `B` bars, `stutter B` [repeats a slice of it](#stutter). `tempo G` [glides](#tempo) to the new state's tempo over `G` cycles. |
 | `stinger` | `stinger name [on Q] [len L]: expr` | A one-shot quantized pattern played for `len` cycles (default 1). |
 | `when` | `when param > number [for B]: from -> to` | A [rule](#rules-when) that switches state by itself. `<` works too, `from` may be `*`, and `B` is in bars. |
+| `after` | `after B: from -> to [@W] [\| to [@W]]...` | [Leaves a state by itself](#timed-switches-after) once it has played `B` bars. |
 | `bind` | `bind inst.control <- param [lo..hi]` | Continuously maps a param onto an instrument control. The control range defaults to the catalog's range for that control. A change glides there over the scheduling window (see below). |
 | `bind tempo` | `bind tempo <- param lo..hi` | The [tempo](#tempo) follows a param, between two numbers of BPM. |
 
@@ -98,6 +99,7 @@ Every keyword, with the form it is written in:
 | `key` | `key root:mode` | The key of the cue, or under a state's header of that state: what scale() without an argument and the game's sound effects use. |
 | `chords` | `chords "degrees"` | The chords that chord() and the game's sound effects follow, as degrees of the key, at the top of the file or under a state's header. |
 | `when` | `when param > number [for bars]: from -> to` | Switches state by itself when a param passes a limit (> or <). from may be * for any state. The first rule that applies wins. |
+| `after` | `after bars: from -> to [@weight] [\| to [@weight]]...` | Leaves a state by itself once it has played that many bars. Between alternatives the cue's seed picks, a heavier one more often. |
 | `for` | `for bars` | How long the condition of a rule must have held. Left out: not at all. |
 | `hold` | `state name hold bars:` | How long the state stays at least, from where it is entered, before a rule can leave it. set_state() is not held back. |
 | `duck` | `duck target by trigger [to gain] [over bars]` | Dips the target instrument on every hit of the trigger and lets it swell back. target may be * for all but the trigger. A silent marker can be the trigger. |
@@ -402,6 +404,41 @@ The game only reports numbers; the cue says when the state changes. A rule is a 
 - **At the start.** A param set before `play()` counts from cycle 0. A rule without `for` that holds there switches at once, as `set_state` right after `play()` would.
 - **Windows.** The points where rules switch depend on where the param changes took effect, not on how long the scheduler's windows are. After a long hitch, every switch that fell due in it is made, in order. A change of a param takes effect at the next window.
 
+### Timed switches (`after`)
+
+Music that moves on by itself, with no game code:
+
+```cue
+tempo 120
+
+state calm:
+  s("pad")
+state variation:
+  s("pad")
+  s("hat*8").gain(0.4)
+state bridge:
+  s("kick ~ ~ ~")
+state victory:
+  s("kick*4")
+
+after 8: calm -> variation | bridge@0.5
+after 8: variation -> calm
+after 4: bridge -> calm
+after 4: victory -> calm
+```
+
+`after B: from -> to` is a statement at the top of the file, beside `when`. `B` is a number of bars above 0. `from` is a state, not `*`: the time counts from where that state was entered. `to` is another state.
+
+- **The time** counts from where the state was entered, its intro included, as `hold` does. Entering it again starts again from 0.
+- **The switch** is exactly that of `set_state`: the transition of the pair, with its quant, fade, fill, `sync` and outro. `after 8` on a transition `on bar` leaves 8 bars after the entry. A time that is not on the transition's quant, as `1.5` with `on bar`, waits for the next place the quant allows. With an [outro](#intro-and-outro) the outro begins there.
+- **`stop` and `stutter`** on the transition run in the last bars *before* the switch, so the switch is decided when they begin: from then on rules wait, and `set_state` only changes where it leads. One that is longer than the time up to the switch is cut short and the switch stays where it is (`W_AFTER_CUT`).
+- **Alternatives.** `to | other` chooses between states. `@W` is a weight above 0, 1 when left out: `bridge@2` comes twice as often as a state without one. The choice is drawn from the cue's `seed`, the rule and the number of states entered before, so the same history takes the same way in the game, in `cue_render` and in the timeline, and one visit differs from the next. `seed` gives a different way through the same cue.
+- **`hold`** still holds: the state is left at the later of the two.
+- **With `when`.** All rules stand in one list in file order, and the first that applies wins. An `after` applies from the moment its time is up (or its `stop` or `stutter` has to begin). If another rule moves the music elsewhere before that, the time is gone with the state.
+- **The game comes first**, as with `when`. `set_state(<current state>)` drops a switch that waits, but the rule asks again.
+- **Off switch.** `rules_enabled = false` stops `when` and `after` alike. Turned on again, the time of an `after` counts from then, so nothing that fell due while the rules were off fires late.
+- **Loops.** States that lead to each other take turns for as long as the cue plays. No state is left sooner than one beat after it was switched to.
+
 ### Tempo
 
 A cue plays at the tempo of its `tempo` line. A state may have its own, and a transition may glide to it:
@@ -514,6 +551,8 @@ Every diagnostic is `{code, message, line, col, severity}` with 1-based line and
 | `E_UNKNOWN_INSTRUMENT` | `s()` names an instrument that is not in the catalog. |
 | `E_UNKNOWN_CONTROL` | A bind names a control that its instrument does not have. |
 | `E_UNKNOWN_STATE` | A transition, a rule or `set_state` names a state that is not declared. |
+| `E_AFTER_FROM` | An `after` from `*`: it names the state whose time it counts. |
+| `E_AFTER_SELF` | An `after` that leads to the state it starts from. |
 | `E_UNKNOWN_PARAM` | `game()`, a bind, a layer or a rule names a param that is not declared. |
 | `E_UNKNOWN_SCALE` | A `scale()` string or a `key` names an unknown scale. |
 | `E_NO_KEY` | `chords`, or `scale()` without an argument, where there is no key. |
@@ -524,13 +563,13 @@ Every diagnostic is `{code, message, line, col, severity}` with 1-based line and
 | `E_KIND` | A pattern is used where a transform is required, or the other way round. |
 | `E_DUPLICATE` | A name is declared twice, or a state has two intros or two outros. |
 | `E_RESERVED` | A user name is a keyword or a library function (`vowel` excepted). |
-| `E_RANGE` | A param default, tempo or range is out of bounds, the length of an intro or outro is not a whole number of bars of 1 or more, or a `for`, a `hold`, a state's tempo or a bound tempo is not above 0. |
+| `E_RANGE` | A param default, tempo or range is out of bounds, the length of an intro or outro is not a whole number of bars of 1 or more, a `for`, a `hold`, an `after`, a state's tempo or a bound tempo is not above 0, or the weight of an alternative is not above 0 and at most 1000000. |
 | `E_NO_STATE` | The file declares no state. |
 | `E_CLAUSE_CONFLICT` | A transition has both `stop` and `fade`. |
 | `E_BIND_CONFLICT` | A bind targets a control that a pattern also sets on the same instrument, or a `bind tempo` stands beside state tempos or a transition's `tempo`. |
 | `E_BIND_CONTROL` | A bind targets `velocity` or `legato`, which are fixed when a note starts. |
 | `E_MINI` | A mini-notation semantic error such as Euclidean `n = 0`. A mini syntax error is `E_SYNTAX` at the string's column plus the offset inside it. |
-| `E_LIMIT_SOURCE` `E_LIMIT_DEPTH` `E_LIMIT_REPEAT` `E_LIMIT_NUMBER` `E_LIMIT_DENSITY` `E_LIMIT_COMPLEXITY` `E_LIMIT_RESOLUTION` `E_LIMIT_PLAYERS` `E_LIMIT_TEMPO` `E_LIMIT_LAYERS` `E_LIMIT_RULES` | The cue is past a safety limit (section 10). |
+| `E_LIMIT_SOURCE` `E_LIMIT_DEPTH` `E_LIMIT_REPEAT` `E_LIMIT_NUMBER` `E_LIMIT_DENSITY` `E_LIMIT_COMPLEXITY` `E_LIMIT_RESOLUTION` `E_LIMIT_PLAYERS` `E_LIMIT_TEMPO` `E_LIMIT_LAYERS` `E_LIMIT_RULES` `E_LIMIT_ALTERNATIVES` | The cue is past a safety limit (section 10). |
 | `W_N_WITHOUT_SCALE` | `n()` is used without `scale()`. |
 | `W_UNUSED_LET` | A let is never used. |
 | `W_UNKNOWN_CONTROL` | A pattern sets a control that an instrument it plays does not have, so it does nothing there. The message lists the controls the instrument has. |
@@ -540,6 +579,7 @@ Every diagnostic is `{code, message, line, col, severity}` with 1-based line and
 | `W_RULE_ALWAYS` | A rule whose condition holds for every value of the param. |
 | `W_RULE_SELF` | A rule from a state to itself. It never switches, and only blocks the rules below it in that state. |
 | `W_RULE_FLAPS` | Two rules without `for` or `hold` that lead back and forth on the same param with no gap between their limits. |
+| `W_AFTER_CUT` | A transition's `stop` or `stutter` is longer than the time up to the switch of the `after` that leads through it. |
 | `W_OUTRO_NEVER` | An outro that cannot play: the cue has no other state, or every transition out of this one says `skip outro`. |
 | `W_CATALOG` | Given when a cue is loaded or rendered, not by `cue_check`: a control of an instrument it plays has a `target` the sound does not have, or a catalog of your own given as `CuePlayer.catalog` or `--catalog` has an unknown key or control name. |
 
@@ -748,7 +788,8 @@ A game may load any text as a cue, so `CuePlayer.load_source()` rejects a cue th
 | Any number | 1000000000 | `E_LIMIT_NUMBER` |
 | Events in one cycle of a state (all lines, those of its layers too), an intro, an outro, a stinger or a fill | 512 | `E_LIMIT_DENSITY` |
 | Named layers in one state | 16 | `E_LIMIT_LAYERS` |
-| `when` rules in one cue | 64 | `E_LIMIT_RULES` |
+| `when` and `after` rules in one cue | 64 | `E_LIMIT_RULES` |
+| States one `after` chooses between | 16 | `E_LIMIT_ALTERNATIVES` |
 | Work to query one cycle of a state, an intro, an outro, a stinger or a fill (below) | 8000 | `E_LIMIT_COMPLEXITY` |
 | Work per second of the same | 15000 | `E_LIMIT_COMPLEXITY` |
 | Pattern objects the file builds | 20000 | `E_LIMIT_COMPLEXITY` |

@@ -248,7 +248,7 @@ func help(source: TextEdit, line: int, column: int) -> String:
 		return instrument_help(word)
 	if first == "when" and index == 1:
 		return param_help(word, declared)
-	if first == "when" and declared["states"].has(word):
+	if first in ["when", "after"] and declared["states"].has(word):
 		return state_help(source, word, declared)
 	if first == "transition" and (word == "skip" and next == "outro" or word == "outro" and previous == "skip"):
 		return section_help("skip")
