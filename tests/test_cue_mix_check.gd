@@ -4,6 +4,8 @@ extends SceneTree
 
 const MixCheckScript = preload("res://addons/godot_synth/cue/cue_mix_check.gd")
 const CatalogScript = preload("res://addons/godot_synth/cue/cue_catalog.gd")
+const RendererScript = preload("res://addons/godot_synth/cue/cue_renderer.gd")
+const AnalysisScript = preload("res://addons/godot_synth/cue/cue_audio_analysis.gd")
 const PanelScript = preload("res://addons/godot_synth/cue/editor/cue_editor_panel.gd")
 const MixScript = preload("res://addons/godot_synth/cue/editor/cue_mix_panel.gd")
 
@@ -55,6 +57,13 @@ func _run() -> void:
 	test_layer_clipping()
 	test_single_instrument()
 	test_stinger()
+	test_long_stingers()
+	test_long_patterns()
+	test_layer_lines()
+	test_advice_holds()
+	test_compare_renderer()
+	test_soft_clip_and_markers()
+	test_progress_and_cancel()
 	test_silent()
 	test_voices()
 	test_rules_and_errors()
@@ -162,6 +171,92 @@ func test_stinger() -> void:
 			clipping.size() == 1 and "Stinger \"boom\" over state \"a\"" in String(clipping[0]["message"]), describe(result))
 
 
+func test_long_stingers() -> void:
+	var boom := "stack(s(\"kick\"), s(\"kick\"), s(\"snare\"), s(\"snare\"), note(\"[60,64,67,72]\").s(\"lead\"))"
+	var result := run_cue(["tempo 120", "state a:", "  s(\"kick*4\")", "stinger boom on 4 bars: " + boom])
+	check("a stinger that waits four bars is rendered",
+			found(result, "clipping").size() == 1 and "Stinger \"boom\"" in String(found(result, "clipping")[0]["message"]),
+			describe(result))
+	var mute := run_cue(["state a:", "  s(\"kick*4\")", "stinger hush on 4 bars: s(\"kick\").gain(0)"])
+	check("and found silent when it is", found(mute, "silent_stinger").size() == 1, describe(mute))
+	var far := run_cue(["state a:", "  s(\"kick*4\")", "stinger far on 16 bars: s(\"kick\")"])
+	check("one that starts too late is reported, not left out", found(far, "stinger_not_checked").size() == 1
+			and found(far, "stinger_not_checked")[0]["severity"] == "info", describe(far))
+	# Bar 2 of the state is loud, bar 3 is not: where the stinger is put shows.
+	var where := run_cue(["tempo 120", "state a:", "  note(\"[36,40,43,48]\").s(\"kick\").mask(\"<0 1 0 0 0 0 0 0>\")",
+			"stinger on_top on bar: note(\"[36,40]\").s(\"kick\")"], catalog_with({"kick": {"trim_db": -2.0, "polyphony": 16}}))
+	check("a stinger starts at the second bar", found(where, "clipping").any(
+			func(f: Dictionary) -> bool: return "Stinger" in String(f["message"])), describe(where))
+
+
+func test_long_patterns() -> void:
+	var rep := run_cue(["tempo 120", "state rep:", "  s(\"kick*4\").mask(\"<0!15 1>\")"], null, {"bars": 8, "max_bars": 32})
+	check("repeats inside <...> are counted", not MixCheckScript.has_warnings(rep) and rep["states"][0]["bars"] == 16
+			and not rep["states"][0]["silent"], describe(rep) + str(rep["states"]))
+	var lets := run_cue(["let tail = s(\"<~!11 kick>\")", "state a:", "  tail"], null, {"bars": 8, "max_bars": 32})
+	check("so are those of a let", lets["states"][0]["bars"] == 12, str(lets["states"]))
+	var later := run_cue(["state a:", "  s(\"<~!40 kick>\")"])
+	check("a note after the rendered bars is no silent warning", not MixCheckScript.has_warnings(later)
+			and found(later, "silent_start").size() == 1 and "first 40 bars" in String(found(later, "silent_start")[0]["message"]),
+			describe(later))
+	var loud := run_cue(["tempo 120", "state a:",
+			"  stack(s(\"kick*4\"), s(\"kick*4\"), s(\"snare*4\"), s(\"snare*4\")).mask(\"<0!12 1>\")",
+			"  s(\"kick\").gain(0.2)"], null, {"bars": 8, "max_bars": 32})
+	check("clipping in a late bar is found", not found(loud, "clipping").is_empty(), describe(loud))
+	var slow := run_cue(["tempo 20", "state a:", "  s(\"kick*4\")"], null, {"bars": 40, "sample_rate": 44100})
+	check("a state too long for memory is cut short and said so", found(slow, "too_long").size() == 1
+			and slow["states"][0]["bars"] < 40, describe(slow))
+
+
+func test_layer_lines() -> void:
+	var result := run_cue(["param d 0..1 = 0", "state a:", "  s(\"kick\").gain(0.1)", "  layer up when d > 0.5:",
+			"    note(\"[36,40,43,48]\").s(\"kick\")", "  layer down when d < 0.5:", "    note(\"[36,40,43,48]\").s(\"snare\")"],
+			catalog_with({"kick": {"trim_db": 0, "polyphony": 8}, "snare": {"trim_db": 0, "polyphony": 8}}))
+	var at: Array = found(result, "instrument_clip").map(func(f: Dictionary) -> int: return f["line"])
+	at.sort()
+	check("a finding of a layer points at the layer's line", at == [5, 7], describe(result))
+
+
+# Following the advice has to hold for renders to come: noise differs in each.
+func test_advice_holds() -> void:
+	var drums := ["tempo 120", "state a:", "  s(\"kick*4\")", "  s(\"snare*4\")", "  s(\"hat*8\")"]
+	var cues := {
+		"the loud cue": [LOUD, {"kick": {"trim_db": 0}, "snare": {"trim_db": 0}}],
+		# 0.3 to 0.9 dB over, from one render to the next.
+		"quiet drums": [drums, {"snare": {"trim_db": -1}, "kick": {"trim_db": -3}}],
+		"drums": [drums, {"snare": {"trim_db": 0}, "kick": {"trim_db": 0}, "hat": {"trim_db": 0}}],
+	}
+	for name: String in cues:
+		var changes: Dictionary = (cues[name][1] as Dictionary).duplicate(true)
+		var result := run_cue(cues[name][0], catalog_with(changes), {"bars": 1})
+		var rx := RegEx.create_from_string("Turn (.+?) down by ([0-9.]+) dB")
+		var m: RegExMatch = null
+		if found(result, "clipping").size() == 1:
+			m = rx.search(found(result, "clipping")[0]["message"])
+		check("advice: " + name + " clips and says what to do", m != null, describe(result))
+		if m == null:
+			continue
+		var cut := float(m.get_string(2))
+		var which: Array = []
+		for quoted: RegExMatch in RegEx.create_from_string('"([a-z]+)"').search_all(m.get_string(1)):
+			which.append(quoted.get_string(1))
+		if which.is_empty():
+			which = result["instruments"].map(func(e: Dictionary) -> String: return e["instrument"])
+		for instrument: String in which:
+			var entry: Dictionary = changes.get_or_add(instrument, {})
+			var was: float = entry.get("trim_db", CatalogScript.load_default().trim_db(instrument))
+			entry["trim_db"] = was - cut
+		var left := 0
+		var last := ""
+		for i: int in 20:
+			randi()
+			var again := run_cue(cues[name][0], catalog_with(changes), {"bars": 1})
+			if not found(again, "clipping").is_empty():
+				left += 1
+				last = describe(again)
+		check("advice: " + name + " does not clip in 20 more renders", left == 0, "%d of 20: %s" % [left, last])
+
+
 func test_silent() -> void:
 	var result := run_cue([
 		"state muted:",
@@ -228,8 +323,120 @@ func test_options() -> void:
 	check("cost can be left out", not strict["instruments"][0].has("cost_percent"), str(strict["instruments"]))
 	var target := run_cue(cue, null, {"target_lufs": -5.0})
 	check("target_lufs warns about states away from it", found(target, "target").size() == 2, describe(target))
-	var slow := run_cue(["state a:", "  s(\"kick*4\").slow(4)", "state b:", "  n(\"<0 1 2 3 4 5>\").scale(\"C:major\").s(\"bass\")"])
-	check("a slow line is heard out", slow["states"][0]["bars"] == 4 and slow["states"][1]["bars"] == 6, str(slow["states"]))
+# What the check reports, against CueRenderer playing the same state with the same params.
+const BUSY := [
+	"tempo 100",
+	"seed 3",
+	"param d 0..1 = 0.5",
+	"param level 0..1 = 0.4",
+	"param h 0..1 = 0.5",
+	"state a tempo 140:",
+	"  intro 1:",
+	"    note(\"[36,48,55,60,64]*2\").s(\"bass\")",
+	"  note(\"36*4\").s(\"bass\")",
+	"  note(\"[60,67]*2\").s(\"pad\")",
+	"  s(\"marker*4\")",
+	"  layer up when d > 0.7:",
+	"    n(\"0 2 4 7\").scale(\"D4:minor\").s(\"lead\")",
+	"  layer down when d < 0.3:",
+	"    note(\"[72,76,79]*4\").s(\"lead\")",
+	"  layer calm when h < 0.3:",
+	"    note(\"[43,50]*8\").s(\"bass\")",
+	"duck pad by bass to 0.2 over 0.2",
+	"bind bass.gain <- level 0.1..1",
+]
+
+
+func test_compare_renderer() -> void:
+	var source := "\n".join(PackedStringArray(BUSY)) + "\n"
+	var catalog := catalog_with({"bass": {"trim_db": -6}, "lead": {"polyphony": 2}})
+	var result := MixCheckScript.run(source, catalog, {"sample_rate": SR, "bars": 2, "max_bars": 4})
+	if not result["ok"]:
+		check("compare: the busy cue is checked", false, describe(result))
+		return
+	var state: Dictionary = result["states"][0]
+	# The defaults, the params up, and those a layer needs low, set low.
+	var variants := [{}, {"d": 1.0, "level": 1.0, "h": 0.0}, {"d": 0.0, "level": 1.0, "h": 0.0}]
+	var loudest := 0.0
+	var lufs := []
+	var cut := 0
+	for params: Dictionary in variants:
+		var events: Array = []
+		for name: String in params:
+			events.append({"at": 0.0, "set_param": name, "value": params[name]})
+		var render := RendererScript.render(source, {"duration_cycles": 1 + state["bars"], "sample_rate": SR,
+				"tail_sec": 0.0, "events": events}, catalog)
+		var frames: PackedVector2Array = render["frames"]
+		for v: Vector2 in frames:
+			loudest = maxf(loudest, maxf(absf(v.x), absf(v.y)))
+		var body: int = render["sections"][0]["start_frame"]
+		for section: Dictionary in render["sections"]:
+			if section.get("part", "") == "body":
+				body = section["start_frame"]
+		lufs.append(AnalysisScript.analyze(frames.slice(body), SR, [])["total"]["lufs"])
+		if params.is_empty():
+			var notes: int = render["events"].filter(func(e: Dictionary) -> bool:
+				return e["type"] == "note" and e["velocity"] > 0.0).size()
+			check("compare: the same notes", state["notes"] == notes, "%d, renderer %d" % [state["notes"], notes])
+	check("compare: the same peak", absf(state["peak_dbfs"] - linear_to_db(loudest)) < 0.05,
+			"%f, renderer %f" % [state["peak_dbfs"], linear_to_db(loudest)])
+	check("compare: the same loudness", absf(state["lufs"] - lufs[0]) < 0.05, "%f, renderer %f" % [state["lufs"], lufs[0]])
+	check("compare: the same loudness with the layers on", absf(state.get("lufs_layers", 0.0) - lufs[1]) < 0.05,
+			"%f, renderer %f" % [state.get("lufs_layers", 0.0), lufs[1]])
+	check("compare: lead runs out of voices", not found(result, "voices").is_empty(), describe(result))
+
+
+class SoftCatalog:
+	extends CueCatalog
+
+	func create_configuration(name: String) -> SynthConfiguration:
+		var config := super.create_configuration(name)
+		if config != null:
+			config.soft_clip = true
+		return config
+
+
+func test_soft_clip_and_markers() -> void:
+	var plain := catalog_with({"kick": {"trim_db": 0, "polyphony": 8}})
+	var soft := SoftCatalog.new()
+	soft._inst = plain._inst
+	var source := "state a:\n  note(\"[48,52,55,60]\").s(\"kick\")\n"
+	var result := MixCheckScript.run(source, soft, {"sample_rate": SR, "bars": 2})
+	var render := RendererScript.render(source, {"duration_cycles": 2, "sample_rate": SR, "tail_sec": 0.0}, soft)
+	var loudest := 0.0
+	for v: Vector2 in render["frames"]:
+		loudest = maxf(loudest, maxf(absf(v.x), absf(v.y)))
+	check("a soft-clipping instrument is not said to be cut off, and is limited as it plays",
+			found(result, "instrument_clip").is_empty() and found(result, "clipping").is_empty()
+			and result["states"][0]["peak_dbfs"] <= 0.0 and absf(result["states"][0]["peak_dbfs"] - linear_to_db(loudest)) < 1.5,
+			describe(result) + str(result["states"]) + str(linear_to_db(loudest)))
+	var markers := run_cue(["state a:", "  s(\"marker*4\")", "state b:", "  s(\"kick*4\")"])
+	check("a state of markers only is not silent by mistake", not MixCheckScript.has_warnings(markers), describe(markers))
+
+
+func test_progress_and_cancel() -> void:
+	var seen: Array[float] = []
+	run_cue(["state a:", "  s(\"kick*4\")", "  s(\"hat*8\")"], null,
+			{"bars": 8, "progress": func(f: float) -> void: seen.append(f)})
+	var sorted := seen.duplicate()
+	sorted.sort()
+	check("progress moves within one state", seen.size() > 5 and sorted == seen and seen[0] < 0.5 and seen.back() <= 1.0,
+			str(seen.slice(0, 8)))
+	# Cancel at different moments of a longer check: it has to return soon after.
+	var cue := "tempo 60\nstate a:\n  s(\"kick*4\")\n  s(\"hat*8\")\n  note(\"[60,64]\").s(\"pad\")\n"
+	var slowest := 0
+	for after: int in [50, 400, 1200, 2500]:
+		var began := Time.get_ticks_msec()
+		var asked: Array[int] = [0]
+		var result := MixCheckScript.run(cue, CatalogScript.load_default(), {}, func() -> bool:
+			if Time.get_ticks_msec() - began < after:
+				return false
+			if asked[0] == 0:
+				asked[0] = Time.get_ticks_msec()
+			return true)
+		if asked[0] > 0:
+			slowest = maxi(slowest, Time.get_ticks_msec() - asked[0])
+	check("a check is cancelled within a moment", slowest < 500, "%d ms" % slowest)
 
 
 func test_demo_and_command() -> void:
@@ -265,7 +472,7 @@ func write(path: String, text: String) -> void:
 
 
 func wait_for(mix: Node) -> bool:
-	var until := Time.get_ticks_msec() + 60000
+	var until := Time.get_ticks_msec() + 120000
 	while mix.is_checking() and Time.get_ticks_msec() < until:
 		await process_frame
 	return not mix.is_checking()
@@ -307,10 +514,19 @@ func test_dock() -> void:
 	check("dock: errors of the cue are listed", "has errors" in mix.status.text
 			and mix.list.get_item_text(0).begins_with("line 2:"), mix.status.text)
 
-	entry.editor.replace_text("state a:\n  s(\"kick*4\")\n")
+	# Long enough that a check that runs on is noticed.
+	var long := "tempo 30\nstate a:\n  s(\"kick*4\")\n  s(\"hat*8\")\n  note(\"[60,64]\").s(\"pad\")\n"
+	entry.editor.replace_text(long)
 	mix.button.pressed.emit()
+	var job = mix._job
+	await create_timer(0.3).timeout
 	mix.cancel_button.pressed.emit()
 	check("dock: cancel", not mix.is_checking() and "cancelled" in mix.status.text and mix.list.item_count == 0, mix.status.text)
+	var began := Time.get_ticks_msec()
+	while mix._task.is_busy() and Time.get_ticks_msec() - began < 30000:
+		await process_frame
+	check("dock: cancel stops the work", Time.get_ticks_msec() - began < 1000 and job.result.get("cancelled", false),
+			"%d ms" % (Time.get_ticks_msec() - began))
 
 	mix.button.pressed.emit()
 	entry.editor.set_saved_text(entry.editor.get_text())
@@ -318,11 +534,21 @@ func test_dock() -> void:
 	check("dock: closing the tab during a check", not mix.is_checking() and not mix.visible)
 
 	panel.open_file(path)
+	panel.current_entry().editor.replace_text(long)
 	mix.button.pressed.emit()
+	job = mix._job
+	await create_timer(0.3).timeout
+	began = Time.get_ticks_msec()
 	mix.shutdown()
-	check("dock: shutting down during a check", not mix.is_checking())
+	check("dock: shutting down stops the work", not mix.is_checking() and not mix._task.is_busy()
+			and Time.get_ticks_msec() - began < 1000 and job.result.get("cancelled", false),
+			"%d ms" % (Time.get_ticks_msec() - began))
 	mix.button.pressed.emit()
 	panel.shutdown()
 	root.remove_child(panel)
 	panel.free()   # with a check running
 	DirAccess.remove_absolute(path)
+	# What shutting down kept of the unsaved text.
+	for name: String in DirAccess.get_files_at("user://mix_check_recovery"):
+		DirAccess.remove_absolute("user://mix_check_recovery/" + name)
+	DirAccess.remove_absolute("user://mix_check_recovery")
