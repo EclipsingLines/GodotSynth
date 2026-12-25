@@ -3,6 +3,7 @@ extends RefCounted
 # message of the editor arrives and calls receive(). Everything happens on the main thread.
 
 const Changes := preload("../audition/audition_changes.gd")
+const Music := preload("synth_live_music.gd")
 
 # How deep the resources of a sound can nest; a sound of the addon needs less than ten.
 const _MAX_DEPTH := 64
@@ -124,9 +125,11 @@ static func _decode(value: Variant, nodes: Array, built: Dictionary, shared: boo
 	return value
 
 
-# "cue" [path, source] and "sound" [path, serialize()'s description]. False for anything else,
-# with a warning.
+# "cue" [path, source], "sound" [path, serialize()'s description] and the "music_..." messages of
+# synth_live_music.gd. False for anything else, with a warning.
 static func receive(message: String, data: Array) -> bool:
+	if message.begins_with("music_"):
+		return Music.receive(message, data)
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree == null or data.size() != 2 or not data[0] is String or (data[0] as String).length() > 4096 \
 			or not (message == "cue" and data[1] is String or message == "sound" and data[1] is Dictionary) \

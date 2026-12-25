@@ -56,6 +56,7 @@ var _bar_buttons: Dictionary = {}
 var _stack: VBoxContainer
 var _split: SplitContainer
 var _placeholder: Label
+var _alternates: Array[Button] = []
 var _save_button: Button
 var _find_button: Button
 var _recovery_label: Label
@@ -380,9 +381,15 @@ func set_alternate(text: String, view: Control) -> Button:
 	view.visible = false
 	add_child(view)
 	button.toggled.connect(func(on: bool) -> void:
+		# One view at a time.
+		if on:
+			for other: Button in _alternates:
+				if other != button:
+					other.button_pressed = false
 		var usual: Control = _split if _split != null else _stack
 		usual.visible = not on
 		view.visible = on)
+	_alternates.append(button)
 	return button
 
 

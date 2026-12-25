@@ -8,6 +8,7 @@ const AuditionScript = preload("res://addons/godot_synth/cue/editor/cue_audition
 const AuditionPlayerScript = preload("res://addons/godot_synth/cue/editor/cue_audition_player.gd")
 const TimelineScript = preload("res://addons/godot_synth/cue/editor/timeline/cue_timeline_panel.gd")
 const MixScript = preload("res://addons/godot_synth/cue/editor/cue_mix_panel.gd")
+const GameScript = preload("res://addons/godot_synth/live/synth_live_music_view.gd")
 
 ## Where the playback volume is kept, in the editor's settings for this project.
 const VOLUME_KEY: Array[String] = ["godot_synth", "cue_volume_db"]
@@ -25,6 +26,9 @@ var audition: AuditionScript
 var timeline: TimelineScript
 var timeline_button: Button
 var mix: MixScript
+## What the music of the running game does. The plugin gives it the debugger link.
+var game: GameScript
+var game_button: Button
 var _connected: bool = false
 var _cue_check: RefCounted   # cue_editor_check.gd, shared with the plugin
 
@@ -44,7 +48,12 @@ func _init(cue_check: RefCounted = null, audition_player: AuditionPlayerScript =
 	timeline_button = panel.set_alternate("Timeline", timeline)
 	timeline_button.tooltip_text = "Show what the cue plays, hear it and export it, in place of the text."
 	mix = MixScript.new(panel)
-	mix.line_requested.connect(func() -> void: timeline_button.button_pressed = false)
+	game = GameScript.new()
+	game_button = panel.set_alternate("Game", game)
+	game_button.tooltip_text = "See and steer the music of the game that runs, in place of the text."
+	mix.line_requested.connect(func() -> void:
+		timeline_button.button_pressed = false
+		game_button.button_pressed = false)
 
 
 ## Connects to the editor. Call it once the dock is added.

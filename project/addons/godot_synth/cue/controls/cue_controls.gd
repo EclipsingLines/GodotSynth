@@ -49,6 +49,7 @@ var _sections: Dictionary = {}   # "States" etc. -> VBoxContainer
 var _signature: String = ""
 var _message_kind: Kind = Kind.INFO
 var _dragging_volume: bool = false
+var _dragged: Dictionary = {}   # param name -> true while its slider is held
 
 
 func _init() -> void:
@@ -204,7 +205,10 @@ func refresh() -> void:
 	for name: String in param_sliders:
 		var slider: HSlider = param_sliders[name]
 		var value := target.get_param(name)
-		if absf(slider.value - value) > slider.step:
+		# A game may write the param while it is dragged; the hand wins until it lets go.
+		if _dragged.has(name):
+			value = slider.value
+		elif absf(slider.value - value) > slider.step:
 			slider.set_value_no_signal(value)
 		_set_text(param_values[name], String.num(value, 3))
 	var skipped := target.get_skipped_note_count()
@@ -225,6 +229,7 @@ func _fill(states: PackedStringArray, stingers: PackedStringArray, params: Packe
 	stinger_buttons.clear()
 	param_sliders.clear()
 	param_values.clear()
+	_dragged.clear()
 	for name: String in states:
 		var button := _make_button(state_box, _short(name), _state_tooltip(name, false, false))
 		button.toggle_mode = true
@@ -270,6 +275,8 @@ func _add_param(name: String, limits: Vector2) -> void:
 	slider.tooltip_text = tooltip
 	slider.scrollable = false   # the wheel scrolls the list; it must not change a value on its way
 	slider.value_changed.connect(_on_param.bind(name))
+	slider.drag_started.connect(func() -> void: _dragged[name] = true)
+	slider.drag_ended.connect(func(_changed: bool) -> void: _dragged.erase(name))
 	row.add_child(slider)
 	var value := _make_label(row, tooltip)
 	value.custom_minimum_size.x = 40.0
