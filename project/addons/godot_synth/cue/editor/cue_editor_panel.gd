@@ -18,6 +18,8 @@ signal refreshed
 const CodeEditorScript = preload("res://addons/godot_synth/cue/editor/cue_code_editor.gd")
 const EditorCheckScript = preload("res://addons/godot_synth/cue/cue_editor_check.gd")
 const DocumentScript = preload("res://addons/godot_synth/cue/editor/cue_document.gd")
+# Not preload: the dialog names this script, which would be a cycle.
+const MIDI_IMPORT := "res://addons/godot_synth/cue/editor/cue_midi_import_dialog.gd"
 
 const EXAMPLE: String = """// A new cue. One cycle is one bar.
 tempo 100
@@ -51,6 +53,7 @@ var bar_label: Label
 var recovery_bar: HBoxContainer
 var close_dialog: ConfirmationDialog
 var file_dialog: FileDialog
+var midi_import: Node
 
 var _bar_buttons: Dictionary = {}
 var _stack: VBoxContainer
@@ -76,6 +79,7 @@ func _init() -> void:
 	add_child(top)
 	_make_button(top, "New", _ask_new_file)
 	_make_button(top, "Open", _ask_open_file)
+	_make_button(top, "Import MIDI...", _ask_import_midi)
 	_save_button = _make_button(top, "Save", func() -> void: save_current())
 	_find_button = _make_button(top, "Find", _open_find)
 	tabs = TabBar.new()
@@ -717,6 +721,14 @@ func _ask_new_file() -> void:
 
 func _ask_open_file() -> void:
 	_ask_file(FileDialog.FILE_MODE_OPEN_FILE, "Open cue file")
+
+
+func _ask_import_midi() -> void:
+	if midi_import == null:
+		midi_import = load(MIDI_IMPORT).new()
+		midi_import.panel = self
+		add_child(midi_import)
+	midi_import.ask()
 
 
 func _ask_file(mode: FileDialog.FileMode, title: String) -> void:
