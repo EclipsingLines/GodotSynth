@@ -6,6 +6,7 @@ extends VBoxContainer
 const Keys := preload("audition_keys.gd")
 const Audition := preload("audition_player.gd")
 const Piano := preload("audition_piano.gd")
+const View := preload("../view/sound_view.gd")
 
 const PLAY_SOURCE := "play"
 const LIVE_HELP := "Base values (and effect base values) change the playing notes at once.\nAny other edit, and anything in the master effect chain, restarts the held or last note."
@@ -72,6 +73,7 @@ func _init(p_audition: Audition, p_config: SynthConfiguration, p_scale: float) -
 	piano.tooltip_text = "Click or drag to play. When the keys have focus, the A and W rows play too, Z and X change the octave.\n" + LIVE_HELP
 	add_child(piano)
 	tooltip_text = LIVE_HELP
+	add_child(View.new(_audition, _config, _scale))
 
 	play_button.button_down.connect(_on_play_down)
 	play_button.button_up.connect(_audition.note_off.bind(PLAY_SOURCE))
