@@ -4,9 +4,8 @@ extends RefCounted
 
 const Changes := preload("../audition/audition_changes.gd")
 
-# The largest text that is taken.
+# The largest content that is taken, in bytes.
 const MAX_SIZE := 4 * 1024 * 1024
-const _DIR := "user://godot_synth_live"
 
 
 # What two states of a sound are compared by, everything it uses included.
@@ -19,25 +18,117 @@ static func snapshot(config: SynthConfiguration) -> Array:
 	return [taken["structural"], taken["live"], macros]
 
 
-# The editor's part of "sound": the sound as .tres text with everything it uses inside, so that
-# it reads the same in a game that runs on another device. "" if it cannot be written.
-static func serialize(config: SynthConfiguration) -> String:
-	var copy := config.duplicate_deep(Resource.DEEP_DUPLICATE_ALL)
-	var file := "user://godot_synth_live_send_%d.tres" % OS.get_process_id()
-	if ResourceSaver.save(copy, file) != OK:
-		return ""
-	var text := FileAccess.get_file_as_string(file)
-	DirAccess.remove_absolute(file)
-	return text
+# The editor's part of "sound": the sound and everything it uses as plain data, so that it reads
+# the same in a game that runs on another device. Not ResourceSaver: saving prints a warning for
+# every modulated parameter class each time.
+# {"nodes": [[class, script path, file path, {property: value}], ...]}, the sound first. A resource
+# in a value is {"@res": index}; an imported asset is {"@load": path}.
+static func serialize(config: SynthConfiguration) -> Dictionary:
+	var nodes: Array = []
+	_encode(config, nodes, {})
+	return {"nodes": nodes}
 
 
-# "cue" [path, source] and "sound" [path, the sound as .tres text]. False for anything else,
+static func _encode(value: Variant, nodes: Array, seen: Dictionary) -> Variant:
+	if value is Array:
+		return (value as Array).map(func(item: Variant) -> Variant: return _encode(item, nodes, seen))
+	if value is Dictionary:
+		var out: Dictionary = {}
+		for key: Variant in value:
+			out[key] = _encode(value[key], nodes, seen)
+		return out
+	# A preset of a configuration is not a Resource, but a part of the sound all the same.
+	if not (value is Resource or value is ConfigurationPrototype):
+		return null if value is Object else value
+	var resource: RefCounted = value
+	var file := ""
+	if resource is Resource and not "::" in (resource as Resource).resource_path:
+		file = (resource as Resource).resource_path
+	if not file.is_empty() and (resource is Script or FileAccess.file_exists(file + ".import")):
+		return {"@load": file}
+	if not seen.has(resource):
+		seen[resource] = nodes.size()
+		var node: Array = [resource.get_class(), "", file, {}]
+		nodes.append(node)
+		var script := resource.get_script() as Script
+		if script != null:
+			node[1] = script.resource_path
+		for info: Dictionary in resource.get_property_list():
+			var name: String = info.name
+			# "parameters" cannot be set: each is stored as its "<name>_modulation" too.
+			if info.usage & PROPERTY_USAGE_STORAGE and name not in Changes._IGNORED and not name.begins_with("metadata/") \
+					and name != "parameters":
+				var held: Variant = resource.get(name)
+				# As a saved file does: an empty slot is left out. Setting a null modulation would
+				# make the parameter it stands for.
+				if held != null:
+					node[3][name] = _encode(held, nodes, seen)
+	return {"@res": seen[resource]}
+
+
+# The resource a description's node stands for, null when it cannot be read. With `shared`, a
+# sound used inside that has a file the game has loaded is that loaded one.
+static func _build(nodes: Array, index: int, built: Dictionary, shared: bool) -> RefCounted:
+	if built.has(index):
+		return built[index]
+	if index < 0 or index >= nodes.size() or not _is_node(nodes[index]):
+		return null
+	var node: Array = nodes[index]
+	var type: String = node[0]
+	if shared and not built.is_empty() and ClassDB.is_parent_class(type, "SynthConfiguration") \
+			and node[2] != "" and ResourceLoader.has_cached(node[2]):
+		built[index] = ResourceLoader.load(node[2])
+		return built[index]
+	if not (ClassDB.is_parent_class(type, "Resource") or ClassDB.is_parent_class(type, "ConfigurationPrototype")) \
+			or not ClassDB.can_instantiate(type):
+		return null
+	var resource: RefCounted = ClassDB.instantiate(type)
+	built[index] = resource
+	if (node[1] as String).begins_with("res://") and ResourceLoader.exists(node[1]):
+		resource.set_script(load(node[1]))
+	for name: Variant in node[3]:
+		var value: Variant = _decode(node[3][name], nodes, built, shared)
+		# A typed array or dictionary takes only one of its own type. Nothing else is read first:
+		# reading a parameter of an empty configuration fills it with the defaults.
+		if value is Array or value is Dictionary:
+			var current: Variant = resource.get(str(name))
+			if typeof(current) == typeof(value):
+				var typed: Variant = current.duplicate()
+				typed.clear()
+				typed.assign(value)
+				value = typed
+		resource.set(str(name), value)
+	return resource
+
+
+static func _is_node(node: Variant) -> bool:
+	return node is Array and node.size() == 4 and node[0] is String and node[1] is String \
+			and node[2] is String and node[3] is Dictionary
+
+
+static func _decode(value: Variant, nodes: Array, built: Dictionary, shared: bool) -> Variant:
+	if value is Array:
+		return (value as Array).map(func(item: Variant) -> Variant: return _decode(item, nodes, built, shared))
+	if value is Dictionary:
+		if value.get("@res") is int:
+			return _build(nodes, value["@res"], built, shared)
+		if value.get("@load") is String:
+			var path: String = value["@load"]
+			return load(path) if path.begins_with("res://") and ResourceLoader.exists(path) else null
+		var out: Dictionary = {}
+		for key: Variant in value:
+			out[key] = _decode(value[key], nodes, built, shared)
+		return out
+	return value
+
+
+# "cue" [path, source] and "sound" [path, serialize()'s description]. False for anything else,
 # with a warning.
 static func receive(message: String, data: Array) -> bool:
 	var tree := Engine.get_main_loop() as SceneTree
-	if tree == null or data.size() != 2 or not data[0] is String or not data[1] is String \
-			or (data[0] as String).length() > 4096 or (data[1] as String).length() > MAX_SIZE \
-			or not message in ["cue", "sound"]:
+	if tree == null or data.size() != 2 or not data[0] is String or (data[0] as String).length() > 4096 \
+			or not (message == "cue" and data[1] is String or message == "sound" and data[1] is Dictionary) \
+			or var_to_bytes(data[1]).size() > MAX_SIZE:
 		push_warning("Godot Synth: a live editing message that cannot be read")
 		return false
 	if message == "cue":
@@ -82,8 +173,18 @@ static func apply_cue(root: Node, path: String, source: String) -> void:
 
 
 # A saved sound was edited: every copy of it in the game becomes equal to the editor's.
-static func apply_sound(root: Node, path: String, text: String) -> bool:
+static func apply_sound(root: Node, path: String, data: Dictionary) -> bool:
 	path = normalize(path)
+	var nodes_of: Variant = data.get("nodes")
+	var top: Variant = data.get("root", 0)
+	if not nodes_of is Array or not top is int or top < 0 or top >= nodes_of.size() or not _is_node(nodes_of[top]):
+		push_warning("Godot Synth: the edited sound %s cannot be read" % path)
+		return false
+	# The sounds it uses that have files of their own, such as layers, first.
+	if not data.has("root"):
+		for i: int in range(1, nodes_of.size()):
+			if _is_node(nodes_of[i]) and nodes_of[i][2] != "" and ClassDB.is_parent_class(nodes_of[i][0], "SynthConfiguration"):
+				apply_sound(root, nodes_of[i][2], {"nodes": nodes_of, "root": i})
 	var users: Dictionary = {} # configuration -> the players that play it
 	var others: Array[AudioSynthPlayer] = []
 	var nodes := _nodes(root)
@@ -91,7 +192,7 @@ static func apply_sound(root: Node, path: String, text: String) -> bool:
 		var player := node as AudioSynthPlayer
 		if player == null or player.configuration == null:
 			continue
-		if _path_of(player.configuration) == path:
+		if player.configuration.resource_path == path:
 			users.get_or_add(player.configuration, []).append(player)
 		else:
 			others.append(player)
@@ -103,27 +204,17 @@ static func apply_sound(root: Node, path: String, text: String) -> bool:
 	if users.is_empty():
 		return true # nothing here plays it
 
-	DirAccess.make_dir_recursive_absolute(_DIR)
-	var file_path := "%s/%d.tres" % [_DIR, OS.get_process_id()]
-	var file := FileAccess.open(file_path, FileAccess.WRITE)
-	if file == null:
-		push_warning("Godot Synth: cannot write " + file_path)
-		return false
-	file.store_string(text)
-	file.close()
-
 	var changed: Array = []
 	var ok := true
 	for target: SynthConfiguration in users:
 		# A copy for each, so that no two share a parameter.
-		var fresh := ResourceLoader.load(file_path, "", ResourceLoader.CACHE_MODE_IGNORE_DEEP) as SynthConfiguration
+		var fresh := _build(nodes_of, top, {}, target == cached) as SynthConfiguration
 		if fresh == null:
 			push_warning("Godot Synth: the edited sound %s cannot be loaded" % path)
 			ok = false
 			break
 		if _update(target, fresh, users[target]):
 			changed.append(target)
-	DirAccess.remove_absolute(file_path)
 
 	# Layered sounds that use it as a layer, and sound effects, keep copies.
 	if cached != null and cached in changed:
@@ -143,7 +234,7 @@ static func _update(target: SynthConfiguration, fresh: SynthConfiguration, playe
 	if target.has_meta(&"synth_live_trim_db"):
 		fresh.headroom_db = fresh.headroom_db - float(target.get_meta(&"synth_live_trim_db"))
 	if target.get_class() != fresh.get_class():
-		push_warning("Godot Synth: %s is another kind of sound now: restart the game" % _path_of(target))
+		push_warning("Godot Synth: %s is another kind of sound now: restart the game" % target.resource_path)
 		return false
 	var before := Changes.take(target, true)
 	var after := Changes.take(fresh, true)
@@ -152,7 +243,9 @@ static func _update(target: SynthConfiguration, fresh: SynthConfiguration, playe
 		for info: Dictionary in target.get_property_list():
 			var name: String = info.name
 			if info.usage & PROPERTY_USAGE_STORAGE and name not in Changes._IGNORED and not name.begins_with("metadata/"):
-				target.set(name, fresh.get(name))
+				var value: Variant = fresh.get(name)
+				if value != null or target.get(name) != null:
+					target.set(name, value)
 		for player: AudioSynthPlayer in players:
 			player.configuration = target
 		return true
@@ -186,11 +279,6 @@ static func _parameter(config: SynthConfiguration, name: String) -> ModulatedPar
 			return effect.get_parameters().get(name.get_slice(".", 1))
 		index -= 1
 	return null
-
-
-# The file a configuration came from: its own path, or what a copy remembers.
-static func _path_of(config: SynthConfiguration) -> String:
-	return str(config.get_meta(&"synth_live_path", config.resource_path))
 
 
 static func _uses(config: SynthConfiguration, layer_sound: SynthConfiguration) -> bool:

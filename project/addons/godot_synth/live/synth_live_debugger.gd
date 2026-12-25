@@ -11,7 +11,7 @@ func has_game() -> bool:
 	return false
 
 
-func send(message: String, path: String, content: String) -> void:
+func send(message: String, path: String, content: Variant) -> void:
 	for session: EditorDebuggerSession in get_sessions():
 		if session.is_active():
 			session.send_message("godot_synth:" + message, [path, content])

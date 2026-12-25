@@ -277,6 +277,32 @@ func _drop_pending(at: float) -> void:
 func is_pending_by_rule() -> bool:
 	return not _pending.is_empty() and int(_pending["by"]) >= 0
 
+## Whether a switch is under way at [param at]: one waits, was made there, or a crossfade, a layer's
+## fade or a tempo glide goes on past it. Where this is false, the state can be taken up by another
+## conductor with [method start_at] without being heard.
+func is_switching(at: float) -> bool:
+	if not _pending.is_empty() or _entry > at - ON_BEAT:
+		return true
+	for envelope: Array in _envelopes.values():
+		for segment: Dictionary in envelope:
+			if float(segment["end"]) > at + ON_BEAT and segment["from"] != segment["to"]:
+				return true
+	for fade: Dictionary in _layer_env.values():
+		if float(fade["end"]) > at + ON_BEAT and fade["from"] != fade["to"]:
+			return true
+	if has_tempo_changes() and not has_bound_tempo() and cps_at.is_valid():
+		return not is_equal_approx(cps_at.call(at), _cps(float(_tempos.get(_current, file_bpm))))
+	return false
+
+## Takes over since when the conditions of the "when" rules have held in [param other], a conductor
+## of another version of this cue, [param shift] cycles off. Only for rules that are still in place.
+func take_rule_times(other: CueConductor, shift: float) -> void:
+	if other._rules.size() != _rules.size():
+		return
+	for i in _rules.size():
+		if other._rules[i]["to"] == _rules[i]["to"] and other._rules[i]["for"] == _rules[i]["for"]:
+			_since[i] = other._since[i] + shift
+
 ## The state that is playing now (the old one until a pending switch is applied, so also during
 ## its outro).
 func get_state() -> String:

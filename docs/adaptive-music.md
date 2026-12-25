@@ -398,10 +398,14 @@ To hear what a player heard, give the saved data to the offline renderer as `"fr
 
 Run the game from the editor (F5) and tune it where it sounds:
 
-- **Cues.** Save a `.cue` in the **Cue** dock, or change it in another program and come back to the editor. A running `CuePlayer` that loaded that file goes over to the new text on the next bar, without a break in the music. It stays in its state, at the same bar of it, so an 8 bar progression does not start over. The params, the layers that are on, a switch that waits and a tempo set with `set_tempo()` stay too. A player that is stopped plays the new text at its next `play()`.
+- **Cues.** Save a `.cue` in the **Cue** dock, or change it in another program and come back to the editor. A running `CuePlayer` that loaded that file goes over to the new text on the next bar, without a break in the music. It stays in its state, at the same bar of it, so an 8 bar progression does not start over. The params, the layers that are on and a tempo set with `set_tempo()` stay too, and `set_state()`, `set_param()` and `set_tempo()` called while the new text waits hold in it. A player that is stopped plays the new text at its next `play()`.
 - **Sounds.** Change a saved sound in the inspector: a `.tres` file, or a sound saved inside a scene. The game has it at once, without saving. A change of a base value (amplitude, cutoff, an effect's mix) reaches the held notes, which go on. Any other change (a waveform, a new effect, an envelope time) releases the sounding notes and applies from the next one.
 
 There is nothing to set up. It goes over Godot's debugger connection, so it needs a game started from the editor, or with its remote debugger. An exported release build has none of it. To turn it off, clear **Editor Settings > Godot Synth > Live Editing**.
+
+The new text never cuts into a change of state. While a switch waits, plays its fill or outro, or a crossfade, layer fade or tempo glide is under way, the old text plays on, and the new one comes on the first bar line after that. This can be some bars later, for `on 8 bars` say. A game that keeps a switch waiting all the time keeps the old text.
+
+Two things count anew. `bar` and `beat` numbers go on from the first bar of the state that plays, so a transition `on 4 bars` counts from that line. A stinger called just before the new text comes in may be cut off.
 
 A text with errors is not sent: the dock shows them, and the game plays the old one on. If the state that played is gone, the new text starts in its first state. A new version is a change of cue like any other: `cue_changed` is emitted (see [From one cue to another](#from-one-cue-to-another)).
 

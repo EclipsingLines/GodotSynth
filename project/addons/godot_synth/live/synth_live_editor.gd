@@ -6,21 +6,19 @@ extends Node
 
 const Game := preload("synth_live_game.gd")
 const Debugger := preload("synth_live_debugger.gd")
-const Tracker := preload("synth_live_inspector.gd")
+const Inspector := preload("synth_live_inspector.gd")
+const Tracker := preload("synth_live_tracker.gd")
 const Check := preload("../cue/cue_editor_check.gd")
 const Catalog := preload("../cue/cue_catalog.gd")
 
 const SETTING := "godot_synth/live_editing"
 # At most this often is a sound sent, in seconds.
 const INTERVAL := 0.1
-# The sounds inspected last are looked at every time, the others after an edit.
-const RECENT := 4
 
 var debugger := Debugger.new()
-var inspector: EditorInspectorPlugin = Tracker.new(self)
+var inspector: EditorInspectorPlugin = Inspector.new(self)
 
-var _sounds: Dictionary = {} # path -> {ref: WeakRef, seen: the snapshot last sent}
-var _recent: Array[String] = []
+var _tracker := Tracker.new(mark_dirty)
 var _cues: Dictionary = {} # path -> hash of the text last seen
 var _dirty := false
 var _wait := 0.0
@@ -51,25 +49,15 @@ func mark_dirty(_unused: Variant = null) -> void:
 
 # A sound the user looks at, from the moment it is shown.
 func track(config: SynthConfiguration) -> void:
-	var path := config.resource_path
-	if path.is_empty():
-		return
-	_recent.erase(path)
-	_recent.push_front(path)
-	if _recent.size() > RECENT:
-		_recent.pop_back()
-	var known: Dictionary = _sounds.get(path, {})
-	if known.is_empty() or (known["ref"] as WeakRef).get_ref() != config:
-		_sounds[path] = {"ref": weakref(config), "seen": Game.snapshot(config)}
-		config.changed.connect(mark_dirty)
+	_tracker.track(config)
 
 
 func resource_saved(resource: Resource) -> void:
 	if resource is SynthConfiguration and not resource.resource_path.is_empty():
-		if _sounds.has(resource.resource_path):
+		if _tracker.has(resource.resource_path):
 			mark_dirty()
 		else:
-			track(resource)
+			_tracker.track(resource)
 			_send_sound(resource.resource_path, resource)
 
 
@@ -85,20 +73,9 @@ func _process(delta: float) -> void:
 	if not has_game:
 		_dirty = false
 		return
-	var paths: Array = _sounds.keys() if _dirty else _recent.duplicate()
+	for change: Array in _tracker.take_changes(_dirty):
+		_send_sound(change[0], change[1])
 	_dirty = false
-	for path: String in paths:
-		if not _sounds.has(path):
-			continue
-		var config: SynthConfiguration = (_sounds[path]["ref"] as WeakRef).get_ref()
-		if config == null:
-			_sounds.erase(path)
-			_recent.erase(path)
-			continue
-		var now := Game.snapshot(config)
-		if now != _sounds[path]["seen"]:
-			_sounds[path]["seen"] = now
-			_send_sound(path, config)
 
 
 # A game has just connected. It reads the files, which running the project saved.
@@ -109,13 +86,8 @@ func _start() -> void:
 
 
 func _send_sound(path: String, config: SynthConfiguration) -> void:
-	if not is_enabled() or not debugger.has_game():
-		return
-	var text := Game.serialize(config)
-	if text.is_empty():
-		push_warning("Godot Synth: could not send %s to the running game" % path)
-	else:
-		debugger.send("sound", path, text)
+	if is_enabled() and debugger.has_game():
+		debugger.send("sound", path, Game.serialize(config))
 
 
 # A .cue file was saved in the dock or changed outside. Nothing is sent for a text with errors:

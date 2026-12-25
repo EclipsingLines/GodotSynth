@@ -42,7 +42,7 @@ func _initialize() -> void:
 
 func _process(delta: float) -> bool:
 	_wall += delta
-	if _wall > 120.0:
+	if _wall > 250.0:
 		check("test finished in time", false, "timeout")
 		quit(1)
 		return true
@@ -54,6 +54,17 @@ func _run() -> void:
 	test_reload()
 	test_reload_cases()
 	test_cue_message()
+	test_around_the_boundary()
+	test_after_the_commit()
+	test_numbers()
+	test_waiting_change()
+	await test_catalog_patch()
+	await test_layered()
+	test_recipe()
+	await test_effect_slot()
+	await test_live_voice()
+	test_no_warnings()
+	test_tracker()
 	await test_sound_base_values()
 	await test_sound_structure()
 	test_sound_copies()
@@ -76,6 +87,9 @@ func make(source: String, path: String = "") -> CuePlayer:
 	else:
 		write(path, source)
 		cp.load_cue(path)
+	if not cp.is_loaded():
+		print("FAIL test cue loads: ", cp.diagnostics)
+		failures.append("load")
 	cp.transport.frame_source = _clock
 	cp._music.mix_times_source = func() -> Vector2: return Vector2.ZERO
 	cp._music.ticks_source = func() -> int: return 1_000_000 + roundi(clock * 1000000.0 / RATE)
@@ -255,8 +269,8 @@ func saved_sound(path: String) -> VASynthConfiguration:
 	return load(path)
 
 # The text the editor would send after `edit` changed a copy of the sound.
-func edited(config: SynthConfiguration, edit: Callable) -> String:
-	var copy: SynthConfiguration = config.duplicate_deep(Resource.DEEP_DUPLICATE_ALL)
+func edited(config: SynthConfiguration, edit: Callable) -> Variant:
+	var copy: SynthConfiguration = config.duplicate_deep(Resource.DEEP_DUPLICATE_INTERNAL)
 	edit.call(copy)
 	return Live.serialize(copy)
 
@@ -285,7 +299,7 @@ func test_sound_base_values() -> void:
 	await wait_mixed(player, 4096)
 	var voices := player.get_active_voice_count()
 	var parameter := config.get_parameter("amplitude")
-	var text := edited(config, func(c: SynthConfiguration) -> void: c.get_parameter("amplitude").base_value = 0.25)
+	var text : Variant = edited(config, func(c: SynthConfiguration) -> void: c.get_parameter("amplitude").base_value = 0.25)
 	check("base value: taken", Live.receive("sound", [path, text]))
 	await wait_mixed(player, 4096)
 	check("base value: the configuration and its parameter are the same objects, with the new value",
@@ -353,7 +367,6 @@ func test_sound_copies() -> void:
 	var patch := saved_sound(path)
 	var copy: SynthConfiguration = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE_DEEP)
 	copy.headroom_db = 6.0
-	copy.set_meta(&"synth_live_path", path)
 	copy.set_meta(&"synth_live_trim_db", -6.0)
 	var of_copy := player_of(copy)
 	var of_patch := player_of(patch)
@@ -368,16 +381,353 @@ func test_sound_copies() -> void:
 		p.free()
 
 func test_bad_messages() -> void:
-	var bad := [["cue", []], ["cue", [1, 2]], ["sound", ["a"]], ["sound", ["a", 3]], ["other", ["a", "b"]], ["cue", ["x".repeat(5000), ""]]]
+	var bad := [["cue", []], ["cue", [1, 2]], ["sound", ["a"]], ["sound", ["a", 3]], ["sound", ["a", "text"]], ["other", ["a", "b"]], ["cue", ["x".repeat(5000), ""]]]
 	check("bad messages are refused", bad.all(func(m: Array) -> bool: return not Live.receive(m[0], m[1])))
 	var path := "user://live_bad.tres"
 	var config := saved_sound(path)
 	var player := player_of(config)
 	var before := Live.snapshot(config)
-	check("a sound that cannot be read changes nothing", not Live.receive("sound", [path, "not a resource"]) and Live.snapshot(config) == before)
+	var junk := [{}, {"nodes": 3}, {"nodes": [[1, 2]]}, {"nodes": [["Node", "", "", {}]]}]
+	check("a sound that cannot be read changes nothing", junk.all(func(d: Dictionary) -> bool: return not Live.receive("sound", [path, d])) \
+			and Live.snapshot(config) == before)
 	root.remove_child(player)
 	player.free()
-	check("a path that nothing plays is silently fine", Live.receive("sound", ["user://nothing.tres", "x"]))
+	check("a path that nothing plays is silently fine", Live.receive("sound", ["user://nothing.tres", Live.serialize(VASynthConfiguration.new())]))
+
+# --- a reload changes nothing but the text -------------------------------------------------
+
+const SWITCHES := """tempo 240
+param heat 0..1 = 0
+state one:
+  note("36").s("bass")
+state two:
+  note("50 51 52 53").s("pad").slow(4)
+  note("37").s("bass")
+transition one -> two on bar
+"""
+const SYNC := """tempo 240
+state one:
+  note("40 41 42 43").s("pad").slow(4)
+state two:
+  note("50 51 52 53").s("pad").slow(4)
+transition one -> two on bar sync
+"""
+const OUTRO := """tempo 240
+state one:
+  note("40 41 42 43").s("pad").slow(4)
+  outro 2:
+    note("70 71").s("lead").slow(2)
+state two:
+  note("50").s("pad")
+transition one -> two on bar
+"""
+const LAYERED := """tempo 240
+param heat 0..1 = 0
+state one:
+  note("36").s("bass")
+  layer drums when heat > 0.5:
+    note("60").s("pad")
+  layer tense when heat > 0.7 fade 3:
+    note("61").s("lead")
+"""
+const INTRO := """tempo 240
+state one:
+  note("40").s("pad")
+state two:
+  intro 4:
+    note("70 71 72 73").s("lead").slow(4)
+  note("50 51").s("pad").slow(2)
+transition one -> two on bar
+"""
+
+# Plays `source`, does each [cycle, Callable(cp)] of `steps` there, and returns every note as
+# "frame:track:note", every state_changed and where it ends up. With `reload_at`, the same text is
+# reloaded there, which must change none of it.
+func story(source: String, steps: Array, reload_at: float, until: float) -> Dictionary:
+	var cp := make(source)
+	var events: Array = []
+	cp.state_changed.connect(func(from: String, to: String) -> void: events.append(from + ">" + to))
+	cp.play()
+	var spies: Array = [spy_on(cp._deck)]
+	cp._process(0.0)
+	var zero := at(cp, 0.0)
+	var all := steps.duplicate()
+	if reload_at >= 0.0:
+		all.append([reload_at, func(p: CuePlayer) -> void:
+			p.reload_source(source + "\n")
+			spies.append(spy_on(p._next))])
+	all.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	for step: Array in all:
+		run_to(cp, zero + roundi(step[0] * RATE))
+		step[1].call(cp)
+	run_to(cp, zero + roundi(until * RATE))
+	var notes: Array = []
+	for spy: Spy in spies:
+		for n: Array in spy.notes:
+			if n[1] < zero + roundi(until * RATE):
+				notes.append("%.2f:%s:%d" % [(n[1] - zero) / float(RATE), n[0].get_slice("/", 1), n[2]])
+	notes.sort()
+	# A layer is a gain, not notes: ask which are on.
+	var out := {"notes": notes, "layers": Array(cp.conductor.get_layers_on()), "events": events, "state": cp.get_state(), "tempo": cp.get_tempo(),
+			"reloaded": cp._deck.source.ends_with("\n\n")}
+	drop(cp)
+	return out
+
+func same(name: String, source: String, steps: Array, reload_at: float, until: float) -> void:
+	var plain := story(source, steps, -1.0, until)
+	var with := story(source, steps, reload_at, until)
+	var differ: Array = []
+	for key: String in ["notes", "layers", "events", "state", "tempo"]:
+		if plain[key] != with[key]:
+			differ.append("%s: %s, with a reload %s" % [key, plain[key], with[key]])
+	check(name, with["reloaded"] and differ.is_empty(), "reloaded %s; %s" % [with["reloaded"], "; ".join(differ)])
+
+func to(state: String) -> Callable:
+	return func(cp: CuePlayer) -> void: cp.set_state(state)
+
+func heat(value: float) -> Callable:
+	return func(cp: CuePlayer) -> void: cp.set_param("heat", value)
+
+func test_around_the_boundary() -> void:
+	same("set_state() while a reload waits", SWITCHES, [[1.6, to("two")]], 1.3, 7.0)
+	same("set_tempo() while a reload waits", SWITCHES, [[1.5, func(cp: CuePlayer) -> void: cp.set_tempo(120.0)]], 1.3, 7.0)
+	same("a switch on the reload's bar line", SWITCHES, [[1.3, to("two")]], 1.6, 7.0)
+	same("a \"when\" rule's switch on it", SWITCHES + "when heat > 0.5: one -> two\n", [[1.3, heat(1.0)]], 1.6, 7.0)
+	same("a switch due after it", SWITCHES.replace("on bar", "on 4 bars"), [[1.3, to("two")]], 1.6, 8.0)
+	same("a sync switch", SYNC, [[1.2, to("two")]], 1.5, 8.0)
+	same("an outro ahead", OUTRO, [[1.3, to("two")]], 1.5, 8.0)
+	same("a reload during the outro", OUTRO, [[1.3, to("two")]], 2.3, 8.0)
+	same("a crossfade", SWITCHES.replace("on bar", "on bar fade 3"), [[1.3, to("two")]], 2.5, 8.0)
+	same("a fill", SWITCHES.replace("on bar", "on 4 bars fill note(\"80*4\").s(\"lead\")"), [[1.3, to("two")]], 3.4, 8.0)
+	# Back within the threshold's margin, a layer that is on stays on: only the latch knows.
+	same("layers that are on", LAYERED, [[0.5, heat(0.6)], [1.2, heat(0.499)]], 2.3, 6.0)
+	same("a layer that fades in", LAYERED, [[0.5, heat(1.0)]], 1.5, 8.0)
+	same("the intro of a state entered before", INTRO, [[0.3, to("two")]], 2.3, 9.0)
+
+# The boundary is committed a little before it is heard: requests from then on count too.
+func test_after_the_commit() -> void:
+	var cp := make(SWITCHES)
+	cp.play()
+	cp._process(0.0)
+	run_to(cp, at(cp, 1.3))
+	cp.reload_source(SWITCHES + "\n")
+	run_to(cp, at(cp, 1.9))
+	var committed := cp._next != null and cp._next_committed
+	cp.set_state("two")
+	cp.set_tempo(120.0)
+	var pending := cp.get_pending_state()
+	run_to(cp, at(cp, 1.9) + 6 * RATE)
+	check("set_state() and set_tempo() after the commit", committed and pending == "two" and cp.get_state() == "two" \
+			and is_equal_approx(cp.get_tempo(), 120.0), "%s %s %s %f" % [committed, pending, cp.get_state(), cp.get_tempo()])
+	drop(cp)
+
+func test_numbers() -> void:
+	var cp := make(SWITCHES)
+	var bars: Array = []
+	var beats: Array = []
+	cp.play()
+	cp._process(0.0)
+	run_to(cp, at(cp, 0.5))
+	cp.set_state("two")
+	run_to(cp, at(cp, 2.5))
+	cp.bar.connect(func(i: int) -> void: bars.append(i))
+	cp.beat.connect(func(i: int, b: int) -> void: beats.append(i * 4 + b))
+	cp.reload_source(SWITCHES + "\n")
+	run_to(cp, at(cp, 2.5) + 3 * RATE)
+	# "two" began on bar 1, which is bar 0 of the new count.
+	check("bar and beat numbers go on from the state's first bar", bars.slice(0, 2) == [2, 3] \
+			and beats.slice(-6) == range(beats[-1] - 5, beats[-1] + 1) and beats.min() >= 8, "%s %s" % [bars, beats])
+	drop(cp)
+
+func test_waiting_change() -> void:
+	var path_a := "user://live_a.cue"
+	var path_b := "user://live_b.cue"
+	write(path_b, "tempo 240\nstate one:\n  note(\"62\").s(\"pad\")\nstate two:\n  note(\"63\").s(\"pad\")\n")
+	var cp := make(SWITCHES, path_a)
+	var other := load(path_b) as CueFile
+	cp.play()
+	cp._process(0.0)
+	cp.change_cue(other, {"at": "4 bars", "fade": 2, "state": "two"})
+	Live.receive("cue", [path_a, SWITCHES + "\n"])
+	check("a save of the running cue leaves a change to another one alone", cp.get_pending_cue() == other and cp._next_at == 4.0,
+			"%s %s" % [cp.get_pending_cue() == other, cp._next_at])
+	Live.receive("cue", [path_b, other.source.replace("63", "65")])
+	var pending := cp._next
+	check("a save of the waiting cue keeps its options", pending != null and cp._next_at == 4.0 and cp._next_fade == 2.0 \
+			and pending.options["state"] == "two" and pending.source.contains("65"))
+	run_to(cp, at(cp, 4.0) + 3 * RATE)
+	check("and it arrives in the asked state", cp.get_state() == "two", cp.get_state())
+	drop(cp)
+
+# --- catalog patches, layers, recipes, effects ----------------------------------------------
+
+func louder_to(value: float) -> Callable:
+	return func(c: SynthConfiguration) -> void: c.get_parameter("amplitude").base_value = value
+
+func amplitude(config: SynthConfiguration) -> float:
+	return config.get_parameter("amplitude").base_value
+
+func free_node(node: Node) -> void:
+	root.remove_child(node)
+	node.free()
+
+func test_catalog_patch() -> void:
+	var path := "user://live_catalog.tres"
+	var patch := saved_sound(path)
+	var cp: CuePlayer = PlayerScript.new()
+	cp.catalog = CueCatalog.from_dict({"version": 1, "instruments": {"patchy": {"config": "res://x.tres", "trim_db": -4}}})
+	# from_dict() takes res:// only; the test's file is in user://.
+	cp.catalog._inst["patchy"]["config"] = path
+	root.add_child(cp)
+	var found := cp.load_source("state a:\n  note(\"48\").s(\"patchy\")\n")
+	var player: AudioSynthPlayer = cp.players.values()[0] if not cp.players.is_empty() else null
+	if player == null:
+		check("catalog patch: loaded", false, str(found))
+	else:
+		Live.receive("sound", [path, edited(patch, louder_to(0.3))])
+		check("catalog patch: the cue's player takes the edit and keeps its trim", is_equal_approx(amplitude(player.configuration), 0.3) \
+				and is_equal_approx(player.configuration.headroom_db, 4.0), "%f %f" % [amplitude(player.configuration), player.configuration.headroom_db])
+	free_node(cp)
+	await process_frame
+
+func test_layered() -> void:
+	var layer_path := "user://live_layer.tres"
+	var path := "user://live_layered.tres"
+	var layer_sound := saved_sound(layer_path)
+	var made := SynthLayeredConfiguration.new()
+	var layer := SynthLayer.new()
+	layer.configuration = layer_sound
+	made.layers = [layer] as Array[SynthLayer]
+	ResourceSaver.save(made, path)
+	var layered: SynthLayeredConfiguration = load(path)
+	var player := player_of(layered)
+	hold(player)
+	await wait_mixed(player, 4096)
+	Live.receive("sound", [layer_path, edited(layer_sound, louder_to(0.2))])
+	await wait_mixed(player, 2 * RATE)
+	check("layered: an edit of a layer's file assigns the layered sound again", is_equal_approx(amplitude(layer_sound), 0.2) \
+			and player.get_active_voice_count() == 0, "%f %d" % [amplitude(layer_sound), player.get_active_voice_count()])
+	var wider := func(c: SynthConfiguration) -> void: c.voice_mode = SynthConfiguration.VOICE_MONO
+	Live.receive("sound", [path, edited(layered, wider)])
+	check("layered: a structural edit keeps the layer that is the file's", layered.voice_mode == SynthConfiguration.VOICE_MONO \
+			and layered.layers[0].configuration == layer_sound)
+	Live.receive("sound", [layer_path, edited(layer_sound, louder_to(0.3))])
+	check("layered: so a later edit of the file reaches it", is_equal_approx(amplitude(layered.layers[0].configuration), 0.3),
+			str(amplitude(layered.layers[0].configuration)))
+	free_node(player)
+
+func test_recipe() -> void:
+	var path := "user://live_recipe.tres"
+	var made := SynthSfxRecipe.new()
+	made.configuration = saved_sound("user://live_recipe_source.tres").duplicate_deep(Resource.DEEP_DUPLICATE_ALL)
+	ResourceSaver.save(made, path)
+	var recipe: SynthSfxRecipe = load(path)
+	var sfx := SynthSfxPlayer.new()
+	root.add_child(sfx)
+	sfx.prepare(recipe)
+	var config: SynthConfiguration = recipe.configuration
+	var engine: Object = sfx._banks[recipe.get_instance_id()]["engines"][0]
+	Live.receive("sound", [config.resource_path, edited(config, louder_to(0.4))])
+	var after: Object = sfx._banks[recipe.get_instance_id()]["engines"][0]
+	check("a sound inside a recipe: edited, and the sound effect player prepared again", config.resource_path.contains("::") \
+			and is_equal_approx(amplitude(config), 0.4) and after != engine, "%s %f %s" % [config.resource_path, amplitude(config), after != engine])
+	free_node(sfx)
+
+func test_effect_slot() -> void:
+	var path := "user://live_slots.tres"
+	var made := VASynthConfiguration.new()
+	var chain := EffectChain.new()
+	chain.add_effect(ClassDB.instantiate(&"DelayEffect"))
+	chain.add_effect(ClassDB.instantiate(&"DelayEffect"))
+	made.effect_chain = chain
+	ResourceSaver.save(made, path)
+	var config: SynthConfiguration = load(path)
+	var player := player_of(config)
+	hold(player)
+	await wait_mixed(player, 4096)
+	var name: String = config.effect_chain.get_effects()[1].get_parameters().keys()[0]
+	var mix := func(c: SynthConfiguration, i: int) -> float: return c.effect_chain.get_effects()[i].get_parameters()[name].base_value
+	var first: float = mix.call(config, 0)
+	var second: float = mix.call(config, 1)
+	var edit := func(c: SynthConfiguration) -> void: c.effect_chain.get_effects()[1].get_parameters()[name].base_value = second * 0.5 + 0.01
+	Live.receive("sound", [path, edited(config, edit)])
+	check("an effect's base value goes to the right slot, live", is_equal_approx(mix.call(config, 1), second * 0.5 + 0.01) \
+			and mix.call(config, 0) == first and player.get_active_voice_count() >= 1, "%s %f %f" % [name, mix.call(config, 0), mix.call(config, 1)])
+	free_node(player)
+
+# The held voice itself takes a new base value, not only the resource.
+func test_live_voice() -> void:
+	var path := "user://live_voice.tres"
+	var made := VASynthConfiguration.new()
+	# Without its envelope, the amplitude is the base value alone.
+	made.get_parameter("amplitude").source = null
+	made.get_parameter("amplitude").base_value = 0.8
+	ResourceSaver.save(made, path)
+	var config: SynthConfiguration = load(path)
+	var player := player_of(config)
+	player.meter_enabled = true
+	player.meter_release_ms = 20.0
+	hold(player)
+	await wait_mixed(player, RATE / 4)
+	var before := player.get_level()
+	Live.receive("sound", [path, edited(config, louder_to(0.0))])
+	await wait_mixed(player, RATE)
+	check("a base value reaches the held voice", before > 0.01 and player.get_level() < 0.001 and player.get_active_voice_count() == 1,
+			"%f %f %d" % [before, player.get_level(), player.get_active_voice_count()])
+	free_node(player)
+
+class Warnings extends Logger:
+	var seen: Array[String] = []
+	func _log_error(_function: String, _file: String, _line: int, code: String, rationale: String,
+			_editor_notify: bool, _error_type: int, _backtraces: Array[ScriptBacktrace]) -> void:
+		seen.append(rationale if rationale != "" else code)
+
+func test_no_warnings() -> void:
+	var sounds: Array[SynthConfiguration] = []
+	var lead := VASynthConfiguration.new()
+	lead.set_preset(ClassDB.instantiate(&"LeadSynthPreset"))
+	sounds.append(lead)
+	for file: String in DirAccess.get_directories_at("res://addons/godot_synth/presets"):
+		for name: String in DirAccess.get_files_at("res://addons/godot_synth/presets/" + file):
+			if name.ends_with(".tres"):
+				sounds.append(load("res://addons/godot_synth/presets/%s/%s" % [file, name]))
+	var logger := Warnings.new()
+	OS.add_logger(logger)
+	var sent: Array = sounds.map(func(c: SynthConfiguration) -> Variant: return Live.serialize(c))
+	OS.remove_logger(logger)
+	check("sending a sound prints nothing", logger.seen.is_empty(), "%d, first: %s" % [logger.seen.size(), logger.seen.slice(0, 1)])
+	var wrong: Array = []
+	for i in sounds.size():
+		var built: SynthConfiguration = Live._build(sent[i]["nodes"], 0, {}, false)
+		if built == null or without_preset(built) != without_preset(sounds[i]):
+			wrong.append(sounds[i].resource_path)
+	check("and every shipped sound arrives as it is", sounds.size() > 20 and wrong.is_empty(), "%d sounds %s" % [sounds.size(), wrong])
+
+# The preset slot is the inspector's alone: neither a saved file nor a sent sound keeps it.
+func without_preset(config: SynthConfiguration) -> Array:
+	var out := Live.snapshot(config)
+	(out[0] as Dictionary).erase("/preset")
+	return out
+
+func test_tracker() -> void:
+	var tracker: RefCounted = load("res://addons/godot_synth/live/synth_live_tracker.gd").new(func() -> void: pass)
+	var first := "user://live_first.tres"
+	var second := "user://live_second.tres"
+	var config := saved_sound(first)
+	tracker.track(config)
+	ResourceSaver.save(config, second)
+	config.take_over_path(second)
+	config.get_parameter("amplitude").base_value = 0.6
+	var sent: Array = tracker.take_changes(true).map(func(c: Array) -> String: return c[0])
+	tracker.track(config)
+	config.get_parameter("amplitude").base_value = 0.7
+	sent += tracker.take_changes(true).map(func(c: Array) -> String: return c[0])
+	check("\"Save As\": only the new file is sent", not first in sent and second in sent and not tracker.has(first), str(sent))
+	var fresh := VASynthConfiguration.new()
+	tracker.track(fresh)
+	fresh.take_over_path("user://live_new.tres")
+	tracker.take_changes(false)
+	check("a sound shown before it had a path is followed once it has one", tracker.has("user://live_new.tres"))
 
 # --- the debugger link ----------------------------------------------------------------------
 
@@ -386,7 +736,7 @@ func test_bad_messages() -> void:
 func test_over_the_debugger() -> void:
 	var path := "user://live_wire.tres"
 	var config := saved_sound(path)
-	var text := edited(config, func(c: SynthConfiguration) -> void: c.get_parameter("amplitude").base_value = 0.375)
+	var text : Variant = edited(config, func(c: SynthConfiguration) -> void: c.get_parameter("amplitude").base_value = 0.375)
 	var result := "user://live_wire_result.txt"
 	DirAccess.remove_absolute(result)
 	var server := TCPServer.new()

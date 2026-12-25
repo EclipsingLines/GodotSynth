@@ -323,9 +323,12 @@ func change_source(source: String, options: Dictionary = {}) -> Array[Dictionary
 ## For editing a cue while it plays: changes to [param source], a new version of the running cue,
 ## on the next bar. It works like [method change_source] and takes the same [param options], but
 ## the new text goes on where the old one would be: in the same state (the first one if that state
-## is gone), at the same bar of it, so that an 8 bar progression does not start over. A switch that
-## waits, the params, the layers that are on and a tempo set by the game are carried over. With
-## "state" given, that state starts from its beginning. With an error, the old text plays on.
+## is gone), at the same bar of it, so that an 8 bar progression does not start over. The params,
+## the layers that are on and a tempo set by the game are carried over, and what [method set_state],
+## [method set_param] and [method set_tempo] ask for while the change waits holds in the new text.
+## A new version never cuts a switch: while one waits, plays its outro or fill, or still fades or
+## glides, it is put off to the first bar line after that. With "state" given, that state starts
+## from its beginning instead. With an error, the old text plays on.
 ## [signal cue_changed] is emitted as for any change.
 ##
 ## Saving a .cue in the editor does this by itself in a game run from the editor.
@@ -472,46 +475,48 @@ func _change(to: CueFile, options: Dictionary, resume: bool = false, path: Strin
 
 # Starts the clock of the waiting cue and finds its boundary.
 func _start_next(deck: CueDeck, opts: Dictionary) -> void:
-	# A new version of the running cue: the boundary comes first, as where it starts depends on it.
-	var from: Dictionary = {}
-	var at := -1.0
-	if opts["resume"]:
-		var bpm := _game_tempo(deck)
-		if bpm > 0.0:
-			_take_game_tempo(deck, bpm)
-		at = _boundary(opts["quant"])
-		_deck.cap = at
-		if opts["state"] == "":
-			from = _resume_from(deck, at, opts["params"])
-			deck.from_cycle = from.get("at", 0.0)
-			deck.made_to = deck.from_cycle
 	AudioServer.lock() # so that players of a paused tree never run
-	deck.offset = deck.transport.start_beside(transport, deck.from_cycle)
+	deck.offset = deck.transport.start_beside(transport)
 	if not can_process():
 		_pause_locked(deck.all_players(), true)
 	AudioServer.unlock()
 	deck.sink.clock = deck.transport.now_frame
 	deck.sink.origin_frame = deck.transport.now_frame()
-	if from.is_empty():
-		deck.conductor.start(opts["state"])
-	else:
-		deck.conductor.start_at(from)
-	deck.conductor.scheduler.on_window = deck.collect
 	deck.given = opts["params"]
-	var values := deck.carried.duplicate()
-	values.merge(_carried_params(deck), true)
-	values.merge(opts["params"], true)
-	for name: String in values:
-		deck.conductor.set_param(name, float(values[name]))
+	# A new version of the running cue takes its place when the boundary is committed: what the game
+	# asks for until then is in it.
+	if not _resumes(deck):
+		_start_conductor(deck, {})
 	_feed()
-	if at < 0.0:
-		at = _boundary(opts["quant"])
+	var at := _boundary(opts["quant"])
 	_next = deck
 	_next_at = maxf(0.0, at)
 	_next_fade = opts["fade"]
 	_next_committed = false
 	_deck.cap = _next_at + _next_fade
 	_pump()
+
+# Starts the conductor of a waiting cue, `from` of _resume_from() part way through.
+func _start_conductor(deck: CueDeck, from: Dictionary) -> void:
+	if from.is_empty():
+		deck.conductor.start(deck.options["state"])
+	else:
+		deck.conductor.start_at(from)
+		deck.conductor.take_rule_times(conductor, float(from["at"]) - _next_at)
+	deck.conductor.scheduler.on_window = deck.collect
+	var values := deck.carried.duplicate()
+	values.merge(_carried_params(deck), true)
+	values.merge(deck.options["params"], true)
+	for name: String in values:
+		deck.conductor.set_param(name, float(values[name]))
+
+# Whether the deck is a new version of the running cue that goes on where that one is.
+func _resumes(deck: CueDeck) -> bool:
+	return deck.options.get("resume", false) and deck.options["state"] == ""
+
+# Whether such a one has taken its place and waits to be heard: the game's requests are for it too.
+func _next_resumed() -> bool:
+	return _next != null and _next_committed and _resumes(_next)
 
 # The boundary: past what the old cue has sent, and far enough ahead for the new notes.
 func _boundary(quant: Dictionary) -> float:
@@ -536,74 +541,71 @@ func _take_game_tempo(deck: CueDeck, bpm: float) -> void:
 	deck.transport.reset_tempo(bpm / 60.0 / float(deck.conductor.beats_per_bar))
 
 # What CueConductor.start_at() takes, for a new version of the running cue that begins at cycle
-# `boundary` of it: the same state, its patterns at the same bar. The new deck counts its cycles from
-# the whole bar where that state began, so that the beats stay where they are. Empty when the cue
-# no longer has the state: it then starts from its beginning.
-func _resume_from(deck: CueDeck, boundary: float, given: Dictionary) -> Dictionary:
+# `boundary` of it, where no switch is under way: the same state, its patterns at the same bar. The
+# new deck counts its cycles from the whole bar where that state began, so that the beats stay where
+# they are. Empty when the cue no longer has the state: it then starts from its beginning.
+func _resume_from(deck: CueDeck, boundary: float) -> Dictionary:
 	var span := conductor.heard_span(boundary)
 	if span.is_empty():
 		return {}
 	var compiled := deck.conductor.compiled
-	var states: Dictionary = compiled["states"]
 	var state: String = span["state"]
-	var intro_from: float = span["intro_from"]
-	var origin: float = span["origin"]
-	var to := conductor.get_pending_state()
-	var due := conductor.get_pending_cycle()
-	var entered := -1.0
-	if to != "" and due <= boundary + 1.0e-6:
-		# The old cue switches before the boundary, or on it.
-		state = to
-		entered = due
-		to = ""
-	if not states.has(state):
+	if not (compiled["states"] as Dictionary).has(state):
 		return {}
 	var intro_bars := float((compiled.get("sections", {}) as Dictionary).get(state, {}).get("intro", {}).get("bars", 0))
-	if entered >= 0.0:
-		intro_from = entered
-		origin = entered + intro_bars
+	var entry: float = span["at"]
+	var intro_from: float = span["intro_from"]
+	var origin: float = span["origin"]
 	if boundary < origin:
 		origin = intro_from + intro_bars
 	else:
 		intro_from = origin
-	var base := floorf(intro_from + 1.0e-6)
-	var params: Dictionary = {}
-	var values := deck.carried.duplicate()
-	values.merge(_carried_params(deck), true)
-	values.merge(given, true)
-	for name: String in values:
-		var limits: Dictionary = compiled["params"][name]
-		params[name] = clampf(float(values[name]), float(limits["lo"]), float(limits["hi"]))
+	var base := floorf(minf(entry, intro_from) + 1.0e-6)
 	var groups: Dictionary = {}
 	for of_state: Array in (compiled.get("layers", {}) as Dictionary).values():
 		for layer: Dictionary in of_state:
 			groups[layer["group"]] = true
-	var layers: Array = Array(conductor.get_layers_on()).filter(func(group: String) -> bool: return groups.has(group))
-	# What a "when" rule has waiting is left to the rules of the new text.
-	if not states.has(to) or to == state or conductor.is_pending_by_rule():
-		to = ""
 	return {
 		"state": state,
 		"at": boundary - base,
 		"asked": boundary - base,
-		"entry": intro_from - base,
+		"entry": entry - base,
 		"origin": origin - base,
 		"intro_from": intro_from - base,
-		"params": params,
-		"layers": layers,
-		"to": to,
-		"switch": due - base if to != "" else -1.0,
+		"params": {},
+		"layers": Array(conductor.get_layers_on()).filter(func(group: String) -> bool: return groups.has(group)),
+		"to": "",
+		"switch": -1.0,
 	}
 
 # Where the waiting cue starts: it moves with the old tempo until that is final.
-func _place_next() -> void:
+func _place_next(at_least_sec: float = 0.0) -> void:
 	if _next_committed:
 		return
+	while true:
+		var frame := transport.cycle_to_absolute_frame(_next_at)
+		_next.transport.origin_frame = frame + _next.offset
+		_next.sink.origin_frame = _next.transport.origin_frame
+		if _deck.made_to < _next_at:
+			return
+		if not _resumes(_next) or not conductor.is_switching(_next_at):
+			break
+		# A new version does not cut a switch, an outro or a fade: it comes on a later bar line.
+		_next_at = CueScheduler.next_boundary(_next_at + 1.0e-6, _next.options["quant"], conductor.beats_per_bar)
+		_deck.cap = _next_at + _next_fade
+		_deck.pump(at_least_sec)
 	var at := transport.cycle_to_absolute_frame(_next_at)
-	_next.transport.origin_frame = at + _next.offset
-	_next.sink.origin_frame = _next.transport.origin_frame
-	if _deck.made_to < _next_at:
-		return
+	if _resumes(_next):
+		var from := _resume_from(_next, _next_at)
+		_next.from_cycle = from.get("at", 0.0)
+		_next.made_to = _next.from_cycle
+		var bpm := _game_tempo(_next)
+		var cps := _next.transport.get_cps()
+		if bpm > 0.0:
+			_next.conductor.file_bpm = bpm
+			cps = bpm / 60.0 / float(_next.conductor.beats_per_bar)
+		_next.transport.reset_tempo(cps, _next.from_cycle)
+		_start_conductor(_next, from)
 	_next_committed = true
 	var length := transport.cycle_to_absolute_frame(_next_at + _next_fade) - at
 	_deck.end_frame = at + length
@@ -1120,6 +1122,8 @@ func set_state(name: String) -> bool:
 func _request_state(name: String) -> bool:
 	var before: Array = [conductor.get_pending_state(), conductor.get_pending_cycle()]
 	var accepted := conductor.set_state(name)
+	if accepted and _next_resumed() and (_next.conductor.compiled["states"] as Dictionary).has(name):
+		_next.conductor.set_state(name)
 	if before != [conductor.get_pending_state(), conductor.get_pending_cycle()]:
 		_upcoming_void = true
 	return accepted
@@ -1170,7 +1174,7 @@ func _change_param(name: String, value: float) -> bool:
 	var accepted := conductor.set_param(name, value)
 	if accepted and _after != null and not (_after.options["params"] as Dictionary).has(name) and (_after.conductor.compiled["params"] as Dictionary).has(name):
 		_after.carried[name] = float(params[name])
-	if accepted and _next != null and not _next.given.has(name) and (_next.conductor.compiled["params"] as Dictionary).has(name):
+	if accepted and _next != null and _next.conductor.is_started() and not _next.given.has(name) and (_next.conductor.compiled["params"] as Dictionary).has(name):
 		_next.conductor.set_param(name, float(params[name]))
 	if accepted and params[name] != before and (conductor.scheduler.controls["read"] as Dictionary).has(name):
 		_upcoming_void = true
@@ -1209,6 +1213,11 @@ func set_tempo(bpm: float) -> bool:
 		_upcoming_void = true
 	transport.set_cps(cps)
 	conductor.file_bpm = bpm
+	if _next_resumed() and not _next.conductor.has_bound_tempo():
+		var next_cps := bpm / 60.0 / float(_next.conductor.beats_per_bar)
+		if next_cps <= _next.max_cps:
+			_next.transport.set_cps(next_cps)
+			_next.conductor.file_bpm = bpm
 	_set_at = ceilf(conductor.get_scheduled_to()) if _playing else 0.0
 	return true
 
@@ -1702,7 +1711,7 @@ func _pump(at_least_sec: float = 0.0) -> void:
 		old.pump(at_least_sec)
 		old.announce.clear()
 	if _next != null:
-		_place_next()
+		_place_next(at_least_sec)
 		if _next_committed:
 			_next.pump(at_least_sec)
 	_upcoming_void = _upcoming_void or _deck.changed
