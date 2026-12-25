@@ -301,6 +301,7 @@ func _add_live_editing() -> void:
 	undo_redo.version_changed.connect(live_editor.mark_dirty)
 	EditorInterface.get_inspector().property_edited.connect(live_editor.mark_dirty)
 	cue_editor.panel.file_saved.connect(live_editor.check_cue)
+	cue_editor.game.set_link(live_editor.debugger)
 
 
 func _remove_live_editing() -> void:
@@ -311,6 +312,7 @@ func _remove_live_editing() -> void:
 	undo_redo.version_changed.disconnect(live_editor.mark_dirty)
 	EditorInterface.get_inspector().property_edited.disconnect(live_editor.mark_dirty)
 	cue_editor.panel.file_saved.disconnect(live_editor.check_cue)
+	cue_editor.game.set_link(null)
 	remove_inspector_plugin(live_editor.inspector)
 	remove_debugger_plugin(live_editor.debugger)
 	live_editor.queue_free()
