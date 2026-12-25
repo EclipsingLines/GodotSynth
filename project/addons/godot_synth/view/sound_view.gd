@@ -321,6 +321,10 @@ func _signature() -> Dictionary:
 		for layer: SynthLayer in (_config as SynthLayeredConfiguration).layers:
 			if layer != null and layer.configuration != null:
 				sounds.append(layer.configuration)
+	if _config is SynthDrumKitConfiguration:
+		for piece: SynthDrumKitPiece in (_config as SynthDrumKitConfiguration).pieces:
+			if piece != null and piece.configuration != null:
+				sounds.append(piece.configuration)
 	var defaults := []
 	for sound: SynthConfiguration in sounds:
 		for macro: SynthMacro in sound.macros:
@@ -355,6 +359,8 @@ func _seconds(hold: float) -> float:
 		release += 0.4
 	if _config is SynthLayeredConfiguration:
 		weight += (_config as SynthLayeredConfiguration).layers.size()
+	if _config is SynthDrumKitConfiguration:
+		weight += 1 # One hit plays few of its pieces.
 	return minf(hold + release, maxf(MAX_SECONDS if weight <= 3 else 5.0, hold + 0.2))
 
 

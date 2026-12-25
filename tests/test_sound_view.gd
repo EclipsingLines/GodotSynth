@@ -728,7 +728,9 @@ func check_presets() -> void:
 				continue
 			var from := Time.get_ticks_msec()
 			var job := Render.new()
-			job.prepare(Render.make_version(config, 60, 0.8, 0.5, 1.0))
+			# A drum kit is silent on keys without a piece.
+			var note: int = config.get_meta("synth_note", 60) if config is SynthDrumKitConfiguration else 60
+			job.prepare(Render.make_version(config, note, 0.8, 0.5, 1.0))
 			job.run()
 			slowest = maxf(slowest, (Time.get_ticks_msec() - from) / 1000.0)
 			var version := job.versions[0]

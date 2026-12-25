@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Drum kits: `SynthDrumKitConfiguration` plays a whole kit as one sound, the note picking the drum. Each `SynthDrumKitPiece` has its key, level and pan, and choke groups let a closed hat cut the open one, on the exact sample. `presets/drums/drum_kit.tres` is a kit on the General MIDI keys.
 - `CuePlayer.tape_stop(seconds)`: the music winds down like a record that is switched off, then the player stops and emits `tape_stopped`.
 - `stop B` on a cue `transition`: the old state winds down over the last `B` bars before the switch, and the new one starts at full speed.
 - `AudioSynthPlayer.schedule_pitch_scale_ramp()` and `SynthOfflineMixer.schedule_pitch_scale_ramp()`: a sample-timed ramp of the pitch of the voices, on top of `pitch_scale`. `schedule_silence()` on both ends all sound on an exact frame, effect echoes too.

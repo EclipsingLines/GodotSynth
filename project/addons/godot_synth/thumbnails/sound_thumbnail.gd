@@ -47,6 +47,12 @@ static func note_of(config: SynthConfiguration) -> int:
 	# A recording is shown at its own speed.
 	var sampled := config as SynthSampleConfiguration
 	var fallback := DEFAULT_NOTE if sampled == null else sampled.root_note
+	# A drum kit is silent on a key without a piece.
+	if config is SynthDrumKitConfiguration:
+		for piece: SynthDrumKitPiece in (config as SynthDrumKitConfiguration).pieces:
+			if piece != null and piece.enabled and piece.configuration != null:
+				fallback = piece.key
+				break
 	var note: Variant = config.get_meta("synth_note", fallback)
 	if not (note is int or note is float):
 		return fallback

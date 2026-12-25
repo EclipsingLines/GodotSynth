@@ -1,4 +1,5 @@
 #include "synth_layer.h"
+#include "../drum/synth_drum_kit_configuration.h"
 #include "synth_layered_configuration.h"
 #include <cmath>
 #include <godot_cpp/core/class_db.hpp>
@@ -49,6 +50,8 @@ void SynthLayer::set_configuration(const Ref<SynthConfiguration> &p_configuratio
 	// Refused here, so that no cycle of layered sounds can be made.
 	ERR_FAIL_COND_MSG(Object::cast_to<SynthLayeredConfiguration>(p_configuration.ptr()) != nullptr,
 			"SynthLayer: a layered sound cannot be a layer. Add its layers to the outer sound instead.");
+	ERR_FAIL_COND_MSG(Object::cast_to<SynthDrumKitConfiguration>(p_configuration.ptr()) != nullptr,
+			"SynthLayer: a drum kit cannot be a layer. Add the drum's own sound instead.");
 	configuration = p_configuration;
 	emit_changed();
 }

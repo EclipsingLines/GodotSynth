@@ -26,6 +26,8 @@ class SynthPan {
 	int steps = 0;
 	bool jump = true; // Nothing is heard: go straight to the position
 
+public:
+	// The gains of the two sides at a position.
 	static void gains(float p_position, float &r_left, float &r_right) {
 		if (p_position == CENTRE) {
 			r_left = r_right = 1.0f;
@@ -36,6 +38,7 @@ class SynthPan {
 		r_right = 1.41421356237309504880f * std::sin(angle);
 	}
 
+private:
 	void aim(float p_sample_rate) {
 		const float wanted = position->value;
 		if (jump) {

@@ -1,6 +1,7 @@
 #include "synth_audio_stream_playback.h"
 #include "audio_stream_generator_engine.h"
 #include "denormal_guard.h"
+#include "../layers/synth_layered_engine.h"
 #include "engine_factory.h"
 #include "output_stage.h"
 #include "output_stage_report.h"
@@ -859,6 +860,58 @@ void SynthAudioStreamPlayback::start_note(const SynthNoteEvent &p_event) {
 	}
 }
 
+// Drum kits: the notes that start on this frame, and what they cut off. Before
+// any voice renders, so that the fade begins on the sample the new hit does.
+void SynthAudioStreamPlayback::choke_for_new_notes() {
+	SynthVoice *starting[MAX_ACTIVE_VOICES];
+	int count = 0;
+	for (int i = 0; i < active_voice_count; i++) {
+		SynthVoice *voice = active_voices[i].ptr();
+		if (voice->choker == nullptr || voice->pool_id == 0) {
+			continue;
+		}
+		const SynthNoteContext *note = voice->get_context_ptr();
+		if (note == nullptr || !voice->choker->is_start_due(*note)) {
+			continue;
+		}
+		// The last one asked for first.
+		int at = count++;
+		while (at > 0 && starting[at - 1]->get_order() < voice->get_order()) {
+			starting[at] = starting[at - 1];
+			at--;
+		}
+		starting[at] = voice;
+	}
+	if (count == 0) {
+		return;
+	}
+
+	uint32_t struck[MAX_ACTIVE_VOICES];
+	for (int i = 0; i < count; i++) {
+		// Of two notes on one frame the later one wins.
+		uint32_t blocked = 0;
+		for (int j = 0; j < i; j++) {
+			blocked |= starting[j]->pool_id == starting[i]->pool_id ? struck[j] : 0u;
+		}
+		struck[i] = starting[i]->choker->start_due_note(starting[i]->get_context_ptr(), blocked);
+	}
+	for (int i = 0; i < active_voice_count; i++) {
+		SynthVoice *voice = active_voices[i].ptr();
+		if (voice->choker == nullptr) {
+			continue;
+		}
+		uint32_t groups = 0;
+		bool is_new = false;
+		for (int j = 0; j < count; j++) {
+			is_new = is_new || starting[j] == voice;
+			groups |= starting[j]->pool_id == voice->pool_id ? struck[j] : 0u;
+		}
+		if (!is_new && groups != 0) {
+			voice->choker->choke(groups);
+		}
+	}
+}
+
 void SynthAudioStreamPlayback::start_voice(const Ref<SynthVoice> &p_voice, const Ref<SynthNoteContext> &p_context) {
 	start_voice(p_voice, p_context, false);
 }
@@ -1022,6 +1075,7 @@ void SynthAudioStreamPlayback::render(AudioFrame *p_buffer, float p_rate_scale, 
 		if (tracked_count > 0) {
 			update_mono();
 		}
+		choke_for_new_notes();
 		int frames = MIN(MIX_CHUNK, p_frames - done);
 		if (pending_count > 0) {
 			// After apply_pending_until every pending frame is > position, so this is >= 1.

@@ -111,6 +111,7 @@
 // Include layered sounds
 #include "layers/synth_layered_configuration.h"
 #include "layers/synth_layered_engine.h"
+#include "drum/synth_drum_kit_configuration.h"
 
 #include "analysis/synth_analyzer.h"
 
@@ -347,6 +348,8 @@ void initialize_gdextension_types(ModuleInitializationLevel p_level) {
 		GDREGISTER_CLASS(SynthLayer);
 		GDREGISTER_CLASS(SynthLayeredConfiguration);
 		GDREGISTER_CLASS(SynthLayeredEngine);
+		GDREGISTER_CLASS(SynthDrumKitPiece);
+		GDREGISTER_CLASS(SynthDrumKitConfiguration);
 
 		register_analysis_classes();
 

@@ -310,7 +310,7 @@ static func _finite(value: float) -> float:
 static func _find_parameter(engine: Object, name: String) -> ModulatedParameter:
 	if engine == null:
 		return null
-	if name.begins_with("layer"):
+	if name.begins_with("layer") or name.begins_with("piece"):
 		return engine.resolve_parameter(name)
 	if not name.begins_with("fx"):
 		return engine.get_parameter(name)
