@@ -424,6 +424,40 @@ synth.schedule_pitch_scale_ramp(1.0, synth.get_mixed_frames() + 4 * half_second,
 
 `AudioSynthPlayer.schedule_silence(frame)` ends all sound of a player on an exact frame: its voices stop, the echoes and reverb of its effects are cleared, and notes asked for before the call do not start. Notes asked for after it are untouched, on the same frame too. Fade to nothing before it, or it clicks.
 
+## Stutter
+
+The player is hit, or time freezes, and the music catches on one slice:
+
+```gdscript
+extends Node
+
+@onready var music: CuePlayer = $Music
+
+func _ready() -> void:
+	music.load_source("""
+tempo 120
+state combat:
+  s("kick*4")
+  n("0 3 5 7").scale("D2:minor").s("bass")
+""")
+	music.play()
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_accept"):
+		hit()
+
+func hit() -> void:
+	music.stutter(0.5, 4) # half a bar: one eighth of a bar, four times
+```
+
+- **`stutter(bars, into)`** repeats the whole cue from the next beat that is not yet scheduled, so up to `lookahead` seconds and a beat after the call. For `bars` bars it plays the first `into`th of that span `into` times, then goes on where it would have been by then. `bars` is 1 unless given, above 0 and at most 4. `into` is 2 to 64, or 0 (the default) for slices of an eighth of a bar.
+- **What repeats** is what [`stutter` on a transition](cue-language.html#stutter) repeats, of every state and fill that is playing. Stingers and `play_quantized()` sounds are not.
+- **`game()` values** are those of the moment the stutter begins, when its first beat is scheduled: a `set_param()` in the same frame as the call counts, whichever comes first.
+- **During it** a switch brings the new state in as ever, and `change_cue()` the new cue. So does an outro: a stutter that reaches the outro of a state that is being left ends there. A second call replaces what is left of the first. `stop()` and `tape_stop()` end it.
+- It returns `false` before `play()`, during a tape stop or a transition's `stop`, when a waiting `change_cue()` takes over on or before its first beat, and for other values.
+- `note_played` and `get_upcoming_notes()` tell the repeats as they sound. A saved position does not keep it.
+- **Offline**, a scenario event `{"at": 3.5, "stutter": 0.5, "into": 4}` does the same in `tools/cue_render.gd`.
+
 ## From one cue to another
 
 A state switch stays within one cue. To go from the forest's cue to the boss's, call `change_cue`: the new cue comes in exactly on the next bar of the running one, with no stop in between. Put this script on a `Node`, run the scene and press Enter (`ui_accept`):
@@ -646,7 +680,7 @@ The view asks the game about ten times a second, only while it is visible and th
 
 ### Save a session
 
-**Save session...** writes what was played (the game's and your own calls to `set_state()`, `stinger()` and `set_param()`) as a scenario, the JSON that `tools/cue_render.gd` takes. Render it with the cue the game played:
+**Save session...** writes what was played (the game's and your own calls to `set_state()`, `stinger()`, `set_param()` and `stutter()`) as a scenario, the JSON that `tools/cue_render.gd` takes. Render it with the cue the game played:
 
 ```
 godot --headless --path project -s ../tools/cue_render.gd -- res://addons/godot_synth/cue/demo/forest_demo.cue --scenario res://session.json --out res://session.wav

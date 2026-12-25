@@ -19,6 +19,9 @@ const MIN_WIND_FRAMES := 2205
 const WIND_FADE := 0.3
 ## The playing speed a wind-down ramps to: the least a player takes.
 const WIND_SCALE := 0.01
+## The longest "stutter", in bars, and the most repeats it has.
+const MAX_STUTTER_BARS := 4.0
+const MAX_STUTTER_INTO := 64
 ## A tempo glide is steps of constant tempo, this many to a bar, but at least MIN_GLIDE_STEPS and
 ## at most MAX_GLIDE_STEPS in all.
 const GLIDE_STEPS_PER_BAR := 16
@@ -38,7 +41,7 @@ var rules_enabled: bool = true:
 			return
 		rules_enabled = value
 		_since.fill(INF)
-		if not value and not _outro and not _winding and is_pending_by_rule():
+		if not value and not _outro and not _winding and not _stuttering and is_pending_by_rule():
 			_drop_pending(_scheduled_to)
 var compiled: Dictionary
 var has_keys: bool = false             # the cue has a key, in the file or in a state
@@ -87,6 +90,7 @@ var _outro: bool = false               # the current state's outro has begun
 var _outro_from: float = 0.0           # where it began
 var _winding: bool = false             # the old state is winding down to the pending switch
 var _tape: bool = false                # wind_down() was called: nothing switches any more
+var _stuttering: bool = false          # the old state is repeating a slice up to the pending switch
 var _envelopes: Dictionary = {}        # state -> Array of {start, end, from, to}: its crossfade gain
 var _latch: Dictionary = {}            # layer group -> bool: is the layer on
 var _layer_env: Dictionary = {}        # layer group -> {start, end, from, to}: its gain, in cycles
@@ -203,6 +207,7 @@ func _reset() -> void:
 	_outro_from = 0.0
 	_winding = false
 	_tape = false
+	_stuttering = false
 	_envelopes = {}
 	_latch = {}
 	_layer_env = {}
@@ -245,8 +250,8 @@ func set_state(name: String) -> bool:
 		return true
 	# An outro that has begun is finished: a request then only changes where it leads, which may
 	# be back into the same state. Its boundary is the outro's end, so the rule's quant is moot.
-	# So is a wind-down.
-	if _outro or _winding:
+	# So are a wind-down and a stutter.
+	if _outro or _winding or _stuttering:
 		if name == _pending["to"]:
 			return true
 	elif name == _current:
@@ -260,7 +265,7 @@ func set_state(name: String) -> bool:
 # Makes `name` the pending state, as asked at cycle `at` by the "when" rule `by`, -1 for the game.
 func _request(name: String, at: float, by: int, due: float = -1.0) -> void:
 	var rule := _find_rule(_current, name)
-	var t_sw: float = _pending["t_sw"] if _outro or _winding else _on_beat(CueScheduler.next_boundary(at, rule["quant"], beats_per_bar))
+	var t_sw: float = _pending["t_sw"] if _outro or _winding or _stuttering else _on_beat(CueScheduler.next_boundary(at, rule["quant"], beats_per_bar))
 	if due >= 0.0:
 		t_sw = due
 	_pending = {"to": name, "t_sw": t_sw, "rule": rule, "by": by}
@@ -375,20 +380,11 @@ func process_window(from_c: float, to_c: float) -> void:
 		# before a change then does not depend on how long the windows are.
 		if has_tempo_changes() and _started:
 			cut = minf(cut, _tempo_cut(at))
-		# Where the wind-down before the switch begins: the window ends there, so that it starts
-		# on the same note however long the windows are. It never begins before the outro.
-		var wind_at := INF
-		if not _winding and not _tape and _wind_bars() > 0.0:
-			var entry := float(_pending["t_sw"])
-			if not _outro:
-				entry = _on_beat(entry + _outro_bars())
-			wind_at = entry - _wind_bars()
-			if _outro:
-				wind_at = maxf(wind_at, _outro_from)
-			elif _outro_bars() > 0:
-				wind_at = maxf(wind_at, float(_pending["t_sw"]))
-			if wind_at > at + ON_BEAT:
-				cut = minf(cut, wind_at)
+		# Where the wind-down or the stutter before the switch begins: the window ends there, so
+		# that it starts on the same note however long the windows are.
+		var lead_at := _lead_cycle()
+		if lead_at > at + ON_BEAT:
+			cut = minf(cut, lead_at)
 		var live: Array[Dictionary] = []
 		for entry in _live:
 			if scheduler.has_source(String(entry["id"])):
@@ -399,8 +395,11 @@ func process_window(from_c: float, to_c: float) -> void:
 		_reach_body(cut)
 		if not _outro and not _pending.is_empty() and float(_pending["t_sw"]) < cut and _outro_bars() > 0:
 			_start_outro()
-		if wind_at <= at + ON_BEAT and (_outro or _outro_bars() == 0):
-			_start_wind(at)
+		if lead_at <= at + ON_BEAT and (_outro or _outro_bars() == 0):
+			if _wind_bars() > 0.0:
+				_start_wind(at)
+			else:
+				_start_stutter(at)
 		# A long window can hold the outro, the switch at its end and the intro after it.
 		if not _pending.is_empty() and float(_pending["t_sw"]) < cut:
 			_apply_switch()
@@ -476,7 +475,7 @@ func _apply_rules(at: float) -> float:
 			_since[i] = at
 	var next := INF
 	# An outro that has begun is finished, and what the game asked for is left to happen.
-	if not _outro and not _winding and (_pending.is_empty() or is_pending_by_rule()):
+	if not _outro and not _winding and not _stuttering and (_pending.is_empty() or is_pending_by_rule()):
 		if not _pending.is_empty() and _since[_pending["by"]] == INF:
 			_drop_pending(at)
 		for i in range(_rules.size()):
@@ -717,6 +716,7 @@ func _start_outro() -> void:
 	var outro := _section(_current, "outro")
 	for id: String in _current_srcs:
 		scheduler.limit_source(id, t)
+		scheduler.end_stutter(id, t)
 		_live.append({"id": id, "state": _current})
 	var bars := int(outro["bars"])
 	_current_srcs = PackedStringArray([_new_id("outro", _current)])
@@ -733,6 +733,97 @@ func _wind_bars() -> float:
 	if _pending.is_empty():
 		return 0.0
 	return float((_pending["rule"] as Dictionary).get("stop", 0.0))
+
+# Where the pending switch's "stop" or "stutter" begins, in cycles; INF without one, or when it
+# has begun. It never begins before the outro.
+func _lead_cycle() -> float:
+	var lead := _wind_bars() + _stutter_bars()   # a transition has one of the two
+	if lead <= 0.0 or _winding or _stuttering or _tape:
+		return INF
+	var entry := float(_pending["t_sw"])
+	if not _outro:
+		entry = _on_beat(entry + _outro_bars())
+	var at := entry - lead
+	if _outro:
+		at = maxf(at, _outro_from)
+	elif _outro_bars() > 0:
+		at = maxf(at, float(_pending["t_sw"]))
+	return at
+
+# How long the current state repeats a slice before the pending switch, in cycles; 0 without one.
+func _stutter_bars() -> float:
+	if _pending.is_empty():
+		return 0.0
+	return float((_pending["rule"] as Dictionary).get("stutter", 0.0))
+
+## The repeats of a stutter of [param bars] bars that names no number: slices of an eighth of a
+## bar, at least 2.
+static func default_into(bars: float) -> int:
+	return clampi(roundi(bars * 8.0), 2, MAX_STUTTER_INTO)
+
+# The current state repeats a slice from here to the pending switch. The slices are counted back
+# from the switch, so that they keep their length and their place on the grid where the switch was
+# asked for late: there are fewer of them then, and with less than two left nothing happens.
+func _start_stutter(at: float) -> void:
+	var end := float(_pending["t_sw"])
+	var rule: Dictionary = _pending["rule"]
+	var bars := _stutter_bars()
+	var into := int(rule.get("into", 0))
+	if into <= 0:
+		into = default_into(bars)
+	var slice := bars / float(into)
+	var count := mini(into, floori((end - at) / slice + 1.0e-6))
+	if count < 2:
+		return
+	_stuttering = true
+	var start := _on_beat(end - slice * count)
+	for id: String in _current_srcs:
+		scheduler.stutter_source(id, start, slice, end)
+	_record({"type": "stutter", "cycle": start, "state": _current, "bars": slice * count,
+			"into": count, "until": end})
+
+## The first beat at or after [param at], where a stutter() asked for there begins.
+func next_beat(at: float) -> float:
+	return ceilf(at * beats_per_bar - 1.0e-6) / beats_per_bar
+
+## Repeats a slice of all that plays, as CuePlayer.stutter() does: from the next beat that is at or
+## after [param from] and not yet scheduled, for [param bars] bars, the first [param into]th of that
+## span over and over (0: slices of an eighth of a bar). Then the music goes on where it would have
+## been. Stingers play on. What the cue brings in during it, as a switch does, plays as ever, and a
+## second call replaces what is left of the first. False before start(), during a wind-down, or
+## with [param bars] outside (0, 4] or [param into] that is neither 0 nor 2 to 64.
+func stutter(bars: float = 1.0, into: int = 0, from: float = 0.0) -> bool:
+	if not _started or _tape or _winding:
+		return false
+	if not (bars > 0.0 and bars <= MAX_STUTTER_BARS) or (into != 0 and (into < 2 or into > MAX_STUTTER_INTO)):
+		return false
+	var count := default_into(bars) if into == 0 else into
+	var beat := next_beat(maxf(from, _scheduled_to))
+	var until := beat + bars
+	for src: Dictionary in scheduler.get_sources():
+		if src["group"] == "stingers":
+			continue
+		var id: String = src["id"]
+		# A fill, or a state that is fading out, ends when it would have; an intro of the current
+		# state goes on being repeated into its body.
+		var last := until if _current_srcs.has(id) else minf(until, float(src["end"]))
+		if last > beat:
+			scheduler.stutter_source(id, beat, bars / float(count), last)
+		else:
+			scheduler.end_stutter(id, beat)
+	_record({"type": "stutter", "cycle": beat, "bars": bars, "into": count, "until": until,
+			"requested": _scheduled_to, "game": true})
+	return true
+
+## Up to where the sources as they are say what will be heard, -1 without an end: the pending
+## switch's next change, or where its stutter will begin.
+func get_prediction_limit() -> float:
+	var limit := get_pending_cycle()
+	if _stutter_bars() > 0.0 and (_outro or _outro_bars() == 0):
+		var lead := _lead_cycle()
+		if lead != INF:
+			limit = minf(limit, maxf(lead, _scheduled_to))
+	return limit
 
 # The groups of a state: its own and those of its layers.
 func _groups_of(state: String) -> PackedStringArray:
@@ -752,6 +843,7 @@ func _start_wind(at: float) -> void:
 	_winding = true
 	for id: String in _current_srcs:
 		scheduler.limit_source(id, end)
+		scheduler.end_stutter(id, at)
 		scheduler.wind_source(id, at, end - at)
 	for group: String in _groups_of(_current):
 		sink.pitch_ramp(group, WIND_SCALE, f0, roundi(float(frames) * (1.0 - WIND_SCALE)))
@@ -776,8 +868,10 @@ func is_winding() -> bool:
 func wind_down(at: float, length: float) -> void:
 	_pending = {}
 	_winding = false
+	_stuttering = false
 	_tape = true
 	for src: Dictionary in scheduler.get_sources():
+		scheduler.end_stutter(src["id"], at)
 		scheduler.limit_source(src["id"], at + length)
 		scheduler.wind_source(src["id"], at, length)
 
@@ -1073,6 +1167,7 @@ func _apply_switch() -> void:
 	# What has wound down is silent: the new state comes in clean, without a crossfade.
 	var wind := _winding
 	_winding = false
+	_stuttering = false
 	var fade := 0.0 if wind else float(rule["fade"])
 	var sync: bool = rule.get("sync", false)
 	var old := _current
@@ -1094,6 +1189,7 @@ func _apply_switch() -> void:
 		_glide(t, float(rule.get("glide", 0.0)), _cps(float(_tempos.get(to, file_bpm))))
 	for id: String in _current_srcs:
 		scheduler.limit_source(id, old_end)
+		scheduler.end_stutter(id, t)   # a fade goes on with the old state's own notes
 		_live.append({"id": id, "state": old})
 	for entry in _live:
 		if String(entry["state"]) != to:
@@ -1101,6 +1197,7 @@ func _apply_switch() -> void:
 		var s := scheduler.get_source(String(entry["id"]))
 		if not s.is_empty() and float(s["end"]) > t:
 			scheduler.set_source_end(String(entry["id"]), t)
+			scheduler.end_stutter(String(entry["id"]), t)
 	# Back into the same state, after its outro: it is entered anew, and there is nothing to
 	# crossfade.
 	if to != old:

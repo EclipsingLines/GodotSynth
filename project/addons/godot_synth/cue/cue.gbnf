@@ -8,7 +8,7 @@ tempo       ::= "tempo" sp1 number (sp1 int "/" int)?
 seed        ::= "seed" sp1 int
 let         ::= "let" sp1 ident sp "=" sp expr
 param       ::= "param" sp1 ident (sp1 range)? sp "=" sp number
-transition  ::= "transition" sp1 (ident | "*") sp "->" sp ident (sp1 "on" sp1 quant)? (sp1 "fade" sp1 number)? (sp1 "tempo" sp1 number)? (sp1 "sync")? (sp1 "skip" sp1 "outro")? (sp1 "stop" sp1 number)? (sp1 "fill" sp1 expr)?
+transition  ::= "transition" sp1 (ident | "*") sp "->" sp ident (sp1 "on" sp1 quant)? (sp1 "fade" sp1 number)? (sp1 "tempo" sp1 number)? (sp1 "sync")? (sp1 "skip" sp1 "outro")? ((sp1 "stop" sp1 number) | (sp1 "stutter" sp1 number (sp1 "into" sp1 int)?))? (sp1 "fill" sp1 expr)?
 stinger     ::= "stinger" sp1 ident (sp1 "on" sp1 quant)? (sp1 "len" sp1 number)? sp ":" sp expr
 bind        ::= "bind" sp1 (ident "." ident sp "<-" sp ident (sp1 range)? | "tempo" sp "<-" sp ident sp1 range)
 rule        ::= "when" sp1 ident sp ("<" | ">") sp number (sp1 "for" sp1 number)? sp ":" sp (ident | "*") sp "->" sp ident
