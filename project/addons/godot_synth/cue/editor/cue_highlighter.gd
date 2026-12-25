@@ -104,10 +104,10 @@ func scan(line: String) -> Array:
 	return spans
 
 
-# "when", "for" and "hold" may also be names: the statement starts its line, and a clause has a
+# "when", "after", "for" and "hold" may also be names: the statement starts its line, and a clause has a
 # number after it.
 static func _is_clause(line: String, start: int, word: String) -> bool:
-	if word == "when" and line.begins_with("when"):
+	if word in ["when", "after"] and line.begins_with(word):
 		return start == 0
 	if word != "for" and word != "hold":
 		return true
@@ -121,6 +121,8 @@ static func _words_here(line: String) -> PackedStringArray:
 	var first := line.replace("\t", " ").get_slice(" ", 0)
 	if first == "when":
 		return ["when", "for"]
+	if first == "after":
+		return ["after"]
 	if first == "state":
 		return ["hold"]
 	if first == "duck":

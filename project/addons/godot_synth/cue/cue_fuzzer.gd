@@ -490,6 +490,9 @@ func _weighted() -> String:
 		out += "when%sp0%s%s%s0.5%s%s:%s%s%s->%s%s%s\n" % [_derive("sp1"), _derive("sp"), _pick([">", "<"]),
 			_derive("sp"), waits, _derive("sp"), _derive("sp"), _pick(states + ["*"]), _derive("sp"), _derive("sp"),
 			_pick(states), _derive("sp")]
+	if states.size() > 1 and _chance(0.3):
+		out += "after%s%s%s:%s%s%s->%s%s%s\n" % [_derive("sp1"), _pick(["1", "0.5", "2"]), _derive("sp"), _derive("sp"),
+			states[0], _derive("sp"), _derive("sp"), states[1] + ("" if _chance(0.5) else " @ 2 | " + states[-1]), _derive("sp")]
 	if _chance(0.3):
 		out += "stinger hit on %s: %s\n" % [_derive("quant"), _weighted_expr(1)]
 	if _chance(0.2):
@@ -640,6 +643,14 @@ func _program() -> String:
 			if _chance(0.5):
 				line += " for " + (_extreme() if _chance(0.05) else _pick(["0.25", "1", "4"]))
 			lines.append("%s: %s -> %s" % [line, _pick(_states + ["*"]), _pick(_states)])
+	for i: int in range(_rng.randi_range(1, 2) if _states.size() > 1 and _chance(0.2) else 0):
+		# Mostly a state each and never into itself: most programs have to stay valid.
+		var from := _states[i]
+		var others := _states.filter(func(state: String) -> bool: return state != from)
+		var to := _pick(others)
+		if _chance(0.5):
+			to += "@%s | %s" % [_extreme().trim_prefix("-") if _chance(0.05) else _pick(["0.5", "1", "3"]), _pick(others)]
+		lines.append("after %s: %s -> %s" % [_extreme() if _chance(0.03) else _pick(["0.25", "1", "1.5", "4"]), from, to])
 	for i: int in range(_rng.randi_range(0, 2)):
 		var line := "stinger sg%d" % i
 		if _chance(0.4):

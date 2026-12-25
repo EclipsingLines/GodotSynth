@@ -1,7 +1,7 @@
 class_name CueConductor
 extends RefCounted
 ## The cue state machine: initial state, quantized switches, crossfades, fills, layers, intros,
-## outros and the "when" rules that switch by themselves.
+## outros and the "when" and "after" rules that switch by themselves.
 ## Clock-agnostic.
 ##
 ## It drives a CueScheduler and a CueSink, so the live CuePlayer and the offline cue_render share
@@ -33,14 +33,17 @@ var beats_per_bar: int = 4
 ## Entries get_log() keeps at most; past it the oldest quarter is dropped, so a param set every
 ## frame cannot grow the log for as long as the game runs. 0 keeps everything (offline rendering).
 var log_limit: int = 1024
-## Off: the cue's "when" rules switch nothing, and a switch one of them has waiting is dropped
-## unless its outro has begun. Turned on again, "for" counts from then.
+## Off: the cue's "when" and "after" rules switch nothing, and a switch one of them has waiting is
+## dropped unless its outro, stop or stutter has begun. Turned on again, "for" and "after" count
+## from then.
 var rules_enabled: bool = true:
 	set(value):
 		if value == rules_enabled:
 			return
 		rules_enabled = value
 		_since.fill(INF)
+		if value:
+			_armed = _scheduled_to
 		if not value and not _outro and not _winding and not _stuttering and is_pending_by_rule():
 			_drop_pending(_scheduled_to)
 var compiled: Dictionary
@@ -62,6 +65,8 @@ var file_bpm: float = 120.0
 const ON_BEAT := 1.0e-9
 ## Switches whose key and chords can still be asked for, at most. The oldest is dropped.
 const KEPT_SPANS := 256
+## The random site of the first "after" rule's choice: far from those of patterns and chords.
+const AFTER_SITES := 1 << 30
 
 var _tempos: Dictionary = {}           # state -> its own tempo in BPM
 var _tempo_bind: Variant = null        # {param, lo, hi} where a param drives the tempo
@@ -69,12 +74,16 @@ var _bound_beat: int = -1              # the last beat the bound tempo was read 
 var _glide_until: float = 0.0          # where the last tempo glide ends
 var _sectioned: bool = false           # the cue has intros or outros
 var _on_beats: bool = false            # positions are snapped to beats: it has those, or rules
-var _rules: Array = []                 # compiled "when" rules, in file order
+var _rules: Array = []                 # compiled "when" and "after" rules, in file order
+var _sites: PackedInt32Array = []      # per rule: which "after" rule it is, -1 for a "when" rule
+var _timed: bool = false               # there is an "after" rule
+var _armed: float = 0.0                # no "after" counts from before this: rules were turned on
+var _visit: int = 0                    # how many states have been entered before this one
 var _holds: Dictionary = {}            # state -> the bars it stays at least
 var _since: PackedFloat64Array = []    # per rule: since when its condition has held, INF if not
 var _entry: float = 0.0                # where the current state was entered, its intro included
 var _switched_in: bool = false         # it was entered by a switch, not by start()
-var _spans: Array[Dictionary] = []     # {at, state, origin, intro_from} of each state entered
+var _spans: Array[Dictionary] = []     # {at, state, origin, intro_from, visit} of each state entered
 var _ducker: CueDucker                 # null in a cue without "duck"
 var _bound_gains: Dictionary = {}      # instrument -> {at, from, to, frames}: its bound gain's last ramp
 var _scales: Dictionary = {}           # key text -> CueTheory.parse_scale(text)
@@ -124,6 +133,12 @@ func _init(p_compiled: Dictionary, p_catalog: CueCatalog, p_sink: CueSink, p_cyc
 	_on_beats = _sectioned or not _rules.is_empty() or has_tempo_changes()
 	_since.resize(_rules.size())
 	_since.fill(INF)
+	var sites := 0
+	for rule: Dictionary in _rules:
+		_sites.append(sites if rule.has("after") else -1)
+		if rule.has("after"):
+			sites += 1
+	_timed = sites > 0
 	for text: String in (compiled.get("keys", {}) as Dictionary).values():
 		if text != "":
 			has_keys = true
@@ -187,8 +202,10 @@ func start_at(p: Dictionary) -> void:
 	_scheduled_to = at
 	_entry = _on_beat(p["entry"])
 	_switched_in = _entry > 0.0
+	_visit = int(p.get("visit", 0))
+	_armed = float(p.get("timer", 0.0))
 	_add_held_state(_current, _on_beat(p["intro_from"]), _on_beat(p["origin"]), at)
-	_spans.append({"at": _entry, "state": _current, "origin": _origin, "intro_from": _intro_from})
+	_note_span(_entry)
 	for name: String in params:
 		_record({"type": "param", "cycle": at, "name": name, "value": params[name]})
 	_record_section(at, "intro" if _body_due else "body")
@@ -217,6 +234,8 @@ func _reset() -> void:
 	_since.fill(INF)
 	_entry = 0.0
 	_switched_in = false
+	_armed = 0.0
+	_visit = 0
 	_scheduled_to = 0.0
 	_live = []
 	_ramps = []
@@ -282,7 +301,7 @@ func _request(name: String, at: float, by: int, due: float = -1.0) -> void:
 		"cancelled": false,
 	}
 	if by >= 0:
-		entry["when_line"] = int(_rules[by]["line"])
+		entry["when_line"] = int(_rules[by]["line"])   # of an "after" rule too
 	_record(entry)
 
 # Takes back a waiting switch of a "when" rule.
@@ -291,7 +310,8 @@ func _drop_pending(at: float) -> void:
 	_pending = {}
 	_record({"type": "request", "cycle": at, "from": _current, "to": _current, "cancelled": true, "when_line": line})
 
-## Whether the pending switch was asked for by a "when" rule of the cue, not by set_state().
+## Whether the pending switch was asked for by a rule of the cue ("when" or "after"), not by
+## set_state().
 func is_pending_by_rule() -> bool:
 	return not _pending.is_empty() and int(_pending["by"]) >= 0
 
@@ -331,6 +351,8 @@ func take_rule_times(other: CueConductor, shift: float) -> void:
 	if other._rules.size() != _rules.size():
 		return
 	for i in _rules.size():
+		if _sites[i] >= 0 or other._sites[i] >= 0:
+			continue
 		if other._rules[i]["to"] == _rules[i]["to"] and other._rules[i]["for"] == _rules[i]["for"]:
 			_since[i] = other._since[i] + shift
 
@@ -403,6 +425,8 @@ func process_window(from_c: float, to_c: float) -> void:
 		# A long window can hold the outro, the switch at its end and the intro after it.
 		if not _pending.is_empty() and float(_pending["t_sw"]) < cut:
 			_apply_switch()
+			if _timed and rules_enabled and not _tape:
+				cut = _enter_timed(cut)
 			_reach_body(cut)
 		_emit_ramps(cut)
 		_emit_layers(at, cut)
@@ -468,6 +492,10 @@ func _apply_rules(at: float) -> float:
 	var params: Dictionary = scheduler.controls["params"]
 	for i in range(_rules.size()):
 		var rule: Dictionary = _rules[i]
+		if _sites[i] >= 0:
+			if _since[i] == INF:
+				_since[i] = at   # no condition: it always holds
+			continue
 		var value := float(params.get(rule["param"], 0.0))
 		if not (value > float(rule["threshold"]) if rule["above"] else value < float(rule["threshold"])):
 			_since[i] = INF
@@ -483,15 +511,26 @@ func _apply_rules(at: float) -> float:
 			if _since[i] == INF or (rule["from"] != "*" and rule["from"] != _current):
 				continue
 			var due := _due(i)
+			var to: String
+			var switch_at := -1.0
+			if _sites[i] >= 0:
+				to = _choice(i)
+				switch_at = _switch_cycle(to, due)
+				# A "stop" or "stutter" runs before the switch, so it has to be asked for that early.
+				var lead := _lead_of(to)
+				if lead > 0.0:
+					due = minf(due, maxf(_entry, _on_beat(switch_at - lead)))
+			else:
+				to = rule["to"]
 			if due > at + ON_BEAT:
 				next = minf(next, due)
 				continue
 			# The first rule that applies decides, to stay included.
-			if rule["to"] == _current:
+			if to == _current:
 				if not _pending.is_empty():
 					_drop_pending(at)
-			elif _pending.is_empty() or _pending["to"] != rule["to"]:
-				_request(rule["to"], at, i)
+			elif _pending.is_empty() or _pending["to"] != to:
+				_request(to, at, i, switch_at if switch_at >= at - ON_BEAT else -1.0)
 			else:
 				_pending["by"] = i
 			break
@@ -505,15 +544,79 @@ func _apply_rules(at: float) -> float:
 			next = minf(next, first)
 	return next
 
-# The cycle from which rule `i`, whose condition holds, applies to the current state.
+# The cycle from which rule `i`, whose condition holds, applies to the current state. For an
+# "after" rule, the cycle where its time is up.
 func _due(i: int) -> float:
-	var due := maxf(_since[i], _entry) + float(_rules[i]["for"])
+	var due: float
+	if _sites[i] >= 0:
+		due = maxf(_entry, _armed) + float(_rules[i]["after"])
+	else:
+		due = maxf(_since[i], _entry) + float(_rules[i]["for"])
 	due = maxf(due, _entry + float(_holds.get(_current, 0.0)))
 	# No state is left at the very place it was switched to, so that two rules whose conditions
 	# both hold take turns instead of switching without end.
 	if _switched_in:
 		due = maxf(due, _entry + 1.0 / beats_per_bar)
 	return _on_beat(due)
+
+# Where the "after" rule `i` leads on this visit of its state. Drawn from the seed, the rule and the
+# number of the visit alone, so that the same history takes the same way whatever the windows.
+func _choice(i: int) -> String:
+	var targets: Array = _rules[i]["targets"]
+	if targets.size() == 1:
+		return targets[0]["to"]
+	var total := 0.0
+	for target: Dictionary in targets:
+		total += float(target["weight"])
+	var left := CueSignals.hash01(int(compiled["seed"]), AFTER_SITES + _sites[i], CueFrac.make(_visit)) * total
+	for target: Dictionary in targets:
+		left -= float(target["weight"])
+		if left < 0.0:
+			return target["to"]
+	return targets.back()["to"]
+
+# Where a switch to `to`, asked for at `due`, would happen.
+func _switch_cycle(to: String, due: float) -> float:
+	return _on_beat(CueScheduler.next_boundary(due, _find_rule(_current, to)["quant"], beats_per_bar))
+
+# How long before the switch to `to` its "stop" or "stutter" has to be known. 0 where an outro comes
+# first: the gesture never begins before that.
+func _lead_of(to: String) -> float:
+	var rule := _find_rule(_current, to)
+	if not rule.get("skip_outro", false) and int(_section(_current, "outro").get("bars", 0)) > 0:
+		return 0.0
+	return float(rule.get("stop", 0.0)) + float(rule.get("stutter", 0.0))
+
+# The first place where an "after" rule would leave the current state, INF without one.
+func _timed_switch() -> float:
+	var first := INF
+	for i in range(_rules.size()):
+		if _sites[i] >= 0 and _rules[i]["from"] == _current:
+			first = minf(first, _switch_cycle(_choice(i), _due(i)))
+	return first
+
+# A state has just been entered within a window that ends at `cut`: looks at the rules for it, as
+# its "after" rule may be due, or its "stop" or "stutter" begin, right away or before `cut`. Returns
+# where the window has to end.
+func _enter_timed(cut: float) -> float:
+	var next := minf(cut, _apply_rules(_entry))
+	if _pending.is_empty():
+		return next
+	var lead_at := _lead_cycle()
+	if lead_at <= _entry + ON_BEAT and _outro_bars() == 0:
+		if _wind_bars() > 0.0:
+			_start_wind(_entry)
+		else:
+			_start_stutter(_entry)
+	elif lead_at > _entry + ON_BEAT:
+		next = minf(next, lead_at)
+	var due := float(_pending["t_sw"])
+	return minf(next, due) if due > _entry + ON_BEAT else next
+
+## The cycle the "after" rules count from where that is later than where the state was entered:
+## rules_enabled was turned on there.
+func get_timer_from() -> float:
+	return _armed
 
 ## The most recent entries, oldest first. See log_limit.
 func get_log() -> Array[Dictionary]:
@@ -562,7 +665,7 @@ func chord_at(cycle: float) -> Array:
 	return [int(degree), scale]
 
 func _note_span(at: float) -> void:
-	_spans.append({"at": at, "state": _current, "origin": _origin, "intro_from": _intro_from})
+	_spans.append({"at": at, "state": _current, "origin": _origin, "intro_from": _intro_from, "visit": _visit})
 	if _spans.size() > KEPT_SPANS:
 		_spans.pop_front()
 
@@ -823,6 +926,11 @@ func get_prediction_limit() -> float:
 		var lead := _lead_cycle()
 		if lead != INF:
 			limit = minf(limit, maxf(lead, _scheduled_to))
+	if _timed and rules_enabled and _started and not _tape and _pending.is_empty():
+		var timed := _timed_switch()
+		# One that is past has been blocked by a rule above it.
+		if timed != INF and timed >= _scheduled_to - ON_BEAT:
+			limit = timed
 	return limit
 
 # The groups of a state: its own and those of its layers.
@@ -1208,6 +1316,7 @@ func _apply_switch() -> void:
 	_current = to
 	_entry = t
 	_switched_in = true
+	_visit += 1
 	_add_state(to, t, sync, count)
 	_note_span(t)
 	# Layers begin with the lines as their params stand, so no fade of the last visit runs on into

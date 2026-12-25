@@ -28,8 +28,12 @@ const WINDOWS_PER_SECOND: int = 60
 const MAX_PLAYERS: int = 128
 ## Named layers in one state.
 const MAX_LAYERS: int = 16
-## "when" rules in one cue. The conductor looks at each of them once a window.
+## "when" and "after" rules in one cue. The conductor looks at each of them once a window.
 const MAX_RULES: int = 64
+## States one "after" chooses between.
+const MAX_ALTERNATIVES: int = 16
+## The largest weight of an alternative.
+const MAX_WEIGHT: float = 1000000.0
 ## "duck" statements in one cue.
 const MAX_DUCKS: int = 32
 ## The longest way back up of a "duck", in bars.
@@ -192,6 +196,7 @@ class _Run:
 
 		_check_tempo_owners(items)
 		_check_rules(items)
+		_check_after(items)
 		_check_ducks(ast)
 		_check_outros_play(items)
 		_check_keys(items)
@@ -580,7 +585,7 @@ class _Run:
 			if item is Dictionary and item.get("type") == "state":
 				held[String(item.get("name", ""))] = item.has("hold")
 		for item: Variant in items:
-			if not (item is Dictionary) or item.get("type") != "rule":
+			if not (item is Dictionary) or not item.get("type") in ["rule", "after"]:
 				continue
 			var rule: Dictionary = item
 			var line := _node_line(rule)
@@ -588,6 +593,8 @@ class _Run:
 			if count == MAX_RULES + 1:
 				_err("E_LIMIT_RULES", "a cue has at most %d rules" % MAX_RULES, line, _node_col(rule))
 				return   # comparing every pair of a long list is the work the limit is there to stop
+			if rule["type"] == "after":
+				continue   # _check_after()
 			var from := String(rule["from"])
 			var to := String(rule["to"])
 			var sound := true
@@ -629,6 +636,79 @@ class _Run:
 							line, col)
 					break
 			seen.append(rule)
+
+	func _check_after(items: Array) -> void:
+		var held: Dictionary = {}   # state -> its hold in bars
+		var transitions: Array = []
+		for item: Variant in items:
+			if not (item is Dictionary):
+				continue
+			if item.get("type") == "state" and item.has("hold"):
+				held[String(item.get("name", ""))] = float(item["hold"])
+			elif item.get("type") == "transition":
+				transitions.append(item)
+		var first: Dictionary = {}   # from -> the sound "after" above with the shortest time
+		var count := 0
+		for item: Variant in items:
+			if not (item is Dictionary) or not item.get("type") in ["rule", "after"]:
+				continue
+			count += 1
+			if count > MAX_RULES:
+				return   # E_LIMIT_RULES
+			if item["type"] != "after":
+				continue
+			var line := _node_line(item)
+			var from := String(item["from"])
+			var bars := float(item["bars"])
+			var targets: Array = item["targets"]
+			var sound := true
+			if from == "*":
+				_err("E_AFTER_FROM", "after counts from where one state was entered, so it names that state, not *: write a line for each state", line, int(item["from_col"]))
+				sound = false
+			elif not states.has(from):
+				_err("E_UNKNOWN_STATE", "unknown state '%s'" % from, line, int(item["from_col"]))
+				sound = false
+			if not bars > 0.0:
+				_err("E_RANGE", "after takes a number of bars above 0", line, int(item["bars_col"]))
+				sound = false
+			if targets.size() > MAX_ALTERNATIVES:
+				_err("E_LIMIT_ALTERNATIVES", "after chooses between at most %d states" % MAX_ALTERNATIVES, line, int(targets[MAX_ALTERNATIVES]["to_col"]))
+				continue
+			for target: Dictionary in targets:
+				var to := String(target["to"])
+				if target["weight"] != null and not (float(target["weight"]) > 0.0 and float(target["weight"]) <= MAX_WEIGHT):
+					_err("E_RANGE", "a weight is a number above 0, at most %d" % int(MAX_WEIGHT), line, int(target["weight_col"]))
+					sound = false
+				if not states.has(to):
+					_err("E_UNKNOWN_STATE", "unknown state '%s'" % to, line, int(target["to_col"]))
+					sound = false
+				elif to == from:
+					_err("E_AFTER_SELF", "'%s' cannot lead to itself: without this rule it stays" % to, line, int(target["to_col"]))
+					sound = false
+			if not sound:
+				continue
+			var time := maxf(bars, float(held.get(from, 0.0)))
+			var gesture := false
+			for target: Dictionary in targets:
+				var transition := CueLib.find_rule(transitions, from, String(target["to"]))
+				var kind := "stop" if transition.has("stop") else "stutter"
+				if not transition.has(kind):
+					continue
+				gesture = true
+				var outro := 0
+				for section: Dictionary in (states[from] as Dictionary).get("sections", []):
+					if section["kind"] == "outro" and not transition.get("skip_outro", false):
+						outro = int(section["bars"])
+				var length := float(transition[kind].get("value", 0.0) if transition[kind] is Dictionary else transition[kind])
+				if outro == 0 and length > time:
+					_warn("W_AFTER_CUT", "the %s of %s bars into '%s' does not fit into the %s bars of '%s': it is cut short" % [
+							kind, length, target["to"], time, from], line, int(item["bars_col"]))
+					break
+			if first.has(from) and bars >= float(first[from]["bars"]) and not gesture:
+				_warn("W_RULE_NEVER", "this rule never applies: the after on line %d leaves '%s' first" % [_node_line(first[from]), from],
+						line, _node_col(item))
+			elif not first.has(from) or bars < float(first[from]["bars"]):
+				first[from] = item
 
 	func _check_ducks(ast: Dictionary) -> void:
 		var ducks: Array = (ast.get("items", []) as Array).filter(func(item: Variant) -> bool:

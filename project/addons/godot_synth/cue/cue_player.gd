@@ -77,9 +77,9 @@ signal tape_stopped
 		lookahead = value
 		for deck: CueDeck in _decks():
 			deck.transport.lookahead_sec = value
-## Whether the cue's "when" rules switch states by themselves as the params change. Off: only
-## [method set_state] does, and a switch a rule has waiting is dropped. Turned on again, the "for"
-## of a rule counts from then.
+## Whether the cue's rules switch states by themselves: "when" as the params change, "after" as
+## time passes. Off: only [method set_state] does, and a switch a rule has waiting is dropped.
+## Turned on again, the "for" of a "when" and the time of an "after" count from then.
 @export var rules_enabled: bool = true:
 	set(value):
 		if value == rules_enabled:
@@ -602,6 +602,8 @@ func _resume_from(deck: CueDeck, boundary: float) -> Dictionary:
 		"entry": entry - base,
 		"origin": origin - base,
 		"intro_from": intro_from - base,
+		"visit": span["visit"],
+		"timer": maxf(0.0, conductor.get_timer_from() - base),
 		"params": {},
 		"layers": Array(conductor.get_layers_on()).filter(func(group: String) -> bool: return groups.has(group)),
 		"to": to,
@@ -1504,7 +1506,8 @@ func judge(quant: String = "beat", time_usec: int = -1) -> float:
 ## "until_cycle": the cycle up to which this answer is complete}. Compare "cycle" with
 ## [method get_heard_cycle]. The notes are those that then sound, random choices included.
 ## "until_cycle" is short of what was asked while a state switch is waiting (it stops where the
-## outro begins, and during one where the next state enters), and the answer is void
+## outro begins, and during one where the next state enters) or an "after" rule is about to make
+## one, and the answer is void
 ## once [signal upcoming_notes_changed] is emitted: ask again then, and as the music moves on.
 ## Only calls on this node emit it, not ones made on [member conductor] directly.
 ##

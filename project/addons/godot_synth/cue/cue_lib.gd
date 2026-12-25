@@ -374,6 +374,13 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 					"to": String(node["to"]),
 					"line": int(node["line"]),
 				})
+			"after":
+				var targets: Array = []
+				for target: Dictionary in node["targets"]:
+					targets.append({"to": String(target["to"]), "weight": _num(target.get("weight"), 1.0)})
+				# In the same list as the "when" rules: the first in file order that applies wins.
+				rules.append({"after": float(node["bars"]), "from": String(node["from"]),
+						"targets": targets, "line": int(node["line"])})
 			"duck":
 				ducks.append({
 					"target": String(node["target"]),

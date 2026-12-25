@@ -379,6 +379,46 @@ godot --headless --path project -s ../tools/cue_render.gd -- res://addons/godot_
 
 The summary of the analysis lists each switch with the line of the rule that asked for it. The [language reference](cue-language.html#rules-when) has the exact rules.
 
+## Music that moves on by itself
+
+Some changes need no game at all: a boss intro that moves on to the fight, a fight that alternates between two parts, a victory tune that returns after 4 bars. Write them as `after` rules:
+
+```cue
+tempo 120
+key D:minor
+
+state boss_intro:
+  s("snare*16").gain(saw.range(0.1, 0.7))
+state boss:
+  s("kick*4")
+  n("0 0 3 4").scale("D2:minor").s("bass")
+state boss_break:
+  s("kick ~ ~ ~")
+state boss_rage:
+  s("kick*8")
+  n("7 4 2 0").scale("D4:minor").s("lead")
+state victory:
+  n("0 2 4 7").scale("D4:minor").s("lead")
+state explore:
+  n("<0 2 4 2>").scale().s("pad")
+
+transition * -> victory on beat
+transition boss_break -> boss_rage on bar stutter 1
+
+after 2: boss_intro -> boss
+after 8: boss -> boss_break | boss_rage@2
+after 2: boss_break -> boss_rage
+after 8: boss_rage -> boss
+after 4: victory -> explore
+```
+
+```gdscript
+music.play()                 # starts in boss_intro; the fight goes on by itself
+music.set_state("victory")   # when the boss falls; "explore" follows 4 bars later
+```
+
+Which way an alternative goes is drawn from the cue's `seed`: the same seed gives the same music, and `cue_render` and the timeline show what the game will play. The [language reference](cue-language.html#timed-switches-after) has the exact rules.
+
 ## Tape stop
 
 The player dies and the music winds down like a record that is switched off:
@@ -569,7 +609,7 @@ Sound effects played with `play_quantized` are not ducked and do not trigger. Th
 
 ## Saving and resuming the music
 
-A save game can bring the music back where it was: the same state, the same bar, the same params and the same random choices, instead of the cue from its start. `get_position_data()` describes what is heard now, and `play_from()` goes on from there. Paste this on a node next to your `CuePlayer`:
+A save game can bring the music back where it was: the same state, the same bar, the same params and the same random choices (an [`after`](#music-that-moves-on-by-itself) leaves at the same bar, for the same state), instead of the cue from its start. `get_position_data()` describes what is heard now, and `play_from()` goes on from there. Paste this on a node next to your `CuePlayer`:
 
 ```gdscript
 extends Node
