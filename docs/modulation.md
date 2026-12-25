@@ -38,6 +38,59 @@ Expanding the modulated parameter allows for control of the modulation source an
 
 The white bar in the visualizer indicates the base value, the blue area represents the modulated region.
 
+## The Modulation Section
+
+With the editor plugin enabled, every `SynthConfiguration` in the inspector has a **Modulation** section under the play strip. It answers "what moves in this sound?": one row for each parameter that has a source, grouped as the signal goes (the sound itself, voice effects, master effects).
+
+- A row reads *source* → *parameter*, with the modulation type, an **Invert** switch and the amount. The bar under the slider is the parameter's whole range: the coloured part is what the source moves it over, the white mark is the base value.
+- **Add modulation**: pick a source, then a parameter that has none. It starts with settings you can hear.
+  - A source that goes both ways, such as an LFO, moves around the base value and stays inside the limits. Where the base value sits at a limit, **Invert** turns the swing to one side.
+  - An envelope or velocity on the amplitude shapes it from silence up to the old base value (type Absolute). Level, macro, key tracking and random take from the loudness instead, so the sound never falls silent for good. Level and macro are not offered on an amplitude whose base value is 0.
+- Click a source, or use the **⋮** menu, to edit its own settings (times, rate, steps) in the inspector. The menu also opens the parameter, copies the source to another parameter, and removes it.
+- Drag a source onto another row, or onto one of the names that appear while you drag, to put an independent copy there. A row that had a source keeps its amount and type, except where that could silence the sound (a level or macro under an Absolute amplitude): then it gets the settings of an added one.
+- **shared** means that two parameters use one source object, so an edit changes both. Each voice still has its own copy for each parameter. A row also names a file when the effect or the source is saved in another file and other sounds may use it; the menus say so before the change.
+- Every change is one undo step. The section stores nothing in the sound.
+
+So for "make the filter follow an envelope": add a filter to `effect_chain`, then **Add modulation > Envelope > Cutoff**. In a script the same is:
+
+```gdscript
+extends Node
+
+func _ready() -> void:
+	var envelope := ADSR.new()
+	envelope.attack = 0.01
+	envelope.decay = 0.25
+	envelope.sustain_level = 0.2
+
+	var filter := LowPassFilter.new()
+	var cutoff := filter.cutoff_parameter
+	cutoff.base_value = 600.0
+	cutoff.source = envelope
+	cutoff.mod_amount = 1800.0    # up to 2400 Hz at the top of the envelope
+	var chain := EffectChain.new()
+	chain.add_effect(filter)
+
+	var sound := VASynthConfiguration.new()
+	sound.bottom_waveform = 3     # Saw
+	sound.middle_waveform = 3
+	sound.top_waveform = 3
+	sound.effect_chain = chain
+
+	var synth := AudioSynthPlayer.new()
+	synth.configuration = sound
+	add_child(synth)
+	synth.play_note_on_context(synth.get_context(), 45, 1.0)
+```
+
+What the section leaves out:
+
+- The master chain plays no notes, so envelopes, velocity, key tracking, note time and articulation are not offered there.
+- Settings that would do nothing are not offered: the gain of a low, high or band pass filter, the settings the resonator's other mode uses, grain settings of a sample that is not granular, and, for sources that change under a note, settings read when it starts. Some settings of a drum are not used by every model.
+- **Macro** is offered once the sound has a `SynthMacro` in `macros`. It moves nothing while the macro is 0.
+- The volume and pan of layers and drum kit pieces take no source. A layered sound or a kit lists the sounds inside with their number of modulations; click one to open it.
+- A virtual analog sound's unison and oscillator B settings appear once they are set to something other than their default.
+- The engine's own response of the loudness to velocity is not a modulation and has no row.
+
 ## Changing a Modulation While It Plays
 
 `set_parameter`, `schedule_parameter`, `schedule_parameter_ramp`, `has_parameter` and the controls of `schedule_note` (on a player and on `SynthOfflineMixer`) take names that reach inside a parameter:
