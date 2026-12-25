@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthSampleEngine" inherits="AudioStreamGeneratorEngine" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		The voice engine of [SynthSampleConfiguration].
+	</brief_description>
+	<description>
+		One voice playing a recording. A [SynthSampleConfiguration] makes one for every voice; you rarely need it yourself. One made with [code]new()[/code] has no recording and is silent.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="clone" qualifiers="const">
+			<return type="AudioStreamGeneratorEngine" />
+			<description>
+				Returns a copy of the engine with its own parameters and the same recording.
+			</description>
+		</method>
+		<method name="get_mod_update_rate" qualifiers="const">
+			<return type="int" />
+			<description>
+				Samples between two readings of the parameters.
+			</description>
+		</method>
+		<method name="get_parameter" qualifiers="const">
+			<return type="ModulatedParameter" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Returns the parameter of this name, or [code]null[/code].
+			</description>
+		</method>
+		<method name="get_parameters" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns the parameters by name.
+			</description>
+		</method>
+		<method name="set_mod_update_rate">
+			<return type="void" />
+			<param index="0" name="rate" type="int" />
+			<description>
+				Sets the samples between two readings of the parameters, 1 to 64.
+			</description>
+		</method>
+		<method name="set_parameter">
+			<return type="void" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="param" type="ModulatedParameter" />
+			<description>
+				Sets the parameter of this name.
+			</description>
+		</method>
+	</methods>
+</class>

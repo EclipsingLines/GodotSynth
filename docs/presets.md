@@ -181,7 +181,7 @@ $AudioSynthPlayer.configuration = weapons[2]
 
 A new sound needs no C++.
 
-1. Make a `VASynthConfiguration`, `ResonatorSynthConfiguration`, `SynthDrumConfiguration` or `SynthFormantConfiguration` in the inspector and shape it.
+1. Make a `VASynthConfiguration`, `ResonatorSynthConfiguration`, `SynthDrumConfiguration`, `SynthFormantConfiguration` or `SynthSampleConfiguration` in the inspector and shape it.
 2. In the inspector, **Add Metadata**: `synth_note` (int, the note it sounds best at) and `synth_tags` (PackedStringArray; include `sustained` if it is meant to be held).
 3. Save it from the editor as `addons/godot_synth/presets/<ui|sfx|drums|synth|struck|voice>/<name>.tres`. Keep everything inside the file: no references to other files.
 4. Run `bash tests/verify.sh --no-build tests/test_preset_files.gd` (it needs a built library). If the level is off, it prints the `headroom_db` to set.

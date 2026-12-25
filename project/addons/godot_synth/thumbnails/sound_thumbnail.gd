@@ -44,9 +44,12 @@ static func make(config: SynthConfiguration, size: Vector2i) -> Image:
 
 ## The note to show and to audition: the "synth_note" metadata, or middle C.
 static func note_of(config: SynthConfiguration) -> int:
-	var note: Variant = config.get_meta("synth_note", DEFAULT_NOTE)
+	# A recording is shown at its own speed.
+	var sampled := config as SynthSampleConfiguration
+	var fallback := DEFAULT_NOTE if sampled == null else sampled.root_note
+	var note: Variant = config.get_meta("synth_note", fallback)
 	if not (note is int or note is float):
-		return DEFAULT_NOTE
+		return fallback
 	return clampi(int(note), 0, 127)
 
 
