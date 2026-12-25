@@ -301,7 +301,7 @@ func _players(ast: Dictionary) -> int:
 ## The numbers that sit in a statement rather than in an expression.
 func _statement_numbers(item: Dictionary) -> void:
 	var values: Array = []
-	for key: String in ["lo", "hi", "default", "fade", "len", "glide", "tempo"]:
+	for key: String in ["lo", "hi", "default", "fade", "len", "glide", "tempo", "stop"]:
 		if item.get(key) != null:
 			values.append(float(item[key]))
 	if item.get("quant") != null:

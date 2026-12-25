@@ -368,7 +368,7 @@ static func _transition(out: Dictionary, tokens: Array) -> void:
 		if tokens[tokens.size() - 1][1] == "skip":
 			_words(out, ["outro"])
 		else:
-			_clauses(out, tokens, arrow + 2, ["on", "fade", "tempo", "sync", "skip", "fill"])
+			_clauses(out, tokens, arrow + 2, ["on", "fade", "tempo", "sync", "skip", "stop", "fill"])
 
 
 static func _rule(out: Dictionary, tokens: Array) -> void:

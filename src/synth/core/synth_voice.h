@@ -178,8 +178,9 @@ public:
 
 	// Audio thread: the pitch offset (semitones) for the block about to be rendered.
 	// A note that sounds moves towards p_target by p_step of the way; one that
-	// starts takes it at once, whatever the other voices do.
-	void follow_pitch(float p_target, float p_step) {
+	// starts takes it at once, whatever the other voices do. p_ramp_offset, from a
+	// pitch scale ramp, is added as it is: no glide.
+	void follow_pitch(float p_target, float p_step, float p_ramp_offset) {
 		const bool sounds = context.is_valid() && context->get_note_state() != SynthNoteContext::NOTE_STATE_READY;
 		if (sounds && pitch_sounds) {
 			pitch_offset += (p_target - pitch_offset) * p_step;
@@ -191,7 +192,7 @@ public:
 		}
 		pitch_sounds = sounds;
 		if (engine.is_valid()) {
-			engine->set_pitch_offset(pitch_offset);
+			engine->set_pitch_offset(pitch_offset + p_ramp_offset);
 		}
 	}
 	bool is_gliding(float p_target) const { return pitch_sounds && pitch_offset != p_target; }

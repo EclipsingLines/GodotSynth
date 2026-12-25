@@ -35,6 +35,14 @@ func duck_gain_ramp(track: String, gain: float, frame: int, ramp_frames: int) ->
 	for s: CueSink in sinks:
 		s.duck_gain_ramp(track, gain, frame, ramp_frames)
 
+func pitch_ramp(group: String, scale: float, frame: int, ramp_frames: int) -> void:
+	for s: CueSink in sinks:
+		s.pitch_ramp(group, scale, frame, ramp_frames)
+
+func silence(group: String, frame: int) -> void:
+	for s: CueSink in sinks:
+		s.silence(group, frame)
+
 func muted_note(track: String, note_number: float, velocity: float, on_frame: int, off_frame: int, controls: Dictionary) -> void:
 	for s: CueSink in sinks:
 		s.muted_note(track, note_number, velocity, on_frame, off_frame, controls)

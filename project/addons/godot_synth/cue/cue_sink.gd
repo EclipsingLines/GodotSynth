@@ -29,6 +29,17 @@ func level_gain_ramp(_track: String, _gain: float, _frame: int, _ramp_frames: in
 func duck_gain_ramp(_track: String, _gain: float, _frame: int, _ramp_frames: int) -> void:
 	pass
 
+## The playing speed of a group's pitch ramps to [param scale], 1 being normal, over
+## [param ramp_frames] frames from [param frame] on. See
+## [method AudioSynthPlayer.schedule_pitch_scale_ramp].
+func pitch_ramp(_group: String, _scale: float, _frame: int, _ramp_frames: int) -> void:
+	pass
+
+## Ends all sound of a group at [param frame], what rings in its effects too, and drops the notes
+## asked for before this call. See [method AudioSynthPlayer.schedule_silence].
+func silence(_group: String, _frame: int) -> void:
+	pass
+
 ## A note of a layer that is off: it plays, at gain 0, but the game is not told of it. A sink
 ## that plays sound treats it like any other note.
 func muted_note(track: String, note_number: float, velocity: float, on_frame: int, off_frame: int, controls: Dictionary) -> void:
