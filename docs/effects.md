@@ -269,6 +269,8 @@ With the plugin enabled, the `effects` of an `EffectChain` show as a rack: one c
 
 Every change can be undone, and a drag of a slider or a number is one step. Moving or removing an effect changes the `fx<i>` of the effects behind it, so check the controls in your cues and scripts afterwards. A bypass does not.
 
+A source on an effect's parameter shows on its card as `~LFO`. To see all of them at once, and to add or change one, use the [Modulation section](modulation.md#the-modulation-section) of the sound.
+
 ## Using Effects
 
 The effect chain is an array of modulated effects wrapped in a resource.
