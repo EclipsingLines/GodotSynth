@@ -46,6 +46,7 @@ void AudioSynthPlayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("play_note_on_context", "context", "note", "velocity"), &AudioSynthPlayer::play_note_on_context);
 	ClassDB::bind_method(D_METHOD("play_note_off_context", "context"), &AudioSynthPlayer::play_note_off_context);
 	ClassDB::bind_method(D_METHOD("stop_all_notes"), &AudioSynthPlayer::stop_all_notes);
+	ClassDB::bind_method(D_METHOD("schedule_release_all", "frame"), &AudioSynthPlayer::schedule_release_all, DEFVAL(-1));
 
 	ClassDB::bind_method(D_METHOD("set_parameter", "name", "value"), &AudioSynthPlayer::set_parameter);
 
@@ -933,6 +934,18 @@ void AudioSynthPlayer::stop_all_notes() {
 	if (!playback->release_all_voices()) {
 		UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, stop_all_notes dropped.");
 	}
+}
+
+bool AudioSynthPlayer::schedule_release_all(int64_t p_frame) {
+	// Stopped or never started: nothing sounds, and this must not start it.
+	if (!has_stream_playback()) {
+		return true;
+	}
+	follow_play();
+	if (!playback.is_valid() || playback->is_abandoned()) {
+		acquire_playback();
+	}
+	return playback.is_null() || playback->release_all_voices(p_frame);
 }
 
 void AudioSynthPlayer::set_parameter(const String &p_name, float p_value) {

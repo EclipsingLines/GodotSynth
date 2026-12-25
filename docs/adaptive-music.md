@@ -75,6 +75,35 @@ The **Cue** dock plays the open tab, so you can hear a cue without running a sce
 - After an edit, or when the catalog or a saved patch changes, **Update** (**Alt+Enter** again) plays the new version. It starts again at bar 1, at once, in the same state (with the same pending switch) and with the same param values. It is not a seamless swap: notes and effect tails that are sounding are cut. If the new version has errors, the old one plays on.
 - Playback stops when you run the project or a scene, close the tab that plays, hide the dock (for example by opening another bottom panel), disable the plugin or close the editor. A floating dock, or one in a side slot, keeps playing while you work elsewhere.
 
+### The timeline: see, hear and export a cue
+
+**Timeline** in the Cue dock's toolbar swaps the text for a picture of what the open tab plays, without running a scene. **Preview** renders the text as it is, saved or not.
+
+- There is one row per instrument with its notes at their pitch (drums, and anything that plays one pitch only, get a low row), bar numbers, and the states as coloured bands with their intros and outros. An orange line in the **Events** row leads from where a change was asked for to where it happens, a rising line under a state's name is a fade, a dashed line is a stinger or a layer going in or out, and a note drawn as an outline belongs to a layer that is off. Silent markers have a row but no notes: they make no sound and are not part of a render.
+- The wheel zooms around the pointer, Shift+wheel or a drag scrolls, and hovering a note gives its instrument, pitch, velocity, bar.beat and length.
+- What happens is scripted in the **Events** row. Click in it (or use **+ Event**, which adds at the playhead) to go to a state, play a stinger or set a param at a beat. Drag an event to move it, double-click to change it, and remove it with a right click or **Delete**. A new preview of a cue with several states visits each in turn; **Reset events** brings that back. **Bars** sets the length, 1 to 128.
+- After an edit the picture says that it is out of date until you press **Preview** again. Events that name something the cue no longer has are struck through and left out.
+- **Play** plays the preview from the playhead and a click in the picture moves it. Showing the timeline stops the live playback, whose controls it hides; starting either stops the other. The preview also stops when the dock is hidden or the game is run.
+- **Export WAV...** writes the preview and lists its loudness, peak and clipping per state, as `--analysis` of `tools/cue_render.gd` does.
+
+**Copy scenario** puts the length and events on the clipboard as the JSON that `tools/cue_render.gd` takes, so a preview can be rendered again from the command line:
+
+```json
+{
+    "duration_cycles": 16,
+    "events": [
+        {"at": 4, "set_param": "danger", "value": 0.9},
+        {"at": 5, "set_state": "tense"},
+        {"at": 7, "stinger": "found"},
+        {"at": 11, "set_state": "combat"}
+    ]
+}
+```
+
+```
+godot --headless --path project -s ../tools/cue_render.gd -- res://addons/godot_synth/cue/demo/forest_demo.cue --scenario scenario.json --out forest.wav
+```
+
 ## 2. Change state
 
 ```gdscript
@@ -313,6 +342,57 @@ state groove:
 Several statements may name one target; where their dips overlap, the deepest counts. A trigger ducks only when it is heard: a layer that is off and a note of velocity 0 do nothing, and while a trigger is turned down by a fade of its layer, a crossfade or `bind <trigger>.gain` its dips are smaller by as much (a bound gain above 1 makes them no deeper). With `duck * by kick` and `duck * by snare` the kick and the snare duck each other; name the targets to keep the drums steady.
 
 Sound effects played with `play_quantized` are not ducked and do not trigger. The demo is `cue/demo/duck_demo.cue`.
+
+## Saving and resuming the music
+
+A save game can bring the music back where it was: the same state, the same bar, the same params and the same random choices, instead of the cue from its start. `get_position_data()` describes what is heard now, and `play_from()` goes on from there. Paste this on a node next to your `CuePlayer`:
+
+```gdscript
+extends Node
+
+const SAVE_PATH := "user://music.json"
+
+@onready var music: CuePlayer = $"../CuePlayer"
+
+func save_music() -> void:
+	var data: Dictionary = music.get_position_data()
+	if data.is_empty():
+		return # not playing
+	var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	if file != null:
+		file.store_string(JSON.stringify(data))
+
+func load_music() -> void:
+	var data: Variant = null
+	if FileAccess.file_exists(SAVE_PATH):
+		data = JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH))
+	# No save, or one from another version of the cue: start from the beginning.
+	if not data is Dictionary or not music.play_from(data, 0.5):
+		music.play()
+```
+
+Load the cue first (`load_assigned()`, `load_cue()` or `autoplay`). The data holds only strings, numbers, arrays and dictionaries, so `var_to_str()` and `ConfigFile` keep it too.
+
+The music starts on the bar line at or before the saved position, so the first thing you hear is a downbeat (in a state entered in the middle of that bar, where it was entered). `beat` and `bar` count on from that number. The second argument of `play_from()` fades in over that many seconds.
+
+You can also write the data yourself. Every key is optional: `music.play_from({"state": "combat", "bar": 8})` plays `combat` as if it had been playing for 8 bars, its intro first. `"params": {"danger": 0.8}` sets params.
+
+The limits:
+
+- Data from a cue whose text has changed since, comments included, is refused. `play_from()` then returns false with a warning and nothing changes. So is data with a wrong value in it.
+- A crossfade or a tempo glide that was under way is over. Stingers, fills and `play_quantized` notes are not restored, and neither is a `change_cue()` that was waiting: save the cue you want to load.
+- Saved during an outro, the state plays its lines to the next switch point and then the outro again. A switch that was waiting is asked for again and comes on the bar it was due (after the replayed outro, for a state with one). One that a `when` rule had waiting is left to the rule.
+- A long note that still sounds at the start, such as a pad in its third bar, is played anew with what is left of its length, so its attack is heard again. Drums are not, nor notes with less than an eighth of a bar left, nor notes that began more than 16 bars back. Echoes and reverb tails begin empty, and so does a duck that was under way.
+- `hold` counts from where the state was entered. The `for` of a `when` rule counts anew.
+- A position is at most 1000000 bars.
+
+To hear what a player heard, give the saved data to the offline renderer as `"from"` in a scenario:
+
+```json
+{"from": {"state": "combat", "bar": 8}, "duration_cycles": 4, "events": [{"at": 2, "set_state": "explore"}]}
+```
+
+`duration_cycles` and `at` count from the bar the render starts on.
 
 ## 3. Play your own patches
 
@@ -588,9 +668,58 @@ func _process(_delta: float) -> void:
         # draw it away * pixels_per_bar above the line, while away >= 0
 ```
 
-The answer is `{"notes": [{"cycle", "note", "velocity"}], "until_cycle"}`. These are the notes that then sound, random choices included. It holds up to `until_cycle`, which stops at a state switch that is waiting (before an outro has started, where it starts; during it, where the next state enters), and it is void once `upcoming_notes_changed` is emitted (a state request or switch, a stinger, a change of a param that the pattern reads with `game()`, a tempo change, `play` or `stop`), at most once a frame: ask again. Each call queries the pattern, so ask on a signal and not every frame.
+The answer is `{"notes": [{"cycle", "note", "velocity", "instrument"}], "until_cycle"}`. An instrument of `""` asks for all of them at once; each note names its `"instrument"`. These are the notes that then sound, random choices included. It holds up to `until_cycle`, which stops at a state switch that is waiting (before an outro has started, where it starts; during it, where the next state enters), and it is void once `upcoming_notes_changed` is emitted (a state request or switch, a stinger, a change of a param that the pattern reads with `game()`, a tempo change, `play` or `stop`), at most once a frame: ask again. Each call queries the pattern, so ask on a signal and not every frame.
 
 A demo of all of this is in `addons/godot_synth/cue/demo/music_clock_demo.tscn`.
+
+## Visuals that follow the music
+
+Add a `CueReactive` node to make a light, a sprite or a shader react to single notes, with no code: set its **Player** to your `CuePlayer` (or make it a child of it), name **Instruments** (`kick`) or a **Role** (`drums`), pick a **Target** node and a **Target Property** or a **Shader Uniform**. This script builds such a scene: a square that jumps and brightens with every kick.
+
+```gdscript
+extends Node2D
+
+func _ready() -> void:
+    var music := CuePlayer.new()
+    add_child(music)
+    music.load_source("""
+tempo 110
+state loop:
+  s("kick*4")
+  s("hat*8").gain(0.5)
+""")
+
+    var square := ColorRect.new()
+    square.position = Vector2(200, 200)
+    square.size = Vector2(100, 100)
+    square.pivot_offset = square.size / 2
+    square.color = Color.ORANGE
+    add_child(square)
+
+    var pulse := CueReactive.new()
+    pulse.player = music
+    pulse.instruments = PackedStringArray(["kick"])
+    pulse.target = square
+    pulse.target_property = "scale"
+    pulse.minimum = 1.0          # its own scale between hits
+    pulse.maximum = 1.5          # and half as much again on a hit
+    pulse.anticipate_ms = 60.0   # starts to grow just before the kick
+    add_child(pulse)
+
+    music.play()
+```
+
+- **Envelope.** Each note raises a value from 0 to its velocity (to 1 with **Use Velocity** off). The rise takes **Attack Ms**, and the value then falls to 5 % in **Decay Ms**. Where notes overlap the highest counts; nothing adds up.
+- **Anticipate.** A cue knows its notes ahead, so the rise can start **Anticipate Ms** before the hit. At Attack Ms or more the peak is on the hit and the rise takes that long. A note that only becomes known shortly before (a state switch, a changed param) rises from wherever it then is. One that is not foretold at all still flashes when it is heard. At 0 the node asks for nothing ahead, and the fall counts from the frame that shows the hit.
+- **Output.** A float property or uniform (`energy`, `scale:x`, `modulate:a`) goes from **Minimum** to **Maximum**. A vector or color is its own value times that number, a color keeping its alpha. To fade between two colors, set it on `modulate:r` and so on, or use a shader uniform.
+- **At rest** the target is at Minimum, also after the music stops. With a Minimum of 0 a `scale` or `modulate` vanishes or goes black between hits.
+- **The old value** (of a part such as `position:y`, only that part: your game can still move `position:x`) is put back when the node leaves the tree, is disabled or gets another target. What your game wrote to that property in the meantime is lost: animate a parent node instead, or read `get_value()` and set it yourself.
+- **Several nodes** on one property or uniform share the old value, which returns when the last lets go. The one with the highest envelope counts, with its own Minimum and Maximum (kick and snare on one light).
+- **Materials** are changed where they are: every node sharing one changes with it. Turn on **Local to Scene** or use **Make Unique** if only one should.
+- **Pause.** The node pauses with the tree. With `keep_playing_when_paused`, make it a child of the player or set its process mode to Always.
+- **Code.** `get_value()` is the envelope (0..1), `value_changed` follows it and `hit(instrument, note, velocity)` is `note_played` for the chosen instruments.
+
+It follows notes, not sound: it hits on the frame the note is heard, can lead it, and tells instruments apart, but a long pad note only flashes where it starts, and `play_quantized` notes are not followed. To follow how loud the sound actually is, with its attack and tail, use the level meters below. The timing relies on the same clock as the signals, so see [Calibration](#calibration).
 
 ## 11. Make things move with the music
 
