@@ -12,8 +12,10 @@ const _IGNORED: Array[String] = ["script", "resource_local_to_scene", "resource_
 
 
 # Returns {live: {name: value}, structural: {path: value}, resources: Array[Resource]}.
-static func take(config: Resource) -> Dictionary:
-	var snapshot := {"live": {}, "structural": {}, "resources": []}
+# by_value: a resource is recorded as its class, not its instance, so that two copies of a sound
+# compare equal. Metadata is left out then.
+static func take(config: Resource, by_value: bool = false) -> Dictionary:
+	var snapshot := {"live": {}, "structural": {}, "resources": [], "by_value": by_value}
 	if config != null:
 		_walk(config, "", _live_names(config), snapshot, [])
 	return snapshot
@@ -86,7 +88,8 @@ static func _walk(resource: Resource, path: String, names: Dictionary, snapshot:
 
 	for name: String in properties:
 		# A macro's default reaches the players and their sounding notes by itself.
-		if name in _IGNORED or (resource is SynthMacro and name == "default_value"):
+		if name in _IGNORED or (resource is SynthMacro and name == "default_value") \
+				or snapshot.by_value and name.begins_with("metadata/"):
 			continue
 		# A number that mirrors a parameter's base value is read from the parameter. A
 		# choice (FuzzDistortion.fuzz_type) shows as an int in the property list.
@@ -107,7 +110,7 @@ static func _walk(resource: Resource, path: String, names: Dictionary, snapshot:
 static func _record(value: Variant, path: String, names: Dictionary, snapshot: Dictionary, stack: Array) -> Variant:
 	if value is Resource:
 		_walk(value, path, names, snapshot, stack)
-		return value.get_instance_id()
+		return value.get_class() if snapshot.by_value else value.get_instance_id()
 	if value is Array:
 		var items := []
 		for i: int in value.size():

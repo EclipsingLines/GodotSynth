@@ -107,6 +107,7 @@
 #include "analysis/synth_analyzer.h"
 
 // Include wave helper
+#include "core/synth_live.h"
 #include "core/synth_stats.h"
 #include "core/wave_helper.h"
 
@@ -139,6 +140,7 @@ void register_core_classes() {
 	GDREGISTER_INTERNAL_CLASS(SynthDriverPlayback);
 	GDREGISTER_CLASS(AudioSynthPlayer);
 	GDREGISTER_ABSTRACT_CLASS(SynthStats);
+	GDREGISTER_ABSTRACT_CLASS(SynthLive);
 }
 
 void register_filters() {
@@ -340,6 +342,7 @@ void initialize_gdextension_types(ModuleInitializationLevel p_level) {
 
 void uninitialize_gdextension_types(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
+		SynthLive::detach();
 		SynthDriverPlayback::keep_remaining_alive();
 		SynthAudioStreamPlayback::keep_remaining_alive();
 	}

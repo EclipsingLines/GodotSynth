@@ -261,11 +261,12 @@ func start(from_cycle: float = 0.0) -> void:
 ## Like [method start] for players that take over from those of [param other] later on: under one
 ## [method AudioServer.lock] they are restarted and the two clocks are compared. Returns this
 ## clock minus the other one. The caller then sets [member origin_frame], on this clock, to where
-## cycle 0 is to lie; it is not moved by [method reanchor_if_unscheduled].
-func start_beside(other: SynthTransport) -> int:
+## cycle 0 is to lie; it is not moved by [method reanchor_if_unscheduled]. With [param from_cycle]
+## it is that cycle that lies there, as for [method start].
+func start_beside(other: SynthTransport, from_cycle: float = 0.0) -> int:
 	sample_rate = other.sample_rate
 	frame_source = other.frame_source
-	reset_tempo(get_cps())
+	reset_tempo(get_cps(), from_cycle)
 	hold_frame = 9223372036854775807
 	_drop_freed_players()
 	AudioServer.lock()

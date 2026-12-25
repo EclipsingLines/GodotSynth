@@ -394,6 +394,46 @@ To hear what a player heard, give the saved data to the offline renderer as `"fr
 
 `duration_cycles` and `at` count from the bar the render starts on.
 
+## Editing while the game runs
+
+Run the game from the editor (F5) and tune it where it sounds:
+
+- **Cues.** Save a `.cue` in the **Cue** dock, or change it in another program and come back to the editor. A running `CuePlayer` that loaded that file goes over to the new text on the next bar, without a break in the music. It stays in its state, at the same bar of it, so an 8 bar progression does not start over. The params, the layers that are on, a switch that waits and a tempo set with `set_tempo()` stay too. A player that is stopped plays the new text at its next `play()`.
+- **Sounds.** Change a saved sound in the inspector: a `.tres` file, or a sound saved inside a scene. The game has it at once, without saving. A change of a base value (amplitude, cutoff, an effect's mix) reaches the held notes, which go on. Any other change (a waveform, a new effect, an envelope time) releases the sounding notes and applies from the next one.
+
+There is nothing to set up. It goes over Godot's debugger connection, so it needs a game started from the editor, or with its remote debugger. An exported release build has none of it. To turn it off, clear **Editor Settings > Godot Synth > Live Editing**.
+
+A text with errors is not sent: the dock shows them, and the game plays the old one on. If the state that played is gone, the new text starts in its first state. A new version is a change of cue like any other: `cue_changed` is emitted (see [From one cue to another](#from-one-cue-to-another)).
+
+A tool or a game of yours can do the same with `reload_source()`. It takes the options of `change_source()`:
+
+```gdscript
+extends Node
+
+const OLD := """tempo 120
+state calm:
+  note("48 52 55 59").s("pad").slow(4)
+"""
+
+@onready var music := CuePlayer.new()
+
+func _ready() -> void:
+	add_child(music)
+	music.load_source(OLD)
+	music.play()
+	await get_tree().create_timer(3.0).timeout
+	# Goes on in the second bar or later of the progression, not at its start.
+	for problem: Dictionary in music.reload_source(OLD.replace("48 52", "50 53")):
+		push_warning(problem["message"])
+```
+
+What does not follow:
+
+- A copy made after an edit reads the file: a cue loaded later, or the first one-shot of an instrument, has a saved sound as it was last saved.
+- Cue instruments made from a preset class have no file to edit. A sound saved as a patch does (see the next section).
+- A structural change to a patch that a cue plays puts its bound controls back to the patch's values until their params change.
+- The instrument catalog and sound effect recipes are not sent. The sounds inside a recipe are.
+
 ## 3. Play your own patches
 
 A cue can play any sound you have made, not only the built-in instruments.
