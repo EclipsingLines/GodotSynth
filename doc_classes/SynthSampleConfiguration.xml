@@ -118,7 +118,7 @@
 			The [ModulatedParameter] of [member speed].
 		</member>
 		<member name="spray" type="float" setter="set_base_value" getter="get_base_value" default="0.0">
-			Random offset of each grain from the playhead, up to this many seconds either way (0 to 1). At 0 each grain is lined up with the one before, so that tones keep their pitch: from 40 Hz with a [member grain_size] of 0.02 or more, from 90 Hz at 0.01, from 160 Hz at 0.005. Above 0 they scatter, and tonal sounds blur.
+			Random offset of each grain from the playhead, up to this many seconds either way (0 to 1). At 0 each grain is lined up with the one before, so that tones keep their pitch: at any speed from 40 Hz with the default [member grain_size] of 0.08, from 50 Hz at 0.02, from 110 Hz at 0.01, from 200 Hz at 0.005 (about twice as high when frozen within half a grain of an end of the file). Above 0 they scatter, and tonal sounds blur.
 		</member>
 		<member name="spray_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
 			The [ModulatedParameter] of [member spray].

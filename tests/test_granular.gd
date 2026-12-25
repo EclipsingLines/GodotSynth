@@ -513,20 +513,29 @@ func test_inside_the_file() -> void:
 		var plain := rms(render(make(wav(sine(frames, 44100.0 / 50.0)), {"granular": false, "loop_mode": SynthSampleConfiguration.LOOP_FORWARD}), 0.5), 4410)
 		check("a file of %d frames frozen stays" % frames, db(rms(out, 11025), plain) > -6.0, "%.1f dB" % db(rms(out, 11025), plain))
 
-# The largest step of a note whose speed is set at a frame.
-func changed(values: Dictionary, speed: float, at: int, length: int, off: int, envelope := false) -> PackedFloat32Array:
+# A note whose speed is set at the top of a wave, the first after frame `after`:
+# at a zero crossing a cut could not be heard. "frame" says where it was.
+func changed(values: Dictionary, speed: float, after: int, length: int, off: int, envelope := false) -> Dictionary:
 	var sound := make(wav(sine(44100, 440.0)), values)
 	if envelope:
 		sound.amplitude_modulation.source = ADSR.new()
-	var mixer := SynthOfflineMixer.new()
-	mixer.init(int(SR))
-	var track := mixer.add_track(sound, 1)
-	mixer.schedule_note(track, 60.0, 1.0, 0, off)
-	mixer.schedule_parameter(track, "speed", speed, at)
+	var at := after
 	var out := PackedFloat32Array()
-	for v: Vector2 in mixer.render(length):
-		out.append(v.x)
-	return out
+	for pass_number in 2:
+		var mixer := SynthOfflineMixer.new()
+		mixer.init(int(SR))
+		var track := mixer.add_track(sound, 1)
+		mixer.schedule_note(track, 60.0, 1.0, 0, off)
+		if pass_number == 1:
+			mixer.schedule_parameter(track, "speed", speed, at)
+		out = PackedFloat32Array()
+		for v: Vector2 in mixer.render(length):
+			out.append(v.x)
+		if pass_number == 0:
+			for i in range(after, after + 200):
+				if absf(out[i]) > absf(out[at]):
+					at = i
+	return {"out": out, "frame": at}
 
 func test_uneven_end() -> void:
 	# A file that stops in the middle of a wave: grains that reach it fade.
@@ -549,15 +558,38 @@ func test_uneven_end() -> void:
 func test_speed_changes() -> void:
 	for case: Array in [["from frozen at the start to backwards", {"speed": 0.0}, -0.5],
 			["from frozen at the end to forwards", {"speed": 0.0, "start": 1.0}, 1.0]]:
-		var out := changed(case[1], case[2], 11025, 22050, 22050)
-		check("no click " + case[0], steps(out) < 2.0 and peak(out.slice(0, 11000)) > 0.2, "%.2f times the sine's" % steps(out))
-		check("and the note ends " + case[0], last_heard(out) < 11025 + 500, str(last_heard(out)))
+		var found := changed(case[1], case[2], 11025, 22050, 22050)
+		var out: PackedFloat32Array = found.out
+		var at: int = found.frame
+		check("no click " + case[0], steps(out) < 2.0 and absf(out[at - 1]) > 0.1, "%.2f times the sine's" % steps(out))
+		check("and the note ends " + case[0], last_heard(out) < at + 500, str(last_heard(out)))
 	for envelope: bool in [false, true]:
-		var at := int(6.0 * SR)
-		var out := changed({"one_shot": true, "speed": 0.05}, 0.0, at, at + 22050, 4410, envelope)
+		var after := int(6.0 * SR)
+		var found := changed({"one_shot": true, "speed": 0.05}, 0.0, after, after + 22050, 4410, envelope)
+		var out: PackedFloat32Array = found.out
+		var at: int = found.frame
 		check("no click when a one_shot released long ago is frozen%s" % (", with an envelope" if envelope else ""),
-				steps(out) < 2.0 and rms(out, at - 4410, at) > 0.1, "%.2f times the sine's" % steps(out))
+				steps(out) < 2.0 and absf(out[at - 1]) > 0.1, "%.2f times the sine's" % steps(out))
 		check("and it ends%s" % (", with an envelope" if envelope else ""), last_heard(out) < at + 2205, str(last_heard(out) - at))
+
+# The limits the docs give for low tones, at every speed.
+func test_limits() -> void:
+	for case: Array in [[0.005, 200.0], [0.01, 110.0], [0.02, 50.0], [0.08, 40.0]]:
+		# One second holds whole periods.
+		var sound := make(tone_file(case[1], 44100.0, 1, 1.0), {"loop_mode": SynthSampleConfiguration.LOOP_FORWARD})
+		var plain := tone(render(sound, 1.2), case[1], 8820, 44100)
+		sound.grain_size = case[0]
+		var worst := 0.0
+		var at := 0.0
+		for speed: float in [0.0, 0.25, 0.5, 0.8, 1.25, 2.0, -0.5, -1.0]:
+			sound.speed = speed
+			# Frozen away from the start of the file, where a grain can move either way.
+			sound.start = 0.3 if speed == 0.0 else 0.0
+			var kept := db(tone(render(sound, 1.2), case[1], 8820, 44100), plain)
+			if absf(kept) > absf(worst):
+				worst = kept
+				at = speed
+		check("a %d Hz tone in grains of %s s at any speed" % [case[1], case[0]], absf(worst) < 1.0, "%.1f dB at speed %s" % [worst, at])
 
 func test_low_and_sides() -> void:
 	for hertz: float in [40.0, 55.0, 70.0, 82.0]:
@@ -639,6 +671,7 @@ func _initialize() -> void:
 	test_uneven_end()
 	test_speed_changes()
 	test_low_and_sides()
+	test_limits()
 	test_unheld()
 	test_cost()
 	print("test_granular: %d failed" % failures.size())
