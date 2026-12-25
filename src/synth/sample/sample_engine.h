@@ -39,6 +39,8 @@ public:
 		int loop_end = 0; // 0 or less: the end of the file.
 		bool reverse = false;
 		bool one_shot = false;
+		// Of the file, as it is when the engine is made.
+		double file_rate = 44100.0;
 		// Of the file, for LOOP_FROM_FILE.
 		AudioStreamWAV::LoopMode file_loop = AudioStreamWAV::LOOP_DISABLED;
 		int file_loop_begin = 0;

@@ -95,9 +95,11 @@
 #include "drum/drum_synth_configuration.h"
 #include "drum/drum_synth_preset.h"
 
-// Include formant synth classes
+// Include sample engine classes
 #include "sample/sample_engine.h"
 #include "sample/sample_synth_configuration.h"
+
+// Include formant synth classes
 #include "formant/formant_engine.h"
 #include "formant/formant_synth_configuration.h"
 #include "formant/formant_synth_preset.h"

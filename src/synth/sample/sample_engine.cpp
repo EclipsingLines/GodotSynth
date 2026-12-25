@@ -235,7 +235,7 @@ void SynthSampleEngine::update_controls(const Ref<SynthNoteContext> &p_context) 
 	}
 	ctx->set_sounding_note(note);
 	const double ratio = std::pow(2.0, ((double)note - settings.root_note) / 12.0);
-	const double wanted = MIN(ratio * settings.data->rate / (double)sample_rate, MAX_STEP);
+	const double wanted = MIN(ratio * settings.file_rate / (double)sample_rate, MAX_STEP);
 
 	if (fresh) {
 		const float start = read_parameter(SAMPLE_START, seen);
@@ -270,8 +270,9 @@ bool SynthSampleEngine::next_frame(float &r_left, float &r_right) {
 	}
 	if (loop.kind == Loop::NONE && end_fade_wanted) {
 		const double left = (end - position) / MAX(step, 1.0e-9);
-		const double length = FADE_SECONDS * sample_rate;
-		if (left < length) {
+		// At most a quarter of the file, so that a click keeps its level.
+		const double length = MIN((double)(FADE_SECONDS * sample_rate), 0.25 * data->frames / MAX(step, 1.0e-9));
+		if (length >= 1.0 && left < length) {
 			gain *= (float)(left / length);
 		}
 	}

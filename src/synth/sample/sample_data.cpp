@@ -120,16 +120,15 @@ std::shared_ptr<const SampleData> SampleData::decode(const Ref<AudioStreamWAV> &
 	const int64_t size = bytes.size();
 	const int channels = p_stream->is_stereo() ? 2 : 1;
 	const int format = (int)p_stream->get_format();
-	const int rate = p_stream->get_mix_rate();
 	// A few hours at most: frames are counted in an int.
-	if (size <= 0 || size > (1 << 29) || rate <= 0) {
+	if (size <= 0 || size > (1 << 29)) {
 		return nullptr;
 	}
 
 	// By content: a sound loaded twice is decoded once, and new data is new.
-	using Key = std::tuple<uint64_t, int64_t, int, int, int>;
+	using Key = std::tuple<uint64_t, int64_t, int, int>;
 	static std::map<Key, std::weak_ptr<const SampleData>> cache;
-	const Key key(hash_bytes(bytes.ptr(), size), size, format, channels, rate);
+	const Key key(hash_bytes(bytes.ptr(), size), size, format, channels);
 	for (auto it = cache.begin(); it != cache.end();) {
 		it = it->second.expired() ? cache.erase(it) : std::next(it);
 	}
@@ -139,7 +138,6 @@ std::shared_ptr<const SampleData> SampleData::decode(const Ref<AudioStreamWAV> &
 	}
 
 	std::shared_ptr<SampleData> data = std::make_shared<SampleData>();
-	data->rate = rate;
 	const uint8_t *in = bytes.ptr();
 	switch (format) {
 		case AudioStreamWAV::FORMAT_8_BITS:

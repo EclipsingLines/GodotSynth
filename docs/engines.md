@@ -253,10 +253,13 @@ As with the other engines, parameters can be changed by name while notes sound. 
 ### Behaviour
 
 - A note ends, and frees its voice, at the end of the file, unless it loops. Voice effects ring out.
-- A file that does not end at zero is faded out over its last millisecond. A note that starts inside the file fades in over a millisecond.
+- A file that does not end at zero is faded out over its last millisecond, and over no more than its last quarter. A note that starts inside the file fades in over a millisecond.
 - A loop is as long as Godot's own for the same file, `loop_end - loop_begin` frames. After frame `loop_end` comes frame `loop_begin + 1`.
 - With `one_shot` the envelope never releases, so a long release cannot cut the recording. An envelope with no sustain still ends the note when it has decayed.
+- `stop_all_notes()` releases notes, so it does not stop a `one_shot`. The player's `stop()` cuts everything it plays, a recording of minutes included.
+- In mono, releasing the second of two held notes goes back to the first. With `one_shot` that starts the recording again, as on the drums.
 - `seed` on a note repeats what random modulation sources draw.
+- The data of a sample is read once. After writing new `data` into the same `AudioStreamWAV`, assign `sample` again (or call `emit_changed()` on the stream). A new `mix_rate` or new loop points count from the next time the configuration is assigned to the player.
 
 ### Limits
 

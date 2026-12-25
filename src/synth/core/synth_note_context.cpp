@@ -407,6 +407,9 @@ void SynthNoteContext::follow_held(const SynthNoteContext &p_note) {
 	voice_id = p_note.voice_id;
 	value_id = p_note.value_id;
 	note_seed = p_note.note_seed;
+	is_note_triggered = p_note.is_note_triggered;
+	glide_offset = p_note.glide_offset;
+	sounding_note = p_note.sounding_note;
 	is_note_active = true;
 	note_state = NOTE_STATE_ACTIVE;
 }

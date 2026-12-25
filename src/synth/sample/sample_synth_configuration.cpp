@@ -9,6 +9,12 @@
 
 namespace godot {
 
+namespace {
+// Guards `data`, `decoded` and SampleData's cache: thumbnails and variations
+// make engines on worker threads. Never taken on the audio thread.
+std::mutex decode_mutex;
+} // namespace
+
 void SynthSampleConfiguration::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_sample", "sample"), &SynthSampleConfiguration::set_sample);
 	ClassDB::bind_method(D_METHOD("get_sample"), &SynthSampleConfiguration::get_sample);
@@ -94,8 +100,11 @@ void SynthSampleConfiguration::set_sample(const Ref<AudioStreamWAV> &p_sample) {
 }
 
 void SynthSampleConfiguration::on_sample_changed() {
-	data.reset();
-	decoded = false;
+	{
+		const std::lock_guard<std::mutex> lock(decode_mutex);
+		data.reset();
+		decoded = false;
+	}
 	emit_changed();
 }
 
@@ -166,10 +175,7 @@ Ref<ModulatedParameter> SynthSampleConfiguration::get_modulation(int p_index) co
 }
 
 Ref<AudioStreamGeneratorEngine> SynthSampleConfiguration::create_engine() const {
-	// Thumbnails and variations make engines on worker threads. Never the
-	// audio thread. The lock also guards SampleData's cache.
-	static std::mutex mutex;
-	const std::lock_guard<std::mutex> lock(mutex);
+	const std::lock_guard<std::mutex> lock(decode_mutex);
 	if (!decoded) {
 		decoded = true;
 		data = SampleData::decode(sample);
@@ -191,6 +197,9 @@ Ref<AudioStreamGeneratorEngine> SynthSampleConfiguration::create_engine() const 
 	settings.reverse = reverse;
 	settings.one_shot = one_shot;
 	if (sample.is_valid()) {
+		if (sample->get_mix_rate() > 0) {
+			settings.file_rate = sample->get_mix_rate();
+		}
 		settings.file_loop = sample->get_loop_mode();
 		settings.file_loop_begin = sample->get_loop_begin();
 		settings.file_loop_end = sample->get_loop_end();

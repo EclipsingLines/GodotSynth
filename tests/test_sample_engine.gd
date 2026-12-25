@@ -243,6 +243,8 @@ func test_loops() -> void:
 			check(case[0], got.slice(6) == wanted.slice(6), str(got))
 		else:
 			check(case[0], got == wanted, str(got))
+	var turned := frames(render(make(wav(counting(100)), {"loop_mode": pingpong, "loop_begin": 93, "loop_end": 97, "reverse": true}), 60.0, 0.01), 12, 90)
+	check("reverse with a ping-pong loop", turned == [98, 97, 96, 95, 94, 95, 96, 97, 98, 97, 96, 95], str(turned))
 	var file_loop := wav(counting(10))
 	file_loop.loop_mode = AudioStreamWAV.LOOP_BACKWARD
 	file_loop.loop_begin = 3
@@ -269,8 +271,12 @@ func test_loops() -> void:
 	var values := PackedInt32Array()
 	for i in 2000:
 		values.append(roundi(20000.0 * sin(TAU * i / period)))
+	# What follows the loop in the file is never heard, nor read across the seam.
+	var spoiled := values.duplicate()
+	for i in range(1501, 2000):
+		spoiled[i] = 30000
 	for note: float in [60.0, 63.3, 72.0]:
-		var out := render(make(wav(values), {"loop_mode": forward, "loop_begin": 500, "loop_end": 1500}), note, 0.5)
+		var out := render(make(wav(spoiled), {"loop_mode": forward, "loop_begin": 500, "loop_end": 1500}), note, 0.5)
 		var smooth := 20000.0 / SCALE * TAU / period * pow(2.0, (note - 60.0) / 12.0)
 		check("no step at the loop seam, note %s" % note, largest_step(out) < smooth * 1.05 and rms(out, 15000, 20000) > 0.3,
 				"%.5f against %.5f" % [largest_step(out), smooth])
@@ -516,6 +522,151 @@ func test_layer_and_catalog() -> void:
 			"%.1f Hz" % frequency(sharp, 1000, 30000))
 	DirAccess.remove_absolute("res://test_sample_patch.tres")
 
+func test_short_files() -> void:
+	for n: int in [1, 3, 30]:
+		var values := PackedInt32Array()
+		values.resize(n)
+		values.fill(20000)
+		var out := render(make(wav(values)), 60.0, 0.01)
+		check("a file of %d frames keeps its level" % n, absf(peak(out) - 20000.0 / SCALE) < 1.0e-6 and last_heard(out) < n, str(peak(out)))
+
+# In mono, a glide from note 24 to note 84 under keyboard tracking.
+func tracked(one_shot: bool) -> PackedFloat32Array:
+	var sound := SynthSampleConfiguration.new()
+	sound.sample = wav(sine(44100, 500.0))
+	sound.one_shot = one_shot
+	sound.voice_mode = SynthConfiguration.VOICE_MONO
+	sound.glide_time = 0.3
+	sound.amplitude_modulation.source = KeyboardTrackingModSource.new()
+	var mixer := SynthOfflineMixer.new()
+	mixer.init(int(SR))
+	var track := mixer.add_track(sound, 1)
+	mixer.schedule_note(track, 24.0, 1.0, 0, 40000)
+	mixer.schedule_note(track, 84.0, 1.0, 10000, 40000)
+	var out := PackedFloat32Array()
+	for v: Vector2 in mixer.render(20000):
+		out.append(v.x)
+	return out
+
+func test_one_shot_glide() -> void:
+	var held := tracked(false)
+	var once := tracked(true)
+	var early := peak(once.slice(10200, 11200))
+	check("a one-shot's keyboard tracking follows a glide", once.slice(10200, 17000) == held.slice(10200, 17000) and early < 0.1
+			and peak(once.slice(16000, 17000)) > 0.15, "%.3f against %.3f" % [early, peak(held.slice(10200, 11200))])
+
+func test_seed() -> void:
+	var sound := make(wav(sine(8000, 37.0)))
+	var from: ModulatedParameter = sound.start_modulation
+	from.source = SynthRandomModSource.new()
+	from.mod_amount = 0.5
+	var takes := func(controls: Dictionary) -> Array:
+		var mixer := SynthOfflineMixer.new()
+		mixer.init(int(SR))
+		var track := mixer.add_track(sound, 4)
+		mixer.schedule_note(track, 60.0, 1.0, 0, 30000, controls)
+		mixer.schedule_note(track, 60.0, 1.0, 10000, 30000, controls)
+		var out := mixer.render(20000)
+		return [out.slice(0, 8000), out.slice(10000, 18000)]
+	var free: Array = takes.call({})
+	var seeded: Array = takes.call({"seed": 5.0})
+	check("two notes draw their own start", free[0] != free[1], "")
+	check("a seed repeats it", seeded[0] == seeded[1], "")
+	check("another seed draws another", takes.call({"seed": 6.0})[0] != seeded[0], "")
+
+func test_changed_data() -> void:
+	var stream := wav(sine(4000, 10.0))
+	var sound := make(stream)
+	var first := render(sound)
+	stream.data = wav(sine(4000, 20.0)).data
+	stream.emit_changed()
+	var told := render(sound)
+	check("new data is heard after the stream says it changed", told == render(make(wav(sine(4000, 20.0)))) and told != first, "")
+	stream.data = wav(sine(4000, 30.0)).data
+	sound.sample = stream
+	check("and after the sample is assigned again", render(sound) == render(make(wav(sine(4000, 30.0)))), "")
+	stream.mix_rate = 22050
+	check("a new mix rate counts for the next engine", absi(last_heard(render(sound, 60.0, 0.3)) - 8000) < 8, "")
+	var values := sine(4000, 10.0)
+	var fast := make(wav(values))
+	var slow := make(wav(values, 22050))
+	check("the same data at two mix rates", absi(last_heard(render(fast, 60.0, 0.3)) - 4000) < 8
+			and absi(last_heard(render(slow, 60.0, 0.3)) - 8000) < 8, str(last_heard(render(slow, 60.0, 0.3))))
+
+func test_layered_release_limit() -> void:
+	var sound := make(wav(sine(int(SR) * 7, 700.0)), {"one_shot": true})
+	var layer := SynthLayer.new()
+	layer.configuration = sound
+	var layered := SynthLayeredConfiguration.new()
+	var one: Array[SynthLayer] = [layer]
+	layered.layers = one
+	var voice := SynthVoice.new()
+	voice.set_engine(layered.create_engine())
+	var note := voice.get_context()
+	note.note_on(60.0, 1.0)
+	voice.process_block(512, 0.0)
+	note.note_off(512.0 / SR)
+	var out := PackedFloat32Array()
+	while out.size() < int(6.0 * SR):
+		out = voice.process_block(int(6.0 * SR), 0.0)
+	# Still releasing, so that nothing takes it for over while it plays.
+	check("a layer's one-shot holds the note past the release limit", note.get_note_state() == SynthNoteContext.NOTE_STATE_RELEASING
+			and peak(out.slice(int(5.5 * SR))) > 0.3, "state %d, peak %s" % [note.get_note_state(), peak(out.slice(int(5.5 * SR)))])
+
+func test_editor_side() -> void:
+	var Thumbnail = load("res://addons/godot_synth/thumbnails/sound_thumbnail.gd")
+	var sound := SynthSampleConfiguration.new()
+	sound.root_note = 48
+	check("a thumbnail shows the root note", Thumbnail.note_of(sound) == 48, str(Thumbnail.note_of(sound)))
+	sound.set_meta("synth_note", 70)
+	check("unless the sound names another", Thumbnail.note_of(sound) == 70, str(Thumbnail.note_of(sound)))
+
+	var mono := SynthSampleConfiguration.new()
+	mono.sample = wav(sine(100, 1.0))
+	ResourceSaver.save(mono, "res://test_sample_poly.tres")
+	mono.voice_mode = SynthConfiguration.VOICE_MONO
+	ResourceSaver.save(mono, "res://test_sample_mono.tres")
+	var catalog: CueCatalog = CatalogScript.from_dict({"version": 1, "instruments": {
+			"poly": {"config": "res://test_sample_poly.tres"}, "mono": {"config": "res://test_sample_mono.tres"}}})
+	check("a patch that slides has a glide control", catalog.control_names("mono").has("glide")
+			and not catalog.control_names("poly").has("glide"), str(catalog.control_names("mono")))
+	DirAccess.remove_absolute("res://test_sample_poly.tres")
+	DirAccess.remove_absolute("res://test_sample_mono.tres")
+
+	# As the editor's importer leaves a WAV: the game loads what "dest_files" names.
+	var Export = load("res://addons/godot_synth/cue/cue_export_plugin.gd")
+	var import := ConfigFile.new()
+	import.set_value("deps", "dest_files", ["user://sample_imported.sample"])
+	import.save("user://sample_imported.wav.import")
+	var added: PackedStringArray = Export._additions({"user://sample_imported.wav": true, "user://patch.tres": true,
+			"user://chosen.tres": true}, {"user://chosen.tres": true})
+	check("an export adds a recording's import, not its source", added == PackedStringArray(["user://sample_imported.wav.import",
+			"user://sample_imported.sample", "user://patch.tres"]), str(added))
+
+# stop_all_notes() releases; a player's stop() is what ends a one-shot.
+func test_stop() -> void:
+	var player := AudioSynthPlayer.new()
+	root.add_child(player)
+	player.configuration = make(wav(sine(int(SR) * 60, 6000.0)), {"one_shot": true})
+	await process_frame # The tree runs from the first frame on.
+	player.play()
+	var note := player.get_context()
+	note.note_on_deferred(60.0, 1.0)
+	var until := Time.get_ticks_msec() + 3000
+	while player.get_mixed_frames() < 8192 and Time.get_ticks_msec() < until:
+		await process_frame
+	player.stop_all_notes()
+	var from := player.get_mixed_frames()
+	while player.get_mixed_frames() < from + 8192 and Time.get_ticks_msec() < until:
+		await process_frame
+	var sounding := not note.is_note_finished()
+	player.stop()
+	while not note.is_note_finished() and Time.get_ticks_msec() < until:
+		await process_frame
+	check("stop() ends a one-shot that stop_all_notes() leaves", sounding and note.is_note_finished(),
+			"%s then %s" % [sounding, note.is_note_finished()])
+	player.queue_free()
+
 func _initialize() -> void:
 	test_exact()
 	test_pitch()
@@ -531,5 +682,12 @@ func _initialize() -> void:
 	test_bad_and_saving()
 	test_layer_and_catalog()
 	test_addon()
+	test_short_files()
+	test_one_shot_glide()
+	test_seed()
+	test_changed_data()
+	test_layered_release_limit()
+	test_editor_side()
+	await test_stop()
 	print("%d failure(s)" % failures.size())
 	quit(0 if failures.is_empty() else 1)

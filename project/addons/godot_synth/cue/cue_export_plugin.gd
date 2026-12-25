@@ -47,25 +47,26 @@ func _add_project_catalog() -> void:
 	var selected: Dictionary = {}
 	for path: String in preset.get_files_to_export():
 		_collect(path, selected)
-	for path: String in needed:
-		if not selected.has(path):
-			_add(path)
+	for file: String in _additions(needed, selected):
+		add_file(file, FileAccess.get_file_as_bytes(file), false)
 	if selected.has(catalog_path):
 		_rewrite_path = catalog_path
 	else:
 		add_file(catalog_path, _with_res_paths(catalog_path), false)
 
-# An imported file (a patch's recording) is loaded from what the import made of it.
-func _add(path: String) -> void:
-	for file: String in _packed_files(path):
-		add_file(file, FileAccess.get_file_as_bytes(file), false)
-
-static func _packed_files(path: String) -> PackedStringArray:
-	var import := ConfigFile.new()
-	if not FileAccess.file_exists(path + ".import") or import.load(path + ".import") != OK:
-		return PackedStringArray([path])
-	var out := PackedStringArray([path + ".import"])
-	out.append_array(PackedStringArray(import.get_value("deps", "dest_files", [])))
+# The files to add for what the patches need and the selection leaves out. An imported file (a
+# patch's recording) is loaded from what the import made of it, not from its source.
+static func _additions(needed: Dictionary, selected: Dictionary) -> PackedStringArray:
+	var out := PackedStringArray()
+	for path: String in needed:
+		if selected.has(path):
+			continue
+		var import := ConfigFile.new()
+		if not FileAccess.file_exists(path + ".import") or import.load(path + ".import") != OK:
+			out.append(path)
+			continue
+		out.append(path + ".import")
+		out.append_array(PackedStringArray(import.get_value("deps", "dest_files", [])))
 	return out
 
 # One warning for each instrument whose patch is not there to export.
