@@ -442,14 +442,19 @@ func test_begun_is_finished() -> void:
 	run(made[0], 2.0)
 	check("set_state() does not cancel a stutter that has begun", requests(made[0]) == ["b", "a"] and switches(made[0]) == ["a>a@1.0"],
 			"%s %s" % [requests(made[0]), switches(made[0])])
-	made = make(CUE.replace("transition a -> b", "when p > 0.5: a -> c\ntransition a -> b"))
-	run(made[0], 0.25)
-	made[0].set_state("b")
-	run(made[0], 0.625)
-	made[0].set_param("p", 1.0)
-	run(made[0], 2.0)
-	check("a \"when\" rule waits for a stutter that has begun", requests(made[0]) == ["b"] and switches(made[0]) == ["a>b@1.0"],
-			"%s %s" % [requests(made[0]), switches(made[0])])
+	# A rule's own switch: its condition ends during the stutter, or the rules are turned off.
+	for off: bool in [false, true]:
+		made = make(CUE.replace("transition a -> b", "when p > 0.5: a -> b\ntransition a -> b"))
+		run(made[0], 0.25)
+		made[0].set_param("p", 1.0)
+		run(made[0], 0.625)
+		if off:
+			made[0].rules_enabled = false
+		else:
+			made[0].set_param("p", 0.0)
+		run(made[0], 2.0)
+		check("a \"when\" rule's stutter is finished when %s" % ("rules are turned off" if off else "its condition ends"),
+				requests(made[0]) == ["b rule"] and switches(made[0]) == ["a>b@1.0"], "%s %s" % [requests(made[0]), switches(made[0])])
 
 func test_ends_under_the_call() -> void:
 	var faded := make(CUE.replace("transition a -> c on bar", "transition a -> c on bar fade 1 fill note(\"80 81 82 83 84 85 86 87\").s(\"lead\")"))
