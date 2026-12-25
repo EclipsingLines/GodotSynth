@@ -9,6 +9,10 @@ const RESET := 1
 const DUPLICATE := 0
 const REMOVE := 2
 const OPEN := 3
+const MOVE_UP := 4
+const MOVE_DOWN := 5
+# A card narrower than this has its arrows in the menu only, so that the name fits.
+const NARROW := 360.0
 
 # Folded cards by effect, kept while the inspector builds its controls again.
 static var folded := {}
@@ -26,8 +30,10 @@ var body := VBoxContainer.new()
 var controls := {}
 
 var _rack: Control # effect_rack_view.gd, which owns this card
-var _held := "" # The parameter whose slider is being dragged
-var _held_from := 0.0
+# The parameter or setting whose slider or number is being dragged, and its value
+# before: the drag is heard as it goes and becomes one undo step when it ends.
+var _held := ""
+var _held_from: Variant
 
 
 func _init(p_rack: Control, p_effect: SynthAudioEffect, p_index: int) -> void:
@@ -76,6 +82,9 @@ func _init(p_rack: Control, p_effect: SynthAudioEffect, p_index: int) -> void:
 	menu.focus_mode = Control.FOCUS_ALL
 	header.add_child(menu)
 	var popup := menu.get_popup()
+	popup.add_item("Move up", MOVE_UP)
+	popup.add_item("Move down", MOVE_DOWN)
+	popup.add_separator()
 	popup.add_item("Duplicate", DUPLICATE)
 	popup.add_item("Reset to defaults", RESET)
 	popup.add_item("Remove", REMOVE)
@@ -83,6 +92,9 @@ func _init(p_rack: Control, p_effect: SynthAudioEffect, p_index: int) -> void:
 	for id: int in [DUPLICATE, RESET, REMOVE]:
 		popup.set_item_disabled(popup.get_item_index(id), _rack.read_only or effect == null and id != REMOVE)
 	popup.set_item_disabled(popup.get_item_index(OPEN), effect == null)
+	popup.set_item_disabled(popup.get_item_index(MOVE_UP), up_button.disabled)
+	popup.set_item_disabled(popup.get_item_index(MOVE_DOWN), down_button.disabled)
+	_fit(_rack.size.x)
 	# Deferred, as the drop is: both take this card away.
 	popup.id_pressed.connect(menu_action, CONNECT_DEFERRED)
 
@@ -108,6 +120,10 @@ func _init(p_rack: Control, p_effect: SynthAudioEffect, p_index: int) -> void:
 
 func menu_action(id: int) -> void:
 	match id:
+		MOVE_UP:
+			_rack.move(index, index - 1)
+		MOVE_DOWN:
+			_rack.move(index, index + 1)
 		DUPLICATE:
 			_rack.duplicate_effect(index)
 		RESET:
@@ -116,6 +132,23 @@ func menu_action(id: int) -> void:
 			_rack.remove(index)
 		OPEN:
 			_rack.open_requested.emit(effect)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_RESIZED:
+		# The rack's width: a new card's own is not yet the one it will have.
+		_fit(_rack.size.x)
+	elif what == NOTIFICATION_EXIT_TREE:
+		# The inspector shows something else while a value is held.
+		_release(true)
+
+
+func _fit(width: float) -> void:
+	var narrow: bool = width > 0.0 and width < NARROW * _rack.editor_scale
+	if narrow and (up_button.has_focus() or down_button.has_focus()):
+		menu.grab_focus()
+	up_button.visible = not narrow
+	down_button.visible = not narrow
 
 
 func _header_button(header: Control, button: Button, text: String, tip: String, off: bool) -> void:
@@ -222,16 +255,15 @@ func _add_row(row: Dictionary) -> void:
 	if not row.options.is_empty():
 		entry.option = _options(line, row.options)
 		entry.option.item_selected.connect(func(item: int) -> void:
-				_set_base(name, float(entry.option.get_item_id(item))))
+				_edit(float(entry.option.get_item_id(item)), name))
 	else:
 		entry.slider = _slider(line)
 		entry.spin = _spin(line, row.bounds, row.step)
-		entry.slider.drag_started.connect(func() -> void:
-				_held = name
-				_held_from = parameter.base_value)
+		entry.slider.drag_started.connect(_hold.bind(name))
 		entry.slider.value_changed.connect(_on_slid.bind(name))
-		entry.slider.drag_ended.connect(_on_drag_ended.bind(name))
-		entry.spin.value_changed.connect(func(value: float) -> void: _set_base(name, value))
+		entry.slider.drag_ended.connect(func(_changed: bool) -> void: _release())
+		entry.spin.value_changed.connect(_edit.bind(name))
+		entry.spin.gui_input.connect(_on_spin_input.bind(name))
 
 
 func _add_setting(info: Dictionary) -> void:
@@ -239,17 +271,15 @@ func _add_setting(info: Dictionary) -> void:
 	var line := _line(name.capitalize(), name)
 	var entry := {"setting": info}
 	controls[name] = entry
-	var set_value := func(value: Variant) -> void:
-		_rack.change("Set " + name, effect, name, value, effect.get(name))
 	if info.type == TYPE_BOOL:
 		entry.check = CheckBox.new()
 		entry.check.disabled = _rack.read_only
 		line.add_child(entry.check)
-		entry.check.toggled.connect(set_value)
+		entry.check.toggled.connect(_edit.bind(name))
 	elif info.hint == PROPERTY_HINT_ENUM:
 		entry.option = _options(line, info.hint_string.split(","))
 		entry.option.item_selected.connect(func(item: int) -> void:
-				set_value.call(entry.option.get_item_id(item)))
+				_edit(entry.option.get_item_id(item), name))
 	else:
 		var parts: PackedStringArray = info.hint_string.split(",")
 		var ranged: bool = info.hint == PROPERTY_HINT_RANGE and parts.size() > 1
@@ -260,33 +290,71 @@ func _add_setting(info: Dictionary) -> void:
 		entry.spin.allow_greater = not ranged or "or_greater" in parts
 		entry.spin.allow_lesser = not ranged or "or_less" in parts
 		entry.spin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		entry.spin.value_changed.connect(set_value)
+		entry.spin.value_changed.connect(_edit.bind(name))
+		entry.spin.gui_input.connect(_on_spin_input.bind(name))
 
 
-func _set_base(name: String, value: float) -> void:
-	var parameter: ModulatedParameter = controls[name].row.parameter
-	if not is_equal_approx(value, parameter.base_value):
-		_rack.change("Set " + name, parameter, "base_value", value, parameter.base_value)
+# What a control edits: [object, property].
+func _target(name: String) -> Array:
+	var entry: Dictionary = controls[name]
+	return [entry.row.parameter, "base_value"] if entry.has("row") else [effect, name]
 
 
-# While the slider is held the value is heard but not yet an undo step.
+func _edit(value: Variant, name: String) -> void:
+	var target := _target(name)
+	var object: Object = target[0]
+	var previous: Variant = object.get(target[1])
+	if typeof(value) == TYPE_BOOL:
+		if value == previous:
+			return
+	elif is_equal_approx(value, previous):
+		return
+	if _held != name:
+		_rack.change("Set " + name, object, target[1], value, previous)
+		return
+	object.set(target[1], value)
+	if object == effect:
+		effect.emit_changed() # The audition strip listens; a parameter tells by itself
+
+
 func _on_slid(position: float, name: String) -> void:
 	var row: Dictionary = controls[name].row
 	var value := Model.from_position(position, row.bounds, row.log, row.step)
-	if _held != name:
-		_set_base(name, value)
-		return
-	var parameter: ModulatedParameter = row.parameter
-	parameter.base_value = value
-	parameter.emit_changed() # The audition strip listens
+	_edit(value, name)
 	controls[name].spin.set_value_no_signal(value)
 
 
-func _on_drag_ended(_changed: bool, name: String) -> void:
+# A number is dragged by its arrows, and repeats while one is held down.
+func _on_spin_input(event: InputEvent, name: String) -> void:
+	var button := event as InputEventMouseButton
+	if button != null and button.button_index == MOUSE_BUTTON_LEFT:
+		if button.pressed:
+			_hold(name)
+		else:
+			_release()
+
+
+func _hold(name: String) -> void:
+	if _held == "" and not _rack.read_only:
+		var target := _target(name)
+		_held = name
+		_held_from = target[0].get(target[1])
+
+
+# gone: the card is leaving, so the step is made when that is over.
+func _release(gone: bool = false) -> void:
+	if _held == "":
+		return
+	var name := _held
 	_held = ""
-	var parameter: ModulatedParameter = controls[name].row.parameter
-	if not is_equal_approx(parameter.base_value, _held_from):
-		_rack.change("Set " + name, parameter, "base_value", parameter.base_value, _held_from)
+	var target := _target(name)
+	var value: Variant = target[0].get(target[1])
+	if value == _held_from:
+		update()
+	elif gone:
+		_rack.commit.call_deferred("Set " + name, target[0], target[1], value, _held_from)
+	else:
+		_rack.change("Set " + name, target[0], target[1], value, _held_from)
 
 
 func update() -> void:
@@ -301,7 +369,10 @@ func update() -> void:
 			entry.check.set_pressed_no_signal(value)
 		elif entry.has("option"):
 			entry.option.select(entry.option.get_item_index(roundi(value)))
-		elif name != _held:
+		elif name == _held:
+			if entry.has("slider"): # The slider under the mouse stays where it is
+				entry.spin.set_value_no_signal(value)
+		else:
 			entry.spin.set_value_no_signal(value)
 			if entry.has("slider"):
 				entry.slider.set_value_no_signal(Model.to_position(value, entry.row.bounds, entry.row.log))

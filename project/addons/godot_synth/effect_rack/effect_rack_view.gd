@@ -74,14 +74,16 @@ func move(from: int, to: int) -> void:
 	if from == to or to < 0 or to >= chain.get_effects().size():
 		return
 	var focus := get_viewport().gui_get_focus_owner() if is_inside_tree() else null
-	var arrow := focus != null and from < cards.size() \
-			and (focus == cards[from].up_button or focus == cards[from].down_button)
+	var held := focus != null and from < cards.size() \
+			and focus in [cards[from].up_button, cards[from].down_button, cards[from].menu]
 	_assign("Move effect", Model.moved(chain.get_effects(), from, to))
 	# The cards are new: the keyboard stays with the effect that moved.
-	if arrow:
+	if held:
 		var button: Button = cards[to].up_button if to < from else cards[to].down_button
 		if button.disabled:
 			button = cards[to].down_button if to < from else cards[to].up_button
+		if not button.visible:
+			button = cards[to].menu
 		button.grab_focus()
 
 

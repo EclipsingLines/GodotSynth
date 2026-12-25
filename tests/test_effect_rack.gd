@@ -7,12 +7,31 @@ const DIR := "res://addons/godot_synth/effect_rack/"
 const Model := preload(DIR + "effect_rack_model.gd")
 const View := preload(DIR + "effect_rack_view.gd")
 const Card := preload(DIR + "effect_rack_card.gd")
+const Undo := preload(DIR + "effect_rack_undo.gd")
+const Walk := preload("res://addons/godot_synth/variations/variation_walk.gd")
 const Changes := preload("res://addons/godot_synth/audition/audition_changes.gd")
 const Traces := preload("res://addons/godot_synth/view/sound_traces.gd")
 const SR := 44100
 const PATH := "user://test_effect_rack.tres"
 
 var failures: Array[String] = []
+
+# Stands in for EditorUndoRedoManager, which only the editor can make.
+class Manager extends RefCounted:
+	var history := UndoRedo.new()
+	var context: Object
+	var named: Array[Object] = [] # What the actions were registered on
+	func create_action(name: String, merge: int, custom_context: Object) -> void:
+		context = custom_context
+		history.create_action(name, merge)
+	func add_do_method(object: Object, method: StringName, a: Object, b: String, c: Variant) -> void:
+		named.append(object)
+		history.add_do_method(Callable(object, method).bind(a, b, c))
+	func add_undo_method(object: Object, method: StringName, a: Object, b: String, c: Variant) -> void:
+		named.append(object)
+		history.add_undo_method(Callable(object, method).bind(a, b, c))
+	func commit_action() -> void:
+		history.commit_action()
 
 func check(name: String, ok: bool, detail: String = "") -> void:
 	print(("PASS " if ok else "FAIL ") + name + ("" if ok else ": " + detail))
@@ -132,8 +151,14 @@ func check_files() -> void:
 	var source := sound([effect("LowPassFilter")])
 	bake.source = source
 	var before: String = bake.get_source_hash()
+	var described := PackedStringArray()
+	bake._describe(source, described, [])
+	check("an enabled effect is described as before the flag", not "enabled" in described and "<LowPassFilter " in described)
 	source.effect_chain.effects[0].enabled = false
 	check("bypass makes a bake stale", bake.get_source_hash() != before)
+	described.clear()
+	bake._describe(source, described, [])
+	check("a disabled one says so", "enabled" in described)
 
 func check_tools() -> void:
 	var config := sound([effect("LowPassFilter")])
@@ -148,6 +173,27 @@ func check_tools() -> void:
 	var names: Array = Traces.collect(config, 60.0, 1.0, PackedStringArray()).map(
 			func(t: Dictionary) -> String: return t.name)
 	check("the look view draws no disabled effect", "fx1.cutoff" in names and not "fx0.cutoff" in names, str(names))
+
+func check_variations() -> void:
+	var config := sound([effect("MoogFilter", false), effect("LowPassFilter")], [effect("DelayEffect", false)])
+	var paths := "\n".join(Walk.items(config).map(func(item: Dictionary) -> String: return item.key))
+	check("variations leave disabled effects alone", "LowPassFilter/cutoff" in paths
+			and not "MoogFilter" in paths and not "DelayEffect" in paths, paths)
+
+# A new effect has no path: nothing but the chain may decide the history.
+func check_undo() -> void:
+	var chain := chain_of([effect("LowPassFilter")])
+	var manager := Manager.new()
+	var fx: SynthAudioEffect = chain.effects[0]
+	Undo.record("Bypass effect", fx, "enabled", false, true, manager, chain)
+	check("the step is the chain's", manager.context == chain and manager.named.size() == 2
+			and manager.named.all(func(o: Object) -> bool: return not o is Resource and not o is Node))
+	check("do", not fx.enabled)
+	manager.history.undo()
+	check("undo writes the old value", fx.enabled)
+	manager.history.redo()
+	check("redo", not fx.enabled)
+	manager.history.free()
 
 func check_model() -> void:
 	var a := effect("LowPassFilter")
@@ -199,8 +245,10 @@ func mouse(at: Vector2, pressed: bool) -> void:
 	event.global_position = at
 	root.push_input(event, true)
 
-func motion(at: Vector2) -> void:
+func motion(at: Vector2, by: Vector2 = Vector2.ZERO) -> void:
 	var event := InputEventMouseMotion.new()
+	event.relative = by
+	event.screen_relative = by
 	event.button_mask = MOUSE_BUTTON_MASK_LEFT
 	event.position = at
 	event.global_position = at
@@ -247,7 +295,57 @@ func check_view() -> void:
 	check("undo brings the value back", low.get_parameter("cutoff").base_value == 1000.0
 			and card.controls.cutoff.spin.value == 1000.0, str(low.get_parameter("cutoff").base_value))
 
+	# So is a drag on a number's arrows, however many values it passes.
 	actions.clear()
+	var spin: SpinBox = card.controls.resonance.spin
+	var arrow := spin.get_global_rect().position + Vector2(spin.size.x - 6.0, spin.size.y * 0.25)
+	mouse(arrow, true)
+	for i in 6:
+		motion(arrow + Vector2(0.0, -10.0 * (i + 1)), Vector2(0.0, -10.0))
+	mouse(arrow + Vector2(0.0, -60.0), false)
+	var turned: float = low.get_parameter("resonance").base_value
+	check("one undo step per number drag", actions == ["Set resonance"] and turned > 0.0005,
+			"%s %f" % [actions, turned])
+	check("the slider follows the number", absf(card.controls.resonance.slider.value - turned) <= 0.001)
+	undo.undo()
+	view.refresh()
+	check("undo of a number drag", low.get_parameter("resonance").base_value == 0.0)
+
+	# The inspector goes away while a slider is held: the step is still made.
+	actions.clear()
+	var leaving := View.new(chain)
+	leaving.commit = view.commit
+	root.add_child(leaving)
+	var held: HSlider = leaving.cards[0].controls.gain.slider
+	held.drag_started.emit()
+	held.value = 0.9
+	check("no step while it is held", actions.is_empty())
+	leaving.free()
+	await process_frame
+	check("one when it is gone", actions == ["Set gain"] and low.get_parameter("gain").base_value != 0.0, str(actions))
+	undo.undo()
+	view.refresh()
+
+	# A narrow card keeps the arrows in the menu.
+	check("arrows on a wide card", card.up_button.visible)
+	view.size.x = 250.0
+	await process_frame
+	await process_frame
+	check("none on a narrow one", not card.up_button.visible and not card.down_button.visible
+			and card.fold_button.size.x >= 170.0, str(card.fold_button.size.x))
+	var kept_order := chain.effects.duplicate()
+	view.cards[0].menu.grab_focus()
+	view.cards[0].menu_action(Card.MOVE_DOWN)
+	check("the menu moves it, and keeps the focus", chain.effects[1] == kept_order[0]
+			and root.gui_get_focus_owner() == view.cards[1].menu)
+	view.cards[1].menu_action(Card.MOVE_UP)
+	check("and back", chain.effects == kept_order)
+	view.size.x = 500.0
+	await process_frame
+	await process_frame
+
+	actions.clear()
+	card = view.cards[0]
 	card.controls.resonance.spin.value = 0.5
 	check("a typed number", actions == ["Set resonance"] and low.get_parameter("resonance").base_value == 0.5)
 	card.enabled_box.button_pressed = false
@@ -308,6 +406,8 @@ func _initialize() -> void:
 	check_indices()
 	check_files()
 	check_tools()
+	check_variations()
+	check_undo()
 	check_model()
 	await check_view()
 	if failures.is_empty():

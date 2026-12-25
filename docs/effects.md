@@ -263,11 +263,11 @@ There is no `schedule_parameter` for `enabled`. To fade an effect in time, ramp 
 With the plugin enabled, the `effects` of an `EffectChain` show as a rack: one card for each effect, in the order the signal goes through them.
 
 - The checkbox bypasses the effect.
-- Drag a card by `≡`, or use the arrows, to move it. The menu `⋮` has Duplicate, Reset to defaults, Remove and Open in inspector. Click the name to fold a card.
+- Drag a card by `≡`, or use the arrows, to move it. In a narrow inspector the arrows are only in the menu. The menu `⋮` has Move up, Move down, Duplicate, Reset to defaults, Remove and Open in inspector. Click the name to fold a card.
 - Each parameter has a slider over its range, logarithmic for wide ones such as `cutoff`, and a number. `~ADSR` (or `~LFO` and so on) marks a parameter with a modulation source. Edit sources, and ranges, under **Open in inspector**.
 - **Add effect** lists the effects by kind. Reverb is expensive: put it on `master_effect_chain`.
 
-Every change can be undone. Moving or removing an effect changes the `fx<i>` of the effects behind it, so check the controls in your cues and scripts afterwards. A bypass does not.
+Every change can be undone, and a drag of a slider or a number is one step. Moving or removing an effect changes the `fx<i>` of the effects behind it, so check the controls in your cues and scripts afterwards. A bypass does not.
 
 ## Using Effects
 
