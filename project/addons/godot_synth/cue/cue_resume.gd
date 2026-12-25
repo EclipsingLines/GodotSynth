@@ -65,10 +65,11 @@ static func describe(conductor: CueConductor, source: String, heard: float, file
 		out["timer"] = timer
 	# A switch that is scheduled but not heard yet, or one that waits. What a rule has waiting is
 	# left to the rules, unless its "stop" or "stutter" has begun. Where the switch is scheduled,
-	# it leads to the state entered next, which need not be the last one scheduled.
+	# what the game has asked for is saved, and what rules have done further on is not.
 	var to := conductor.get_pending_state()
 	if not span["last"]:
-		to = conductor.state_after(span["index"])
+		if to == "" or conductor.is_pending_by_rule():
+			to = conductor.state_asked_after(span["index"])
 	elif conductor.rules_enabled and conductor.is_pending_by_rule() and not conductor.is_gesture_begun():
 		to = ""
 	if to != "":

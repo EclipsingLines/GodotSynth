@@ -83,7 +83,7 @@ var _holds: Dictionary = {}            # state -> the bars it stays at least
 var _since: PackedFloat64Array = []    # per rule: since when its condition has held, INF if not
 var _entry: float = 0.0                # where the current state was entered, its intro included
 var _switched_in: bool = false         # it was entered by a switch, not by start()
-var _spans: Array[Dictionary] = []     # {at, state, origin, intro_from, visit} of each state entered
+var _spans: Array[Dictionary] = []     # {at, state, origin, intro_from, visit, game} of each state entered
 var _ducker: CueDucker                 # null in a cue without "duck"
 var _bound_gains: Dictionary = {}      # instrument -> {at, from, to, frames}: its bound gain's last ramp
 var _scales: Dictionary = {}           # key text -> CueTheory.parse_scale(text)
@@ -267,6 +267,9 @@ func set_state(name: String) -> bool:
 	if is_pending_by_rule() and name == _pending["to"]:
 		_pending["by"] = -1
 		return true
+	# The game asks to be where the music is scheduled to be: what a rule did there is its own now.
+	if name == _current:
+		_spans.back()["game"] = true
 	# An outro that has begun is finished: a request then only changes where it leads, which may
 	# be back into the same state. Its boundary is the outro's end, so the rule's quant is moot.
 	# So are a wind-down and a stutter.
@@ -678,8 +681,9 @@ func chord_at(cycle: float) -> Array:
 		return []
 	return [int(degree), scale]
 
-func _note_span(at: float) -> void:
-	_spans.append({"at": at, "state": _current, "origin": _origin, "intro_from": _intro_from, "visit": _visit})
+func _note_span(at: float, game: bool = false) -> void:
+	_spans.append({"at": at, "state": _current, "origin": _origin, "intro_from": _intro_from, "visit": _visit,
+			"game": game})
 	if _spans.size() > KEPT_SPANS:
 		_spans.pop_front()
 
@@ -983,8 +987,13 @@ func _start_wind(at: float) -> void:
 func is_gesture_begun() -> bool:
 	return _winding or _stuttering
 
-## The state entered after the one of heard_span()'s "index".
-func state_after(index: int) -> String:
+## Where the scheduled switches after heard_span()'s "index" lead, as far as a saved position has to
+## know: the last state the game has asked for among them, else the one entered next, as the rules
+## make the later ones again.
+func state_asked_after(index: int) -> String:
+	for i in range(_spans.size() - 1, index, -1):
+		if _spans[i]["game"]:
+			return _spans[i]["state"]
 	return _spans[index + 1]["state"]
 
 ## Whether a wind-down is under way: notes may have been sent that start after what is scheduled.
@@ -1339,7 +1348,7 @@ func _apply_switch() -> void:
 	_switched_in = true
 	_visit += 1
 	_add_state(to, t, sync, count)
-	_note_span(t)
+	_note_span(t, int(p["by"]) < 0)
 	# Layers begin with the lines as their params stand, so no fade of the last visit runs on into
 	# them: not one through an intro, nor, without one, in a state that is entered anew.
 	if _body_due or to == old:

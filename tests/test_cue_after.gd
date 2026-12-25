@@ -195,6 +195,11 @@ func test_diagnostics() -> void:
 		check("diagnostics of " + text.c_escape(), codes(head + text + "\n") == cases[text], str(diagnose(head + text + "\n")))
 	var held := "state a hold 2:\n  s(\"pad\")\nstate b:\n  s(\"pad\")\ntransition a -> b stutter 2\nafter 1: a -> b\n"
 	check("hold gives a stutter its time", codes(held).is_empty(), str(diagnose(held)))
+	# In 3/4 a beat is a third of a bar: after 0.5 on beat is at 2/3, after 1 on 6 beats at 2.
+	var waltz := "tempo 120 3/4\nstate a:\n  s(\"pad\")\nstate b:\n  s(\"pad\")\n"
+	check("W_AFTER_CUT in 3/4: a stutter that fits", codes(waltz + "transition a -> b on 6 beats stutter 2\nafter 1: a -> b\n").is_empty())
+	check("and one that does not", codes(waltz + "transition a -> b on beat stutter 0.75\nafter 0.5: a -> b\n") == ["W_AFTER_CUT 7"],
+			str(codes(waltz + "transition a -> b on beat stutter 0.75\nafter 0.5: a -> b\n")))
 	var many := head
 	for i: int in ValidatorScript.MAX_ALTERNATIVES + 1:
 		many += "state s%d:\n  s(\"pad\")\n" % i
@@ -452,6 +457,11 @@ func test_prediction() -> void:
 	below.set_param("d", 1.0)
 	run(below, 2.0)
 	check("one below does not", below.get_prediction_limit() == 16.0, str(below.get_prediction_limit()))
+	var blocked := make(three + "when d > 0.5: a -> a\nafter 4: a -> b\n")
+	run(blocked, 0.5)
+	blocked.set_param("d", 1.0)
+	run(blocked, 6.0)
+	check("a blocked after that is past limits nothing", blocked.get_prediction_limit() == -1.0, str(blocked.get_prediction_limit()))
 	var game := make(three + "transition a -> c on 16 bars\nafter 4: a -> b\n")
 	run(game, 2.0)
 	game.set_state("c")
@@ -545,6 +555,42 @@ func test_resume() -> void:
 	resumed_tail.set_param("q", 1.0)
 	resumed_tail.process_window(3.0, 4.5)
 	check("saved in the last slice of a stutter, the switch stays decided", switches(resumed_tail) == [[4.0, "explore", "explore_b"]], str(data) + str(switches(resumed_tail)))
+	# What the game asked for last is saved, though an earlier switch is scheduled and not yet heard.
+	# [first request (on bar 2), second request, heard, scheduled to]
+	for after: String in ["", "after 2: explore -> explore_b\nafter 1: explore_b -> bridge\n"]:
+		var asked := HEAD + STATES + after
+		var lost: Array[String] = []
+		for case: Array in [["explore_b", "bridge", 1.97, 2.1], ["explore_b", "bridge", 1.5, 4.0],
+				["explore_b", "explore", 1.97, 2.1], ["bridge", "explore_b", 1.97, 2.1]]:
+			for carried_out: bool in [false, true]:
+				var live := make(asked)
+				run(live, 1.125)
+				live.set_state(case[0])
+				run(live, case[3])
+				live.set_state(case[1])
+				if carried_out:
+					run(live, case[3] + 2.0)
+				var position := ResumeScript.describe(live, asked, case[2], 240.0, "")
+				run(live, 20.0)
+				var resumed := bare(asked)
+				resumed.start_at(ResumeScript.read(position, compile(asked)["compiled"], asked))
+				resumed.process_window(resumed.get_scheduled_to(), 20.0)
+				if resumed.get_state() != live.get_state():
+					lost.append("%s %s: %s, expected %s (%s)" % [case, carried_out, resumed.get_state(), live.get_state(), position])
+		check("a request of the game is not lost%s" % (", with after" if after != "" else ""), lost.is_empty(), "\n".join(lost))
+	# Asking for the state a rule has scheduled makes it the game's.
+	var ruled := HEAD + STATES + "after 2: explore -> explore_b\nafter 1: explore_b -> bridge\n"
+	var claimed := make(ruled)
+	run(claimed, 3.5)
+	claimed.set_state("bridge")
+	check("asked for where the music is scheduled", ResumeScript.describe(claimed, ruled, 1.5, 240.0, "").get("to") == "bridge",
+			str(ResumeScript.describe(claimed, ruled, 1.5, 240.0, "")))
+	# Saved after a "stop" has begun: the switch is decided.
+	var winding := tail.replace("stutter 2", "stop 2")
+	var wound := make(winding)
+	run(wound, 3.0)
+	data = ResumeScript.describe(wound, winding, 3.0, 240.0, "")
+	check("saved after a stop has begun, the switch is kept", data.get("to") == "explore_b", str(data))
 	var plain := make(HEAD + STATES)
 	run(plain, 2.0)
 	plain.set_state("bridge")
@@ -796,6 +842,26 @@ func check_player(at: Node) -> void:
 	cp.reload_source(slow.replace("\"45*4\"", "\"46*4\""))
 	run_to(cp, 17.0)
 	check("a reload keeps the time from turning the rules on", got.size() == 1 and got[0][2] == 15.0, str(got))
+	# A request of the game within the lookahead or after prebuffer() is saved, with and without after.
+	var states := "tempo 120\n" + STATES
+	for after: String in ["", "after 16: explore_b -> explore\n"]:
+		for case: Array in [[1.97, 0.0, "bridge"], [1.5, 5.0, "bridge"], [1.97, 0.0, "explore"]]:
+			cp.stop()
+			cp.load_source(states + after)
+			drive(cp)
+			start(cp)
+			run_to(cp, 1.0)
+			cp.set_state("explore_b")
+			run_to(cp, case[0])
+			if case[1] > 0.0:
+				cp.prebuffer(case[1])
+			cp.set_state(case[2])
+			var asked: Dictionary = cp.get_position_data()
+			cp.stop()
+			start(cp, asked)
+			run_to(cp, 8.0)
+			check("play_from() ends where the game asked, %s%s" % [case, " with after" if after != "" else ""], cp.get_state() == case[2],
+					cp.get_state() + str(asked))
 	# Saved through the player within its lookahead and after prebuffer(), with a stutter: what is
 	# heard next is the same.
 	var chain := "tempo 120\n" + STATES + "transition explore_b -> bridge stutter 1\nafter 2: explore -> explore_b\nafter 1: explore_b -> bridge\n"
