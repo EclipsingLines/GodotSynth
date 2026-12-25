@@ -30,6 +30,9 @@ const LEVEL_TOLERANCE_DB: float = 2.0
 const _Thumbnail := preload("../thumbnails/sound_thumbnail.gd")
 const _Walk := preload("variation_walk.gd")
 const _ATTEMPTS := 6
+# The range of SynthDrumKitPiece.volume_db.
+const _PIECE_MIN_DB := -80.0
+const _PIECE_MAX_DB := 24.0
 # Loudness is set at the first rate and checked at the second: the two a game plays
 # at, so that a resonance high up is heard by the check too.
 const _RATE := 44100
@@ -64,6 +67,7 @@ static func mutate(sound: SynthConfiguration, amount: float, mutation_seed: int,
 		var strength := by * (1.0 if attempt < 3 else 1.0 - 0.25 * (attempt - 2))
 		var out := copy(sound)
 		_Walk.mutate(out, strength, [mutation_seed, attempt], locks)
+		_level_pieces(out, sound)
 		if reference.is_empty() or _level(out, reference, locks):
 			out.set_meta("synth_variation", {"seed": mutation_seed, "amount": by})
 			return out
@@ -85,6 +89,7 @@ static func cross(a: SynthConfiguration, b: SynthConfiguration, cross_seed: int,
 	for attempt in _ATTEMPTS:
 		var out := copy(a)
 		_Walk.cross(out, other, [cross_seed, attempt], locks)
+		_level_pieces(out, a)
 		if reference.is_empty() or _level(out, reference, locks):
 			out.set_meta("synth_variation", {"seed": cross_seed, "cross": true})
 			return out
@@ -192,6 +197,30 @@ static func _level(sound: SynthConfiguration, reference: Dictionary, locks: Pack
 	return false
 
 
+# Brings every piece of a drum kit to the loudness it had: the kit's one note
+# would even out only the drum on it.
+static func _level_pieces(sound: SynthConfiguration, original: SynthConfiguration) -> void:
+	if not sound is SynthDrumKitConfiguration:
+		return
+	var pieces := _parts(sound)
+	var before := _parts(original)
+	for i in mini(pieces.size(), before.size()):
+		var wanted := _piece_level(before[i])
+		var got := _piece_level(pieces[i])
+		if not is_nan(wanted) and not is_nan(got):
+			var piece: SynthDrumKitPiece = pieces[i]
+			piece.volume_db = clampf(piece.volume_db + wanted - got, _PIECE_MIN_DB, _PIECE_MAX_DB)
+
+
+# A piece's loudness alone, or NAN when it cannot be heard.
+static func _piece_level(piece: SynthDrumKitPiece) -> float:
+	if piece == null or piece.configuration == null or not piece.enabled:
+		return NAN
+	var alone := SynthDrumKitConfiguration.new()
+	alone.pieces = [piece] as Array[SynthDrumKitPiece]
+	return measure(alone).get("level", NAN)
+
+
 static func _apply_gain(sound: SynthConfiguration, gain_db: float, locks: PackedStringArray) -> void:
 	# Turning up takes back headroom first.
 	var headroom := clampf(snappedf(sound.headroom_db - gain_db, 0.1), 0.0, 24.0)
@@ -200,9 +229,11 @@ static func _apply_gain(sound: SynthConfiguration, gain_db: float, locks: Packed
 	if absf(rest) < 0.1:
 		return
 	if sound is SynthLayeredConfiguration or sound is SynthDrumKitConfiguration:
+		var kit := sound is SynthDrumKitConfiguration
 		for part: Resource in _parts(sound):
 			if part != null:
-				part.set("volume_db", clampf(part.get("volume_db") + rest, -60.0, 12.0))
+				part.set("volume_db", clampf(part.get("volume_db") + rest,
+						_PIECE_MIN_DB if kit else -60.0, _PIECE_MAX_DB if kit else 12.0))
 		return
 	var amplitude := sound.get_parameter("amplitude")
 	if amplitude == null:

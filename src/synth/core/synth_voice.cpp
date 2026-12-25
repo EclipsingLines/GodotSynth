@@ -183,6 +183,33 @@ void SynthVoice::render(float *out, int frames, double p_time, float *right) {
 	follow_tail(out, right, frames);
 }
 
+void SynthVoice::ring(float *out, int frames, double p_time, float *right) {
+	EffectChain *chain = engine.is_valid() ? engine->get_effect_chain_ptr() : nullptr;
+	if (!active || chain == nullptr || context.is_null()) {
+		std::memset(out, 0, sizeof(float) * frames);
+		if (right != nullptr) {
+			std::memset(right, 0, sizeof(float) * frames);
+		}
+		return;
+	}
+	context->set_has_active_tail(true);
+	const double seconds_per_sample = 1.0 / (double)engine->get_sample_rate();
+	for (int i = 0; i < frames; i++) {
+		context->update_time(p_time + i * seconds_per_sample);
+		float left = 0.0f;
+		float other = 0.0f;
+		if (right != nullptr) {
+			chain->process_stereo(left, other, context);
+			right[i] = other;
+		} else {
+			left = chain->process_sample(left, context);
+		}
+		out[i] = left;
+	}
+	context->set_absolute_time(p_time + frames * seconds_per_sample);
+	follow_tail(out, right, frames);
+}
+
 void SynthVoice::follow_tail(float *out, float *right, int frames) {
 	const bool over = context->get_note_state() >= SynthNoteContext::NOTE_STATE_RELEASED;
 	if (!engine->has_effects()) {

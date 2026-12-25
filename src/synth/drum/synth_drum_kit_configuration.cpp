@@ -111,8 +111,10 @@ Ref<AudioStreamGeneratorEngine> SynthDrumKitConfiguration::create_engine() const
 	engine->set_parameter("pitch", pitch);
 
 	if (get_effect_chain().is_valid()) {
+		// Two sides from the start: a pan moved later must not find the right-hand
+		// side of the effects empty.
+		engine->set_stereo();
 		engine->set_effect_chain(get_effect_chain()->duplicate());
-		engine->prepare_kit_chain();
 	}
 	return engine;
 }

@@ -255,6 +255,9 @@ public:
 	// (process_block() is the scripting wrapper around it).
 	// With is_stereo() the two sides go into `out` and `right`.
 	void render(float *out, int frames, double p_time, float *right = nullptr);
+	// Audio thread, a drum kit's choked piece: as render(), but its source has
+	// stopped and only the effects go on, from the context time p_time.
+	void ring(float *out, int frames, double p_time, float *right = nullptr);
 	bool is_stereo() const { return engine.is_valid() && engine->is_stereo(); }
 };
 

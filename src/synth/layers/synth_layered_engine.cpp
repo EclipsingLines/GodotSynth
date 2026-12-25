@@ -25,6 +25,9 @@ void SynthLayeredEngine::add_part(const Part &p_part) {
 		part.gain = part.volume->get_base_value();
 		part.seed = part.engine->resolve_parameter("seed").ptr();
 		choke_groups |= part.choke;
+		if (part.choke != 0) {
+			reserve_choke(part);
+		}
 		stereo_part = stereo_part || part.engine->is_stereo();
 		if (part.pan.is_valid()) {
 			SynthPan::gains(part.pan->get_base_value(), part.left, part.right);
@@ -95,8 +98,10 @@ void SynthLayeredEngine::choke(uint32_t p_groups) {
 	}
 }
 
-// The fade of a choked piece is over: its note ends.
+// The fade of a choked piece is over: its note ends, and its source stops there.
 void SynthLayeredEngine::end_choke(Part &r_part) {
+	// Or the next hit of the voice would start from what it last put out.
+	r_part.engine->forget_output();
 	if (r_part.engine->has_effects()) {
 		// The voice stays for what the effects still hold.
 		r_part.context->end_note();
@@ -106,16 +111,74 @@ void SynthLayeredEngine::end_choke(Part &r_part) {
 	}
 }
 
-// What a choked piece's source still does must not be heard again.
 void SynthLayeredEngine::open_choke(Part &r_part) {
 	if (!r_part.choked) {
 		return;
 	}
 	r_part.choked = false;
 	r_part.choke_left = 0;
-	r_part.engine->forget_output();
 	if (r_part.engine->has_effects()) {
-		r_part.engine->get_effect_chain()->open_input();
+		r_part.engine->get_effect_chain_ptr()->open_input();
+	}
+}
+
+// A new note on a choked piece's voice: what is left of the fade goes on under it.
+void SynthLayeredEngine::take_choke(Part &r_part) {
+	if (r_part.choked && r_part.choke_left > 0 && r_part.voice->is_active()) {
+		fade_ahead(r_part);
+	}
+	open_choke(r_part);
+}
+
+void SynthLayeredEngine::fade_ahead(Part &r_part) {
+	const int count = MIN(r_part.choke_left, (int)ahead_left.size());
+	const bool two_sides = r_part.engine->is_stereo();
+	EffectChain *chain = r_part.engine->has_effects() ? r_part.engine->get_effect_chain_ptr() : nullptr;
+	if (chain != nullptr) {
+		// The source with the fade on it, for the effects to hear under the new note.
+		chain->begin_capture();
+	}
+	for (int done = 0; done < count; done += CHUNK) {
+		const int frames = MIN(count - done, (int)CHUNK);
+		if (two_sides) {
+			r_part.engine->render_stereo(ahead_left.data() + done, ahead_right.data() + done, frames, r_part.context, true);
+		} else {
+			r_part.engine->render(ahead_left.data() + done, frames, r_part.context, true);
+		}
+	}
+	const float *from_right = two_sides ? ahead_right.data() : ahead_left.data();
+	if (chain != nullptr) {
+		chain->end_capture();
+		chain->add_input_tail(ahead_left.data(), from_right, count);
+	} else {
+		// What still waits of an earlier one moves to the front.
+		const int waiting = tail_end - tail_at;
+		for (int i = 0; i < (int)tail_left.size(); i++) {
+			tail_left[i] = i < waiting ? tail_left[tail_at + i] : 0.0f;
+			tail_right[i] = i < waiting ? tail_right[tail_at + i] : 0.0f;
+		}
+		for (int i = 0; i < count; i++) {
+			const float gain = r_part.gain * (float)(r_part.choke_left - i) / (float)choke_length;
+			tail_left[i] += ahead_left[i] * (gain * r_part.left);
+			tail_right[i] += from_right[i] * (gain * r_part.right);
+		}
+		tail_at = 0;
+		tail_end = MAX(waiting, count);
+		r_part.voice->stop_now();
+	}
+	r_part.choke_left = 0;
+	r_part.engine->forget_output();
+}
+
+void SynthLayeredEngine::reserve_choke(Part &r_part) {
+	if ((int)ahead_left.size() < choke_length) {
+		ahead_left.resize(choke_length);
+		ahead_right.resize(choke_length);
+		tail_left.resize(choke_length);
+		tail_right.resize(choke_length);
+	}
+	if (r_part.engine->has_effects()) {
+		r_part.engine->get_effect_chain_ptr()->reserve_input_tail(choke_length);
 	}
 }
 
@@ -148,7 +211,7 @@ uint32_t SynthLayeredEngine::start_layers(SynthNoteContext *p_context, uint32_t 
 		if (!plays && !sounds) {
 			continue;
 		}
-		open_choke(part);
+		take_choke(part);
 		part.left_out = !plays;
 		SynthNoteContext *note = part.context.ptr();
 		note->note_on(p_context->get_note() + part.offset, plays ? p_context->get_velocity() : 0.0f);
@@ -212,23 +275,41 @@ void SynthLayeredEngine::render_chunk(float *left, float *right, int frames, con
 		const float bend = param_pitch != nullptr ? param_pitch->get_base_value() : 0.0f;
 		part.engine->set_pitch_offset(pitch_offset + bend);
 		float *side = right != nullptr && part.voice->is_stereo() ? layer_right : nullptr;
-		part.voice->render(layer_left, frames, start, side);
+		// A choked piece's source goes as far as its fade and no further, whatever
+		// the block size; after that only its effects run.
+		const int fading = part.choked ? MIN(part.choke_left, frames) : 0;
+		if (!part.choked) {
+			part.voice->render(layer_left, frames, start, side);
+		} else {
+			const bool wet = part.engine->has_effects();
+			if (fading > 0) {
+				part.voice->render(layer_left, fading, start, side);
+			}
+			if (!wet) {
+				// Without effects the fade is here (with them, before them).
+				for (int i = 0; i < frames; i++) {
+					const float left_of_it = i < fading ? (float)(part.choke_left - i) / (float)choke_length : 0.0f;
+					layer_left[i] = i < fading ? layer_left[i] * left_of_it : 0.0f;
+					if (side != nullptr) {
+						layer_right[i] = i < fading ? layer_right[i] * left_of_it : 0.0f;
+					}
+				}
+			}
+			const bool ends = fading > 0 && fading == part.choke_left;
+			part.choke_left -= fading;
+			if (ends) {
+				note->set_absolute_time(start + fading * seconds_per_sample);
+				end_choke(part);
+			}
+			if (wet && part.choke_left == 0 && fading < frames) {
+				part.voice->ring(layer_left + fading, frames - fading, start + fading * seconds_per_sample, side != nullptr ? side + fading : nullptr);
+			}
+		}
 		const float *from_right = side != nullptr ? side : layer_left;
 
 		const float volume = part.volume->get_base_value();
 		// A volume that is not a number is heard as bad samples, as any parameter.
 		const float goal = volume != volume ? volume : CLAMP(volume, 0.0f, SynthLayer::MAX_GAIN);
-		// A choked piece without effects is faded out here (with them, before them).
-		const int fading = part.choked && !part.engine->has_effects() ? part.choke_left : 0;
-		if (part.choked && !part.engine->has_effects()) {
-			for (int i = 0; i < frames; i++) {
-				const float left_of_it = i < fading ? (float)(fading - i) / (float)choke_length : 0.0f;
-				layer_left[i] *= left_of_it;
-				if (side != nullptr) {
-					layer_right[i] *= left_of_it;
-				}
-			}
-		}
 		float to_left = 1.0f;
 		float to_right = 1.0f;
 		if (right != nullptr && part.pan.is_valid()) {
@@ -267,16 +348,10 @@ void SynthLayeredEngine::render_chunk(float *left, float *right, int frames, con
 		// Do not keep a bad one.
 		part.gain = gain == gain ? gain : 0.0f;
 
-		if (part.choked && part.choke_left > 0) {
-			part.choke_left = MAX(0, part.choke_left - frames);
-			if (part.choke_left == 0) {
-				end_choke(part);
-				if (!part.engine->has_effects()) {
-					// On the sample the fade ended, whatever the block size.
-					ended_at = MAX(ended_at, start + fading * seconds_per_sample);
-					continue;
-				}
-			}
+		if (part.choked && part.choke_left == 0 && !part.engine->has_effects()) {
+			// On the sample the fade ended.
+			ended_at = MAX(ended_at, start + fading * seconds_per_sample);
+			continue;
 		}
 
 		sounding = sounding || part.voice->is_active();
@@ -286,6 +361,18 @@ void SynthLayeredEngine::render_chunk(float *left, float *right, int frames, con
 		} else {
 			ended_at = MAX(ended_at, note->get_end_time());
 		}
+	}
+
+	if (tail_at < tail_end) {
+		const int count = MIN(frames, tail_end - tail_at);
+		for (int i = 0; i < count; i++) {
+			left[i] += tail_left[tail_at + i];
+			if (right != nullptr) {
+				right[i] += tail_right[tail_at + i];
+			}
+		}
+		tail_at += count;
+		sounding = true;
 	}
 
 	ctx->set_has_active_tail(sounding || has_effects());
@@ -383,13 +470,8 @@ bool SynthLayeredEngine::is_stereo() const {
 	return false;
 }
 
-void SynthLayeredEngine::prepare_kit_chain() {
-	if (effect_chain.is_valid()) {
-		effect_chain->prepare_stereo();
-	}
-}
-
 void SynthLayeredEngine::reset() {
+	tail_at = tail_end = 0;
 	for (Part &part : parts) {
 		if (part.engine.is_valid()) {
 			open_choke(part);
@@ -401,6 +483,7 @@ void SynthLayeredEngine::reset() {
 }
 
 void SynthLayeredEngine::reset_realtime() {
+	tail_at = tail_end = 0;
 	for (Part &part : parts) {
 		if (part.engine.is_valid()) {
 			open_choke(part);
@@ -411,8 +494,10 @@ void SynthLayeredEngine::reset_realtime() {
 }
 
 void SynthLayeredEngine::forget_output() {
+	tail_at = tail_end = 0;
 	for (Part &part : parts) {
 		if (part.engine.is_valid()) {
+			open_choke(part);
 			part.engine->forget_output();
 		}
 	}
@@ -420,7 +505,7 @@ void SynthLayeredEngine::forget_output() {
 
 void SynthLayeredEngine::fade_out_note() {
 	for (Part &part : parts) {
-		// A choked piece has had its fade.
+		// A choked piece goes on with its own fade (take_choke()).
 		if (part.engine.is_valid() && part.voice->is_active() && !part.choked) {
 			part.engine->fade_out_note();
 		}
@@ -428,6 +513,9 @@ void SynthLayeredEngine::fade_out_note() {
 }
 
 bool SynthLayeredEngine::is_fading() const {
+	if (tail_at < tail_end) {
+		return true;
+	}
 	for (const Part &part : parts) {
 		if (part.voice->is_active()) {
 			return true;
@@ -444,7 +532,7 @@ void SynthLayeredEngine::note_start() {
 		if (part.engine.is_null()) {
 			continue;
 		}
-		open_choke(part);
+		take_choke(part);
 		if (!part.voice->is_active()) {
 			part.engine->forget_output();
 		}
@@ -502,6 +590,9 @@ void SynthLayeredEngine::set_sample_rate(float p_sample_rate) {
 	for (Part &part : parts) {
 		if (part.engine.is_valid()) {
 			part.engine->set_sample_rate(p_sample_rate);
+			if (part.choke != 0) {
+				reserve_choke(part);
+			}
 		}
 	}
 }
@@ -605,6 +696,7 @@ Ref<AudioStreamGeneratorEngine> SynthLayeredEngine::duplicate() const {
 		copy->add_part(fresh);
 	}
 	copy->set_sample_rate(sample_rate);
+	copy->stereo_part = stereo_part;
 	const Array names = parameters.keys();
 	for (int i = 0; i < names.size(); i++) {
 		const Ref<ModulatedParameter> param = parameters[names[i]];
@@ -614,9 +706,6 @@ Ref<AudioStreamGeneratorEngine> SynthLayeredEngine::duplicate() const {
 	}
 	if (effect_chain.is_valid()) {
 		copy->set_effect_chain(effect_chain->duplicate());
-		if (kit) {
-			copy->prepare_kit_chain();
-		}
 	}
 	return copy;
 }

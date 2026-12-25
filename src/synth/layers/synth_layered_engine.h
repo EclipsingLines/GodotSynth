@@ -72,6 +72,12 @@ private:
 	bool stereo_part = false; // A part has two sides, or a pan off the centre
 	mutable bool pan_moved = false; // Since then the voice has two sides
 	int choke_length = 1; // CHOKE_SECONDS in samples
+	// Audio thread, for a voice taken from a piece in its fade: what was left of
+	// it, rendered ahead (preallocated, choke_length long). Pieces without
+	// effects add up in tail_*, which goes into the sum of the pieces.
+	std::vector<float> ahead_left, ahead_right, tail_left, tail_right;
+	int tail_at = 0;
+	int tail_end = 0;
 	ModulatedParameter *param_pitch = nullptr;
 
 	bool is_start_needed(const SynthNoteContext &p_context, uint32_t p_restarts) const;
@@ -79,6 +85,9 @@ private:
 	uint32_t start_layers(SynthNoteContext *p_context, uint32_t p_blocked);
 	void end_choke(Part &r_part);
 	void open_choke(Part &r_part);
+	void take_choke(Part &r_part);
+	void fade_ahead(Part &r_part);
+	void reserve_choke(Part &r_part);
 	bool parse_part_name(const String &p_name, int &r_index, String &r_rest) const;
 	void render_chunk(float *left, float *right, int frames, const Ref<SynthNoteContext> &context, bool use_fast_pitch);
 
@@ -89,8 +98,8 @@ public:
 	// Main thread, before the engine plays. A kit's parts are its pieces.
 	void set_kit() { kit = true; }
 	bool is_kit() const { return kit; }
-	// Main thread: two sides for the voice effects, whatever the pans are now.
-	void prepare_kit_chain();
+	// Main thread, before the effects are set: two sides from the start.
+	void set_stereo() { stereo_part = true; }
 
 	// Audio thread, for SynthAudioStreamPlayback. Whether any piece has a choke
 	// group; whether a note waits to be started; starting it, without the pieces

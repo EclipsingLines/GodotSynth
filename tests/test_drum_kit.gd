@@ -4,6 +4,8 @@ extends SceneTree
 
 const RendererScript = preload("res://addons/godot_synth/cue/cue_renderer.gd")
 const Thumbnail = preload("res://addons/godot_synth/thumbnails/sound_thumbnail.gd")
+const SoundIndex = preload("res://addons/godot_synth/browser/sound_index.gd")
+const Traces = preload("res://addons/godot_synth/view/sound_traces.gd")
 const Audition = preload("res://addons/godot_synth/audition/audition_player.gd")
 const Mutator = preload("res://addons/godot_synth/variations/synth_sound_mutator.gd")
 
@@ -171,12 +173,18 @@ func _initialize() -> void:
 	test_choke()
 	test_choke_engines()
 	test_choke_effects()
+	test_steal_in_fade()
+	test_choke_blocks()
+	test_kit_chain_sides()
+	test_after_choke()
+	test_pools()
 	test_same_frame()
 	test_blocks_and_voices()
 	test_modes()
 	test_names()
 	test_resources()
 	test_preset()
+	test_editor()
 	test_cue()
 	print("%d failures" % failures.size())
 	quit(1 if not failures.is_empty() else 0)
@@ -323,14 +331,161 @@ func test_choke_effects() -> void:
 	var sides := offline(panned, [[60, 1.0, 0, -1], [61, 1.0, at, -1]], frame(0.3))
 	check("a panned piece with effects is choked the same", peak(mono(sides, 0), at + CHOKE, frame(0.149)) == 0.0
 			and peak(mono(sides, 1), frame(0.16), frame(0.24)) > 0.02)
-	# The voice is used again while the echoes ring: the choked source stays quiet.
-	var again := mono(offline(config, [[60, 1.0, 0, -1], [61, 1.0, at, -1], [61, 1.0, frame(0.12), -1]], frame(0.14), 1))
-	check("a choked source is not heard again when its voice is used", peak(again, at + CHOKE) < 1.0e-6, str(peak(again, at + CHOKE)))
 	var own := va()
 	var outer := choke_kit(own)
 	outer.effect_chain = delay(0.15, 0.0)
 	var after := mono(offline(outer, [[60, 1.0, 0, -1], [61, 1.0, at, -1]], frame(0.4)))
 	check("the kit's own effects ring out too", peak(after, at + CHOKE, frame(0.149)) == 0.0 and peak(after, frame(0.16), frame(0.24)) > 0.05)
+
+# A voice taken 10 to 200 frames into a choke: the fade goes on under the new
+# note, so the output is that of the two notes alone.
+func test_steal_in_fade() -> void:
+	var at := frame(0.1)
+	var end := frame(0.25)
+	var long_sample := sample()
+	var sounds := {"virtual analog": va(SINE, 0.5), "drum": drum(SynthDrumEngine.MODEL_KICK), "sample": long_sample}
+	for name: String in sounds:
+		for wet: bool in [false, true]:
+			var config: SynthConfiguration = sounds[name].duplicate(true)
+			if wet:
+				config.effect_chain = delay(0.01, 0.4)
+			var sound := kit([piece(60, config, {"choke_group": 1, "play_note": 57 if name != "drum" else -1}),
+					piece(61, va(), {"choke_group": 1, "volume_db": -80.0}), piece(62, va(), {"volume_db": -80.0})])
+			var two := mono(offline(sound, [[60, 1.0, 0, -1], [61, 1.0, at, -1]], end, 2))
+			var worst := 0.0
+			var steps := 0.0
+			for gap: int in [10, 50, 75, 100, 150, 200]:
+				var three := mono(offline(sound, [[60, 1.0, 0, -1], [61, 1.0, at, -1], [62, 1.0, at + gap, -1]], end, 2))
+				worst = maxf(worst, difference(three, two, at - 5))
+				steps = maxf(steps, step(three, at - 5) - step(two, at - 5))
+			check("a voice taken in the choke fade goes on fading (%s%s)" % [name, ", with a delay" if wet else ""],
+					worst < 1.0e-5 and peak(two, at) > 0.01, "differs by %f, step larger by %f" % [worst, steps])
+	# The new note plays the choked piece itself. A kick without its noise click is
+	# the same on every hit, so the three notes are the two and the third alone.
+	for wet: bool in [false, true]:
+		var same := drum(SynthDrumEngine.MODEL_KICK)
+		same.snap = 0.0
+		if wet:
+			same.effect_chain = delay(0.01, 0.4)
+		var sound := kit([piece(60, same, {"choke_group": 1}), piece(61, va(), {"choke_group": 1, "volume_db": -80.0})])
+		var two := mono(offline(sound, [[60, 1.0, 0, -1], [61, 1.0, at, -1]], end, 2))
+		var worst := 0.0
+		for gap: int in [10, 50, 100, 200]:
+			var sum := mono(offline(sound, [[60, 1.0, at + gap, -1]], end, 2))
+			for i in sum.size():
+				sum[i] += two[i]
+			worst = maxf(worst, difference(mono(offline(sound, [[60, 1.0, 0, -1], [61, 1.0, at, -1], [60, 1.0, at + gap, -1]], end, 2)), sum, at - 5))
+		check("the same piece takes its choked voice and the fade goes on" + (" (delay)" if wet else ""), worst < 1.0e-5, str(worst))
+	# A seeded hit starts with empty effects, but not while a fade goes through them.
+	var kick := drum(SynthDrumEngine.MODEL_KICK)
+	kick.effect_chain = delay(0.01, 0.4)
+	var seeded := kit([piece(60, kick, {"choke_group": 1}), piece(61, va(), {"choke_group": 1, "volume_db": -80.0}),
+			piece(62, va(), {"volume_db": -80.0})])
+	var heard: Array[PackedFloat32Array] = []
+	for third: bool in [false, true]:
+		var mixer := SynthOfflineMixer.new()
+		mixer.init(SR)
+		mixer.add_track(seeded, 2, 0)
+		mixer.schedule_note(0, 60, 1.0, 0, -1)
+		mixer.schedule_note(0, 61, 1.0, at, -1)
+		if third:
+			mixer.schedule_note(0, 62, 1.0, at + 50, -1, {"seed": 5})
+		heard.append(mono(mixer.render(end)))
+	check("a seeded note in a choke fade leaves the fade alone", difference(heard[1], heard[0]) < 1.0e-5, str(difference(heard[1], heard[0])))
+
+# Live playback in any block size is the offline render, sample for sample.
+func test_choke_blocks() -> void:
+	for wet: bool in [false, true]:
+		# With the delay the voice is used again while it still rings: once a voice
+		# has left a ring-out, what stayed in its delay line depends on the blocks,
+		# for every sound.
+		var again := 8000 if wet else 20000
+		var notes := [[60, 1.0, 0, -1], [61, 1.0, 5000, 5100], [60, 1.0, again, -1], [60, 1.0, again + 1000, -1]]
+		var saw := va(SAW, 0.3)
+		if wet:
+			saw.effect_chain = delay(0.02, 0.5)
+		var sound := kit([piece(60, saw, {"choke_group": 1, "play_note": 57}), piece(61, va(), {"choke_group": 1, "volume_db": -80.0})])
+		var reference := mono(offline(sound, notes, 30000, 2))
+		for block: int in [64, 333, 4096]:
+			var d := difference(mono(live(sound, notes, 30000, block, 2)), reference)
+			check("after a choke, blocks of %d are as offline%s" % [block, " (delay)" if wet else ""], d < 1.0e-6 and peak(reference) > 0.1, str(d))
+
+# A kit with effects of its own has two sides from the start: a pan moved on it
+# does not drop the echoes of one side.
+func test_kit_chain_sides() -> void:
+	var sound := kit([piece(60, va(SINE, 0.5), {"play_note": 45})])
+	sound.effect_chain = delay(0.05, 0.5)
+	var centred := offline(sound, [[60, 1.0, 0, frame(0.24)]], frame(0.6))
+	var plain := va(SINE, 0.5)
+	plain.effect_chain = delay(0.05, 0.5)
+	var alone := offline(plain, [[45, 1.0, 0, frame(0.24)]], frame(0.6))
+	check("a centred kit with effects is the same on both sides and as loud as before",
+			difference(mono(centred, 0), mono(centred, 1)) == 0.0 and difference(mono(centred), mono(alone)) < 1.0e-6,
+			"%f %f" % [difference(mono(centred, 0), mono(centred, 1)), difference(mono(centred), mono(alone))])
+	var worst := 0.0
+	for i in 10:
+		var mixer := SynthOfflineMixer.new()
+		mixer.init(SR)
+		mixer.add_track(sound, 4, 0)
+		mixer.schedule_note(0, 60, 1.0, 0, frame(0.24))
+		mixer.schedule_parameter(0, "piece0.pan", 0.51, 13230 + i * 10)
+		var out := mixer.render(frame(0.4))
+		worst = maxf(worst, step(mono(out, 1), 12000) - step(mono(centred, 1), 12000, frame(0.4)))
+	check("a pan first moved on a kit with effects makes no step", worst < 0.01, str(worst))
+
+# The piece and its voice are as new after a choke.
+func test_after_choke() -> void:
+	var wet := sample()
+	wet.effect_chain = delay(0.01, 0.2)
+	var sound := kit([piece(60, wet, {"choke_group": 1}), piece(61, va(), {"choke_group": 1, "volume_db": -80.0})])
+	var again := frame(0.6)
+	var out := mono(offline(sound, [[60, 1.0, 0, -1], [61, 1.0, frame(0.1), frame(0.11)], [60, 1.0, again, -1]], again + frame(0.1), 2))
+	var first := out.slice(0, frame(0.09))
+	var second := out.slice(again, again + frame(0.09))
+	check("a choked piece with effects sounds as at first when hit again", difference(first, second) < 1.0e-5 and peak(first) > 0.05,
+			"%f, peaks %f %f" % [difference(first, second), peak(first), peak(second)])
+	# A drum remembers its last sample for the next hit of the voice.
+	var kick := drum(SynthDrumEngine.MODEL_KICK)
+	kick.effect_chain = delay(0.3, 0.0)
+	var other := kit([piece(60, kick, {"choke_group": 1}), piece(61, va(), {"choke_group": 1, "volume_db": -80.0})])
+	var quiet := 0.0
+	for i in 8:
+		var at := 2000 + i * 137
+		# The third, silent note takes the choked piece's voice, which rings.
+		var two := mono(offline(other, [[60, 1.0, 0, -1], [61, 1.0, at, at + 10]], at + 1400, 2))
+		var three := mono(offline(other, [[60, 1.0, 0, -1], [61, 1.0, at, at + 10], [61, 1.0, at + 1000, -1]], at + 1400, 2))
+		quiet = maxf(quiet, difference(three, two))
+	check("a choked source leaves nothing for the next hit of its voice", quiet < 1.0e-6, str(quiet))
+	# The fade is 5 ms at every rate.
+	for rate: int in [22050, 48000]:
+		var mixer := SynthOfflineMixer.new()
+		mixer.init(rate)
+		mixer.add_track(choke_kit(), 8, 0)
+		mixer.schedule_note(0, 60, 1.0, 0, -1)
+		mixer.schedule_note(0, 61, 1.0, 4000, -1)
+		var cut := mono(mixer.render(6000))
+		var length := roundi(rate * 0.005)
+		check("the fade is 5 ms at %d Hz" % rate, peak(cut, 4000 + length) == 0.0 and peak(cut, 4000 + length - 30, 4000 + length) > 0.0
+				and peak(cut, 3000, 4000) > 0.1, str(peak(cut, 4000 + length - 30)))
+
+# Old and new voices of one player are of two pools.
+func test_pools() -> void:
+	var player := AudioSynthPlayer.new()
+	# A long release, as a new configuration releases the old notes.
+	player.configuration = choke_kit(va(SINE, 0.2, 5.0))
+	root.add_child(player)
+	AudioServer.lock()
+	player.restart_stream()
+	var playback := player.get_stream_playback() as SynthAudioStreamPlayback
+	player.schedule_note(60, 1.0, 0, -1)
+	playback.render_offline(4096)
+	player.configuration = choke_kit()
+	player.schedule_note(61, 1.0, playback.get_mixed_frames(), -1)
+	var out := mono(playback.render_offline(4096))
+	var same := player.get_stream_playback() == playback
+	AudioServer.unlock()
+	player.free()
+	check("new hits do not choke the notes of an earlier configuration", same and peak(out, 2000) > 0.1, "%s %f" % [same, peak(out, 2000)])
 
 func test_same_frame() -> void:
 	var pieces := [piece(60, va(), {"choke_group": 1, "play_note": 57}), piece(61, va(SAW), {"choke_group": 1, "play_note": 45})]
@@ -528,6 +683,46 @@ func test_preset() -> void:
 	var mutated := Mutator.mutate(config, 0.4, 3) as SynthDrumKitConfiguration
 	check("a variation of the kit", mutated != null and mutated.pieces.size() == 11 and mutated.pieces[0] != config.pieces[0]
 			and mutated.pieces[0].key == 36 and peak(mono(stereo(mutated, 36))) > 0.05)
+
+# What the editor does with a kit.
+func test_editor() -> void:
+	var low := va()
+	low.amplitude_modulation.source.attack = 1.5
+	var sound := kit([piece(50, va()), piece(52, low, {"volume_db": 20.0})])
+	var baker := SynthBake.new()
+	baker.source = sound
+	check("a bake of a kit takes a key with a piece", Array(baker.get_bake_notes()) == [50], str(baker.get_bake_notes()))
+	var index := SoundIndex.new()
+	var entry := SoundIndex.Entry.new()
+	entry.kind = SoundIndex.Kind.SOUND
+	index._take(entry, sound)
+	check("the sound browser plays a kit on a key with a piece", entry.note == 50, str(entry.note))
+	check("the play strip holds as long as the slowest piece", Audition.gate_times(sound).x == Audition.gate_times(low).x
+			and Audition.gate_times(low).x > Audition.gate_times(va()).x, str(Audition.gate_times(sound)))
+	var wobble := va()
+	wobble.pitch_modulation.source = LFO.new()
+	wobble.pitch_modulation.mod_amount = 1.0
+	var two := kit([piece(50, wobble), piece(52, wobble)])
+	var names := Traces.collect(two, 52.0, 1.0, PackedStringArray()).map(func(e: Dictionary) -> String: return e.name)
+	check("the curves are those of the note's piece", names.has("piece1.pitch") and not names.has("piece0.pitch"), str(names))
+	var preset := load(KIT_PATH) as SynthDrumKitConfiguration
+	var worst := 0.0
+	var changed := 0
+	var original: Array = preset.pieces.map(func(p: SynthDrumKitPiece) -> float: return piece_level(p))
+	for seed_value: int in [1, 5]:
+		var out := Mutator.mutate(preset, 0.4, seed_value) as SynthDrumKitConfiguration
+		for i in out.pieces.size():
+			worst = maxf(worst, absf(piece_level(out.pieces[i]) - original[i]))
+			if out.pieces[i].configuration.get("decay") != preset.pieces[i].configuration.get("decay"):
+				changed += 1
+	check("a variation moves the pieces and keeps each at its loudness", changed > 5 and worst < 3.0, "%d pieces, %f dB" % [changed, worst])
+	# A quiet kit is turned up by its pieces, over their whole range.
+	var loud := kit([piece(50, va(), {"volume_db": 14.0})])
+	Mutator._apply_gain(loud, 4.0, PackedStringArray())
+	check("a piece is turned up past a layer's range", absf(loud.pieces[0].volume_db - 18.0) < 0.001, str(loud.pieces[0].volume_db))
+
+func piece_level(of: SynthDrumKitPiece) -> float:
+	return Mutator.measure(kit([of])).get("level", -100.0)
 
 func test_cue() -> void:
 	var catalog := CueCatalog.from_dict({"version": 1, "instruments": {"drums": {"config": KIT_PATH, "role": "drums", "default_note": 36}}})

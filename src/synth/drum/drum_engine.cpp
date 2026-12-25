@@ -238,7 +238,7 @@ void SynthDrumEngine::strike(const Ref<SynthNoteContext> &p_context) {
 	ctx->note_seed = seeded ? noise_state : 0u;
 	// What earlier hits left in the voice effects would change this one. Not
 	// while one is still fading through them: that would click.
-	if (seeded && declick == 0.0f && effect_chain.is_valid()) {
+	if (seeded && declick == 0.0f && effect_chain.is_valid() && !effect_chain->has_input_tail()) {
 		effect_chain.ptr()->reset_realtime();
 	}
 

@@ -505,10 +505,10 @@ A piece's parameter can be a control of the instrument: `"hat_level": {"target":
 | `choke_group` | 0 | 0: none. 1 to 16: see below. |
 | `enabled` | true | Off: plays nothing. |
 
-A kit holds up to 32 pieces. Several may share a key, and then play together, such as a click over a body.
+A kit holds up to 32 pieces. Several may share a key, and then play together, such as a click over a body. Pieces may also share a sound, as the three toms of the preset do: `set_parameter("piece5.decay", ...)` then changes pieces 7 and 9 too, for voices made later. Give a piece its own copy of the sound to change it alone.
 
 - **Names.** `piece0.volume` (a linear gain), `piece0.pan`, `piece3.decay`, `piece3.fx0.cutoff` and so on, by the piece's place in `pieces`, for `set_parameter()`, `schedule_parameter()`, ramps, note controls and macros. `pitch` bends every piece, `seed` repeats a hit. `set_parameter()` writes into the piece, which the preset file shares with everyone who loads it.
-- **What counts from where.** Each piece's own `effect_chain` runs on its voices, then the kit's `effect_chain` on their sum. `master_effect_chain`, `headroom_db`, `soft_clip`, `voice_mode` and `output_bus` are read from the kit only.
+- **What counts from where.** Each piece's own `effect_chain` runs on its voices, then the kit's `effect_chain` on their sum. A kit with an `effect_chain` of its own is a stereo voice, so that effect runs on two sides. `master_effect_chain`, `headroom_db`, `soft_clip`, `voice_mode` and `output_bus` are read from the kit only.
 - **Voices.** One note is one voice, whatever number of pieces it plays, and a piece that does not play costs next to nothing. A key without a piece is silent and its voice is free at once, but with every voice busy it takes one over like any note.
 - **Mono and legato** play one hit at a time, and every note strikes its drum anew. Poly is what a kit is meant for. There is no glide.
 - **Changes to a piece** (key, level, sound, group) reach voices made afterwards: assign the configuration again.
