@@ -88,7 +88,6 @@ private:
 	std::atomic<int> policy{ STEAL_QUIETEST };
 	// Audio thread.
 	int next_voice = 0; // Where the search for a free voice goes on
-	uint64_t started = 0; // Counts the notes started
 
 	// Per control name, the parameter of each voice. An entry is written once, on
 	// the main thread, before the first event that uses it is queued, and never
@@ -112,6 +111,9 @@ protected:
 public:
 	SynthVoicePool();
 	uint64_t get_id() const { return id; }
+	// The next number in the order of starts (SynthVoice::get_order()), one count
+	// for all pools.
+	static uint64_t next_order();
 
 	// Main thread: the parameter p_name of every voice, or null when no voice has it.
 	std::shared_ptr<SynthParameterSet> parameter_set(const String &p_name);
@@ -126,6 +128,15 @@ public:
 	const Ref<SynthVoice> &get_voice(int p_index) const { return voices[p_index]; }
 
 	void set_steal_policy(int p_policy) { policy.store(p_policy, std::memory_order_relaxed); }
+	bool is_dropping_new() const { return policy.load(std::memory_order_relaxed) == STEAL_DROP_NEW; }
+	bool has_free_voice() const {
+		for (const Ref<SynthVoice> &voice : voices) {
+			if (!voice->is_active()) {
+				return true;
+			}
+		}
+		return false;
+	}
 
 	// The values of SynthConfiguration's voice_mode, glide_time and glide_mode.
 	void set_voice_settings(int p_mode, float p_glide_time, int p_glide_mode) {

@@ -545,6 +545,7 @@ Ref<SynthNoteContext> AudioSynthPlayer::get_context() {
 	event.type = SynthNoteEvent::START_NOTE;
 	event.pool = voice_pool;
 	event.context = context;
+	event.open = true;
 	playback->push_events_locked(&event, 1);
 
 	return context;

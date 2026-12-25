@@ -59,6 +59,9 @@ func _run() -> void:
 	await test_slots()
 	test_reset_time()
 	test_reset_empties()
+	await test_new_notes_and_waiting_voices()
+	await test_reused_waiting_voice()
+	await test_retrigger_while_mixing()
 	SynthStats.set_load_limit(0.0)
 	print("%d failure(s)" % failures.size())
 	quit(0 if failures.is_empty() else 1)
@@ -798,7 +801,7 @@ func test_slots() -> void:
 
 # --- What shedding costs ---------------------------------------------------------
 # A shed voice's effects are reset on the audio thread, many voices in one block:
-# that must not grow with the delay lines (Reverb's own lines are short). Compared with itself, so the machine's
+# that must not grow with the delay lines. Reverb's own lines are short. Compared with itself, so the machine's
 # speed does not matter; writing the lines would take 24 times as long at 192 kHz.
 func resets_usec(effect: SynthAudioEffect, rate: float) -> int:
 	effect.set_sample_rate(rate)
@@ -841,3 +844,134 @@ func test_reset_empties() -> void:
 			heard_something = maxf(heard_something, absf(expected))
 		check("%s: empty after reset()" % kind, worst == 0.0 and heard_something > 0.05,
 				"differs by %f, peak %f" % [worst, heard_something])
+
+# A player held to p_limit voices with nothing sounding.
+func held_to(limit: int, polyphony: int) -> AudioSynthPlayer:
+	var synth: AudioSynthPlayer = await paused(patch(), polyphony)
+	hold(synth, polyphony)
+	var out := PackedVector2Array()
+	roll(synth, out, 4)
+	SynthStats.set_load_limit(ALWAYS)
+	for i in 400:
+		roll(synth, out, 1)
+		if voice_limit(synth) == limit:
+			break
+	# Voices come back only after half a second of sound, far more than is mixed here.
+	SynthStats.set_load_limit(NEVER)
+	synth.schedule_silence(synth.get_mixed_frames())
+	roll(synth, out, 1)
+	return synth
+
+func note(synth: AudioSynthPlayer, pitch: int) -> SynthNoteContext:
+	var context := synth.get_context()
+	context.note_on(pitch, 0.8)
+	return context
+
+func test_new_notes_and_waiting_voices() -> void:
+	var out := PackedVector2Array()
+	for policy: int in [0, 1]: # Quietest, oldest
+		var synth: AudioSynthPlayer = await held_to(1, 2)
+		synth.steal_policy = policy
+		var waiting := synth.get_context()
+		var first := note(synth, 60)
+		roll(synth, out, 2)
+		var second := note(synth, 64)
+		roll(synth, out, 2)
+		check("policy %d: a new note takes the sounding voice, not the waiting one" % policy, voice_limit(synth) == 1
+				and first.is_note_finished() and not waiting.is_note_finished() and not second.is_note_finished(),
+				"limit %d, waiting %s, first %s" % [voice_limit(synth), waiting.is_note_finished(), first.is_note_finished()])
+		await done([synth])
+
+	var synth: AudioSynthPlayer = await held_to(1, 4)
+	var sounding := note(synth, 60)
+	roll(synth, out, 2)
+	var waiting := synth.get_context()
+	roll(synth, out, 2)
+	var left_alone := not sounding.is_note_finished()
+	waiting.note_on(64, 0.8)
+	roll(synth, out, 2)
+	check("get_context() takes no sounding voice until its note_on()", left_alone and sounding.is_note_finished()
+			and not waiting.is_note_finished(), "left alone %s, then %s" % [left_alone, sounding.is_note_finished()])
+	await done([synth])
+
+	synth = await held_to(2, 4)
+	var late := synth.get_context()
+	var older := note(synth, 60)
+	roll(synth, out, 2)
+	late.note_on(64, 0.8)
+	roll(synth, out, 2)
+	var newest := note(synth, 67)
+	roll(synth, out, 2)
+	check("a note that waited is the newest for new notes too", older.is_note_finished() and not late.is_note_finished()
+			and not newest.is_note_finished(), "older %s, late %s" % [older.is_note_finished(), late.is_note_finished()])
+	await done([synth])
+
+	# The old sound holds the one voice; the new pool has nothing but a waiting one.
+	synth = await held_to(1, 4)
+	var old := note(synth, 60)
+	roll(synth, out, 2)
+	synth.configuration = patch()
+	synth.steal_policy = DROP_NEW
+	var fresh := synth.schedule_note(72, 0.8, synth.get_mixed_frames() + 1024, -1)
+	synth.steal_policy = 0
+	waiting = synth.get_context()
+	roll(synth, out, 4)
+	check("a waiting voice does not count in the choice of a voice", not fresh.is_note_finished()
+			and not waiting.is_note_finished(), "new %s, waiting %s, old %s" % [fresh.is_note_finished(),
+			waiting.is_note_finished(), old.is_note_finished()])
+	await done([synth])
+
+# A voice that waited, was freed and got another note: that one did not wait.
+func test_reused_waiting_voice() -> void:
+	var out := PackedVector2Array()
+	var synth: AudioSynthPlayer = await held_to(2, 4)
+	synth.get_context()
+	roll(synth, out, 2) # Seen waiting
+	synth.schedule_silence(synth.get_mixed_frames())
+	for i in 3: # Round the pool, unseen
+		synth.get_context()
+	synth.schedule_silence(synth.get_mixed_frames())
+	var first := note(synth, 60) # On the voice that waited
+	var second := note(synth, 64)
+	roll(synth, out, 2)
+	var third := note(synth, 67)
+	roll(synth, out, 2)
+	check("a voice does not stay marked as waited for its next note", first.is_note_finished()
+			and not second.is_note_finished() and not third.is_note_finished(),
+			"%s %s %s" % [first.is_note_finished(), second.is_note_finished(), third.is_note_finished()])
+	await done([synth])
+
+var mixing := false
+
+func mix_on(playback: AudioStreamPlayback) -> void:
+	while mixing:
+		playback.mix_audio(1.0, 16)
+
+# note_on() again on a playing note, from the main thread, while another thread
+# mixes new notes in under a limit: the voices change under the choice of one.
+# A mistake here crashes rather than fails.
+func test_retrigger_while_mixing() -> void:
+	var synth: AudioSynthPlayer = await paused(patch(), 32)
+	var out := PackedVector2Array()
+	hold(synth, 4)
+	SynthStats.set_load_limit(ALWAYS)
+	roll(synth, out, 200)
+	mixing = true
+	var thread := Thread.new()
+	thread.start(mix_on.bind(synth.get_stream_playback()))
+	var current := synth.schedule_note(60, 0.5, 0, -1)
+	var notes := 0
+	var until := Time.get_ticks_msec() + 5000
+	while Time.get_ticks_msec() < until:
+		var next := synth.schedule_note(62, 0.5, synth.get_mixed_frames(), -1)
+		if next == null:
+			OS.delay_usec(200)
+			continue
+		for i in 25:
+			current.note_on(60, 0.5)
+		current = next
+		notes += 1
+	mixing = false
+	thread.wait_to_finish()
+	check("retriggers while another thread mixes under a limit", notes > 1000, "%d notes" % notes)
+	await done([synth])

@@ -852,7 +852,11 @@ void SynthAudioStreamPlayback::start_note(const SynthNoteEvent &p_event) {
 	bool limited = false;
 	pool_size = p_event.pool->get_voice_count();
 	// Under a load limit a note takes a voice as if the polyphony were the ceiling.
-	const bool full = limited_at != 0 && count_limited_voices() >= load_limiter.get_ceiling();
+	// get_context() without a note_on() yet takes a free voice, not a sounding
+	// note's: the limit acts once it sounds. Drop New drops it, as any new note.
+	const bool waits = p_event.open && p_event.context->is_note_ready() && !p_event.pool->is_dropping_new() &&
+			p_event.pool->has_free_voice();
+	const bool full = !waits && limited_at != 0 && count_limited_voices() >= load_limiter.get_ceiling();
 	const Ref<SynthVoice> *voice = p_event.pool->choose(stolen, full, limited);
 	std::atomic<int64_t> &lost = limited ? shed_notes : stolen_notes;
 	if (voice == nullptr) {
@@ -1200,6 +1204,7 @@ void SynthAudioStreamPlayback::begin_limit(float p_limit) {
 			i++;
 		} else if (voice->waited) {
 			voice->waited = false;
+			voice->set_order(SynthVoicePool::next_order()); // For choose() too
 			const Ref<SynthVoice> moved = active_voices[i];
 			remove_active_voice_at(i);
 			active_voices[active_voice_count++] = moved;
@@ -1211,7 +1216,7 @@ void SynthAudioStreamPlayback::begin_limit(float p_limit) {
 	}
 	const int ceiling = load_limiter.get_ceiling();
 	while (count_limited_voices() > ceiling && load_shedding.load(std::memory_order_relaxed)) {
-		int chosen = 0;
+		int chosen = -1;
 		int chosen_rank = 3;
 		float chosen_key = 0.0f;
 		for (int i = 0; i < active_voice_count; i++) {
@@ -1228,6 +1233,10 @@ void SynthAudioStreamPlayback::begin_limit(float p_limit) {
 				chosen_rank = rank;
 				chosen_key = key;
 			}
+		}
+		// note_on() on the main thread can make a voice wait between the count and here.
+		if (chosen < 0) {
+			break;
 		}
 		shed_voice(chosen);
 	}

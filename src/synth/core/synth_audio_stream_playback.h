@@ -72,6 +72,7 @@ struct SynthNoteEvent {
 	uint32_t serial = 0; // The order of the pushes, set by the playback
 	Ref<SynthVoice> voice;
 	Ref<SynthNoteContext> context;
+	bool open = false; // START_NOTE: no NOTE_ON is queued for it (get_context())
 	std::shared_ptr<SynthParameterSet> targets;
 	// START_NOTE and SET_NOTE_PARAMETER: the voices to choose from.
 	Ref<SynthVoicePool> pool;
