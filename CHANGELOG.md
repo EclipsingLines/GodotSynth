@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A **Modulation** section in the inspector of every sound: each modulated parameter as one row with its source, amount, type and invert switch, **Add modulation** with settings you can hear, copy a source by menu or drag and drop, and every change one undo step.
 - An effect rack in the inspector: the effects of an `EffectChain` show as cards in signal order, with sliders for their parameters, a bypass switch, drag or arrows to reorder, a menu (duplicate, reset, remove, open) and **Add effect** by kind. Every change can be undone. See [The effect rack](docs/effects.md#the-effect-rack-in-the-inspector) (`tests/test_effect_rack.gd`).
 - `SynthAudioEffect.enabled`: bypass an effect without removing it. `fx<i>.<param>` still counts it. Saved sounds load and sound as before.
 - `CuePlayer.stutter(bars, into)`: the beat repeat. The whole cue plays one slice over and over for `bars` bars, then goes on where it would have been. Also a `"stutter"` event in a `cue_render` scenario, and part of a session saved from the **Cue** dock. See [Stutter](docs/adaptive-music.md#stutter) (`tests/test_cue_stutter.gd`).
