@@ -46,16 +46,32 @@ void SynthSampleConfiguration::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_modulation", "index", "param"), &SynthSampleConfiguration::set_modulation);
 	ClassDB::bind_method(D_METHOD("get_modulation", "index"), &SynthSampleConfiguration::get_modulation);
 	// Base values come first: on load, the saved ModulatedParameter then wins.
-	for (int i = 0; i < SAMPLE_PARAM_COUNT; i++) {
+	for (int i = 0; i < SAMPLE_PLAIN_PARAM_COUNT; i++) {
 		ClassDB::add_property(get_class_static(),
 				PropertyInfo(Variant::FLOAT, SAMPLE_PARAMS[i].name, PROPERTY_HINT_RANGE, SAMPLE_PARAMS[i].hint),
 				"set_base_value", "get_base_value", i);
 	}
-	for (int i = 0; i < SAMPLE_PARAM_COUNT; i++) {
+	for (int i = 0; i < SAMPLE_PLAIN_PARAM_COUNT; i++) {
 		ClassDB::add_property(get_class_static(),
 				PropertyInfo(Variant::OBJECT, String(SAMPLE_PARAMS[i].name) + "_modulation", PROPERTY_HINT_RESOURCE_TYPE, "ModulatedParameter"),
 				"set_modulation", "get_modulation", i);
 	}
+
+	ADD_GROUP("Grains", "");
+	ClassDB::bind_method(D_METHOD("set_granular", "granular"), &SynthSampleConfiguration::set_granular);
+	ClassDB::bind_method(D_METHOD("get_granular"), &SynthSampleConfiguration::get_granular);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "granular"), "set_granular", "get_granular");
+	for (int i = SAMPLE_PLAIN_PARAM_COUNT; i < SAMPLE_PARAM_COUNT; i++) {
+		ClassDB::add_property(get_class_static(),
+				PropertyInfo(Variant::FLOAT, SAMPLE_PARAMS[i].name, PROPERTY_HINT_RANGE, SAMPLE_PARAMS[i].hint),
+				"set_base_value", "get_base_value", i);
+	}
+	for (int i = SAMPLE_PLAIN_PARAM_COUNT; i < SAMPLE_PARAM_COUNT; i++) {
+		ClassDB::add_property(get_class_static(),
+				PropertyInfo(Variant::OBJECT, String(SAMPLE_PARAMS[i].name) + "_modulation", PROPERTY_HINT_RESOURCE_TYPE, "ModulatedParameter"),
+				"set_modulation", "get_modulation", i);
+	}
+	ADD_GROUP("", "");
 
 	ClassDB::bind_method(D_METHOD("set_effect_chain", "chain"), &SynthSampleConfiguration::set_voice_effect_chain);
 	ClassDB::bind_method(D_METHOD("get_effect_chain"), &SynthSampleConfiguration::get_voice_effect_chain);
@@ -138,6 +154,27 @@ void SynthSampleConfiguration::set_one_shot(bool p_one_shot) {
 	emit_changed();
 }
 
+void SynthSampleConfiguration::set_granular(bool p_granular) {
+	if (granular == p_granular) {
+		return;
+	}
+	granular = p_granular;
+	notify_property_list_changed();
+	emit_changed();
+}
+
+void SynthSampleConfiguration::_validate_property(PropertyInfo &p_property) const {
+	if (granular) {
+		return;
+	}
+	for (int i = SAMPLE_PLAIN_PARAM_COUNT; i < SAMPLE_PARAM_COUNT; i++) {
+		const String name = SAMPLE_PARAMS[i].name;
+		if (p_property.name == StringName(name) || p_property.name == StringName(name + String("_modulation"))) {
+			p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+		}
+	}
+}
+
 Ref<ModulatedParameter> SynthSampleConfiguration::make_parameter(int p_index, float p_value) {
 	Ref<ModulatedParameter> param = memnew(ModulatedParameter);
 	param->set_mod_min(SAMPLE_PARAMS[p_index].min);
@@ -196,6 +233,7 @@ Ref<AudioStreamGeneratorEngine> SynthSampleConfiguration::create_engine() const 
 	settings.loop_end = loop_end;
 	settings.reverse = reverse;
 	settings.one_shot = one_shot;
+	settings.granular = granular;
 	if (sample.is_valid()) {
 		if (sample->get_mix_rate() > 0) {
 			settings.file_rate = sample->get_mix_rate();

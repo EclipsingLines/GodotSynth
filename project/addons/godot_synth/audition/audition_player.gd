@@ -320,7 +320,14 @@ static func _recorded_seconds(config: SynthConfiguration) -> float:
 			and sampled.sample.loop_mode != AudioStreamWAV.LOOP_DISABLED
 	if loops and not sampled.one_shot:
 		return 0.0
-	return sampled.sample.get_length() * (1.0 - clampf(sampled.start, 0.0, 1.0))
+	var speed := 1.0
+	if sampled.granular:
+		# A frozen or modulated playhead has no length of its own.
+		var modulation := sampled.speed_modulation
+		if sampled.speed == 0.0 or modulation != null and modulation.source != null:
+			return 0.0
+		speed = clampf(absf(sampled.speed), 0.01, 4.0)
+	return sampled.sample.get_length() * (1.0 - clampf(sampled.start, 0.0, 1.0)) / speed
 
 
 # How long one pass of a drawn or stepped amplitude takes, or 0.

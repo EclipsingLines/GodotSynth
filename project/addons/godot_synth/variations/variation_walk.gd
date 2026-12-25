@@ -13,6 +13,9 @@ const _INTERVALS: Array[float] = [3.0, 4.0, 5.0, 7.0, 12.0]
 const _SHIFTS: Array[float] = [-12.0, -7.0, 7.0, 12.0]
 # The level of a sound is set apart (see SynthSoundMutator).
 const _LEVELS: Array[String] = ["seed", "output_gain", "gain_db", "level", "makeup"]
+# A sample sound's settings that are heard only while it is granular.
+const _GRAINS: Array[String] = ["speed", "position", "grain_size", "overlap", "spray", "pitch_spray",
+		"grain_spread"]
 const _ENVELOPE_PARAMETERS: Array[String] = ["decay", "release"]
 # The note of a sound and what is tuned against it: semitones, cents and chord steps.
 const _TUNED: Array[String] = ["pitch", "chord_type", "inversion", "transpose", "fine", "detune",
@@ -288,6 +291,8 @@ static func _sound_items(sound: SynthConfiguration, path: String, out: Array[Dic
 	var names := parameters.keys()
 	names.sort()
 	for name: String in names:
+		if name in _GRAINS and sound is SynthSampleConfiguration and not sound.granular:
+			continue
 		# Layers are moved by their transpose, so their own pitch stays.
 		_parameter_items(parameters[name], name, path + "/" + name, "", out, seen, top)
 	var chain: EffectChain = sound.get("effect_chain")

@@ -241,6 +241,7 @@ Put a WAV file in the project, create a `SynthSampleConfiguration`, drag the fil
 | `loop_begin`, `loop_end` | In frames, unless From File. `loop_end` 0 is the end of the file. |
 | `reverse` | Plays the file backwards. |
 | `one_shot` | Note-offs are ignored: the file plays to its end, once, without its loop. |
+| `granular` | Plays the file in [grains](#grains-stretch-freeze-scatter), with their own parameters. Default off. |
 
 | Parameter | Range | Meaning |
 |---|---|---|
@@ -265,7 +266,87 @@ As with the other engines, parameters can be changed by name while notes sound. 
 
 - Pitched up, the recording is not band limited: a bright file aliases on high notes. Record high, or use a key range for each register.
 - One recording per configuration. For several along the keyboard, or by velocity, use one configuration each in a [layered sound](#layered-sounds) (up to four).
-- There is no granular playback or time stretching, and Ogg and MP3 files are not read.
+- Without `granular`, speed and pitch are tied. With it, the stretching is made of grains: it suits textures, beds and moderate changes of speed; a hard attack played slowly is smeared or heard twice, and chords or noise slowed a lot sound grainy.
+- Ogg and MP3 files are not read.
+
+### Grains: stretch, freeze, scatter
+
+With `granular` on, a note is a stream of short overlapping pieces ("grains") of the recording, read around a playhead. The note still sets the pitch, but how fast the playhead moves is up to `speed`: a voice line in slow motion at its own pitch, a choir frozen into a pad, a door creak stretched into a drone, a cloud of sparkles from one glass hit. With the other settings at their defaults a granular note sounds like a plain one, so turn it on and change one thing.
+
+| Parameter | Range | Meaning |
+|---|---|---|
+| `speed` | -4..4, default 1 | Of the playhead: 1 as recorded, 0.5 half speed, 0 frozen, negative backwards. The pitch stays. |
+| `position` | -1..1, default 0 | Added to the playhead, in lengths of the file. Read as each grain starts, so an LFO or your game can scan the file while `speed` is 0. |
+| `grain_size` | 0.005..1 s, default 0.08 | Short: grainy and buzzing. Long: smooth, with more echo of the original movement. |
+| `overlap` | 1..8, default 4 | Grains sounding at once. More is denser and costs more; the level stays about the same. |
+| `spray` | 0..1 s, default 0 | Random offset of each grain's place in the file. |
+| `pitch_spray` | 0..24 semitones, default 0 | Random pitch of each grain. |
+| `grain_spread` | 0..1, default 0 | Random place of each grain between left and right. |
+
+Each is a modulated parameter like the others (`speed`, `speed_modulation`): set it by name, ramp it, give it an LFO, or send it with a note.
+
+Recipes:
+
+| For | Settings |
+|---|---|
+| Slow motion at the same pitch | `speed` 0.5, `grain_size` 0.08 |
+| Freeze a tone or a choir into a pad | `speed` 0, `start` at the place, `grain_size` 0.15, a slow attack and release; a slow LFO on `position` with a `mod_amount` of 0.02 keeps it alive |
+| Wind or crowd bed that does not repeat | `loop_mode` Forward, `speed` 0.3, `spray` 0.5, `grain_size` 0.2, `grain_spread` 0.8 |
+| Cloud of sparkles from one hit | `speed` 0, `spray` 0.1, `pitch_spray` 12, `grain_size` 0.04, `overlap` 6, `grain_spread` 1 |
+
+This script needs no file. It renders a short chord from a ready-made sound, freezes it into a pad and lets the mouse move through it: left to right is `position`. Space switches between frozen and half speed.
+
+```gdscript
+extends Node
+
+var player := AudioSynthPlayer.new()
+var frozen := true
+
+func _ready() -> void:
+	# The recording: one second of a choir, rendered to a WAV in memory.
+	var choir: SynthConfiguration = load("res://addons/godot_synth/presets/voice/choir_aah.tres")
+	var take := SynthOfflineRenderer.render_note_stereo(choir, 60.0, 0.9, 1.5, 1.2)
+
+	var sound := SynthSampleConfiguration.new()
+	sound.sample = SynthSfxRecipe.to_wav(take, true)
+	sound.granular = true
+	sound.speed = 0.0
+	sound.start = 0.4
+	sound.grain_size = 0.15
+	sound.grain_spread = 0.6
+	sound.loop_mode = SynthSampleConfiguration.LOOP_FORWARD
+	var envelope: ADSR = sound.amplitude_modulation.source
+	envelope.attack = 0.8
+	envelope.release = 1.5
+	player.configuration = sound
+	add_child(player)
+	for note: int in [48, 60]:
+		player.get_context().note_on_deferred(note, 0.6)
+
+func _process(_delta: float) -> void:
+	var viewport := get_viewport()
+	var across := viewport.get_mouse_position().x / maxf(viewport.get_visible_rect().size.x, 1.0)
+	player.set_parameter("position", clampf(across, 0.0, 1.0) * 0.5 - 0.3)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_accept"):
+		frozen = not frozen
+		player.set_parameter("speed", 0.0 if frozen else 0.5)
+```
+
+Any game value can drive them the same way: `set_parameter("speed", health)` for a world that slows down, `set_parameter("position", progress)` to scrub through a recording.
+
+How grains behave:
+
+- **Lined up.** With `spray` and `pitch_spray` at 0, each new grain is moved by up to 6 ms to where its wave goes on as the one before does, so a tone or a voice keeps its pitch and level at any speed. Any spray turns this off: grains then land where chance puts them, which blurs tones (the point of a cloud) and their level varies more.
+- **Level.** At speed 1 with no spray the output is the recording itself. Grains that differ add up in power, and are corrected for it, so `overlap` does not change the loudness by more than about 1.5 dB.
+- **Ends.** Without a loop a note ends when the playhead leaves the file, so speed 0.5 lasts twice as long and speed 2 half as long. Frozen it goes on until released. A modulated `speed` waits at the ends instead of ending the note. In a loop it never ends.
+- **Backwards.** With a negative `speed` the grains themselves still run forwards, and `start` counts from the end. `reverse` mirrors the file, grains included.
+- **One-shot.** `one_shot` ignores note-off only while the playhead is sure to reach an end: with `speed` 0 or a modulated speed, note-off counts.
+- **Per grain.** `grain_size`, `overlap`, `position` and the three random settings are read as a grain starts; a sounding grain finishes as it began, but follows the note's pitch, so glides are smooth.
+- **Voices.** A mono file makes stereo voices only if `grain_spread` is above 0 or modulated when the voices are made. To move it from 0 later, set a small value such as 0.01 to begin with.
+- **Repeats.** A `seed` note control repeats a note sample for sample. Offline renders of the same sound are the same every time.
+- **Cost.** About 3.5 times a plain sample voice at `overlap` 4, and 6 times at 8, lined up; 2.5 and 4 times with spray (debug build, 16 voices).
 
 ### An instrument from a sound effect
 

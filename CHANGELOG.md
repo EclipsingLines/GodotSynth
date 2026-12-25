@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Granular playback in the sample engine: `SynthSampleConfiguration.granular` plays a recording in short overlapping grains, so that `speed` (also 0, frozen, and backwards) changes without the pitch and the pitch without the length. Also `position`, `grain_size`, `overlap`, `spray`, `pitch_spray` and `grain_spread`, all modulated parameters. See [Grains](docs/engines.md#grains-stretch-freeze-scatter) (`tests/test_granular.gd`).
 - `CuePlayer.tape_stop(seconds)`: the music winds down like a record that is switched off, then the player stops and emits `tape_stopped`.
 - `stop B` on a cue `transition`: the old state winds down over the last `B` bars before the switch, and the new one starts at full speed.
 - `AudioSynthPlayer.schedule_pitch_scale_ramp()` and `SynthOfflineMixer.schedule_pitch_scale_ramp()`: a sample-timed ramp of the pitch of the voices, on top of `pitch_scale`. `schedule_silence()` on both ends all sound on an exact frame, effect echoes too.
