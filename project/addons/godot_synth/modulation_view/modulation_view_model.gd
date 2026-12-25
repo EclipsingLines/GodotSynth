@@ -35,7 +35,8 @@ const DUCKS: PackedStringArray = ["SynthLevelModSource", "SynthMacroModSource", 
 const UNDER_A_NOTE: PackedStringArray = ["ADSR", "LFO", "SynthCurveModSource", "SynthStepModSource",
 		"NoteDurationModSource", "SynthLevelModSource"]
 # Filters whose gain does nothing.
-const NO_GAIN: PackedStringArray = ["LowPassFilter", "HighPassFilter", "BandPassFilter"]
+const NO_GAIN: PackedStringArray = ["LowPassFilter", "HighPassFilter", "BandPassFilter", "MoogFilter",
+		"MS20Filter", "NotchFilter", "SteinerParkerFilter", "FormantFilter"]
 # Settings read when a note starts: the resonator's exciter, and where a sample begins.
 const EXCITER: PackedStringArray = ["brightness", "noise", "pick_position"]
 # Settings one mode of the resonator does not use.
@@ -161,7 +162,11 @@ static func accepts(entry: Dictionary, type: String) -> bool:
 	var owner: Object = entry.owner
 	if entry.name == "gain" and owner.get_class() in NO_GAIN:
 		return false
+	if owner is SynthDrumConfiguration and entry.name == "drive" and type == "NoteDurationModSource":
+		return false
 	if owner is ResonatorSynthConfiguration:
+		if entry.name == "release" and type == "ADSR":
+			return false
 		if entry.name in (MODAL_ONLY if owner.get("mode") == 0 else STRING_ONLY):
 			return false
 		if entry.name in EXCITER and type in UNDER_A_NOTE:
@@ -171,8 +176,10 @@ static func accepts(entry: Dictionary, type: String) -> bool:
 			return false
 		if entry.name == "start" and type in UNDER_A_NOTE:
 			return false
-	# A silent sound has no level to follow.
-	return not (type == "SynthLevelModSource" and entry.name == "amplitude" and entry.parameter.base_value <= 0.0)
+	# A silent sound has no level to follow, and a macro at 0 would leave nothing of one
+	# whose base value is 0.
+	return not (type in ["SynthLevelModSource", "SynthMacroModSource"] and entry.name == "amplitude"
+			and entry.parameter.base_value <= 0.0)
 
 
 # The parameters a source of this class can be added to.
@@ -319,10 +326,11 @@ static func defaults(entry: Dictionary, source: ModulationSource, invert: bool =
 	var values := Vector2(1.0 - range.y, 1.0 - range.x) if invert else range
 	var both_ways := values.x < 0.0 and values.y > 0.0
 	if name == "amplitude" and not both_ways:
-		if base > 0.0 and (type in DUCKS or type == "NoteDurationModSource" and _is_hit_loudness(entry)):
+		if base > 0.0 and _takes_from(entry, type):
 			return _settings(InspectorMath.ADDITIVE, -0.5 * base / maxf(values.y, 1.0), invert)
 		# A loudness that the source shapes, from silence up to where it was.
-		return _settings(InspectorMath.ABSOLUTE, base if base > 0.0 else 1.0, invert)
+		# No more than the parameter's limit, which a preset may set low.
+		return _settings(InspectorMath.ABSOLUTE, minf(base if base > 0.0 else 1.0, high), invert)
 
 	var wide := low > 0.0 and high / low >= RackModel.LOG_RATIO
 	var amount := (high - low) * 0.25
@@ -357,6 +365,24 @@ static func defaults(entry: Dictionary, source: ModulationSource, invert: bool =
 	return _settings(InspectorMath.ADDITIVE, amount / maxf(values.y, 1.0), invert)
 
 
+# Whether a new source of this class takes from the amplitude instead of shaping it.
+static func _takes_from(entry: Dictionary, type: String) -> bool:
+	return type in DUCKS or type == "NoteDurationModSource" and _is_hit_loudness(entry)
+
+
+# Whether the amplitude, with the type and amount it has, could stay silent under this
+# source: one that may be 0 for long, or one that spends half its swing below 0.
+static func _holds_silent(entry: Dictionary, source: ModulationSource) -> bool:
+	var parameter: ModulatedParameter = entry.parameter
+	if entry.name != "amplitude" or parameter.base_value <= 0.0:
+		return false
+	var range := InspectorMath.source_range(source)
+	var span := InspectorMath.modulation_span(parameter.base_value, parameter.mod_amount, parameter.mod_type,
+			parameter.invert_mod, range, parameter.mod_min, parameter.mod_max)
+	return span.x <= parameter.base_value * 0.1 \
+			and (_takes_from(entry, source.get_class()) or range.x < 0.0 and range.y > 0.0)
+
+
 static func _settings(type: int, amount: float, invert: bool) -> Dictionary:
 	return {"mod_type": type, "mod_amount": amount, "invert_mod": invert}
 
@@ -370,13 +396,14 @@ static func added(entry: Dictionary, source: ModulationSource, invert: bool = fa
 
 
 # An independent copy of a source on another parameter. One that has a source keeps its
-# amount and type: only the source is exchanged.
+# amount and type, and only the source is exchanged: unless that could silence the sound,
+# when it gets the settings of an added one.
 static func copied(from: ModulatedParameter, entry: Dictionary) -> Array:
 	var source := from.source.duplicate(true) as ModulationSource
 	# A curve saved by itself would otherwise be the same one in the copy.
 	if source is SynthCurveModSource and source.get("curve") != null:
 		source.set("curve", (source.get("curve") as Curve).duplicate(true))
-	if entry.parameter.source != null:
+	if entry.parameter.source != null and not _holds_silent(entry, source):
 		return _changes(entry.parameter, {"source": source})
 	return added(entry, source, from.invert_mod)
 

@@ -45,9 +45,9 @@ With the editor plugin enabled, every `SynthConfiguration` in the inspector has 
 - A row reads *source* → *parameter*, with the modulation type, an **Invert** switch and the amount. The bar under the slider is the parameter's whole range: the coloured part is what the source moves it over, the white mark is the base value.
 - **Add modulation**: pick a source, then a parameter that has none. It starts with settings you can hear.
   - A source that goes both ways, such as an LFO, moves around the base value and stays inside the limits. Where the base value sits at a limit, **Invert** turns the swing to one side.
-  - An envelope or velocity on the amplitude shapes it from silence up to the old base value (type Absolute). Level, macro, key tracking and random take from the loudness instead, so the sound never falls silent for good.
+  - An envelope or velocity on the amplitude shapes it from silence up to the old base value (type Absolute). Level, macro, key tracking and random take from the loudness instead, so the sound never falls silent for good. Level and macro are not offered on an amplitude whose base value is 0.
 - Click a source, or use the **⋮** menu, to edit its own settings (times, rate, steps) in the inspector. The menu also opens the parameter, copies the source to another parameter, and removes it.
-- Drag a source onto another row, or onto one of the names that appear while you drag, to put an independent copy there. A row that had a source keeps its amount and type.
+- Drag a source onto another row, or onto one of the names that appear while you drag, to put an independent copy there. A row that had a source keeps its amount and type, except where that could silence the sound (a level or macro under an Absolute amplitude): then it gets the settings of an added one.
 - **shared** means that two parameters use one source object, so an edit changes both. Each voice still has its own copy for each parameter. A row also names a file when the effect or the source is saved in another file and other sounds may use it; the menus say so before the change.
 - Every change is one undo step. The section stores nothing in the sound.
 

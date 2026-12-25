@@ -307,18 +307,88 @@ const UNHEARD: Dictionary = {
 	# A note's articulation is 1 unless the game says otherwise.
 	"": ["ArticulationModSource/amplitude"],
 	# Read from the note's end on, when a source that runs once is over.
-	"ResonatorSynthConfiguration": ["ADSR/release", "SynthCurveModSource/release",
+	"ResonatorSynthConfiguration": ["SynthCurveModSource/release",
 			"KeyboardTrackingModSource/stiffness"],
-	"ResonatorSynthConfiguration modal": ["ADSR/release", "LFO/release", "SynthCurveModSource/release",
+	"ResonatorSynthConfiguration modal": ["LFO/release", "SynthCurveModSource/release",
 			"SynthRandomModSource/release", "NoteDurationModSource/damping"],
 	# The kick has no snap, and a hit is over before a slow ramp has moved.
-	"SynthDrumConfiguration": ["*/snap", "KeyboardTrackingModSource/drive", "NoteDurationModSource/drive",
+	"SynthDrumConfiguration": ["*/snap", "KeyboardTrackingModSource/drive",
 			"NoteDurationModSource/tone", "NoteDurationModSource/fx0.resonance"],
 }
 
 func unheard_here(type: String, what: String) -> bool:
 	var listed: Array = UNHEARD[""] + UNHEARD.get(type, [])
 	return what in listed or "*/" + what.get_slice("/", 1) in listed
+
+# A source dropped on an amplitude that has an envelope must leave a sound, on every engine.
+func check_landing() -> void:
+	for type: String in config_types():
+		var probe := dressed(type)
+		if entry_of(probe, "amplitude").is_empty():
+			continue
+		var lost := PackedStringArray()
+		var stuck := PackedStringArray()
+		var tried := 0
+		for source_type: String in Model.source_types():
+			var config := dressed(type)
+			# A macro as it is until the game sets it.
+			config.macros[0].default_value = 0.0
+			var amplitude: ModulatedParameter = entry_of(config, "amplitude").parameter
+			amplitude.base_value = 1.0
+			var envelope := ADSR.new()
+			envelope.sustain_level = 0.8
+			amplitude.source = envelope
+			amplitude.mod_type = InspectorMath.ABSOLUTE
+			amplitude.mod_amount = 1.0
+			var cutoff := entry_of(config, "fx0.cutoff")
+			cutoff.parameter.source = Model.create(source_type, cutoff, config)
+			var values := func() -> Array:
+				return [amplitude.source, amplitude.mod_amount, amplitude.mod_type, amplitude.invert_mod]
+			var before: Array = values.call()
+			var dry := render(config)
+			var view := view_of(config)
+			view.copy_source(cutoff.parameter, amplitude)
+			view.free()
+			if amplitude.source == envelope:
+				continue
+			tried += 1
+			var wet := render(config)
+			if energy(wet) < energy(dry) * 0.15 or measure(wet)[2] < 0.02:
+				lost.append("%s: rms %.4f of %.4f" % [source_type, energy(wet), energy(dry)])
+			history.undo()
+			if values.call() != before:
+				stuck.append(source_type)
+		check("%s: no source dropped on the envelope's row silences it" % type,
+				tried == Model.source_types().size() and lost.is_empty(), "%d tried, %s" % [tried, lost])
+		check("%s: and undo restores the envelope" % type, stuck.is_empty(), str(stuck))
+
+	var config := dressed("VASynthConfiguration")
+	config.macros[0].default_value = 0.0
+	var amplitude := entry_of(config, "amplitude")
+	check("macro and level are refused where the base is 0", amplitude.parameter.base_value == 0.0
+			and not Model.accepts(amplitude, "SynthMacroModSource") and not Model.accepts(amplitude, "SynthLevelModSource"))
+	amplitude.parameter.source = null
+	amplitude.parameter.mod_max = 0.12
+	check("a new envelope keeps to a low limit",
+			is_equal_approx(Model.defaults(amplitude, ADSR.new()).mod_amount, 0.12))
+	amplitude.parameter.mod_max = 1.0
+	amplitude.parameter.base_value = 1.0
+	var macro := Model.defaults(amplitude, Model.create("SynthMacroModSource", amplitude, config))
+	check("a macro takes from the amplitude", macro.mod_type == InspectorMath.ADDITIVE and macro.mod_amount < 0.0,
+			str(macro))
+
+	for filter: String in Model.NO_GAIN:
+		var fx: SynthAudioEffect = ClassDB.instantiate(filter)
+		if fx.get_parameter("gain") != null:
+			check("no gain to modulate on " + filter,
+					not Model.accepts({"name": "gain", "owner": fx, "master": false}, "LFO"))
+	var bell := {"name": "release", "owner": ResonatorSynthConfiguration.new(), "master": false,
+			"parameter": ModulatedParameter.new()}
+	var drive := {"name": "drive", "owner": SynthDrumConfiguration.new(), "master": false,
+			"parameter": ModulatedParameter.new()}
+	check("no envelope on the resonator's release, no note time on a drum's drive", not Model.accepts(bell, "ADSR")
+			and Model.accepts(bell, "LFO") and not Model.accepts(drive, "NoteDurationModSource")
+			and Model.accepts(drive, "ADSR"))
 
 # A source that goes both ways stays inside the limits wherever the base value sits.
 func check_swing() -> void:
@@ -544,6 +614,18 @@ func check_view() -> void:
 	check("the row says what it is", row.chip.text == "LFO 5 Hz" and row.target.text == "Cutoff (Low Pass Filter 1)"
 			and row.spin.value == cutoff.mod_amount, "%s | %s" % [row.chip.text, row.target.text])
 
+	view.add("LFO", pitch)
+	var vibrato: Row = view.rows.filter(func(r: Row) -> bool: return r.parameter == pitch)[0]
+	check("the pitch row's slider is fine around 0", absf(vibrato.slider.value
+			- Model.to_position(pitch.mod_amount, Model.amount_control(pitch, "pitch"))) <= 0.001
+			and vibrato.slider.value > 0.52, str(vibrato.slider.value))
+	history.undo()
+	view.refresh()
+	# New rows: let them be laid out before the mouse goes to one.
+	await process_frame
+	await process_frame
+	row = view.rows[1]
+
 	actions.clear()
 	var kept := cutoff.mod_amount
 	var rect := row.slider.get_global_rect()
@@ -761,7 +843,14 @@ func check_files() -> void:
 	var submenu := view.add_button.get_popup().get_item_submenu_node(1)
 	for i in submenu.item_count:
 		names.append(submenu.get_item_text(i))
-	check("the menu names the file first", "Resonance (Low Pass Filter 1) (in %s)" % OTHER.get_file() in names, str(names))
+	var named := "Resonance (Low Pass Filter 1) (in %s)" % OTHER.get_file()
+	check("the menu names the file first", named in names, str(names))
+	check("and its tooltip says what that means", OTHER in submenu.get_item_tooltip(names.find(named)),
+			submenu.get_item_tooltip(names.find(named)))
+	view.show_drop_targets(entry.parameter)
+	var spots: Array = view.drop_targets.get_child(1).get_children()
+	check("so does the name to drop on", spots.any(func(b: Button) -> bool:
+			return b.text == named and OTHER in b.tooltip_text), str(spots.map(func(b: Button) -> String: return b.text)))
 	view.copy_source(entry.parameter, entry_of(shared, "pitch").parameter)
 	check("the step is in the sound's history", manager.context == shared)
 	check("a copy from it is independent", entry_of(shared, "pitch").parameter.source != entry.parameter.source
@@ -858,6 +947,7 @@ func _initialize() -> void:
 	check_layers()
 	check_sources()
 	check_swing()
+	check_landing()
 	await check_view()
 	check_files()
 	await check_doc()
