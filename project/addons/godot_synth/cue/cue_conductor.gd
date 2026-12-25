@@ -509,6 +509,15 @@ func chord_degree_at(cycle: float) -> Variant:
 			return floori(float(hap.value))
 	return null
 
+## What chord() in a stinger reads: [degree, parsed key] of the chord at a cycle, as
+## [method chord_degree_at] and [method key_at] have them, [] where there is no chord or no key.
+func chord_at(cycle: float) -> Array:
+	var degree: Variant = chord_degree_at(cycle)
+	var scale := scale_of(key_at(cycle))
+	if degree == null or scale.is_empty():
+		return []
+	return [int(degree), scale]
+
 func _note_span(at: float) -> void:
 	_spans.append({"at": at, "state": _current, "origin": _origin, "intro_from": _intro_from})
 	if _spans.size() > KEPT_SPANS:
@@ -606,7 +615,7 @@ func _make_scheduler() -> void:
 	var params: Dictionary = compiled["params"]
 	for name: String in params:
 		defaults[name] = float(params[name]["default"])
-	scheduler.controls = {"params": defaults, "read": {}}
+	scheduler.controls = {"params": defaults, "read": {}, "chord": chord_at}
 	scheduler.skip_empty_spans = _on_beats
 	_ducker = null
 	if not (compiled.get("ducks", []) as Array).is_empty():
@@ -669,6 +678,7 @@ func _start_outro() -> void:
 	_current_srcs = PackedStringArray([_new_id("outro", _current)])
 	var end := _on_beat(t + bars)
 	scheduler.add_source(_current_srcs[0], _current, outro["pattern"], t, t, end)
+	scheduler.set_count(_current_srcs[0], _intro_from, _origin)
 	_outro = true
 	_outro_from = t
 	_pending["t_sw"] = end
@@ -1002,7 +1012,9 @@ func _apply_switch() -> void:
 			if float(_layer_env[layer["group"]]["end"]) > _origin:
 				_settle_layer(layer, to, t, t)
 	if rule["fill"] != null:
-		scheduler.add_source(_new_id("fill", to), "transitions", rule["fill"], t, t, t + maxf(1.0, fade))
+		var fill_id := _new_id("fill", to)
+		scheduler.add_source(fill_id, "transitions", rule["fill"], t, t, t + maxf(1.0, fade))
+		scheduler.set_count(fill_id, _intro_from, _origin)
 	var switched := {"type": "switch", "cycle": t, "from": old, "to": to, "fade": fade, "fill": rule["fill"] != null, "sync": sync}
 	if has_tempo_changes():
 		switched["frame"] = int(cycle_to_frame.call(t))   # no longer a matter of one tempo

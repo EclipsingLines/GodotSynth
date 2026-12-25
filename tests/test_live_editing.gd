@@ -55,6 +55,7 @@ func _run() -> void:
 	test_reload_cases()
 	test_cue_message()
 	test_around_the_boundary()
+	test_chords()
 	test_after_the_commit()
 	test_numbers()
 	test_waiting_change()
@@ -440,6 +441,17 @@ state two:
 transition one -> two on bar
 """
 
+const CHORDS := """tempo 240
+key C:major
+chords "<0 5 3 4>"
+state one:
+  n("0").chord().s("pad")
+state two:
+  chords "<1 4 0>"
+  n("0 1").chord().s("lead")
+transition one -> two on bar
+"""
+
 # Plays `source`, does each [cycle, Callable(cp)] of `steps` there, and returns every note as
 # "frame:track:note", every state_changed and where it ends up. With `reload_at`, the same text is
 # reloaded there, which must change none of it.
@@ -503,6 +515,26 @@ func test_around_the_boundary() -> void:
 	same("layers that are on", LAYERED, [[0.5, heat(0.6)], [1.2, heat(0.499)]], 2.3, 6.0)
 	same("a layer that fades in", LAYERED, [[0.5, heat(1.0)]], 1.5, 8.0)
 	same("the intro of a state entered before", INTRO, [[0.3, to("two")]], 2.3, 9.0)
+
+# chord() lines stay on the chord of the progression they are at.
+func test_chords() -> void:
+	var plain := story(CHORDS, [], -1.0, 8.0)
+	var roots: Array = plain["notes"].map(func(n: String) -> String: return n.get_slice(":", 2))
+	check("chords: the progression moves", roots.slice(0, 5) == ["48", "57", "53", "55", "48"], str(roots))
+	same("chord() on the right chord after a reload", CHORDS, [], 1.4, 8.0)
+	same("and in a state with its own chords", CHORDS, [[0.5, to("two")]], 3.4, 8.0)
+	same("and after a sync switch", CHORDS.replace("on bar", "on bar sync"), [[1.5, to("two")]], 3.4, 8.0)
+	# An edited progression goes on at the same bar of it.
+	var cp := make(CHORDS)
+	cp.play()
+	cp._process(0.0)
+	run_to(cp, at(cp, 1.4))
+	cp.reload_source(CHORDS.replace("<0 5 3 4>", "<0 1 2 3>"))
+	var new := spy_on(cp._next)
+	run_to(cp, at(cp, 1.4) + 3 * RATE)
+	var after: Array = new.notes.map(func(n: Array) -> int: return n[2])
+	check("chords: an edited progression goes on from the bar it is at", after.slice(0, 2) == [52, 53], str(after))
+	drop(cp)
 
 # The boundary is committed a little before it is heard: requests from then on count too.
 func test_after_the_commit() -> void:
