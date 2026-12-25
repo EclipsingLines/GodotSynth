@@ -64,6 +64,7 @@ func _run() -> void:
 	test_waiting_change()
 	await test_catalog_patch()
 	await test_layered()
+	await test_drum_kit()
 	test_recipe()
 	await test_effect_slot()
 	await test_live_voice()
@@ -818,6 +819,26 @@ func test_layered() -> void:
 	Live.receive("sound", [layer_path, edited(layer_sound, louder_to(0.3))])
 	check("layered: so a later edit of the file reaches it", is_equal_approx(amplitude(layered.layers[0].configuration), 0.3),
 			str(amplitude(layered.layers[0].configuration)))
+	free_node(player)
+
+func test_drum_kit() -> void:
+	var piece_path := "user://live_piece.tres"
+	var path := "user://live_kit.tres"
+	var piece_sound := saved_sound(piece_path)
+	var made := SynthDrumKitConfiguration.new()
+	var piece := SynthDrumKitPiece.new()
+	piece.key = 57
+	piece.configuration = piece_sound
+	made.pieces = [piece] as Array[SynthDrumKitPiece]
+	ResourceSaver.save(made, path)
+	var kit: SynthDrumKitConfiguration = load(path)
+	var player := player_of(kit)
+	hold(player)
+	await wait_mixed(player, 4096)
+	Live.receive("sound", [piece_path, edited(piece_sound, louder_to(0.2))])
+	await wait_mixed(player, 2 * RATE)
+	check("drum kit: an edit of a piece's file assigns the kit again", is_equal_approx(amplitude(piece_sound), 0.2) \
+			and player.get_active_voice_count() == 0, "%f %d" % [amplitude(piece_sound), player.get_active_voice_count()])
 	free_node(player)
 
 func test_recipe() -> void:

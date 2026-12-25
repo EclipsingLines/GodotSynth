@@ -32,7 +32,7 @@ static func copy(resource: Resource) -> Resource:
 static func _is_piece(resource: Resource) -> bool:
 	return resource is SynthConfiguration or resource is ModulatedParameter \
 			or resource is ModulationSource or resource is SynthAudioEffect \
-			or resource is EffectChain or resource is SynthLayer or resource is SynthMacro \
+			or resource is EffectChain or resource is SynthLayer or resource is SynthDrumKitPiece or resource is SynthMacro \
 			or resource is SynthSfxRecipe or resource is SynthSfxVariation
 
 
@@ -308,6 +308,16 @@ static func _sound_items(sound: SynthConfiguration, path: String, out: Array[Dic
 			_add(out, at + "/volume", layer, "volume_db", "tone", "linear", -60.0, 6.0, 5.0)
 			_add(out, at + "/transpose", layer, "transpose", "pitch", "transpose", -48.0, 48.0)
 			_sound_items(layer.configuration, at + "/", out, seen, false)
+	if sound is SynthDrumKitConfiguration:
+		var pieces: Array = sound.pieces
+		for i in pieces.size():
+			var piece: SynthDrumKitPiece = pieces[i]
+			if piece == null:
+				continue
+			# Its key and choke group say what it is, so they stay.
+			var at := "%s/piece%d of %d" % [path, i, pieces.size()]
+			_add(out, at + "/volume", piece, "volume_db", "tone", "linear", -60.0, 6.0, 5.0)
+			_sound_items(piece.configuration, at + "/", out, seen, false)
 
 
 static func _chain_items(chain: EffectChain, path: String, out: Array[Dictionary], seen: Dictionary) -> void:

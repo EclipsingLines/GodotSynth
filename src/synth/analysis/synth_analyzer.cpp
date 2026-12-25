@@ -5,6 +5,7 @@
 #include "../core/synth_note_context.h"
 #include "../effects/effect_chain.h"
 #include "../effects/synth_audio_effect.h"
+#include "../drum/synth_drum_kit_configuration.h"
 #include "../layers/synth_layered_configuration.h"
 #include "../mod/macro/synth_macro_mod_source.h"
 #include <cmath>
@@ -280,6 +281,13 @@ Ref<SynthNoteContext> SynthAnalyzer::create_trace_note(const Ref<SynthConfigurat
 		const Ref<SynthLayer> layer = layered->get_layer(i);
 		if (layer.is_valid() && layer->get_configuration().is_valid()) {
 			bind_default_macros(layer->get_configuration(), block);
+		}
+	}
+	const SynthDrumKitConfiguration *kit = Object::cast_to<SynthDrumKitConfiguration>(p_config.ptr());
+	for (int i = 0; kit != nullptr && i < kit->get_piece_count(); i++) {
+		const Ref<SynthDrumKitPiece> piece = kit->get_piece(i);
+		if (piece.is_valid() && piece->get_configuration().is_valid()) {
+			bind_default_macros(piece->get_configuration(), block);
 		}
 	}
 	Ref<SynthNoteContext> note;

@@ -8,6 +8,8 @@
 
 namespace godot {
 
+class SynthLayeredEngine;
+
 class SynthVoice : public Resource {
 	GDCLASS(SynthVoice, Resource);
 
@@ -99,6 +101,10 @@ protected:
 public:
 	// Main thread: see SynthNoteContext::kept_by.
 	uint64_t kept_by = 0;
+	// Main thread, before the voice plays: the id of its SynthVoicePool (0 for
+	// none), and its engine when that is a drum kit with choke groups.
+	uint64_t pool_id = 0;
+	SynthLayeredEngine *choker = nullptr;
 
 	SynthVoice();
 	~SynthVoice();
@@ -249,6 +255,9 @@ public:
 	// (process_block() is the scripting wrapper around it).
 	// With is_stereo() the two sides go into `out` and `right`.
 	void render(float *out, int frames, double p_time, float *right = nullptr);
+	// Audio thread, a drum kit's choked piece: as render(), but its source has
+	// stopped and only the effects go on, from the context time p_time.
+	void ring(float *out, int frames, double p_time, float *right = nullptr);
 	bool is_stereo() const { return engine.is_valid() && engine->is_stereo(); }
 };
 

@@ -166,7 +166,7 @@ Pink and brown are about 3 to 4 dB quieter than `Noise` by RMS, and their peaks 
 
 ## Layered Sounds
 
-`SynthLayeredConfiguration` is one instrument made of up to four sounds: a kick from a sine body and a noise click, strings with a sub under them, a bell over a plucked string. Each `SynthLayer` holds a virtual analog, resonator, formant, drum or sample sound and says which notes it plays. Use it like any other sound: on an `AudioSynthPlayer`, in the inspector's play strip, in a cue catalog, a `SynthBake`.
+`SynthLayeredConfiguration` is one instrument made of up to four sounds that play each note together (for one drum per key see [Drum Kits](#drum-kits)): a kick from a sine body and a noise click, strings with a sub under them, a bell over a plucked string. Each `SynthLayer` holds a virtual analog, resonator, formant, drum or sample sound and says which notes it plays. Use it like any other sound: on an `AudioSynthPlayer`, in the inspector's play strip, in a cue catalog, a `SynthBake`.
 
 This script is a split keyboard with a layer that only hard hits add:
 
@@ -210,7 +210,7 @@ func _ready() -> void:
 
 | `SynthLayer` | Default | |
 |---|---|---|
-| `configuration` | none | The sound. A layered sound is refused here. |
+| `configuration` | none | The sound. A layered sound and a drum kit are refused here. |
 | `key_low`, `key_high` | 0, 127 | Notes it plays, borders included. A border left at 0 or 127 does not limit, so a note above 127 plays as on a plain sound. |
 | `velocity_low`, `velocity_high` | 0, 1 | Velocities it plays, borders included. |
 | `transpose`, `detune` | 0, 0 | Semitones and cents added to the note. |
@@ -413,55 +413,7 @@ synth.get_context().note_on_deferred(36, 0.9)  # no note-off needed
 
 Or start from a preset (`kick.preset = SynthKickPunchPreset.new()`), or drop a file of `addons/godot_synth/presets/drums/` on a player.
 
-### A beat
-
-One player holds the whole kit as [layers](#layered-sounds), each on its own key, so every hit is on the same clock. Attach to a `Node` and run.
-
-```gdscript
-extends Node
-
-const BPM := 110.0
-const KIT := "res://addons/godot_synth/presets/drums/"
-# Key on the kit: preset file, its natural note, one bar of sixteenths.
-const BEAT := {
-	36: ["kick_punch", 36, "x.....x.x......."],
-	38: ["snare_tight", 48, "....x.......x..."],
-	42: ["closed_hat", 60, "x.x.x.x.x.x.x.x."],
-	39: ["clap", 60, "...............x"],
-}
-
-var player := AudioSynthPlayer.new()
-var next_bar := 0
-
-func _ready() -> void:
-	var layers: Array[SynthLayer] = []
-	for key: int in BEAT:
-		var layer := SynthLayer.new()
-		layer.configuration = load(KIT + BEAT[key][0] + ".tres")
-		layer.key_low = key
-		layer.key_high = key
-		layer.transpose = BEAT[key][1] - key
-		layers.append(layer)
-	var kit := SynthLayeredConfiguration.new()
-	kit.layers = layers
-	kit.headroom_db = 6.0
-	player.configuration = kit
-	add_child(player)
-
-func _process(_delta: float) -> void:
-	var rate := AudioServer.get_mix_rate()
-	var sixteenth := int(rate * 60.0 / BPM / 4.0)
-	var now := player.get_mixed_frames()
-	if next_bar < now:
-		next_bar = now + int(0.1 * rate)
-	# Each bar is scheduled a moment before it starts.
-	while next_bar < now + int(0.2 * rate):
-		for key: int in BEAT:
-			for step in 16:
-				if BEAT[key][2][step] == "x":
-					player.schedule_note(key, 0.9, next_bar + step * sixteenth, -1)
-		next_bar += 16 * sixteenth
-```
+For a whole kit on one player, with a closed hat that cuts the open one, see [Drum Kits](#drum-kits).
 
 ### In a cue
 
@@ -524,7 +476,134 @@ Changing `model` keeps the values; the presets hold values that suit each.
 - An `ADSR` on `amplitude` can gate a hit. Once it has released to 0 the hit ends and the voice is free (with `mod_type` Absolute, `mod_min` 0 and not inverted).
 - The hats' peak level depends on the sample rate: against 44.1 kHz it is up to 6 dB lower at 22.05 kHz and up to 4.5 dB higher at 96 kHz.
 - Hats, cymbal and cowbell use band-limited (polyBLEP) squares. At 44.1 kHz the aliases of the closed hat are 37 dB or more under its strongest harmonic, those of the cowbell 66 dB.
-- There are no choke groups yet: a closed hat does not stop an open one.
+- A hit does not stop another one. In a [drum kit](#drum-kits), pieces of one choke group do.
+
+## Drum Kits
+
+`SynthDrumKitConfiguration` is a whole kit as one sound: the note picks the drum. One `AudioSynthPlayer`, one cue instrument or one MIDI keyboard plays it. Each `SynthDrumKitPiece` has a key, a sound, its own level and pan, and can share a choke group with others, so that a closed hat cuts the open one.
+
+The preset `drums/drum_kit` is a kit on the General MIDI keys:
+
+| Key | Piece | Key | Piece |
+|---|---|---|---|
+| 36 | kick | 45, 47, 50 | low, middle and high tom |
+| 37 | rimshot | 46 | open hat (choke group 1) |
+| 38 | snare | 49 | cymbal |
+| 39 | clap | 56 | cowbell |
+| 42 | closed hat (choke group 1) | | |
+
+### A beat
+
+The open hat on the "and" of four is cut by the closed hat on the next downbeat. Attach to a `Node` and run.
+
+```gdscript
+extends Node
+
+const BPM := 110.0
+# Key on the kit: one bar of sixteenths.
+const BEAT := {
+	36: "x.....x.x.......",
+	38: "....x.......x...",
+	42: "x.x.x.x.x.x.x...",
+	46: "..............x.",
+}
+
+var player := AudioSynthPlayer.new()
+var next_bar := 0
+
+func _ready() -> void:
+	player.configuration = load("res://addons/godot_synth/presets/drums/drum_kit.tres")
+	add_child(player)
+
+func _process(_delta: float) -> void:
+	var rate := AudioServer.get_mix_rate()
+	var sixteenth := int(rate * 60.0 / BPM / 4.0)
+	var now := player.get_mixed_frames()
+	if next_bar < now:
+		next_bar = now + int(0.1 * rate)
+	# Each bar is scheduled a moment before it starts.
+	while next_bar < now + int(0.2 * rate):
+		for key: int in BEAT:
+			for step in 16:
+				if BEAT[key][step] == "x":
+					player.schedule_note(key, 0.9, next_bar + step * sixteenth, -1)
+		next_bar += 16 * sixteenth
+```
+
+A kit of your own is built the same way, in the inspector or from code:
+
+```gdscript
+var kick := SynthDrumKitPiece.new()
+kick.key = 36
+kick.configuration = load("res://addons/godot_synth/presets/drums/kick_deep.tres")
+
+var hat := SynthDrumKitPiece.new()
+hat.key = 42
+hat.configuration = load("res://addons/godot_synth/presets/drums/closed_hat.tres")
+hat.volume_db = -8.0
+hat.pan = 0.65
+hat.choke_group = 1
+
+var kit := SynthDrumKitConfiguration.new()
+kit.pieces = [kick, hat] as Array[SynthDrumKitPiece]
+kit.headroom_db = 6.0
+player.configuration = kit
+```
+
+### In a cue
+
+A catalog entry in [your project's catalog](cue-language.html) makes the kit an instrument:
+
+```json
+{
+	"version": 1,
+	"instruments": {
+		"kit": {
+			"config": "res://addons/godot_synth/presets/drums/drum_kit.tres",
+			"role": "drums",
+			"default_note": 36
+		}
+	}
+}
+```
+
+```
+tempo 110
+state play:
+  note("36 [42 42] 38 46").s("kit")
+```
+
+A piece's parameter can be a control of the instrument: `"hat_level": {"target": "piece4.volume", "lo": 0, "hi": 2}`.
+
+### Pieces
+
+| `SynthDrumKitPiece` | Default | |
+|---|---|---|
+| `key` | 36 | The MIDI note that plays it, 0 to 127. |
+| `configuration` | none | The sound: drum, sample, virtual analog, resonator or formant. A layered sound and a kit are refused. |
+| `play_note` | -1 | The note the sound is played at. -1: its `synth_note` metadata if it has one, else the natural note of its drum model, else `key`. |
+| `volume_db` | 0 | Level, -80 (silent) to 24. The sound's own `headroom_db` does not count here. |
+| `pan` | 0.5 | 0 left, 0.5 centre, 1 right, equal power. In the centre the piece is as loud as its sound alone. |
+| `choke_group` | 0 | 0: none. 1 to 16: see below. |
+| `enabled` | true | Off: plays nothing. |
+
+A kit holds up to 32 pieces. Several may share a key, and then play together, such as a click over a body. Pieces may also share a sound, as the three toms of the preset do: `set_parameter("piece5.decay", ...)` then changes pieces 7 and 9 too, for voices made later. Give a piece its own copy of the sound to change it alone.
+
+- **Names.** `piece0.volume` (a linear gain), `piece0.pan`, `piece3.decay`, `piece3.fx0.cutoff` and so on, by the piece's place in `pieces`, for `set_parameter()`, `schedule_parameter()`, ramps, note controls and macros. `pitch` bends every piece, `seed` repeats a hit. `set_parameter()` writes into the piece, which the preset file shares with everyone who loads it.
+- **What counts from where.** Each piece's own `effect_chain` runs on its voices, then the kit's `effect_chain` on their sum. A kit with an `effect_chain` of its own is a stereo voice, so that effect runs on two sides. `master_effect_chain`, `headroom_db`, `soft_clip`, `voice_mode` and `output_bus` are read from the kit only.
+- **Voices.** One note is one voice, whatever number of pieces it plays, and a piece that does not play costs next to nothing. A key without a piece is silent and its voice is free at once, but with every voice busy it takes one over like any note.
+- **Mono and legato** play one hit at a time, and every note strikes its drum anew. Poly is what a kit is meant for. There is no glide.
+- **Changes to a piece** (key, level, sound, group) reach voices made afterwards: assign the configuration again.
+
+### Choke groups
+
+- A hit that plays a piece of group *g* fades out every other hit's pieces of group *g*, over 5 ms from the sample the new hit starts on. That includes the same piece: a new open hat cuts the last one.
+- The other pieces of the chopped note go on. A note with nothing left ends, and its voice is free.
+- The choked piece's own `effect_chain`, and the kit's, get nothing more from it and ring out.
+- Pieces of one hit do not choke each other.
+- Of two notes of one group on the same frame, the one scheduled later wins: the other does not strike that group.
+- A note of velocity 0, or one that was refused for lack of a voice, chokes nothing.
+- Each player, and each cue instrument, has its own kit: one does not choke another.
 
 ## Formant Engine
 

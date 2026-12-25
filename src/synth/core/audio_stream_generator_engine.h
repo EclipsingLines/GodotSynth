@@ -165,6 +165,8 @@ public:
 	// Effect chain management
 	void set_effect_chain(const Ref<EffectChain> &p_chain);
 	Ref<EffectChain> get_effect_chain() const;
+	// Audio thread: the same without taking a reference.
+	EffectChain *get_effect_chain_ptr() const { return effect_chain.ptr(); }
 };
 
 } // namespace godot

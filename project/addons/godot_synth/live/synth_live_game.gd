@@ -284,12 +284,14 @@ static func _parameter(config: SynthConfiguration, name: String) -> ModulatedPar
 
 
 static func _uses(config: SynthConfiguration, layer_sound: SynthConfiguration) -> bool:
-	var layered := config as SynthLayeredConfiguration
-	if layered == null:
-		return false
-	for layer: SynthLayer in layered.layers:
-		if layer != null and layer.configuration != null \
-				and (layer.configuration == layer_sound or _uses(layer.configuration, layer_sound)):
+	var parts: Array = []
+	if config is SynthLayeredConfiguration:
+		parts = (config as SynthLayeredConfiguration).layers
+	elif config is SynthDrumKitConfiguration:
+		parts = (config as SynthDrumKitConfiguration).pieces
+	for part: Resource in parts:
+		var sound: SynthConfiguration = part.get("configuration") if part != null else null
+		if sound != null and (sound == layer_sound or _uses(sound, layer_sound)):
 			return true
 	return false
 

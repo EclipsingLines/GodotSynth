@@ -12,6 +12,7 @@ extends Resource
 ## files are ever overwritten, and none is deleted.
 
 const Files := preload("res://addons/godot_synth/bake/bake_files.gd")
+const _Thumbnail := preload("res://addons/godot_synth/thumbnails/sound_thumbnail.gd")
 
 enum Stereo {
 	AUTO, ## Stereo only if the two sides differ.
@@ -314,6 +315,9 @@ func get_bake_notes() -> PackedInt32Array:
 			out.append(note)
 	if out.is_empty():
 		var meta: Variant = source.get_meta("synth_note", 60) if source != null else 60
+		# A drum kit is silent on a key without a piece.
+		if source is SynthDrumKitConfiguration:
+			meta = _Thumbnail.note_of(source)
 		out.append(clampi(roundi(meta), 0, 127) if (meta is int or meta is float) and is_finite(meta) else 60)
 	return out
 
