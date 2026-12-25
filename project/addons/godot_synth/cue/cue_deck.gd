@@ -169,7 +169,7 @@ func _release() -> void:
 	for player: AudioSynthPlayer in players.values().filter(func(p: Variant) -> bool: return is_instance_valid(p)):
 		if player.has_stream_playback():
 			release_sent = true
-			done = bool(player.get_stream_playback().call("release_all", maxi(0, end_frame))) and done
+			done = player.schedule_release_all(maxi(0, end_frame)) and done
 	_released = done
 
 # The gain stage a fade may use on a track, see the class description.
