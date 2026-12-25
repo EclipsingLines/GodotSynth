@@ -279,6 +279,7 @@ func test_accept() -> void:
 	accepts(a + "sin¦", "sine", a + "sine¦")
 	accepts(a + "s(\"a\").ev¦", "every", a + "s(\"a\").every(¦)")
 	accepts(a + "s(\"a\").sc¦", "scale", a + "s(\"a\").scale(\"¦\")")
+	accepts(a + "s(\"a\").cho¦", "chord", a + "s(\"a\").chord(¦)")
 	accepts(a + "s(\"ki¦\")", "kick", a + "s(\"kick¦\")")
 	accepts(a + "s(\"ki¦ck\")", "kick", a + "s(\"kick¦\")", true)
 	accepts(a + "s(\"ki¦ck\")", "kick", a + "s(\"kick¦ck\")")

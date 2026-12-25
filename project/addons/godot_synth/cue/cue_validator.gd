@@ -1004,7 +1004,7 @@ class _Run:
 		_scan_n_scale(node, scan)
 		var first: Dictionary = scan["first"]
 		if not first.is_empty() and not bool(scan["scale"]):
-			_warn("W_N_WITHOUT_SCALE", "n() is used without scale()",
+			_warn("W_N_WITHOUT_SCALE", "n() is used without scale() or chord()",
 				_node_line(first), _node_col(first))
 
 	func _scan_n_scale(node: Variant, scan: Dictionary) -> void:

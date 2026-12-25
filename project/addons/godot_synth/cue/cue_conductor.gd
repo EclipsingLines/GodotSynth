@@ -73,7 +73,6 @@ var _stinger_src: Dictionary = {}      # name -> id of the last instance
 var _bind_last: Dictionary = {}        # "<inst>.<control>" -> last emitted mapped value
 var _current: String = ""
 var _current_srcs: PackedStringArray = []  # the state's own source and one per layer
-var _chord_cycles: Dictionary = {}    # chords pattern -> [the cycle asked last, its haps]
 var _origin: float = 0.0               # the cycle the current state's patterns count from
 var _intro_from: float = 0.0           # where its intro began; _origin without one
 var _body_due: bool = false            # its intro is followed by a body not yet recorded
@@ -175,11 +174,8 @@ func start_at(p: Dictionary) -> void:
 	_scheduled_to = at
 	_entry = _on_beat(p["entry"])
 	_switched_in = _entry > 0.0
-	# Noted first: chord() asks for it as the notes that still sound are looked for.
-	var intro_from := _on_beat(p["intro_from"])
-	var origin := _on_beat(p["origin"])
-	_spans.append({"at": _entry, "state": _current, "origin": origin, "intro_from": intro_from})
-	_add_held_state(_current, intro_from, origin, at)
+	_add_held_state(_current, _on_beat(p["intro_from"]), _on_beat(p["origin"]), at)
+	_spans.append({"at": _entry, "state": _current, "origin": _origin, "intro_from": _intro_from})
 	for name: String in params:
 		_record({"type": "param", "cycle": at, "name": name, "value": params[name]})
 	_record_section(at, "intro" if _body_due else "body")
@@ -482,17 +478,12 @@ func chord_degree_at(cycle: float) -> Variant:
 	var origin: float = span["origin"] if cycle + ON_BEAT >= float(span["origin"]) else span["intro_from"]
 	var at := cycle - origin + ON_BEAT
 	var k := floori(at)
-	# chord() in a pattern asks for every note: the cycle asked last is kept.
-	var kept: Array = _chord_cycles.get(pattern, [])
-	if kept.is_empty() or int(kept[0]) != k:
-		kept = [k, pattern.query_arc(CueFrac.new(k), CueFrac.new(k + 1))]
-		_chord_cycles[pattern] = kept
-	for hap: CueHap in kept[1]:
+	for hap: CueHap in pattern.query_arc(CueFrac.new(k), CueFrac.new(k + 1)):
 		if hap.part.begin.to_float() <= at and at < hap.part.end.to_float():
 			return floori(float(hap.value))
 	return null
 
-## What chord() in a pattern reads: [degree, parsed key] of the chord at a cycle, as
+## What chord() in a stinger reads: [degree, parsed key] of the chord at a cycle, as
 ## [method chord_degree_at] and [method key_at] have them, [] where there is no chord or no key.
 func chord_at(cycle: float) -> Array:
 	var degree: Variant = chord_degree_at(cycle)
@@ -661,6 +652,7 @@ func _start_outro() -> void:
 	_current_srcs = PackedStringArray([_new_id("outro", _current)])
 	var end := _on_beat(t + bars)
 	scheduler.add_source(_current_srcs[0], _current, outro["pattern"], t, t, end)
+	scheduler.set_count(_current_srcs[0], _intro_from, _origin)
 	_outro = true
 	_outro_from = t
 	_pending["t_sw"] = end
@@ -994,7 +986,9 @@ func _apply_switch() -> void:
 			if float(_layer_env[layer["group"]]["end"]) > _origin:
 				_settle_layer(layer, to, t, t)
 	if rule["fill"] != null:
-		scheduler.add_source(_new_id("fill", to), "transitions", rule["fill"], t, t, t + maxf(1.0, fade))
+		var fill_id := _new_id("fill", to)
+		scheduler.add_source(fill_id, "transitions", rule["fill"], t, t, t + maxf(1.0, fade))
+		scheduler.set_count(fill_id, _intro_from, _origin)
 	var switched := {"type": "switch", "cycle": t, "from": old, "to": to, "fade": fade, "fill": rule["fill"] != null, "sync": sync}
 	if has_tempo_changes():
 		switched["frame"] = int(cycle_to_frame.call(t))   # no longer a matter of one tempo

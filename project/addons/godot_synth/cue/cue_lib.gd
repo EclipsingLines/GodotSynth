@@ -151,6 +151,10 @@ const FREE_NAMES: Array[String] = ["vowel", "chord", "voiced"]
 ## The methods that read the numbers as notes of a chord.
 const CHORD_METHODS: Array[String] = ["chord", "voiced"]
 
+## Where chord() reads from: the progression given to it, the chords of the state the line belongs
+## to, or, in a stinger, those of the state playing.
+enum ChordsOf { ARGUMENT, STATE, PLAYING }
+
 ## The margin of a layer without one, as a part of its param's range.
 const DEFAULT_MARGIN := 0.05
 ## Where the random sites of chords are counted from.
@@ -236,7 +240,8 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 			chords[String(item.get("name", ""))] = shared_chords
 
 	var ctx := {"seed": seed_value, "site_counter": 0, "lets": {}, "errors": [],
-			"key": file_key, "chords": shared_chords, "keyed": false, "chorded": false, "keyed_lets": {}}
+			"key": file_key, "chords": shared_chords, "stinger": false,
+			"keyed": false, "chorded": false, "keyed_lets": {}}
 	var lets: Dictionary = {}
 	var states: Dictionary = {}
 	var named: Dictionary = {}   # state -> Array of its named layers
@@ -318,7 +323,9 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 				ctx["chords"] = shared_chords
 			"stinger":
 				var name := String(node.get("name", ""))
+				ctx["stinger"] = true
 				var pattern := _eval(node.get("expr", {}), ctx)
+				ctx["stinger"] = false
 				if not (pattern is CuePattern):
 					_error(ctx, node.get("expr"), "E_KIND", "stinger must be a pattern")
 					pattern = CuePattern.silence()
@@ -477,7 +484,7 @@ static func _let_variant(keyed: Dictionary, ctx: Dictionary) -> String:
 	var chords: CuePattern = ctx["chords"]
 	if not keyed["chorded"] or chords == null:
 		return ctx["key"]
-	return "%s %d" % [ctx["key"], chords.get_instance_id()]
+	return "%s %d %s" % [ctx["key"], chords.get_instance_id(), ctx["stinger"]]
 
 static func _eval_name(node: Dictionary, ctx: Dictionary) -> Variant:
 	var name := String(node.get("name", ""))
@@ -541,9 +548,10 @@ static func _eval_call(node: Dictionary, ctx: Dictionary) -> Variant:
 		if count == 0:
 			ctx["chorded"] = true
 			var chords: CuePattern = ctx["chords"]
-			argv = [chords if chords != null else CuePattern.silence(), ctx["key"], true]
+			argv = [chords if chords != null else CuePattern.silence(), ctx["key"],
+					ChordsOf.PLAYING if ctx["stinger"] else ChordsOf.STATE]
 		else:
-			argv = [argv[0], ctx["key"], false]
+			argv = [argv[0], ctx["key"], ChordsOf.ARGUMENT]
 
 	var kind := String(entry.get("kind", ""))
 	if receiver == null:
@@ -1124,13 +1132,16 @@ static func chord_note(degree: int, index: int, scale: Dictionary, voiced: bool)
 	notes.sort()
 	return notes[step] + 12 * octave
 
-# chord() and voiced(). `progression` holds degrees of `key`. With `song` the player is asked for the
-# chord it has at the place of the event (controls["chord"], see CueScheduler), so that a pattern
-# agrees with CuePlayer.get_chord() in every part; `progression` and `key` are what a pattern queried
-# by itself reads.
-static func _chord_apply(recv: CuePattern, progression: CuePattern, key: String, song: bool, voiced: bool) -> CuePattern:
+# chord() and voiced(). `progression` holds degrees of `key`: the argument, or the chords and key of
+# the state the line belongs to, whatever plays at the time looked up. It counts as the pattern does,
+# which for a state's lines, layers and intro is how its chords count; an outro and a fill start
+# later, and have the state's count in controls["count"] (see CueScheduler). A stinger asks the
+# player for the chord playing (controls["chord"]).
+static func _chord_apply(recv: CuePattern, progression: CuePattern, key: String, from: ChordsOf, voiced: bool) -> CuePattern:
 	var own_scale := CueTheory.parse_scale(key)
-	var inner := CuePattern.cached(recv).query if song or not progression.time_only else recv.query
+	# Only a progression given as an argument depends on nothing but time, so only it may be cached.
+	var pure := from == ChordsOf.ARGUMENT and progression.time_only
+	var inner := recv.query if pure else CuePattern.cached(recv).query
 	var q := func(state: Dictionary) -> Array[CueHap]:
 		var out: Array[CueHap] = []
 		var controls: Dictionary = state["controls"]
@@ -1143,13 +1154,15 @@ static func _chord_apply(recv: CuePattern, progression: CuePattern, key: String,
 				t = h.whole.begin
 			var degree := 0
 			var scale := own_scale
-			if song and controls.has("chord"):
+			if from == ChordsOf.PLAYING and controls.has("chord"):
 				var found: Array = (controls["chord"] as Callable).call(float(controls["t0"]) + t.to_float())
 				if found.is_empty():
 					continue
 				degree = found[0]
 				scale = found[1]
 			else:
+				if from == ChordsOf.STATE and not (controls.get("count", []) as Array).is_empty():
+					t = t.add(CueFrac.from_float(_count_shift(controls, t.to_float())))
 				var hits: Array[CueHap] = progression.query.call(CuePattern.make_state(CueSpan.new(t, t), controls))
 				if hits.is_empty() or not bool(scale.get("ok", false)):
 					continue
@@ -1160,10 +1173,17 @@ static func _chord_apply(recv: CuePattern, progression: CuePattern, key: String,
 			out.append(CueHap.new(h.whole, h.part, d))
 		return out
 	var pattern := CuePattern.new(q)
-	pattern.time_only = not song and recv.time_only and progression.time_only
-	pattern.sliceable = not song and recv.sliceable and progression.time_only
+	pattern.time_only = pure and recv.time_only
+	pattern.sliceable = pure and recv.sliceable
 	pattern.grid = recv.grid
 	return pattern
+
+# What to add to a time of a source that starts after its state's chords began to count: they count
+# from the start of the intro, and again from the start of the body.
+static func _count_shift(controls: Dictionary, t: float) -> float:
+	var t0 := float(controls["t0"])
+	var count: Array = controls["count"]   # [intro_from, origin]
+	return t0 - float(count[1] if t0 + t + CueConductor.ON_BEAT >= float(count[1]) else count[0])
 
 static func _transpose_apply(recv: CuePattern, amount: Variant, add_mode: bool) -> CuePattern:
 	var amount_pat := _to_pattern(amount)
