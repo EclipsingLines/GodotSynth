@@ -1,0 +1,70 @@
+[gd_resource type="VASynthConfiguration" format=3 uid="uid://cfw8363n7xbhk"]
+
+[sub_resource type="ADSR" id="ADSR_lw0ag"]
+attack = 0.001
+decay = 3.0
+sustain_level = 0.0
+release = 2.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_xpurd"]
+mod_amount = 1.0
+mod_max = 0.5
+source = SubResource("ADSR_lw0ag")
+mod_type = 2
+
+[sub_resource type="ADSR" id="ADSR_nk8ts"]
+attack = 0.001
+decay = 1.8
+sustain_level = 0.0
+release = 1.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_fc1xv"]
+base_value = 0.3
+mod_amount = 3.5
+mod_max = 12.0
+source = SubResource("ADSR_nk8ts")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_6hvaa"]
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_vhkkm"]
+base_value = 21.69
+mod_min = -48.0
+mod_max = 48.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_4mv8r"]
+base_value = 0.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_qb3pa"]
+mod_min = -48.0
+mod_max = 48.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_fg4uw"]
+base_value = 0.5
+
+[resource]
+middle_waveform = 0
+top_waveform = 0
+waveform_modulation = SubResource("ModulatedParameter_4mv8r")
+amplitude_modulation = SubResource("ModulatedParameter_xpurd")
+pitch_modulation = SubResource("ModulatedParameter_qb3pa")
+pulse_width_modulation = SubResource("ModulatedParameter_fg4uw")
+osc_b = true
+osc_b_waveform = 0
+osc_b_pitch = 21.69
+osc_b_pitch_modulation = SubResource("ModulatedParameter_vhkkm")
+osc_b_mix = 0.0
+osc_b_mix_modulation = SubResource("ModulatedParameter_6hvaa")
+osc_b_fm = 0.3
+osc_b_fm_modulation = SubResource("ModulatedParameter_fc1xv")
+headroom_db = 4.0
+parameters = {
+"amplitude": SubResource("ModulatedParameter_xpurd"),
+"osc_b_fm": SubResource("ModulatedParameter_fc1xv"),
+"osc_b_mix": SubResource("ModulatedParameter_6hvaa"),
+"osc_b_pitch": SubResource("ModulatedParameter_vhkkm"),
+"pitch": SubResource("ModulatedParameter_qb3pa"),
+"pulse_width": SubResource("ModulatedParameter_fg4uw"),
+"waveform": SubResource("ModulatedParameter_4mv8r")
+}
+metadata/synth_note = 72
+metadata/synth_tags = PackedStringArray("struck", "bell", "fm", "ringing")

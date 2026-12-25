@@ -27,14 +27,19 @@ private:
 	float early_values[BASE_COUNT] = {};
 	bool has_early_value[BASE_COUNT] = {};
 	void set_base_value(int p_index, const char *p_name, float p_value);
-	// Whether it has parameters of the sound itself. The unison ones are there
-	// only once set, and say nothing about the others.
+	// Whether it has parameters of the sound itself. The unison and oscillator B
+	// ones are there only once set, and say nothing about the others.
 	bool has_sound_parameters() const;
 
 	int unison = 1;
-	Ref<ModulatedParameter> find_unison_parameter(const char *p_name) const;
-	void set_unison_value(const char *p_name, float p_value);
-	void set_unison_source(const char *p_name, const Ref<ModulatedParameter> &p_param);
+	bool osc_b = false;
+	bool osc_b_sync = false;
+	WaveHelper::WaveType osc_b_waveform = WaveHelper::SAW;
+	// The parameters of unison and of oscillator B: there only once set.
+	Ref<ModulatedParameter> find_optional_parameter(const char *p_name) const;
+	float get_optional_value(const char *p_name) const;
+	void set_optional_value(const char *p_name, float p_value);
+	void set_optional_source(const char *p_name, const Ref<ModulatedParameter> &p_param);
 
 protected:
 	static void _bind_methods();
@@ -53,6 +58,16 @@ public:
 	static const char *PARAM_UNISON_SPREAD;
 	static constexpr float DEFAULT_UNISON_DETUNE = 15.0f;
 	static constexpr float MAX_UNISON_DETUNE = 100.0f;
+	static const char *PARAM_OSC_B_PITCH;
+	static const char *PARAM_OSC_B_MIX;
+	static const char *PARAM_OSC_B_RING;
+	static const char *PARAM_OSC_B_FM;
+	static constexpr float MAX_OSC_B_PITCH = 48.0f;
+	static constexpr float DEFAULT_OSC_B_MIX = 0.5f;
+	static constexpr float MAX_OSC_B_FM = 12.0f; // Radians
+	// Those that only exist once set, each in its place.
+	static constexpr int OPTIONAL_COUNT = 6;
+	static const char *const OPTIONAL_NAMES[OPTIONAL_COUNT];
 	VASynthConfiguration();
 	virtual ~VASynthConfiguration();
 
@@ -92,11 +107,10 @@ public:
 
 	void set_unison(int p_count);
 	int get_unison() const { return unison; }
-	// A detached parameter with the range and default of "unison_detune" or
-	// "unison_spread".
-	static Ref<ModulatedParameter> make_unison_parameter(const String &p_name);
+	// A detached parameter with the range and default of one of OPTIONAL_NAMES.
+	static Ref<ModulatedParameter> make_optional_parameter(const String &p_name);
 	// The configuration's own one, made if it has none; null for other names.
-	Ref<ModulatedParameter> require_unison_parameter(const String &p_name);
+	Ref<ModulatedParameter> require_optional_parameter(const String &p_name);
 	void set_unison_detune(float p_cents);
 	float get_unison_detune() const;
 	void set_unison_detune_parameter(const Ref<ModulatedParameter> &p_param);
@@ -105,6 +119,29 @@ public:
 	float get_unison_spread() const;
 	void set_unison_spread_parameter(const Ref<ModulatedParameter> &p_param);
 	Ref<ModulatedParameter> get_unison_spread_parameter() const;
+
+	void set_osc_b(bool p_enabled);
+	bool get_osc_b() const { return osc_b; }
+	void set_osc_b_sync(bool p_sync);
+	bool get_osc_b_sync() const { return osc_b_sync; }
+	void set_osc_b_waveform(WaveHelper::WaveType p_type);
+	WaveHelper::WaveType get_osc_b_waveform() const { return osc_b_waveform; }
+	void set_osc_b_pitch(float p_value);
+	float get_osc_b_pitch() const;
+	void set_osc_b_pitch_parameter(const Ref<ModulatedParameter> &p_param);
+	Ref<ModulatedParameter> get_osc_b_pitch_parameter() const;
+	void set_osc_b_mix(float p_value);
+	float get_osc_b_mix() const;
+	void set_osc_b_mix_parameter(const Ref<ModulatedParameter> &p_param);
+	Ref<ModulatedParameter> get_osc_b_mix_parameter() const;
+	void set_osc_b_ring(float p_value);
+	float get_osc_b_ring() const;
+	void set_osc_b_ring_parameter(const Ref<ModulatedParameter> &p_param);
+	Ref<ModulatedParameter> get_osc_b_ring_parameter() const;
+	void set_osc_b_fm(float p_value);
+	float get_osc_b_fm() const;
+	void set_osc_b_fm_parameter(const Ref<ModulatedParameter> &p_param);
+	Ref<ModulatedParameter> get_osc_b_fm_parameter() const;
 
 	// Preset management
 	void set_preset(const Ref<VASynthPreset> &p_preset);

@@ -44,7 +44,7 @@
 			[constant SYNC_OFF] (default): [member rate] in Hz, from the note's start. Otherwise one turn lasts [member beats] of the stream's tempo and [member rate] is not used. See [member AudioSynthPlayer.tempo].
 		</member>
 		<member name="wave_type" type="int" setter="set_wave_type" getter="get_wave_type" enum="WaveHelper.WaveType" default="0">
-			Waveform. Default 0. Values: 0 Sine, 1 Square, 2 Triangle, 3 Saw, 4 Log Saw, 5 Exp Saw, 6 Pulse, 7 Noise, 8 Super Saw, 9 Sub Square, 10 Pulse Train, 11 Sine Fold, 12 Additive, 13 Sync Saw.
+			Waveform. Default 0. Values: 0 Sine, 1 Square, 2 Triangle, 3 Saw, 4 Log Saw, 5 Exp Saw, 6 Pulse, 7 Noise, 8 Super Saw, 9 Sub Square, 10 Pulse Train, 11 Sine Fold, 12 Additive, 13 Sync Saw, 14 Pink Noise, 15 Brown Noise, 16 Pitched Noise. In an LFO the last three are alike: 16 random steps, the same in every cycle.
 		</member>
 	</members>
 	<constants>

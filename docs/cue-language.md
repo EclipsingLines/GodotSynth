@@ -455,6 +455,8 @@ Every diagnostic is `{code, message, line, col, severity}` with 1-based line and
 
 `tools/cue_check.gd` prints one JSON line per file, and `tools/cue_render.gd` renders a cue plus a scenario to WAV, and with `--midi` writes what it played to a [MIDI file](midi.md).
 
+A scenario is a JSON object with `duration_cycles` (8), `sample_rate` (44100), `tail_sec` (2) and `events`, each `{"at": cycle, ...}` with one of `"set_state": name`, `"stinger": name` or `"set_param": name, "value": number`. It may have `from`, a position as `CuePlayer.get_position_data()` gives it or [written by hand](adaptive-music.md#saving-and-resuming-the-music): the render then starts there, and `duration_cycles` and `at` count from that bar.
+
 ## 8. Instruments
 
 Instruments come from the catalog: the built-in ones below, plus those of your [project catalog](#project-catalog). The table columns are `name | role | tags | controls | description`. The controls `gain velocity legato` work on every instrument, and `pan` on every instrument that makes a sound. `marker` makes no sound: its notes are events for the game. `lpf hpf lpq` exist only where the preset has that filter, and `detune` (in cents, -100 to 100) on the pitched instruments `arp bass lead pad`.

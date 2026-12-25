@@ -46,6 +46,7 @@ void AudioSynthPlayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("play_note_on_context", "context", "note", "velocity"), &AudioSynthPlayer::play_note_on_context);
 	ClassDB::bind_method(D_METHOD("play_note_off_context", "context"), &AudioSynthPlayer::play_note_off_context);
 	ClassDB::bind_method(D_METHOD("stop_all_notes"), &AudioSynthPlayer::stop_all_notes);
+	ClassDB::bind_method(D_METHOD("schedule_release_all", "frame"), &AudioSynthPlayer::schedule_release_all, DEFVAL(-1));
 
 	ClassDB::bind_method(D_METHOD("set_parameter", "name", "value"), &AudioSynthPlayer::set_parameter);
 
@@ -935,6 +936,18 @@ void AudioSynthPlayer::stop_all_notes() {
 	}
 }
 
+bool AudioSynthPlayer::schedule_release_all(int64_t p_frame) {
+	// Stopped or never started: nothing sounds, and this must not start it.
+	if (!has_stream_playback()) {
+		return true;
+	}
+	follow_play();
+	if (!playback.is_valid() || playback->is_abandoned()) {
+		acquire_playback();
+	}
+	return playback.is_null() || playback->release_all_voices(p_frame);
+}
+
 void AudioSynthPlayer::set_parameter(const String &p_name, float p_value) {
 	String macro_name;
 	if (synth_parse_macro_name(p_name, macro_name)) {
@@ -954,11 +967,11 @@ void AudioSynthPlayer::set_parameter(const String &p_name, float p_value) {
 			write_configuration(target, p_value);
 		}
 	} else {
-		// The unison settings have no parameter until one is set. Only their own
+		// The unison and oscillator B settings have no parameter until one is set. Only their own
 		// names make one: there is no modulation to reach on a new one.
 		VASynthConfiguration *va = Object::cast_to<VASynthConfiguration>(configuration.ptr());
 		if (va != nullptr) {
-			va->require_unison_parameter(p_name);
+			va->require_optional_parameter(p_name);
 		}
 		const SynthTarget target = AudioStreamGeneratorEngine::resolve_target_in(
 				[this](const String &p_param) { return resolve_configuration_parameter(p_param); }, p_name);

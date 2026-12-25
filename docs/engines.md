@@ -83,6 +83,59 @@ func _ready() -> void:
 
 The preset files `synth/wide_pad` and `synth/unison_lead` use it.
 
+### Oscillator B
+
+`osc_b` adds a second oscillator with its own waveform, `osc_b_waveform`. The three waveforms above are then oscillator A. It is for sync leads, bells, metallic hits, FM tones and growls. Off by default.
+
+| Property | Range | Default | Effect |
+|---|---|---|---|
+| `osc_b_pitch` | -48 to 48 semitones | 0 | Pitch of B above A. |
+| `osc_b_mix` | 0 to 1 | 0.5 | Crossfade: 0 is A alone, 1 is B alone. |
+| `osc_b_sync` | on or off | off | Hard sync: B starts its cycle again whenever A does. The note keeps A's pitch, and `osc_b_pitch` changes the tone. |
+| `osc_b_ring` | 0 to 1 | 0 | Crossfade from that mix to A times B (ring modulation). |
+| `osc_b_fm` | 0 to 12 radians | 0 | B phase modulates A: the modulation index. |
+
+```gdscript
+extends Node
+
+func _ready() -> void:
+	var config := VASynthConfiguration.new()
+	config.bottom_waveform = 3 # Saw
+	config.middle_waveform = 3
+	config.top_waveform = 3
+	config.osc_b = true
+	config.osc_b_waveform = 3
+	config.osc_b_sync = true
+	config.osc_b_mix = 1.0 # Only B is heard
+	var sweep := LFO.new()
+	sweep.rate = 0.5
+	var pitch := ModulatedParameter.new()
+	pitch.mod_min = -48.0
+	pitch.mod_max = 48.0
+	pitch.base_value = 14.0
+	pitch.mod_amount = 10.0
+	pitch.source = sweep
+	config.osc_b_pitch_modulation = pitch
+
+	var player := AudioSynthPlayer.new()
+	player.configuration = config
+	add_child(player)
+	var note := player.get_context()
+	note.note_on(48, 0.8)
+	await get_tree().create_timer(2.0).timeout
+	note.note_off(note.get_absolute_time())
+```
+
+`osc_b_pitch`, `osc_b_mix`, `osc_b_ring` and `osc_b_fm` are parameters like `pulse_width`: `set_parameter`, `schedule_parameter`, ramps, note controls and cue catalog targets reach them by name, and each has a `..._modulation` property for an LFO or envelope. `osc_b`, `osc_b_sync` and `osc_b_waveform` are fixed when voices are built.
+
+- **FM.** Sines, `osc_b_mix` 0 and `osc_b_fm` above 0 make a two-operator FM voice; `osc_b_pitch` sets the ratio (12 is 2:1, 19.02 is 3:1). B is the modulator as it sounds, whatever the mix. The smoothing of A's saw and square steps follows the speed of the modulated phase; the FM spectrum itself can still alias at high indexes and notes. Super Saw with unison is not modulated.
+- **Sync.** The restart is smoothed, which lowers aliasing by 12 to 18 dB against a plain reset in measurements at notes near 1 and 2 kHz. A high B on a high note still aliases.
+- **Waveforms.** `pulse_width` shapes B as well. Super Saw on B is one saw, Sub Square is a square an octave below B, and noise has no phase to sync. With sync and B at A's pitch or below, B does not get through its cycle: much of what is left is a constant offset, and a Sub Square never falls, which leaves only the offset.
+- **Unison.** Each copy has its own A and B, so a synced or FM sound can be stacked. Noise (of A or B) is not copied. In unison, ring at a whole ratio of the pitches (0, 12, 19 semitones) can have a constant offset that adds up over the copies; a `HighPassFilter` in the effect chain removes it.
+- **Cost.** B is computed for every unison copy, so the cost grows with the count.
+
+The preset files `synth/sync_lead`, `struck/fm_bell`, `struck/metal_hit` and `sfx/engine_rumble` use it.
+
 ### Available Waveforms
 
 - Sine
@@ -99,6 +152,17 @@ The preset files `synth/wide_pad` and `synth/unison_lead` use it.
 - Sine Fold
 - Additive
 - Sync Saw
+- Pink Noise (14)
+- Brown Noise (15)
+- Pitched Noise (16)
+
+`Noise` is white and comes from one generator that all voices share. The other three are each voice's own, so a note with a `seed` control repeats them sample for sample:
+
+- **Pink** falls 3 dB per octave: wind, rain, surf, softer hats.
+- **Brown** falls 6 dB per octave from 20 Hz up: rumble, thunder, engines.
+- **Pitched** holds a random value and draws a new one 16 times per cycle of the note, so it follows the pitch like the noise of early game consoles: low notes crackle, high notes hiss. On oscillator B it follows B's pitch.
+
+Pink and brown are about 3 to 4 dB quieter than `Noise` by RMS, and their peaks can pass 1: lower `amplitude` if they clip. An `LFO` can use the three too, as 16 random steps that are the same in every cycle.
 
 ## Layered Sounds
 

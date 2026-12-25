@@ -73,6 +73,9 @@ void VAOscillatorEngine::reset_phases() {
 	if (unison) {
 		reset_copy_phases();
 	}
+	if (extra) {
+		reset_extra_phases();
+	}
 }
 
 void VAOscillatorEngine::reset_copy_phases() {
@@ -330,6 +333,16 @@ void VAOscillatorEngine::set_parameter(const String &name, const Ref<ModulatedPa
 		param_unison_detune = ptr;
 	} else if (name == VASynthConfiguration::PARAM_UNISON_SPREAD) {
 		param_unison_spread = ptr;
+	} else if (extra) {
+		if (name == VASynthConfiguration::PARAM_OSC_B_PITCH) {
+			extra->param_pitch = ptr;
+		} else if (name == VASynthConfiguration::PARAM_OSC_B_MIX) {
+			extra->param_mix = ptr;
+		} else if (name == VASynthConfiguration::PARAM_OSC_B_RING) {
+			extra->param_ring = ptr;
+		} else if (name == VASynthConfiguration::PARAM_OSC_B_FM) {
+			extra->param_fm = ptr;
+		}
 	}
 }
 
@@ -357,22 +370,32 @@ PackedFloat32Array VAOscillatorEngine::process_block(int buffer_size, const Ref<
 
 void VAOscillatorEngine::render(float *out, int frames, const Ref<SynthNoteContext> &context, bool use_fast_pitch) {
 	if (unison) {
-		render_block<true>(out, nullptr, frames, context, use_fast_pitch);
+		if (extra) {
+			render_block<true, true>(out, nullptr, frames, context, use_fast_pitch);
+		} else {
+			render_block<true, false>(out, nullptr, frames, context, use_fast_pitch);
+		}
+	} else if (extra) {
+		render_block<false, true>(out, nullptr, frames, context, use_fast_pitch);
 	} else {
-		render_block<false>(out, nullptr, frames, context, use_fast_pitch);
+		render_block<false, false>(out, nullptr, frames, context, use_fast_pitch);
 	}
 }
 
 void VAOscillatorEngine::render_stereo(float *left, float *right, int frames, const Ref<SynthNoteContext> &context, bool use_fast_pitch) {
 	if (unison) {
-		render_block<true>(left, right, frames, context, use_fast_pitch);
+		if (extra) {
+			render_block<true, true>(left, right, frames, context, use_fast_pitch);
+		} else {
+			render_block<true, false>(left, right, frames, context, use_fast_pitch);
+		}
 	} else {
-		render_block<false>(left, nullptr, frames, context, use_fast_pitch);
+		render(left, frames, context, use_fast_pitch);
 		std::copy(left, left + frames, right);
 	}
 }
 
-template <bool UNISON>
+template <bool UNISON, bool EXTRA>
 void VAOscillatorEngine::render_block(float *out, float *right, int buffer_size, const Ref<SynthNoteContext> &context, bool use_fast_pitch) {
 	if (!context.is_valid()) {
 		std::fill(out, out + buffer_size, 0.0f);
@@ -438,6 +461,16 @@ void VAOscillatorEngine::render_block(float *out, float *right, int buffer_size,
 		}
 	}
 
+	if constexpr (EXTRA) {
+		Extra &x = *extra;
+		ModulatedParameter *const sources[4] = { x.param_pitch, x.param_mix, x.param_ring, x.param_fm };
+		for (int k = 0; k < 4; k++) {
+			const float wanted = sources[k] ? sources[k]->get_base_value() : 0.0f;
+			update_now = update_now || wanted != x.bases[k];
+			x.bases[k] = wanted;
+		}
+	}
+
 	// One test in the loop for what a plain note never does: a bad pitch, or the
 	// noise of a seed. A test of its own for the seed measured slower.
 	const bool seeded = noise_state != 0;
@@ -497,6 +530,9 @@ void VAOscillatorEngine::render_block(float *out, float *right, int buffer_size,
 			if constexpr (UNISON) {
 				update_unison(context);
 			}
+			if constexpr (EXTRA) {
+				update_extra(context);
+			}
 			ending.judge(ctx, param_amplitude, param_amplitude ? cached_amplitude : 0.0f, sample_rate);
 		}
 		const bool step_starts = mod_counter == 0;
@@ -540,6 +576,9 @@ void VAOscillatorEngine::render_block(float *out, float *right, int buffer_size,
 		if constexpr (UNISON) {
 			bad_unison = unison->bad;
 		}
+		if constexpr (EXTRA) {
+			bad_unison = bad_unison || extra->bad;
+		}
 		if (unlikely(unusual || OutputStage::is_non_finite(cached_pulse_width) || bad_unison)) {
 			if (glide_frames > 0) {
 				step_glide();
@@ -557,18 +596,22 @@ void VAOscillatorEngine::render_block(float *out, float *right, int buffer_size,
 				current_time += time_increment;
 				continue;
 			}
-			if constexpr (!UNISON) {
+			if constexpr (!UNISON && !EXTRA) {
 				sample = seeded ? get_seeded_sample(cached_morph_position, cached_pulse_width)
 								: get_morphed_sample(cached_morph_position, cached_pulse_width);
 			}
-		} else if constexpr (!UNISON) {
+		} else if constexpr (!UNISON && !EXTRA) {
 			sample = get_morphed_sample(cached_morph_position, cached_pulse_width);
 		}
 
 		if constexpr (UNISON) {
 			float l = 0.0f;
 			float r = 0.0f;
-			unison_sample(cached_morph_position, cached_pulse_width, l, r);
+			if constexpr (EXTRA) {
+				extra_sample(cached_morph_position, cached_pulse_width, phase_increment, l, r);
+			} else {
+				unison_sample(cached_morph_position, cached_pulse_width, l, r);
+			}
 			last_gain = cached_amplitude * velocity * gain;
 			float fade_left = 0.0f;
 			float fade_right = 0.0f;
@@ -583,6 +626,11 @@ void VAOscillatorEngine::render_block(float *out, float *right, int buffer_size,
 			advance_phases(phase_increment);
 			current_time += time_increment;
 			continue;
+		}
+
+		if constexpr (!UNISON && EXTRA) {
+			float unused = 0.0f;
+			extra_sample(cached_morph_position, cached_pulse_width, phase_increment, sample, unused);
 		}
 
 		// Apply amplitude (including ADSR envelope)
@@ -629,12 +677,20 @@ void VAOscillatorEngine::restart_note() {
 		unison->bad = false;
 		unison->steps = 0;
 	}
+	if (extra) {
+		extra->bad = false;
+		extra->fresh_phase = true;
+		extra->fresh_shift = true;
+	}
 }
 
 void VAOscillatorEngine::apply_seed() {
 	const float seed = param_seed ? param_seed->get_base_value() : 0.0f;
 	if (!(seed >= 1.0f)) {
 		noise_state = 0;
+		if (extra) {
+			seed_extra();
+		}
 		return;
 	}
 	// Spread neighbouring seeds apart (splitmix32); the generator must not be 0.
@@ -644,6 +700,9 @@ void VAOscillatorEngine::apply_seed() {
 	x ^= x >> 16;
 	noise_state = x != 0 ? x : 1u;
 	reset_phases();
+	if (extra) {
+		seed_extra();
+	}
 	// What earlier notes left in the effects would change this one. Not while a
 	// stolen note is still fading through them: that would click.
 	if (fade_frames == 0 && effect_chain.is_valid()) {
@@ -674,15 +733,25 @@ void VAOscillatorEngine::fade_out_note() {
 		if (unison) {
 			float l = 0.0f;
 			float r = 0.0f;
-			unison_sample(cached_morph_position, cached_pulse_width, l, r);
+			if (extra) {
+				extra_sample(cached_morph_position, cached_pulse_width, increment, l, r);
+			} else {
+				unison_sample(cached_morph_position, cached_pulse_width, l, r);
+			}
 			steal_fade[at] += l * last_gain * weight;
 			unison->fade_right[at] += r * last_gain * weight;
 			advance_unison(increment);
 			advance_phases(increment);
 			continue;
 		}
-		const float sample = noise_state == 0 ? get_morphed_sample(cached_morph_position, cached_pulse_width)
-											  : get_seeded_sample(cached_morph_position, cached_pulse_width);
+		float sample = 0.0f;
+		if (extra) {
+			float unused = 0.0f;
+			extra_sample(cached_morph_position, cached_pulse_width, increment, sample, unused);
+		} else {
+			sample = noise_state == 0 ? get_morphed_sample(cached_morph_position, cached_pulse_width)
+									  : get_seeded_sample(cached_morph_position, cached_pulse_width);
+		}
 		steal_fade[at] += sample * last_gain * weight;
 		advance_phases(increment);
 	}
@@ -725,6 +794,9 @@ void VAOscillatorEngine::note_start() {
 		// thinner than the last. No click: what still sounds of the note before
 		// has been rendered ahead (fade_out_note).
 		reset_copy_phases();
+		if (extra) {
+			reset_extra_phases();
+		}
 	}
 	restart_note();
 	AudioStreamGeneratorEngine::note_start();
@@ -743,6 +815,9 @@ Ref<AudioStreamGeneratorEngine> VAOscillatorEngine::duplicate() const {
 	// Copy sample rate
 	new_engine->set_sample_rate(get_sample_rate());
 	new_engine->set_unison(get_unison());
+	new_engine->set_osc_b(osc_b);
+	new_engine->set_osc_b_sync(osc_b_sync);
+	new_engine->set_osc_b_waveform(osc_b_waveform);
 
 	// Copy parameters
 	Dictionary params = get_parameters();
@@ -768,6 +843,7 @@ Ref<AudioStreamGeneratorEngine> VAOscillatorEngine::duplicate() const {
 
 void VAOscillatorEngine::set_bottom_waveform(WaveHelper::WaveType p_type) {
 	bottom_waveform = p_type;
+	refresh_extra();
 }
 
 WaveHelper::WaveType VAOscillatorEngine::get_bottom_waveform() const {
@@ -776,6 +852,7 @@ WaveHelper::WaveType VAOscillatorEngine::get_bottom_waveform() const {
 
 void VAOscillatorEngine::set_middle_waveform(WaveHelper::WaveType p_type) {
 	middle_waveform = p_type;
+	refresh_extra();
 }
 
 WaveHelper::WaveType VAOscillatorEngine::get_middle_waveform() const {
@@ -784,6 +861,7 @@ WaveHelper::WaveType VAOscillatorEngine::get_middle_waveform() const {
 
 void VAOscillatorEngine::set_top_waveform(WaveHelper::WaveType p_type) {
 	top_waveform = p_type;
+	refresh_extra();
 }
 
 WaveHelper::WaveType VAOscillatorEngine::get_top_waveform() const {
