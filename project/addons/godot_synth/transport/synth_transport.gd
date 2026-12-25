@@ -46,6 +46,7 @@ var running: bool = false
 var _segments: Array[Dictionary] = []
 var _passed: Array[Dictionary] = []   # pruned segments that hold_frame has not passed yet
 var _scheduled_to: float = 0.0
+var _start_cycle: float = 0.0
 var _drift_warned: bool = false
 var _reanchored: bool = false
 var _drift_timer: float = 0.0
@@ -67,13 +68,15 @@ static func player_tempo(bpm: float) -> float:
 		return 0.0
 	return clampf(bpm, 1.0, 1000.0)
 
-## Replaces the tempo map with a single segment at [param p_cps] and rewinds the window cursor to cycle 0.
-func reset_tempo(p_cps: float) -> void:
+## Replaces the tempo map with a single segment at [param p_cps] and rewinds the window cursor to
+## [param at_cycle], the cycle that lies at frame 0: 0 unless the music starts part way through.
+func reset_tempo(p_cps: float, at_cycle: float = 0.0) -> void:
 	assert(p_cps > 0.0)
 	_segments.clear()
 	_passed.clear()
-	_segments.append({"start_frame": 0, "start_cycle": 0.0, "cps": p_cps})
-	_scheduled_to = 0.0
+	_segments.append({"start_frame": 0, "start_cycle": at_cycle, "cps": p_cps})
+	_scheduled_to = at_cycle
+	_start_cycle = at_cycle
 
 ## Tempo (cps) of the segment containing the end of what has been scheduled (the last segment).
 func get_cps() -> float:
@@ -219,7 +222,7 @@ func now_frame() -> int:
 ## the first beat is not lost. Works once per start(): where every frame is longer than the
 ## lookahead it would otherwise move the start away forever. Returns true if [member origin_frame] changed.
 func reanchor_if_unscheduled() -> bool:
-	if not running or _reanchored or _scheduled_to > 0.0 or _now_frame() <= origin_frame:
+	if not running or _reanchored or _scheduled_to > _start_cycle or _now_frame() <= origin_frame:
 		return false
 	_reanchored = true
 	origin_frame = _now_frame() + roundi(start_delay_sec * float(sample_rate))
@@ -235,11 +238,13 @@ func _prune_segments(now: int) -> void:
 		_passed.pop_front()
 
 ## Restarts every player under [method AudioServer.lock] so their clocks start together,
-## then places cycle 0 [member start_delay_sec] in the future.
-func start() -> void:
+## then places cycle 0 [member start_delay_sec] in the future. With [param from_cycle] it is that
+## cycle that lies there: it is then frame 0 of the tempo map, and [member origin_frame] is its
+## frame, not cycle 0's.
+func start(from_cycle: float = 0.0) -> void:
 	if frame_source.is_null():
 		sample_rate = roundi(AudioServer.get_mix_rate())
-	reset_tempo(get_cps())
+	reset_tempo(get_cps(), from_cycle)
 	hold_frame = 9223372036854775807
 	_drop_freed_players()
 	if players.is_empty():
@@ -312,11 +317,11 @@ func _drop_freed_players() -> void:
 		if not is_instance_valid(players[i]):
 			players.remove_at(i)
 
-## Cycle at the audio clock, clamped to 0.0; 0.0 while stopped.
+## Cycle at the audio clock, clamped to the cycle it started from; 0.0 while stopped.
 func get_current_cycle() -> float:
 	if not running:
 		return 0.0
-	return maxf(0.0, frame_to_cycle(_now_frame() - origin_frame))
+	return maxf(_start_cycle, frame_to_cycle(_now_frame() - origin_frame))
 
 ## True if all players report the same mixed_frames; warns once if not. Reads under AudioServer.lock().
 func check_drift() -> bool:
