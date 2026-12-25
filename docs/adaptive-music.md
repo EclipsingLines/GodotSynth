@@ -652,11 +652,16 @@ The view asks the game about ten times a second, only while it is visible and th
 godot --headless --path project -s ../tools/cue_render.gd -- res://addons/godot_synth/cue/demo/forest_demo.cue --scenario res://session.json --out res://session.wav
 ```
 
-The panel shows this command with your paths. The dock's timeline cannot open a scenario file.
+After saving, a window shows this command with your paths, to copy. The dock's timeline cannot open a scenario file.
 
 The replay has the same states and stingers on the same beats and bars. The times of the events are rounded to 1/32 of a bar, and of the values a param gets within that only the last is kept. The cue's `when` rules are not written down: they act again as the params move.
 
-A session is one run of the player: `play()` starts a new one, and after `stop()` the last run can still be saved. It starts where `play()` did, if the view saw the music soon enough. A cue keeps only its latest calls (`CueConductor.log_limit`), so with a param written on every frame, opening the view late gives a session from that moment on. It also starts later after a change of cue, after a time with the view hidden in which much happened, or in a run too long to render at once (about six minutes). The scenario then has a `from` position, and the message says which bar it is. A session that starts part way is close but not exact: layers, long notes and the "for" of a rule start as with [`play_from()`](#saving-and-resuming-the-music).
+A session is one run of the player: `play()` starts a new one, and after `stop()` the last run can still be saved. It starts where `play()` or `play_from()` did, if the view saw the music soon enough. A cue keeps only its latest calls (`CueConductor.log_limit`), so with a param written on every frame, opening the view a few seconds late gives a session from then on. Once the view watches, the run is kept:
+
+- up to about six minutes, the longest that can be rendered at once (longer at a slower tempo);
+- up to 60,000 events. A param counts at most 32 times a bar, so at 120 BPM ten params written on every frame still fit into six minutes; with more, the start goes earlier.
+
+The session also starts later after a change of cue, or after a time with the view hidden in which much happened. It then has a `from` position, and the message says which bar it starts at and why. Such a session is close but not exact: long notes, stingers asked for before that bar and the "for" of a rule start as with [`play_from()`](#saving-and-resuming-the-music). The view waits for a moment with no outro, fade or waiting switch to take that position, at most 16 bars; a session that had to start inside one can switch a bar late.
 
 A scenario cannot say these, and the message names those it saw:
 

@@ -266,7 +266,7 @@ static func _session(player: CuePlayer, path: String) -> bool:
 		recorders[id] = Recorder.new()
 	var recorder: Recorder = recorders[id]
 	recorder.update(player)
-	var reply := recorder.session()
+	var reply := recorder.session(player)
 	reply["player"] = path
 	_send("session", reply)
 	return not reply.has("error")

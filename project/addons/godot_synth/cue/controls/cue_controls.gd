@@ -152,6 +152,11 @@ func set_update(shown: bool, ready_to_play: bool = true) -> void:
 	update_button.disabled = not ready_to_play
 
 
+## Forgets which sliders are held, for when they are taken from the hand without drag_ended.
+func end_drags() -> void:
+	_dragged.clear()
+
+
 ## Makes the buttons and sliders from the target. While the names and ranges stay the same they
 ## are kept, so that an update does not move the keyboard focus.
 func rebuild() -> void:

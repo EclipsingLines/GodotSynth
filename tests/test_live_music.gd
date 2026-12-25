@@ -12,6 +12,7 @@ const Recorder = preload("res://addons/godot_synth/live/synth_live_recorder.gd")
 const View = preload("res://addons/godot_synth/live/synth_live_music_view.gd")
 const Renderer = preload("res://addons/godot_synth/cue/cue_renderer.gd")
 const Catalog = preload("res://addons/godot_synth/cue/cue_catalog.gd")
+const EditorPanel = preload("res://addons/godot_synth/cue/editor/cue_editor_panel.gd")
 const RATE := 44100
 const STEP := 1470   # a frame of a game at 30 fps
 
@@ -89,7 +90,7 @@ func _initialize() -> void:
 
 func _process(delta: float) -> bool:
 	_wall += delta
-	if _wall > 250.0:
+	if _wall > 350.0:
 		check("test finished in time", false, "timeout")
 		quit(1)
 		return true
@@ -117,6 +118,19 @@ func _run() -> void:
 	test_session_late()
 	test_session_play_from()
 	test_session_long()
+	await test_frame_end()
+	test_heard_state()
+	test_outro_and_pause()
+	test_drag_at_a_breakpoint()
+	test_views_and_link()
+	test_session_every_frame()
+	test_session_full()
+	test_session_cue_changed()
+	test_session_seed_tempo_state()
+	test_session_play_from_data()
+	test_session_rules_and_tape()
+	test_session_late_in_outro()
+	test_message()
 	await test_over_the_debugger()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
 	quit(0 if failures.is_empty() else 1)
@@ -169,7 +183,7 @@ func fresh(sessions: Array[int] = [0]) -> void:
 	view.poll()
 	view._choice = []
 	view._drop_shown()
-	view.notice.visible = false
+	view.notice.text = ""
 	link.sessions = sessions
 	link.breaked = []
 	link.deliver = true
@@ -431,7 +445,7 @@ func test_thinning() -> void:
 			poll()
 	var last := cp.get_param("heat")
 	poll()
-	var session: Dictionary = Music.state().recorders[cp.get_instance_id()].session()
+	var session: Dictionary = Music.state().recorders[cp.get_instance_id()].session(cp)
 	var events: Array = session["scenario"]["events"]
 	var heat := events.filter(func(e: Dictionary) -> bool: return e.get("set_param") == "heat")
 	check("a param set every frame is thinned", heat.size() <= 4 * 32 + 2 and heat.size() > 64, "%d of %d" % [heat.size(), frames])
@@ -547,7 +561,7 @@ func test_session() -> void:
 	check("a run from its start has no from", not scenario.has("from") and scenario["duration_cycles"] >= 21.0, str(scenario.keys()))
 	var again := rendered(path, CUE)
 	check("replayed: the same states at the same bars", same(live, again, 22.0), "%s %s" % [live, again])
-	check("the message has the command", view.notice.text.contains("tools/cue_render.gd -- <cue file> --scenario " + path)
+	check("the message has the command", view.notice.text.contains("tools/cue_render.gd -- \"<cue file>\" --scenario \"%s\"" % path)
 			and view.notice.text.contains("loaded from text"), view.notice.text)
 
 	cp.set_tempo(200.0)
@@ -559,7 +573,7 @@ func test_session() -> void:
 			view.notice.text)
 	cp.stop()
 	poll()
-	check("a stopped run can still be saved", Music.state().recorders[cp.get_instance_id()].session().has("scenario"))
+	check("a stopped run can still be saved", Music.state().recorders[cp.get_instance_id()].session(cp).has("scenario"))
 	drop(cp)
 
 
@@ -581,10 +595,12 @@ func test_session_late() -> void:
 	var path := save("late")
 	var scenario: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
 	var from: Dictionary = scenario.get("from", {})
-	check("it starts from a position", float(from.get("position", 0.0)) >= 7.0, str(from))
+	check("it starts from a position", float(from.get("position", 0.0)) >= 7.0 and float(from.get("position", 0.0)) < 11.0, str(from))
 	var again := rendered(path, CUE)
-	check("replayed from there: the same states at the same bars", same(live, again, 20.0), "%s %s" % [live, again])
-	check("the message says where it starts", view.notice.text.contains("It starts at bar 8") and view.notice.text.contains("not watching"),
+	var after := func(e: Array) -> bool: return float(e[1]) >= float(from.get("position", 0.0))
+	check("replayed from there: the same states at the same bars", same(live.filter(after), again.filter(after), 20.0),
+			"%s %s" % [live, again])
+	check("the message says where it starts", view.notice.text.contains("It starts at bar ") and view.notice.text.contains("not watching"),
 			view.notice.text)
 
 	# The log drops while nobody watches: the session starts anew.
@@ -622,9 +638,309 @@ func test_session_long() -> void:
 	var recorder: Recorder = Music.state().recorders[cp.get_instance_id()]
 	check("positions are taken on the way", recorder.checkpoints.size() >= 3, str(recorder.checkpoints.size()))
 	recorder._min_bpm = 8.0   # 370 s are then 12 bars
-	var session := recorder.session()
+	var session := recorder.session(cp)
 	check("a long run gives its last part", float(session["scenario"].get("from", {}).get("position", 0.0)) >= 8.0
 			and session["bars"] <= 17.0 and str(session["notes"]).contains("last part"), str(session["scenario"]) + str(session["notes"]))
+	drop(cp)
+
+
+# --- what a player of the game would notice --------------------------------------------------
+
+func events_of(cp: CuePlayer) -> Dictionary:
+	return Music.state().recorders[cp.get_instance_id()].session(cp)
+
+
+func saved(name: String) -> Dictionary:
+	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(save(name)))
+	return data if data is Dictionary else {}
+
+
+# As the game runs: commands are acted on when the frame is over, in their order.
+func test_frame_end() -> void:
+	fresh()
+	var cp := make(CUE)
+	poll()
+	poll()
+	Music.state().immediate = false
+	view.target.set_param("heat", 0.6)
+	view.target.stop()
+	view._ask("play", "", 0.0)
+	view.target.set_param("heat", 0.3)
+	check("nothing happens in the middle of a frame", cp.is_playing() and cp.get_param("heat") < 0.2, str(cp.get_param("heat")))
+	await process_frame
+	check("then the commands are done, in their order", cp.is_playing() and is_equal_approx(cp.get_param("heat"), 0.3), str(cp.get_param("heat")))
+	view.target.set_state("boss")
+	drop(cp)
+	await process_frame
+	check("a player freed before the frame ended", true)
+	Music.state().immediate = true
+
+
+func test_heard_state() -> void:
+	fresh()
+	var cp := make(CUE, "Music", false)
+	cp.lookahead = 0.9
+	cp.play()
+	cp._process(0.0)
+	poll()
+	run_for(cp, 0.2)
+	cp.set_state("combat")
+	run_for(cp, 0.3)
+	poll()
+	poll()
+	check("the game has scheduled the switch ahead", cp.get_state() == "combat" and cp.get_heard_cycle() < 1.0,
+			"%s at %f" % [cp.get_state(), cp.get_heard_cycle()])
+	check("the view shows the state that is heard", view.info_label.text.contains("State: calm")
+			and view.pending_label.text.begins_with("combat in "), view.info_label.text + " / " + view.pending_label.text)
+	drop(cp)
+
+
+func test_outro_and_pause() -> void:
+	fresh()
+	var cp := make(CUE)
+	poll()
+	cp.set_state("combat")
+	run_for(cp, 3.2)
+	cp.set_state("boss")   # on beat, after combat's outro of a bar
+	run_for(cp, 0.5)
+	poll()
+	poll()
+	check("the outro is shown", view.info_label.text.contains("State: combat (outro)"), view.info_label.text)
+	paused = true
+	poll()
+	var at := view.target.get_position_cycles()
+	view.target.received_usec -= 300000
+	check("a paused player is told and stands", view.info_label.text.contains("Paused")
+			and view.target.get_position_cycles() == at, view.info_label.text)
+	paused = false
+	drop(cp)
+
+
+func test_drag_at_a_breakpoint() -> void:
+	fresh()
+	var cp := make(CUE)
+	poll()
+	poll()
+	var slider: HSlider = view.controls.param_sliders["heat"]
+	slider.drag_started.emit()
+	slider.value = 0.5
+	link.breaked = [0]
+	poll()
+	link.breaked = []
+	cp.set_param("heat", 0.05)
+	view._sessions[0]["sent"] = -1
+	poll()
+	poll()
+	view.controls.refresh()
+	check("a slider held at a breakpoint follows the game again", is_equal_approx(slider.value, 0.05), str(slider.value))
+	drop(cp)
+
+
+func test_views_and_link() -> void:
+	var panel := EditorPanel.new()
+	panel.recovery_dir = "user://live_music_recovery"
+	root.add_child(panel)
+	var one := Control.new()
+	var other := Control.new()
+	var first := panel.set_alternate("Timeline", one)
+	var second := panel.set_alternate("Game", other)
+	first.button_pressed = true
+	second.button_pressed = true
+	check("one view at a time", other.visible and not one.visible and not first.button_pressed)
+	second.button_pressed = false
+	check("and back to the text", not other.visible and not one.visible)
+	panel.free()
+	fresh()
+	view.set_link(null)
+	link.sent.clear()
+	view.poll()
+	check("a link that was taken away is let go", not link.music_received.is_connected(view.receive)
+			and link.sent.is_empty() and status() == View.NO_GAME, status())
+	view.set_link(link)
+
+
+const THREE := """tempo 120
+param a 0..1 = 0
+param b 0..1 = 0
+param c 0..1 = 0
+state calm:
+  note("48").s("pad").slow(2)
+"""
+
+
+# Three params on every frame for `seconds`, watched from play().
+func write_params(cp: CuePlayer, seconds: float) -> void:
+	var frame := 0
+	while clock < 1000 + roundi(seconds * RATE):
+		clock += 735
+		cp.set_param("a", 0.5 + 0.4 * sin(frame * 0.1))
+		cp.set_param("b", 0.5 + 0.4 * sin(frame * 0.13))
+		cp.set_param("c", 0.5 + 0.4 * sin(frame * 0.17))
+		cp._process(0.0)
+		frame += 1
+		if frame % 6 == 0:
+			view.poll()
+
+
+func test_session_every_frame() -> void:
+	fresh()
+	var cp := make(THREE)
+	poll()
+	write_params(cp, 160.0)
+	var session := events_of(cp)
+	check("params on every frame for 160 s keep the start", not session["scenario"].has("from") and session["bars"] >= 79.0,
+			"bars %s, %d events, %s" % [session["bars"], session["events"], session["notes"]])
+	var recorder: Recorder = Music.state().recorders[cp.get_instance_id()]
+	check("and are kept thinned", recorder.events.size() <= 3 * 32 * 81, str(recorder.events.size()))
+	drop(cp)
+
+
+func test_session_full() -> void:
+	fresh()
+	var cp := make(THREE)
+	poll()
+	Music.state().recorders[cp.get_instance_id()].max_events = 1000
+	write_params(cp, 60.0)
+	var recorder: Recorder = Music.state().recorders[cp.get_instance_id()]
+	var session := events_of(cp)
+	check("what is kept is bounded", recorder.events.size() <= 1000, str(recorder.events.size()))
+	check("a start that had to go is said to be gone, and why", session["scenario"].has("from")
+			and str(session["notes"]).contains("too many"), str(session["notes"]))
+	drop(cp)
+
+
+func test_session_cue_changed() -> void:
+	var other := CUE.replace("note", "n").replace("tempo 240", "tempo 240 ")
+	for how: String in ["change_source", "reload_source"]:
+		fresh()
+		var cp := make(CUE)
+		poll()
+		cp.set_state("boss")
+		play_and_watch(cp, 2.0, [])
+		if how == "change_source":
+			cp.change_source(CUE + "// another\n")
+		else:
+			cp.reload_source(CUE + "// another\n")
+		play_and_watch(cp, 7.0, [])
+		check("%s: the new cue plays" % how, cp._deck.source.ends_with("// another\n"))
+		saved("changed")
+		check("%s is named" % how, view.notice.text.contains("cue changed"), view.notice.text)
+		drop(cp)
+
+
+func test_session_seed_tempo_state() -> void:
+	const BIG := 7364529176354412377
+	fresh()
+	var cp := make(CUE, "Music", false)
+	cp.override_seed = true
+	cp.seed_override = BIG
+	cp.load_source(CUE)
+	cp.transport.frame_source = _clock
+	cp._music.mix_times_source = func() -> Vector2: return Vector2.ZERO
+	cp._music.ticks_source = func() -> int: return 1_000_000 + roundi(clock * 1000000.0 / RATE)
+	cp._music.latency_source = func() -> float: return 0.0
+	cp.set("state", "boss")
+	cp.set_tempo(200.0)
+	cp.play()
+	cp._process(0.0)
+	poll()
+	var live := play_and_watch(cp, 6.0, [[1.5, func() -> void: cp.set_state("combat")]])
+	var from: Dictionary = saved("seed").get("from", {})
+	check("a large seed is written as text", from.get("seed") is String and from.get("seed") == str(BIG), str(from.get("seed")))
+	check("the tempo set before play()", from.get("tempo") == 200.0, str(from))
+	check("the state the run started in", from.get("state") == "boss", str(from))
+	var again := rendered("user://live_music_seed.json", CUE)
+	check("such a session renders, the same", same(live, again, cp.get_heard_cycle()), "%s %s" % [live, again])
+	drop(cp)
+
+
+func render_of(path: String) -> Dictionary:
+	return Renderer.render(CUE, JSON.parse_string(FileAccess.get_file_as_string(path)), Catalog.load_project())
+
+
+func test_session_play_from_data() -> void:
+	# A layer that only its margin holds on.
+	fresh()
+	var cp := make(CUE)
+	cp.set_param("heat", 0.7)
+	run_for(cp, 2.0)
+	cp.set_param("heat", 0.45)
+	run_for(cp, 1.5)
+	var data := cp.get_position_data()
+	check("the position has the layer", data.get("layers") == ["calm#drums"], str(data))
+	cp.stop()
+	cp.play_from(data)
+	cp._process(0.0)
+	poll()
+	play_and_watch(cp, 4.0, [])
+	var from: Dictionary = saved("layer").get("from", {})
+	var drums: int = render_of("user://live_music_layer.json")["events"].filter(func(e: Dictionary) -> bool:
+		return e.get("type") == "note" and str(e.get("track")).begins_with("calm#drums/")).size()
+	check("play_from: the layers that are on are in the session", from.get("layers") == ["calm#drums"] and drums >= 4,
+			"%s, %d drum notes" % [from, drums])
+	drop(cp)
+
+	# A switch that waits for a later bar than the next.
+	fresh()
+	cp = make(CUE, "Music", false)
+	cp.play_from({"state": "boss", "position": 3.87, "to": "calm", "switch": 5.0})
+	cp._process(0.0)
+	poll()
+	var live := play_and_watch(cp, 5.0, [])
+	saved("waiting")
+	var again := rendered("user://live_music_waiting.json", CUE)
+	check("play_from: a waiting switch comes at its bar", live == [["switch", 5.0, "boss", "calm"]] and same(live, again, 7.0),
+			"%s %s" % [live, again])
+	drop(cp)
+
+
+func test_session_rules_and_tape() -> void:
+	fresh()
+	var cp := make(CUE)
+	poll()
+	var live := play_and_watch(cp, 6.0, [[0.5, func() -> void: cp.set_param("danger", 0.9)]])
+	var events: Array = events_of(cp)["scenario"]["events"]
+	check("a rule's switch is left to the rule", live.size() == 1
+			and not events.any(func(e: Dictionary) -> bool: return e.has("set_state")), "%s %s" % [live, events])
+	cp.tape_stop(2.0)
+	play_and_watch(cp, 6.5, [])
+	saved("tape")
+	check("tape_stop() is named", view.notice.text.contains("tape_stop()"), view.notice.text)
+	drop(cp)
+
+
+# First watched while an outro plays: the session starts after it.
+func test_session_late_in_outro() -> void:
+	fresh()
+	var cp := make(CUE)
+	cp.conductor.log_limit = 8
+	var script: Array = [[0.2, func() -> void: cp.set_state("combat")]]
+	for i: int in 30:
+		script.append([0.3 + 0.1 * i, func() -> void: cp.set_param("heat", 0.1 + 0.001 * i)])
+	script.append([3.5, func() -> void: cp.set_state("boss")])
+	play_and_watch(cp, 3.9, script, false)
+	poll()
+	check("the first look is during an outro", cp.get_section() == "outro" and cp.conductor.get_log_dropped() > 0, cp.get_section())
+	var live := play_and_watch(cp, 9.0, [[6.5, func() -> void: cp.set_state("calm")]])
+	var from: Dictionary = saved("outro").get("from", {})
+	check("no position is taken in an outro", from.get("state") == "boss", str(from))
+	var again := rendered("user://live_music_outro.json", CUE)
+	var after := func(e: Array) -> bool: return float(e[1]) >= float(from.get("position", 0.0))
+	check("and the rest replays the same", same(live.filter(after), again.filter(after), 9.0), "%s %s" % [live, again])
+	drop(cp)
+
+
+func test_message() -> void:
+	fresh()
+	var cp := make(CUE)
+	poll()
+	poll()
+	run_for(cp, 1.0)
+	poll()
+	var height := view.get_combined_minimum_size().y
+	saved("message")
+	check("the message takes no room from the controls", view.notice.get_window() != root
+			and view.get_combined_minimum_size().y == height, "%f %f" % [height, view.get_combined_minimum_size().y])
 	drop(cp)
 
 

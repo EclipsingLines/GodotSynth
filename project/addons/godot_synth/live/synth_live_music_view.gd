@@ -28,7 +28,9 @@ var save_button: Button
 var status_label: Label
 var info_label: Label
 var pending_label: Label
-var notice: RichTextLabel
+## What a save said, with the command to copy.
+var notice: TextEdit
+var notice_dialog: AcceptDialog
 var file_dialog: FileDialog
 
 var _link: Object
@@ -61,12 +63,15 @@ func _init() -> void:
 	status_label = _make_label()
 	info_label = _make_label()
 	pending_label = _make_label()
-	notice = RichTextLabel.new()
-	notice.selection_enabled = true
-	notice.context_menu_enabled = true
-	notice.custom_minimum_size.y = 72.0
-	notice.visible = false
-	add_child(notice)
+	# A window of its own: in the bottom panel a box here would push the controls out of sight.
+	notice_dialog = AcceptDialog.new()
+	notice_dialog.title = "Save session"
+	notice = TextEdit.new()
+	notice.editable = false
+	notice.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	notice.custom_minimum_size = Vector2(520.0, 180.0)
+	notice_dialog.add_child(notice)
+	add_child(notice_dialog)
 	controls = Controls.new()
 	controls.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	controls.volume_slider.get_parent().visible = false   # the game's volume is the game's
@@ -173,7 +178,7 @@ func save_to(path: String) -> bool:
 	file.close()
 	var cue: String = _session["cue"] if not (_session["cue"] as String).is_empty() else "<cue file>"
 	var lines := PackedStringArray(["Saved %s (bars: %d, events: %d). To hear it again:" % [path, int(_session["bars"]), int(_session["events"])],
-			"godot --headless --path project -s ../tools/cue_render.gd -- %s --scenario %s --out res://session.wav" % [cue, path]])
+			"godot --headless --path project -s ../tools/cue_render.gd -- \"%s\" --scenario \"%s\" --out \"res://session.wav\"" % [cue, path]])
 	lines.append_array(PackedStringArray(_session["notes"]))
 	_tell("\n".join(lines))
 	return true
@@ -336,6 +341,8 @@ func _show() -> void:
 	var id := _shown_session()
 	var breaked: bool = id >= 0 and _link.is_breaked(id)
 	target.frozen = breaked
+	if breaked:
+		controls.end_drags()   # a slider that cannot be edited gets no drag_ended
 	var status := ""
 	if id < 0:
 		status = NO_GAME
@@ -387,15 +394,15 @@ func _show_pending() -> void:
 
 func _tell(text: String) -> void:
 	notice.text = text
-	notice.tooltip_text = text
-	notice.visible = true
+	if is_inside_tree() and DisplayServer.get_name() != "headless":
+		notice_dialog.popup_centered()
 
 
 func _apply_theme() -> void:
 	if has_theme_color("accent_color", "Editor"):
 		pending_label.add_theme_color_override("font_color", get_theme_color("accent_color", "Editor"))
 	custom_minimum_size.x = 200.0 * get_theme_default_base_scale()
-	notice.custom_minimum_size.y = 72.0 * get_theme_default_base_scale()
+	notice.custom_minimum_size = Vector2(520.0, 180.0) * get_theme_default_base_scale()
 
 
 func _make_label() -> Label:

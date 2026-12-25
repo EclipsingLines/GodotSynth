@@ -35,6 +35,9 @@ var log_seen: int = 0
 var announce: Array[Dictionary] = []
 ## The cycle the music started on: 0 but after [method CuePlayer.play_from].
 var from_cycle: float = 0.0
+## What the run was started with by [method CuePlayer.play_from], as CueResume.read() returns it,
+## {} for play() and a change of cue. The editor's session recorder reads it.
+var start_data: Dictionary = {}
 ## The cue's source text.
 var source: String = ""
 ## The file it came from, "" for text given by the game.
@@ -93,6 +96,7 @@ func nodes() -> Array:
 func rewind() -> void:
 	log_seen = 0
 	from_cycle = 0.0
+	start_data = {}
 	made_to = 0.0
 	cap = INF
 	end_frame = -1

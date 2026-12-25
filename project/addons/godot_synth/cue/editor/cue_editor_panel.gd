@@ -72,7 +72,7 @@ static func new_recovery_dir() -> String:
 
 func _init() -> void:
 	custom_minimum_size.y = 320.0
-	var top := HBoxContainer.new()
+	var top := HFlowContainer.new()   # wraps in a narrow dock
 	add_child(top)
 	_make_button(top, "New", _ask_new_file)
 	_make_button(top, "Open", _ask_open_file)
@@ -80,6 +80,7 @@ func _init() -> void:
 	_find_button = _make_button(top, "Find", _open_find)
 	tabs = TabBar.new()
 	tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tabs.custom_minimum_size.x = 120.0
 	tabs.tab_close_display_policy = TabBar.CLOSE_BUTTON_SHOW_ACTIVE_ONLY
 	tabs.tab_changed.connect(_on_tab_changed)
 	tabs.tab_close_pressed.connect(request_close)
