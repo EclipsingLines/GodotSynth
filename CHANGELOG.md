@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- MIDI import: **Import MIDI...** in the **Cue** dock and `tools/cue_import_midi.gd` turn a `.mid` from a DAW into a readable `.cue` with the same notes: a state per marker, a line per voice and drum, instruments chosen by track, and a clear refusal for music that is not on a grid. `CueMidiImport` and `SynthMidiReader` do it from a script. See [Import a MIDI file](docs/midi.md#import-a-midi-file-as-a-cue) (`tests/test_midi_import.gd`).
 - An effect rack in the inspector: the effects of an `EffectChain` show as cards in signal order, with sliders for their parameters, a bypass switch, drag or arrows to reorder, a menu (duplicate, reset, remove, open) and **Add effect** by kind. Every change can be undone. See [The effect rack](docs/effects.md#the-effect-rack-in-the-inspector) (`tests/test_effect_rack.gd`).
 - `SynthAudioEffect.enabled`: bypass an effect without removing it. `fx<i>.<param>` still counts it. Saved sounds load and sound as before.
 - `CuePlayer.stutter(bars, into)`: the beat repeat. The whole cue plays one slice over and over for `bars` bars, then goes on where it would have been. Also a `"stutter"` event in a `cue_render` scenario, and part of a session saved from the **Cue** dock. See [Stutter](docs/adaptive-music.md#stutter) (`tests/test_cue_stutter.gd`).
