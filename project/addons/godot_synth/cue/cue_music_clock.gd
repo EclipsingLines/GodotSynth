@@ -112,6 +112,10 @@ func reset() -> void:
 	_steps.clear()
 	forget_mix()
 
+## For a run that starts at [param cycle]: beats and bars are counted from there.
+func start_at(cycle: float, beats: int) -> void:
+	_next_beat = ceili(cycle * float(beats) - _EPS)
+
 ## Goes on with another cue, whose players' clock is [param shift] frames ahead of the one
 ## followed so far: the estimate of the heard frame carries over, the count of beats and the
 ## position start anew. [param windows] are the notes already scheduled for it.

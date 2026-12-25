@@ -58,7 +58,7 @@ On Linux, MIDI needs an ALSA sound device (`/dev/snd`).
 
 ## Adaptive Music
 
-`CuePlayer` plays a text cue whose states, stingers and parameters your game changes while it runs. Start with the [Adaptive Music Quickstart](docs/adaptive-music.md). With the plugin enabled, double-click a `.cue` file to [edit it in Godot](docs/adaptive-music.md#editing-cues-in-godot), with highlighting and errors shown while you type. The game can follow [the music's time](docs/adaptive-music.md#10-the-musics-time-in-your-game): signals on the beat and on notes, judging a press, and showing notes before they sound. To play your own patches in a cue, drop them into the [**Instruments** dock](docs/adaptive-music.md#3-play-your-own-patches).
+`CuePlayer` plays a text cue whose states, stingers and parameters your game changes while it runs. Start with the [Adaptive Music Quickstart](docs/adaptive-music.md). With the plugin enabled, double-click a `.cue` file to [edit it in Godot](docs/adaptive-music.md#editing-cues-in-godot), with highlighting and errors shown while you type. The game can follow [the music's time](docs/adaptive-music.md#10-the-musics-time-in-your-game): signals on the beat and on notes, judging a press, and showing notes before they sound. A save game can [bring the music back where it was](docs/adaptive-music.md#saving-and-resuming-the-music). To play your own patches in a cue, drop them into the [**Instruments** dock](docs/adaptive-music.md#3-play-your-own-patches).
 
 ## Core Components
 

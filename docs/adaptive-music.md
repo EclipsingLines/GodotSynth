@@ -314,6 +314,57 @@ Several statements may name one target; where their dips overlap, the deepest co
 
 Sound effects played with `play_quantized` are not ducked and do not trigger. The demo is `cue/demo/duck_demo.cue`.
 
+## Saving and resuming the music
+
+A save game can bring the music back where it was: the same state, the same bar, the same params and the same random choices, instead of the cue from its start. `get_position_data()` describes what is heard now, and `play_from()` goes on from there. Paste this on a node next to your `CuePlayer`:
+
+```gdscript
+extends Node
+
+const SAVE_PATH := "user://music.json"
+
+@onready var music: CuePlayer = $"../CuePlayer"
+
+func save_music() -> void:
+	var data: Dictionary = music.get_position_data()
+	if data.is_empty():
+		return # not playing
+	var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	if file != null:
+		file.store_string(JSON.stringify(data))
+
+func load_music() -> void:
+	var data: Variant = null
+	if FileAccess.file_exists(SAVE_PATH):
+		data = JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH))
+	# No save, or one from another version of the cue: start from the beginning.
+	if not data is Dictionary or not music.play_from(data, 0.5):
+		music.play()
+```
+
+Load the cue first (`load_assigned()`, `load_cue()` or `autoplay`). The data holds only strings, numbers, arrays and dictionaries, so `var_to_str()` and `ConfigFile` keep it too.
+
+The music starts on the bar line at or before the saved position, so the first thing you hear is a downbeat (in a state entered in the middle of that bar, where it was entered). `beat` and `bar` count on from that number. The second argument of `play_from()` fades in over that many seconds.
+
+You can also write the data yourself. Every key is optional: `music.play_from({"state": "combat", "bar": 8})` plays `combat` as if it had been playing for 8 bars, its intro first. `"params": {"danger": 0.8}` sets params.
+
+The limits:
+
+- Data from a cue whose text has changed since, comments included, is refused. `play_from()` then returns false with a warning and nothing changes. So is data with a wrong value in it.
+- A crossfade or a tempo glide that was under way is over. Stingers, fills and `play_quantized` notes are not restored, and neither is a `change_cue()` that was waiting: save the cue you want to load.
+- Saved during an outro, the state plays its lines to the next switch point and then the outro again. A switch that was waiting is asked for again and comes on the bar it was due (after the replayed outro, for a state with one). One that a `when` rule had waiting is left to the rule.
+- A long note that still sounds at the start, such as a pad in its third bar, is played anew with what is left of its length, so its attack is heard again. Drums are not, nor notes with less than an eighth of a bar left, nor notes that began more than 16 bars back. Echoes and reverb tails begin empty, and so does a duck that was under way.
+- `hold` counts from where the state was entered. The `for` of a `when` rule counts anew.
+- A position is at most 1000000 bars.
+
+To hear what a player heard, give the saved data to the offline renderer as `"from"` in a scenario:
+
+```json
+{"from": {"state": "combat", "bar": 8}, "duration_cycles": 4, "events": [{"at": 2, "set_state": "explore"}]}
+```
+
+`duration_cycles` and `at` count from the bar the render starts on.
+
 ## 3. Play your own patches
 
 A cue can play any sound you have made, not only the built-in instruments.

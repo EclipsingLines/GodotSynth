@@ -204,6 +204,8 @@ const MAX_PREBUFFER_SEC := 10.0
 const MAX_TEMPO_BPM := 1000.0
 ## The most cycles get_upcoming_notes() looks ahead.
 const MAX_UPCOMING_CYCLES := 16.0
+## The longest fade-in of play_from(), in seconds.
+const MAX_FADE_IN_SEC := 60.0
 const _PREBUFFER_STEP_SEC := 0.25
 const _PREBUFFER_WAIT_MSEC := 100   # for the mixer to take events off a full queue
 
@@ -652,11 +654,10 @@ func _build(source: String) -> CueDeck:
 		deck.transport.players.append(deck.clock_player)
 	var tempo: Dictionary = compiled["tempo"]
 	deck.transport.reset_tempo(float(tempo["bpm"]) / 60.0 / float(tempo["beats"]))
-	deck.conductor = CueConductor.new(compiled, catalog, deck.sink, deck.transport.cycle_to_frame, deck.pairs)
-	deck.conductor.rules_enabled = rules_enabled
+	deck.source = source
+	deck.seed = compiled["seed"]
+	deck.conductor = _make_conductor(deck, compiled)
 	if deck.conductor.has_tempo_changes():
-		deck.conductor.set_cps_at = deck.transport.set_cps_at
-		deck.conductor.cps_at = deck.transport.get_cps_at
 		deck.transport.manual_tempo_send = true
 		deck.transport.reset_tempo(deck.conductor.start_bpm() / 60.0 / float(tempo["beats"]))
 	deck.max_cps = CueCost.measure(parsed["ast"])["max_cps"]
@@ -798,12 +799,57 @@ func is_playing() -> bool:
 
 ## Starts the loaded cue from the beginning. Returns false if nothing is loaded or the node is not in the tree.
 func play() -> bool:
+	return _ready_to_play("play") and _start({})
+
+## Where the music is, for a save game: give it to [method play_from] to go on from there. Empty
+## while not playing. It tells what is heard now, not what has been scheduled ahead: the state, the
+## position in bars, the params, the layers that are on, the random seed, the switch that waits, and
+## the tempo and [member key] if the game set them. The values are plain, so JSON, var_to_str() and
+## ConfigFile keep them.
+func get_position_data() -> Dictionary:
+	if not _playing or not is_instance_valid(transport) or conductor == null:
+		return {}
+	var heard := maxf(_deck.from_cycle, _heard())
+	return CueResume.describe(conductor, _deck.source, heard, float(conductor.compiled["tempo"]["bpm"]), key)
+
+## Starts the loaded cue where [param data] of [method get_position_data] says, instead of at its
+## beginning: the same state, bar, params and random choices. It starts on the bar line at or before
+## the saved position, so the first thing heard is a downbeat, and fades in over [param fade_sec]
+## seconds (at most MAX_FADE_IN_SEC). While playing it restarts there, as [method play] does.
+##
+## The data may also be written by hand, every key optional: {"state": "combat", "bar": 8} starts
+## combat as if it had been playing for 8 bars. "params" is {name: value}.
+##
+## Returns false, with a warning and without changing anything, if nothing is loaded, the data is
+## from another cue text, or a value in it is wrong.
+##
+## A crossfade or tempo glide that was under way is over, stingers are not restored, and a state
+## saved during its outro plays its body to the next switch point and then the outro again. A long
+## note that still sounds at the start is started anew with what is left of it (not drums, and none
+## that began more than CueScheduler.HELD_LOOKBACK bars back). The "for" of a rule counts anew.
+func play_from(data: Dictionary, fade_sec: float = 0.0) -> bool:
+	if not _ready_to_play("play_from"):
+		return false
+	if not (fade_sec >= 0.0 and fade_sec <= MAX_FADE_IN_SEC):
+		push_warning("CuePlayer: play_from() fades over 0 to %d seconds, not %s" % [int(MAX_FADE_IN_SEC), fade_sec])
+		return false
+	var from := CueResume.read(data, conductor.compiled, _deck.source, _deck.max_cps, _state_preset)
+	if from.has("error"):
+		push_warning("CuePlayer: play_from(): " + String(from["error"]))
+		return false
+	return _start(from, fade_sec)
+
+func _ready_to_play(what: String) -> bool:
 	if not _loaded or not is_instance_valid(transport) or conductor == null:
-		push_warning("CuePlayer: play() before load")
+		push_warning("CuePlayer: %s() before load" % what)
 		return false
 	if not is_inside_tree():
-		push_warning("CuePlayer: play() requires the node in the scene tree")
+		push_warning("CuePlayer: %s() requires the node in the scene tree" % what)
 		return false
+	return true
+
+# Starts from the beginning, or with `from` of CueResume.read() part way through.
+func _start(from: Dictionary, fade_sec: float = 0.0) -> bool:
 	if _playing:
 		_one_shots.stop()   # what waits for the beat belongs to the run that ends here
 	_drop_changes()
@@ -812,7 +858,15 @@ func play() -> bool:
 	_run += 1
 	_music.reset()
 	_music.start_latency()
-	transport.start()
+	var seed_value: Variant = from.get("seed")
+	_use_seed(_deck.seed if seed_value == null else int(seed_value))
+	var at: float = from.get("at", 0.0)
+	_deck.from_cycle = at
+	_deck.made_to = at
+	_music.start_at(at, conductor.beats_per_bar)
+	if not from.is_empty():
+		_take_tempo_and_key(from)
+	transport.start(at)
 	if not can_process():
 		_set_players_paused(true)   # started under a paused tree: restart_stream() made them run
 	_sink.origin_frame = transport.origin_frame
@@ -820,10 +874,21 @@ func play() -> bool:
 	_sink.skipped_notes = 0
 	_sink.sent_notes = 0
 	_sink.clear_held()
-	conductor.start(_state_preset)
-	conductor.scheduler.on_window = _music.add_window
-	for name: String in _param_presets:
-		conductor.set_param(name, _param_presets[name])
+	if from.is_empty():
+		conductor.start(_state_preset)
+		conductor.scheduler.on_window = _music.add_window
+		for name: String in _param_presets:
+			conductor.set_param(name, _param_presets[name])
+	else:
+		# What the data says wins over what was written while stopped.
+		var params := _param_presets.duplicate()
+		params.merge(from["params"], true)
+		var start: Dictionary = from.duplicate()
+		start["params"] = params
+		conductor.start_at(start)
+		conductor.scheduler.on_window = _music.add_window
+		if fade_sec > 0.0:
+			_deck.fade_in_at_start(roundi(fade_sec * float(transport.sample_rate)))
 	_state_preset = ""
 	_param_presets.clear()
 	_set_at = 0.0
@@ -846,6 +911,34 @@ func _tell_upcoming() -> void:
 	if conductor != null:
 		(conductor.scheduler.controls["read"] as Dictionary).clear()
 	upcoming_notes_changed.emit()
+
+func _take_tempo_and_key(from: Dictionary) -> void:
+	var file_bpm := float(conductor.compiled["tempo"]["bpm"])
+	# Saved data names the tempo only where the game had set one; data by hand leaves it alone.
+	if from["tempo"] > 0.0 or from["saved"]:
+		var bpm: float = from["tempo"] if from["tempo"] > 0.0 else file_bpm
+		conductor.file_bpm = bpm
+		transport.reset_tempo(bpm / 60.0 / float(conductor.beats_per_bar))
+	if from["key"] != null or from["saved"]:
+		key = "" if from["key"] == null else String(from["key"])
+
+# Compiles the cue again for another seed: play_from() plays with that of its data, and the next
+# play() with the loaded one again.
+func _use_seed(seed_value: int) -> void:
+	if int(conductor.compiled["seed"]) == seed_value:
+		return
+	var compiled := CueLib.compile(CueParser.parse(_deck.source)["ast"], seed_value, true)
+	var bpm := conductor.file_bpm
+	_deck.conductor = _make_conductor(_deck, compiled)
+	conductor.file_bpm = bpm
+
+func _make_conductor(deck: CueDeck, compiled: Dictionary) -> CueConductor:
+	var made := CueConductor.new(compiled, catalog, deck.sink, deck.transport.cycle_to_frame, deck.pairs)
+	made.rules_enabled = rules_enabled
+	if made.has_tempo_changes():
+		made.set_cps_at = deck.transport.set_cps_at
+		made.cps_at = deck.transport.get_cps_at
+	return made
 
 # stop() without its signal, for leaving the tree.
 func _halt() -> void:
@@ -1002,7 +1095,7 @@ func get_current_cycle() -> float:
 ## is paused, and is 0 before the first beat is heard and while stopped. For the position the
 ## cue's state and params act on, which runs ahead, see [method get_current_cycle].
 func get_heard_cycle() -> float:
-	return maxf(0.0, _heard())
+	return maxf(_deck.from_cycle, _heard())   # 0 while stopped
 
 ## Where the heard music is within its beat, 0 on the beat up to 1 at the next. 0 while stopped.
 func get_beat_phase() -> float:
@@ -1026,7 +1119,7 @@ func get_time_to_next(quant: String = "beat") -> float:
 		return 0.0
 	var now := _heard()
 	if now == -INF:
-		now = minf(0.0, transport.frame_to_cycle(roundi(_music.raw_frame(transport, calibration_offset_ms))))
+		now = minf(_deck.from_cycle, transport.frame_to_cycle(roundi(_music.raw_frame(transport, calibration_offset_ms))))
 	var index := maxf(0.0, ceilf(now * float(steps) - 1.0e-6))
 	var frames := transport.cycle_to_frame(index / float(steps)) - transport.cycle_to_frame(now)
 	var seconds := float(frames) / float(transport.sample_rate)
@@ -1055,7 +1148,7 @@ func judge(quant: String = "beat", time_usec: int = -1) -> float:
 	if steps == 0:
 		_one_shots.warn_once("judge() needs a grid: \"beat\", \"bar\" or \"beat/N\"")
 	if steps <= 0 or not _playing or not can_process() or not is_instance_valid(transport) \
-			or conductor.get_scheduled_to() <= 0.0:
+			or conductor.get_scheduled_to() <= _deck.from_cycle:
 		return INF
 	return _music.offset_from_grid_ms(transport, calibration_offset_ms, steps,
 			(time_usec if time_usec >= 0 else _music.now_usec()) - roundi(input_offset_ms * 1000.0))
@@ -1095,7 +1188,7 @@ func get_upcoming_notes(instrument: String, cycles: float = 2.0) -> Dictionary:
 
 # The heard position, brought up to date unless paused; -INF before anything is scheduled.
 func _heard() -> float:
-	if not _playing or not is_instance_valid(transport) or conductor.get_scheduled_to() <= 0.0:
+	if not _playing or not is_instance_valid(transport) or conductor.get_scheduled_to() <= _deck.from_cycle:
 		return -INF
 	if can_process():
 		return _music.advance(transport, calibration_offset_ms)
@@ -1235,8 +1328,8 @@ func get_chord(at_cycle: float = NAN) -> PackedInt32Array:
 	return out
 
 func _cycle_or_heard(at_cycle: float) -> float:
-	# Nothing comes before cycle 0: a note in the count-in takes the first key and chord.
-	return maxf(0.0, _heard() if is_nan(at_cycle) else at_cycle)
+	# Nothing comes before the start: a note in the count-in takes the first key and chord.
+	return maxf(_deck.from_cycle, _heard() if is_nan(at_cycle) else at_cycle)
 
 # The parsed scale of get_key(at_cycle), {} without one.
 func _scale_at(at_cycle: float = NAN) -> Dictionary:
@@ -1382,7 +1475,7 @@ func play_quantized(instrument: String, note: int, quant: String = "beat/4", opt
 		if not bool(opts["play_if_later"]):
 			return _refused(result, "not_playing")
 		steps = 0
-	if steps > 0 and conductor.get_scheduled_to() <= 0.0:
+	if steps > 0 and conductor.get_scheduled_to() <= _deck.from_cycle:
 		# The first window, before the grid is used: once the music's first notes are queued, a long
 		# frame can no longer move cycle 0 away from under this note. Past start_delay_sec, so that
 		# cycle 0 is inside the window whatever the lookahead.
