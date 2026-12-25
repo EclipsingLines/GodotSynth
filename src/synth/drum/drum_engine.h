@@ -161,6 +161,8 @@ public:
 
 	void set_model(Model p_model);
 	Model get_model() const { return model; }
+	// The note a model is tuned to.
+	static float get_natural_note(Model p_model);
 
 	void set_mod_update_rate(int p_rate) { mod_update_rate = CLAMP(p_rate, 1, 64); }
 	int get_mod_update_rate() const { return mod_update_rate; }

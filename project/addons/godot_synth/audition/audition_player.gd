@@ -89,16 +89,22 @@ func activate(config: SynthConfiguration) -> void:
 	_config = config
 	# A preset file says which note shows it off.
 	if config != null:
-		last_note = Thumbnail.note_of(config) if config.has_meta("synth_note") else _own_note
+		last_note = Thumbnail.note_of(config) if _has_own_note(config) else _own_note
 	_take_snapshot()
 	state_changed.emit()
+
+
+# Whether the sound says which note plays it: a preset file, or a drum kit, which
+# is silent on other keys.
+static func _has_own_note(config: SynthConfiguration) -> bool:
+	return config.has_meta("synth_note") or config is SynthDrumKitConfiguration
 
 
 # Stops everything and lets go of the sound.
 func clear() -> void:
 	stop_all()
 	_unwatch()
-	if _config != null and not _config.has_meta("synth_note"):
+	if _config != null and not _has_own_note(_config):
 		_own_note = last_note
 	_config = null
 	_controls.clear()
@@ -291,6 +297,14 @@ static func gate_times(config: SynthConfiguration) -> Vector2:
 		for layer: SynthLayer in layered.layers:
 			if layer != null and layer.configuration != null:
 				longest = longest.max(gate_times(layer.configuration))
+		if longest != Vector2.ZERO:
+			return longest
+	var kit := config as SynthDrumKitConfiguration
+	if kit != null:
+		var longest := Vector2.ZERO
+		for piece: SynthDrumKitPiece in kit.pieces:
+			if piece != null and piece.configuration != null:
+				longest = longest.max(gate_times(piece.configuration))
 		if longest != Vector2.ZERO:
 			return longest
 	var envelope := _envelope(config)

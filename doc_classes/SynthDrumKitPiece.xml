@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthDrumKitPiece" inherits="Resource" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		One drum of a [SynthDrumKitConfiguration]: a sound and the note that plays it.
+	</brief_description>
+	<description>
+		A change to a piece reaches voices made afterwards, as a change to any configuration does. [member volume_db] and [member pan] also have names that sounding notes follow: [code]piece&lt;i&gt;.volume[/code] and [code]piece&lt;i&gt;.pan[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_sounding_note" qualifiers="const">
+			<return type="float" />
+			<description>
+				The note the sound is played at: [member play_note], or with -1 the sound's [code]synth_note[/code] metadata, else the natural note of its drum model, else [member key].
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="choke_group" type="int" setter="set_choke_group" getter="get_choke_group" default="0">
+			0 for none, 1 to 16 for a group. A new hit of a group fades out what earlier hits still play of it, this piece's own last hit too.
+		</member>
+		<member name="configuration" type="SynthConfiguration" setter="set_configuration" getter="get_configuration">
+			The sound: a drum, sample, virtual analog, resonator or formant configuration. A [SynthLayeredConfiguration] and a [SynthDrumKitConfiguration] are refused.
+		</member>
+		<member name="enabled" type="bool" setter="set_enabled" getter="is_enabled" default="true">
+			A disabled piece plays nothing.
+		</member>
+		<member name="key" type="int" setter="set_key" getter="get_key" default="36">
+			The MIDI note that plays the piece, 0 to 127. It plays on this key only.
+		</member>
+		<member name="pan" type="float" setter="set_pan" getter="get_pan" default="0.5">
+			0 left, 0.5 centre, 1 right, with equal power. A piece in the centre is as loud as its sound alone.
+		</member>
+		<member name="play_note" type="int" setter="set_play_note" getter="get_play_note" default="-1">
+			The note the sound is played at, or -1 for its own: see [method get_sounding_note].
+		</member>
+		<member name="volume_db" type="float" setter="set_volume_db" getter="get_volume_db" default="0.0">
+			Level of the piece, -80 (silent) to 24. The [code]headroom_db[/code] of its sound does not count.
+		</member>
+	</members>
+</class>
