@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An effect rack in the inspector: the effects of an `EffectChain` show as cards in signal order, with sliders for their parameters, a bypass switch, drag or arrows to reorder, a menu (duplicate, reset, remove, open) and **Add effect** by kind. Every change can be undone. See [The effect rack](docs/effects.md#the-effect-rack-in-the-inspector) (`tests/test_effect_rack.gd`).
+- `SynthAudioEffect.enabled`: bypass an effect without removing it. `fx<i>.<param>` still counts it. Saved sounds load and sound as before.
 - Drum kits: `SynthDrumKitConfiguration` plays a whole kit as one sound, the note picking the drum. Each `SynthDrumKitPiece` has its key, level and pan, and choke groups let a closed hat cut the open one, on the exact sample. `presets/drums/drum_kit.tres` is a kit on the General MIDI keys.
 - `CuePlayer.tape_stop(seconds)`: the music winds down like a record that is switched off, then the player stops and emits `tape_stopped`.
 - `stop B` on a cue `transition`: the old state winds down over the last `B` bars before the switch, and the new one starts at full speed.
