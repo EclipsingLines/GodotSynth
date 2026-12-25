@@ -160,6 +160,12 @@ float EffectChain::process_sample(const float &sample, const Ref<SynthNoteContex
 		return sample;
 	}
 	float processed_sample = sample;
+	if (input_altered) {
+		float unused = 0.0f;
+		if (!alter_input(processed_sample, unused)) {
+			return processed_sample;
+		}
+	}
 	uint32_t *peaks = stage_peaks.data();
 	record_peak(peaks[0], processed_sample);
 	for (size_t i = 0; i < count; i++) {
@@ -228,6 +234,9 @@ void EffectChain::process_stereo(float &left, float &right, const Ref<SynthNoteC
 	if (effect_ptrs.empty()) {
 		return;
 	}
+	if (input_altered && !alter_input(left, right)) {
+		return;
+	}
 	uint32_t *peaks = stage_peaks.data();
 	record_peak(peaks[0], left);
 	record_peak(peaks[0], right);
@@ -287,6 +296,10 @@ void EffectChain::reset() {
 }
 
 void EffectChain::reset_for_seed() {
+	// Not while a choked hit is still fading through the effects: that would click.
+	if (has_input_tail()) {
+		return;
+	}
 	for (SynthAudioEffect *effect : effect_ptrs) {
 		effect->reset_for_seed();
 	}
@@ -298,7 +311,33 @@ void EffectChain::reset_for_seed() {
 	clear_stage_peaks();
 }
 
+void EffectChain::reserve_input_tail(int p_samples) {
+	if ((int)tail_left.size() < p_samples) {
+		tail_left.resize(p_samples, 0.0f);
+		tail_right.resize(p_samples, 0.0f);
+	}
+}
+
+void EffectChain::add_input_tail(const float *p_left, const float *p_right, int p_samples) {
+	// What is still waiting moves to the front.
+	const int waiting = tail_end - tail_at;
+	for (int i = 0; i < (int)tail_left.size(); i++) {
+		tail_left[i] = i < waiting ? tail_left[tail_at + i] : 0.0f;
+		tail_right[i] = i < waiting ? tail_right[tail_at + i] : 0.0f;
+	}
+	const int count = MIN(p_samples, (int)tail_left.size());
+	for (int i = 0; i < count; i++) {
+		tail_left[i] += p_left[i];
+		tail_right[i] += p_right[i];
+	}
+	tail_at = 0;
+	tail_end = MAX(waiting, count);
+	update_input_altered();
+}
+
 void EffectChain::reset_realtime() {
+	tail_at = tail_end = 0;
+	update_input_altered();
 	for (SynthAudioEffect *effect : effect_ptrs) {
 		effect->reset();
 	}

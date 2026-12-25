@@ -268,6 +268,8 @@ func _take(entry: Entry, resource: Resource) -> void:
 		entry.note = roundi(recipe.note)
 	else:
 		var note: Variant = resource.get_meta("synth_note", 60)
+		if resource is SynthDrumKitConfiguration:
+			note = preload("res://addons/godot_synth/thumbnails/sound_thumbnail.gd").note_of(resource)
 		if note is int or note is float:
 			entry.note = clampi(int(note), 0, 127)
 

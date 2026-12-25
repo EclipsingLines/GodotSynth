@@ -11,6 +11,8 @@ const RATE := 44100.0
 const MAX_STEPS := 60000
 ## As many layers as play (SynthLayeredConfiguration).
 const MAX_LAYERS := 4
+## As many pieces as play (SynthDrumKitConfiguration).
+const MAX_PIECES := 32
 
 
 ## The parameters that have a source and are heard when this note plays:
@@ -24,6 +26,9 @@ static func collect(config: SynthConfiguration, note: float, velocity: float,
 	var layered := config as SynthLayeredConfiguration
 	if layered != null:
 		_add_layers(layered, note, velocity, found, skipped)
+	var kit := config as SynthDrumKitConfiguration
+	if kit != null:
+		_add_pieces(kit, note, found, skipped)
 	# Only the whole sound's master chain runs: those of layers are ignored.
 	var first_master := found.size()
 	_add_chain(config.master_effect_chain, "master", 0.0, found, skipped)
@@ -104,6 +109,21 @@ static func _read(found: Array[Dictionary], traces: Array[Dictionary], master: b
 		if wanted:
 			point += 1
 		index += 1
+
+
+# The pieces of the note's key.
+static func _add_pieces(config: SynthDrumKitConfiguration, note: float,
+		found: Array[Dictionary], skipped: PackedStringArray) -> void:
+	var key := floori(note + 0.5)
+	var index := 0
+	for piece: SynthDrumKitPiece in config.pieces.slice(0, MAX_PIECES):
+		var prefix := "piece%d." % index
+		index += 1
+		if piece == null or not piece.enabled or piece.configuration == null or piece.key != key:
+			continue
+		var semitones := piece.get_sounding_note() - piece.key
+		_add(piece.configuration.get_parameters(), prefix, semitones, found, skipped)
+		_add_chain(piece.configuration.effect_chain, prefix + "fx", semitones, found, skipped)
 
 
 static func _add_layers(config: SynthLayeredConfiguration, note: float, velocity: float,

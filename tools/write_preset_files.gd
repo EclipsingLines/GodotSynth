@@ -62,6 +62,27 @@ const LAYERED := {
 	"bell_string": ["struck", 60, 9.2, ["struck", "bell", "plucked", "layered"]],
 }
 
+# The drum kit, put together from the drum files written above.
+# name: [folder, suggested note, headroom_db, tags]. The headroom is the kick's,
+# so that the kick is as loud as alone.
+const KITS := {
+	"drum_kit": ["drums", 36, 7.5, ["drums", "kit", "layered"]],
+}
+# [key, file, level against the kick in dB, pan, choke group, note to play]
+const KIT_PIECES := [
+	[36, "kick_punch", 0.0, 0.5, 0, -1],
+	[37, "rimshot", -5.0, 0.44, 0, -1],
+	[38, "snare_tight", -1.0, 0.5, 0, -1],
+	[39, "clap", -3.0, 0.56, 0, -1],
+	[42, "closed_hat", -7.0, 0.62, 1, -1],
+	[45, "tom", -3.0, 0.36, 0, 41],
+	[46, "open_hat", -7.0, 0.62, 1, -1],
+	[47, "tom", -3.0, 0.5, 0, 45],
+	[49, "cymbal", -6.0, 0.34, 0, -1],
+	[50, "tom", -3.0, 0.64, 0, 50],
+	[56, "cowbell", -7.0, 0.68, 0, -1],
+]
+
 # An oscillator into a SynthStringResonator, put together here too.
 # name: [folder, suggested note, headroom_db, tags].
 const STRINGS := {
@@ -98,6 +119,8 @@ func _run() -> void:
 		failed += 0 if _save(_string(name), name, STRINGS[name]) else 1
 	for name: String in TWO_OSCILLATORS:
 		failed += 0 if _save(_two_oscillators(name), name, TWO_OSCILLATORS[name]) else 1
+	for name: String in KITS:
+		failed += 0 if _write_kit(name) else 1
 	print("PRESETS WRITTEN" if failed == 0 else "PRESETS FAILED: %d" % failed)
 	get_tree().quit(1 if failed > 0 else 0)
 
@@ -294,6 +317,27 @@ func _layers(name: String) -> Array[SynthLayer]:
 			return [_layer(_from_preset("NylonStringPreset")),
 					_layer(bell, {"transpose": 24.0, "volume_db": -10.0}),
 					_layer(bell, {"transpose": 31.0, "detune": 6.0, "volume_db": -18.0})]
+
+
+func _write_kit(name: String) -> bool:
+	var config := SynthDrumKitConfiguration.new()
+	var sounds := {}
+	var pieces: Array[SynthDrumKitPiece] = []
+	for entry: Array in KIT_PIECES:
+		if not sounds.has(entry[1]):
+			var file: SynthConfiguration = load("%s/drums/%s.tres" % [ROOT, entry[1]])
+			sounds[entry[1]] = file.duplicate(true)
+		var piece := SynthDrumKitPiece.new()
+		piece.key = entry[0]
+		piece.configuration = sounds[entry[1]]
+		# A file's headroom_db does not act inside a kit.
+		piece.volume_db = snappedf(KITS[name][2] - (sounds[entry[1]] as SynthConfiguration).headroom_db + entry[2], 0.1)
+		piece.pan = entry[3]
+		piece.choke_group = entry[4]
+		piece.play_note = entry[5]
+		pieces.append(piece)
+	config.pieces = pieces
+	return _save(config, name, KITS[name])
 
 
 func _write_layered(name: String) -> bool:

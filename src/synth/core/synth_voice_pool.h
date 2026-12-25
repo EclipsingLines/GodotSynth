@@ -117,7 +117,10 @@ public:
 	std::shared_ptr<SynthParameterSet> parameter_set(const String &p_name);
 
 	// Main thread, before the pool is used.
-	void add_voice(const Ref<SynthVoice> &p_voice) { voices.push_back(p_voice); }
+	void add_voice(const Ref<SynthVoice> &p_voice) {
+		p_voice->pool_id = id;
+		voices.push_back(p_voice);
+	}
 
 	int get_voice_count() const { return (int)voices.size(); }
 	const Ref<SynthVoice> &get_voice(int p_index) const { return voices[p_index]; }
