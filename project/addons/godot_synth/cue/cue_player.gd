@@ -401,7 +401,7 @@ func _change(to: CueFile, options: Dictionary) -> Array[Dictionary]:
 	if not running:
 		var carried := _carried_params(deck)
 		carried.merge(params, true)
-		_unload(deck)
+		_unload()
 		_install(deck)
 		_state_preset = opts["state"]
 		for name: String in carried:
@@ -1619,13 +1619,15 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	_halt()
 
-# `keep`: a deck whose nodes are children already and stay.
-func _unload(keep: CueDeck = null) -> void:
+# Removes the nodes of the loaded cue and of the ones that fade or wait. Other children are the user's.
+func _unload() -> void:
 	var was_playing := _playing
+	var own: Array[Node] = []
+	for deck: CueDeck in _decks():
+		own.append_array(deck.nodes())
 	_halt()
-	var kept: Array = keep.nodes() if keep != null else []
-	for child: Node in get_children(): # the one-shot players are internal: they stay
-		if child in kept:
+	for child: Node in own:
+		if not is_instance_valid(child) or child.get_parent() != self:
 			continue
 		var in_tree := child.is_inside_tree()
 		remove_child(child)
