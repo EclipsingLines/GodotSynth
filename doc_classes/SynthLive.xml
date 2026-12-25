@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthLive" inherits="Object" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		The game's end of editing sounds and cues while a game run from the editor plays.
+	</brief_description>
+	<description>
+		In a debug build with the editor's debugger attached, takes what the editor sends over that link: the text of a saved [code].cue[/code] file and the content of an edited [SynthConfiguration]. It passes them to the addon's [code]live/synth_live_game.gd[/code]. Without a debugger, and in a release build, it does nothing.
+		A game does not need to call anything: every [AudioSynthPlayer] and [code]CuePlayer[/code] that becomes ready calls [method attach].
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="attach" qualifiers="static">
+			<return type="void" />
+			<description>
+				Starts listening for the editor's messages, if a debugger is attached. Safe to call any number of times.
+			</description>
+		</method>
+	</methods>
+</class>

@@ -57,6 +57,7 @@ const KEPT_SPANS := 256
 var _tempos: Dictionary = {}           # state -> its own tempo in BPM
 var _tempo_bind: Variant = null        # {param, lo, hi} where a param drives the tempo
 var _bound_beat: int = -1              # the last beat the bound tempo was read at
+var _glide_until: float = 0.0          # where the last tempo glide ends
 var _sectioned: bool = false           # the cue has intros or outros
 var _on_beats: bool = false            # positions are snapped to beats: it has those, or rules
 var _rules: Array = []                 # compiled "when" rules, in file order
@@ -213,6 +214,7 @@ func _reset() -> void:
 	_started = false
 	_spans = []
 	_bound_beat = -1
+	_glide_until = 0.0
 	_make_scheduler()
 
 func is_started() -> bool:
@@ -276,6 +278,45 @@ func _drop_pending(at: float) -> void:
 ## Whether the pending switch was asked for by a "when" rule of the cue, not by set_state().
 func is_pending_by_rule() -> bool:
 	return not _pending.is_empty() and int(_pending["by"]) >= 0
+
+## Where what is under way at [param at] ends, -1 if nothing is: a switch that waits or was made
+## there, a crossfade, a layer's fade or a tempo glide. A conductor that takes the state up there
+## with [method start_at] would cut it short. For a switch it is a beat after it, so that the next
+## boundary lies past it.
+func busy_until(at: float) -> float:
+	var until := -1.0
+	if not _pending.is_empty():
+		until = maxf(at, float(_pending["t_sw"])) + 1.0 / beats_per_bar
+	elif _entry > at - ON_BEAT:
+		until = _entry + 1.0 / beats_per_bar
+	for envelope: Array in _envelopes.values():
+		for segment: Dictionary in envelope:
+			if float(segment["end"]) > at + ON_BEAT and segment["from"] != segment["to"]:
+				until = maxf(until, float(segment["end"]))
+	for fade: Dictionary in _layer_env.values():
+		if float(fade["end"]) > at + ON_BEAT and fade["from"] != fade["to"]:
+			until = maxf(until, float(fade["end"]))
+	# A bound tempo glides on every beat and is read anew by whoever takes over.
+	if not has_bound_tempo() and _glide_until > at + ON_BEAT:
+		until = maxf(until, _glide_until)
+	return until
+
+## The tempo at [param at] in cycles per second where it is not the one the state has, as after
+## set_tempo() in a state with its own, else 0.
+func set_tempo_at(at: float) -> float:
+	if not has_tempo_changes() or has_bound_tempo() or not cps_at.is_valid() or _glide_until > at + ON_BEAT:
+		return 0.0
+	var cps: float = cps_at.call(at)
+	return 0.0 if is_equal_approx(cps, _cps(float(_tempos.get(_current, file_bpm)))) else cps
+
+## Takes over since when the conditions of the "when" rules have held in [param other], a conductor
+## of another version of this cue, [param shift] cycles off. Only for rules that are still in place.
+func take_rule_times(other: CueConductor, shift: float) -> void:
+	if other._rules.size() != _rules.size():
+		return
+	for i in _rules.size():
+		if other._rules[i]["to"] == _rules[i]["to"] and other._rules[i]["for"] == _rules[i]["for"]:
+			_since[i] = other._since[i] + shift
 
 ## The state that is playing now (the old one until a pending switch is applied, so also during
 ## its outro).
@@ -385,7 +426,9 @@ func _glide(from_c: float, length: float, target: float) -> void:
 	var from: float = cps_at.call(from_c)
 	if length <= 0.0 or is_equal_approx(from, target):
 		set_cps_at.call(from_c, target)
+		_glide_until = from_c
 		return
+	_glide_until = from_c + length
 	var steps := clampi(ceili(length * GLIDE_STEPS_PER_BAR - ON_BEAT), MIN_GLIDE_STEPS, MAX_GLIDE_STEPS)
 	for i in steps:
 		# The tempo in the middle of the step, so that the glide takes as long as a smooth one.

@@ -35,6 +35,10 @@ var announce: Array[Dictionary] = []
 var from_cycle: float = 0.0
 ## The cue's source text.
 var source: String = ""
+## The file it came from, "" for text given by the game.
+var path: String = ""
+## The newest text of that cue, where it was saved after this deck was built, else "".
+var newer: String = ""
 ## The seed the cue was loaded with.
 var seed: int = 0
 ## The cycle up to which the conductor has made its windows.
@@ -48,8 +52,8 @@ var windows: Array[Dictionary] = []
 var cue: CueFile
 ## Params that change_cue() was given: the old cue's values do not replace them.
 var given: Dictionary = {}
-## Of a change that is asked for while another can no longer be withdrawn, until it starts: its
-## options, and the values of the params it is to take over.
+## Of a change: its options. Of one that is asked for while another can no longer be withdrawn,
+## until it starts: the values of the params it is to take over.
 var options: Dictionary = {}
 var carried: Dictionary = {}
 ## Set once a release of the notes is queued in a player: it cannot be taken back.

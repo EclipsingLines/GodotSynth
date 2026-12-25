@@ -1,4 +1,5 @@
 #include "audio_synth_player.h"
+#include "synth_live.h"
 #include "../effects/effect_chain.h"
 #include "../va/va_synth_configuration.h"
 #include "audio_stream_generator_engine.h"
@@ -111,6 +112,9 @@ AudioSynthPlayer::~AudioSynthPlayer() {
 }
 
 void AudioSynthPlayer::_ready() {
+	// A game run from the editor takes the editor's edits of sounds.
+	SynthLive::attach();
+
 	// Set the stream when the node enters the tree
 	set_stream(stream);
 

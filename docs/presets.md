@@ -65,6 +65,10 @@ for level in bars:
 	print("#".repeat(int(maxf(level + 60.0, 0.0) / 3.0)))
 ```
 
+## Tune it in the game
+
+Run the game from the editor and change a saved sound in the inspector: the running game has the change at once. Base values reach the held notes; other changes release them. See [Editing while the game runs](adaptive-music.md#editing-while-the-game-runs).
+
 ## Make your own copy
 
 The quickest way is **Make a copy...** in the Sounds dock. A file is shared by everything that uses it. Change a preset in the inspector and save, or just save the scene, and the file inside `addons/` changes: every player that uses it sounds different, and updating the addon overwrites your work. So copy it first. By hand:

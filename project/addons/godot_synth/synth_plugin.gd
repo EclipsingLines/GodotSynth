@@ -17,6 +17,7 @@ var cue_export
 var audition
 var audition_inspector
 var cue_editor
+var live_editor
 var cue_audition_player
 var instrument_rack
 var sound_browser
@@ -86,6 +87,8 @@ func _enter_tree() -> void:
 	add_dock(sound_browser)
 	sound_browser.connect_editor()
 	
+	_add_live_editing()
+	
 	var fs := EditorInterface.get_resource_filesystem()
 	fs.filesystem_changed.connect(_check_cues)
 	# An edit to a cue that is not loaded raises only this one
@@ -111,6 +114,7 @@ func _exit_tree() -> void:
 		resource_saved.disconnect(_on_resource_saved)
 	if ProjectSettings.settings_changed.is_connected(_check_cues):
 		ProjectSettings.settings_changed.disconnect(_check_cues)
+	_remove_live_editing()
 	if sound_browser != null:
 		sound_browser.disconnect_editor()
 		remove_dock(sound_browser)
@@ -284,6 +288,35 @@ func _bake_all() -> void:
 	_baking = false
 
 
+# Sends edits of sounds and cues to the game run from the editor.
+func _add_live_editing() -> void:
+	var script: GDScript = load("res://addons/godot_synth/live/synth_live_editor.gd")
+	script.register_setting()
+	live_editor = script.new()
+	add_child(live_editor)
+	add_debugger_plugin(live_editor.debugger)
+	add_inspector_plugin(live_editor.inspector)
+	var undo_redo := get_undo_redo()
+	undo_redo.history_changed.connect(live_editor.mark_dirty)
+	undo_redo.version_changed.connect(live_editor.mark_dirty)
+	EditorInterface.get_inspector().property_edited.connect(live_editor.mark_dirty)
+	cue_editor.panel.file_saved.connect(live_editor.check_cue)
+
+
+func _remove_live_editing() -> void:
+	if live_editor == null:
+		return
+	var undo_redo := get_undo_redo()
+	undo_redo.history_changed.disconnect(live_editor.mark_dirty)
+	undo_redo.version_changed.disconnect(live_editor.mark_dirty)
+	EditorInterface.get_inspector().property_edited.disconnect(live_editor.mark_dirty)
+	cue_editor.panel.file_saved.disconnect(live_editor.check_cue)
+	remove_inspector_plugin(live_editor.inspector)
+	remove_debugger_plugin(live_editor.debugger)
+	live_editor.queue_free()
+	live_editor = null
+
+
 # The play strip on top of a SynthConfiguration, and the one player behind it.
 func _add_audition() -> void:
 	audition = load("res://addons/godot_synth/audition/audition_player.gd").new()
@@ -337,6 +370,8 @@ func _on_sources_changed(_exist: bool) -> void:
 func _on_resource_saved(resource: Resource) -> void:
 	if sound_browser != null:
 		sound_browser.resource_saved(resource)
+	if live_editor != null:
+		live_editor.resource_saved(resource)
 	if instrument_rack != null:
 		instrument_rack.panel.sounds_changed.call_deferred()
 	if cue_editor != null:
@@ -346,9 +381,13 @@ func _on_resource_saved(resource: Resource) -> void:
 func _on_resources_reload(paths: PackedStringArray) -> void:
 	if cue_check != null:
 		cue_check.check_reloaded(paths)
+	if live_editor != null:
+		live_editor.check_cues()
 
 
 func _check_cues() -> void:
+	if live_editor != null:
+		live_editor.check_cues()
 	if cue_check != null:
 		cue_check.check_project(EditorInterface.get_resource_filesystem())
 	if cue_editor != null:
