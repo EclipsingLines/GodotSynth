@@ -329,6 +329,9 @@ func check_master() -> void:
 		var copy := Render.copy_of(config)
 		var trace := Plot.find_trace({"traces": Traces.sample(copy, SynthAnalyzer.create_trace_note(copy),
 				case[2], case[3], 0.3, 0.8, 81, PackedStringArray())}, "master0.cutoff")
+		if trace.is_empty():
+			check("the master curve of %s is what is heard" % case[0], false, "no curve")
+			continue
 		var fixed := Render.copy_of(config)
 		var cutoff: ModulatedParameter = fixed.master_effect_chain.get_effects()[0].get_parameters()["cutoff"]
 		cutoff.source = null
@@ -354,9 +357,10 @@ func check_master() -> void:
 	var both := traces_of(shared, 0.3, 0.8, 81)
 	var voiced := Plot.find_trace({"traces": both}, "fx0.cutoff")
 	var mastered := Plot.find_trace({"traces": both}, "master0.cutoff")
+	var drawn := not voiced.is_empty() and not mastered.is_empty()
 	check("a source shared with the voice is read apart for the master",
-			voiced.values[55] < 1100.0 and mastered.values[55] > 8000.0,
-			"%f %f" % [voiced.values[55], mastered.values[55]])
+			drawn and voiced.values[55] < 1100.0 and mastered.values[55] > 8000.0,
+			"%f %f" % [voiced.values[55], mastered.values[55]] if drawn else "no curves")
 
 func macro_named(name: String, value: float) -> SynthMacro:
 	var macro := SynthMacro.new()
@@ -406,6 +410,26 @@ class SlowJob extends RefCounted:
 	func run() -> void:
 		OS.delay_msec(300)
 		finished = true
+
+# A velocity on a border of a layer's range plays it: the engine compares both
+# as 32-bit floats.
+func check_velocity_borders() -> void:
+	for velocity: float in [0.8, 0.7, 0.6, 0.3]:
+		for border: String in ["velocity_low", "velocity_high"]:
+			var layer := SynthLayer.new()
+			layer.configuration = make_config()
+			layer.set(border, velocity)
+			var layered := SynthLayeredConfiguration.new()
+			layered.layers = [layer]
+			var samples := SynthOfflineRenderer.render_note(layered, 60.0, velocity, 0.2, 0.1, RATE)
+			var peak := 0.0
+			for value in samples:
+				peak = maxf(peak, absf(value))
+			var copy := Render.copy_of(layered)
+			var trace := Plot.find_trace({"traces": Traces.sample(copy, SynthAnalyzer.create_trace_note(copy),
+					60.0, velocity, 0.1, 0.2, 10, PackedStringArray())}, "layer0.amplitude")
+			check("a layer with %s %s is heard and drawn at that velocity" % [border, velocity],
+					peak > 0.1 and not trace.is_empty(), "peak %f, %s" % [peak, trace.get("name", "no curve")])
 
 func check_small() -> void:
 	var sound := make_config()
@@ -736,6 +760,7 @@ func _initialize() -> void:
 	check_copy()
 	check_map()
 	check_master()
+	check_velocity_borders()
 	await check_view()
 	await check_presets()
 	if failures.is_empty():

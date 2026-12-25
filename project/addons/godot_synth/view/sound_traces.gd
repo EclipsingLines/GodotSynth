@@ -110,6 +110,9 @@ static func _add_layers(config: SynthLayeredConfiguration, note: float, velocity
 		found: Array[Dictionary], skipped: PackedStringArray) -> void:
 	# As the layered engine decides which layers play a note.
 	var key := floori(note + 0.5)
+	# The engine compares 32-bit floats, as the borders are stored: a velocity
+	# on a border plays.
+	var loudness := PackedFloat32Array([velocity])[0]
 	var index := 0
 	for layer: SynthLayer in config.layers.slice(0, MAX_LAYERS):
 		var prefix := "layer%d." % index
@@ -118,7 +121,7 @@ static func _add_layers(config: SynthLayeredConfiguration, note: float, velocity
 			continue
 		var in_keys := (layer.key_low <= 0 or key >= layer.key_low) \
 				and (layer.key_high >= 127 or key <= layer.key_high)
-		if not in_keys or velocity < layer.velocity_low or velocity > layer.velocity_high:
+		if not in_keys or loudness < layer.velocity_low or loudness > layer.velocity_high:
 			skipped.append("%s does not play this note" % prefix.trim_suffix("."))
 			continue
 		var first := found.size()
