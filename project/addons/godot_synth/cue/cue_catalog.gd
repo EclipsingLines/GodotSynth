@@ -388,7 +388,7 @@ func _controls(name: String) -> Dictionary:
 			_add_patch_controls(name, loaded as SynthConfiguration)
 	return _inst[name]["controls"]
 
-# What an envelope or a resonator offers, for the controls the entry does not map itself. The
+# What an envelope, a resonator or a formant sound offers, for the controls the entry does not map itself. The
 # patch may have changed on disk, so earlier additions are made anew.
 func _add_patch_controls(name: String, cfg: SynthConfiguration) -> void:
 	_completed[name] = true
@@ -410,8 +410,10 @@ func _add_patch_controls(name: String, cfg: SynthConfiguration) -> void:
 		# How long the string or object rings, held and after its release.
 		found["decay"] = ["decay.note", 0.01, 30.0]
 		found["release"] = ["release.note", 0.005, 2.0]
+	if cfg is SynthFormantConfiguration:
+		found["vowel"] = ["vowel", 0.0, 4.0]
 	# A voice that can slide: mono and legato, or one that always glides.
-	if cfg is VASynthConfiguration and (cfg.voice_mode != SynthConfiguration.VOICE_POLY or cfg.glide_mode == SynthConfiguration.GLIDE_ALWAYS):
+	if (cfg is VASynthConfiguration or cfg is SynthFormantConfiguration) and (cfg.voice_mode != SynthConfiguration.VOICE_POLY or cfg.glide_mode == SynthConfiguration.GLIDE_ALWAYS):
 		found["glide"] = ["glide", 0.0, 2.0]
 	for control: String in found:
 		if not controls.has(control):

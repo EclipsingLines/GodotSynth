@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthFormantConfiguration" inherits="SynthConfiguration" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		A voice with a throat: choirs, roars, growls, ghosts, robots and chirps.
+	</brief_description>
+	<description>
+		A glottal pulse and breath noise through five formant filters. Turn the parameters and assign it to an [AudioSynthPlayer], use it as a layer of a [SynthLayeredConfiguration], in a cue catalog, a sound effect recipe or a bake. Every parameter has a base value ([member vowel]) and a [ModulatedParameter] ([member vowel_modulation]), and its name works with [method AudioSynthPlayer.set_parameter], [method AudioSynthPlayer.schedule_parameter] and note controls.
+		The note sets the pitch. Mono and legato voices glide.
+		Every voice also takes a [code]seed[/code] control (1 to 16777215), which is not a setting of the sound and is not saved. The same seed repeats a note sample for sample.
+		The level is evened out over vowels and notes, so one voice at full amplitude and velocity has an RMS of about -16 dBFS. Chords add up: lower [member SynthConfiguration.headroom_db] if they clip.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_base_value" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="index" type="int" />
+			<description>
+				Returns the base value of a parameter. It backs the number properties. The index is 0 pitch, 1 amplitude, 2 vowel, 3 size, 4 tension, 5 breath, 6 growl, 7 vibrato.
+			</description>
+		</method>
+		<method name="get_modulation" qualifiers="const">
+			<return type="ModulatedParameter" />
+			<param index="0" name="index" type="int" />
+			<description>
+				Returns the [ModulatedParameter] of a parameter. It backs the [code]*_modulation[/code] properties. The index is 0 pitch, 1 amplitude, 2 vowel, 3 size, 4 tension, 5 breath, 6 growl, 7 vibrato.
+			</description>
+		</method>
+		<method name="set_base_value">
+			<return type="void" />
+			<param index="0" name="index" type="int" />
+			<param index="1" name="value" type="float" />
+			<description>
+				Sets the base value of a parameter. The index is 0 pitch, 1 amplitude, 2 vowel, 3 size, 4 tension, 5 breath, 6 growl, 7 vibrato.
+			</description>
+		</method>
+		<method name="set_modulation">
+			<return type="void" />
+			<param index="0" name="index" type="int" />
+			<param index="1" name="param" type="ModulatedParameter" />
+			<description>
+				Sets the [ModulatedParameter] of a parameter; [code]null[/code] is ignored. The index is 0 pitch, 1 amplitude, 2 vowel, 3 size, 4 tension, 5 breath, 6 growl, 7 vibrato.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="amplitude" type="float" setter="set_base_value" getter="get_base_value" default="1.0">
+			Output level, 0 to 1, where [member amplitude_modulation] is not an absolute envelope. A new sound has such an envelope, and then this number is not used: its level is [member ModulatedParameter.mod_amount] of [member amplitude_modulation].
+		</member>
+		<member name="amplitude_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] of the level. A new sound has an [ADSR] here (attack 0.03 s, sustain 1, release 0.15 s) in absolute mode: it is the envelope of the voice, and it ends the note after a note-off.
+		</member>
+		<member name="breath" type="float" setter="set_base_value" getter="get_base_value" default="0.1">
+			Air in the voice, 0 to 1. At 1 it is a whisper; the vowel stays clear.
+		</member>
+		<member name="breath_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] of [member breath].
+		</member>
+		<member name="effect_chain" type="EffectChain" setter="set_effect_chain" getter="get_effect_chain">
+			Effects of each voice.
+		</member>
+		<member name="growl" type="float" setter="set_base_value" getter="get_base_value" default="0.0">
+			Roughness, 0 to 1: every other glottal period is weaker and longer (an octave below), and no two are alike. 0 is exactly regular.
+		</member>
+		<member name="growl_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] of [member growl].
+		</member>
+		<member name="pitch" type="float" setter="set_base_value" getter="get_base_value" default="0.0">
+			Semitones added to the note. It bends every singer alike.
+		</member>
+		<member name="pitch_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] of [member pitch].
+		</member>
+		<member name="preset" type="SynthFormantPreset" setter="set_preset" getter="get_preset">
+			Assigning a [SynthFormantPreset] sets the sound. The preset is not kept: this reads as [code]null[/code].
+		</member>
+		<member name="singers" type="int" setter="set_singers" getter="get_singers" default="1">
+			How many sources sing through the one throat, 1 to 6, each with its own small drifting pitch and vibrato and a slightly late start. The loudness stays about the same.
+		</member>
+		<member name="size" type="float" setter="set_base_value" getter="get_base_value" default="1.0">
+			Length of the throat, 0.4 to 2.5: 1 is an adult, below is a child or a small creature, above a giant. It moves all formants without changing the pitch.
+		</member>
+		<member name="size_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] of [member size].
+		</member>
+		<member name="tension" type="float" setter="set_base_value" getter="get_base_value" default="0.5">
+			From soft and dull (0) to pressed and buzzing (1): how bright the source is.
+		</member>
+		<member name="tension_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] of [member tension].
+		</member>
+		<member name="vibrato" type="float" setter="set_base_value" getter="get_base_value" default="0.15">
+			Depth of the vibrato in semitones, 0 to 2, at about 5.5 Hz. It comes in from 0.3 to 0.6 s after a note starts.
+		</member>
+		<member name="vibrato_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] of [member vibrato].
+		</member>
+		<member name="vowel" type="float" setter="set_base_value" getter="get_base_value" default="0.0">
+			The vowel: 0 "a", 1 "e", 2 "i", 3 "o", 4 "u". In between, the formants are blended in log frequency. Moving it makes the voice "talk".
+		</member>
+		<member name="vowel_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] of [member vowel].
+		</member>
+	</members>
+</class>

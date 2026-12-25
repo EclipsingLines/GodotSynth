@@ -1,0 +1,560 @@
+extends SceneTree
+# Formant engine: pitch, formants, the knobs, singers, level, aliasing, sample rates,
+# determinism, clicks, mono and legato, stealing, envelopes, bad values, presets, cue
+# control, saving, layers and baking.
+# Run: Godot --headless --audio-driver Dummy --path project -s ../tests/test_formant_engine.gd
+# Exits with code 0 when every check passes, 1 otherwise.
+
+const SR := 44100.0
+const CatalogScript = preload("res://addons/godot_synth/cue/cue_catalog.gd")
+const RendererScript = preload("res://addons/godot_synth/cue/cue_renderer.gd")
+const CheckerScript = preload("res://addons/godot_synth/cue/cue_checker.gd")
+const PRESET_DIR := "res://addons/godot_synth/presets/voice/"
+const PRESETS: Array[String] = ["SynthChoirAahPreset", "SynthChoirOohPreset", "SynthMonsterRoarPreset",
+		"SynthCreatureGrowlPreset", "SynthGhostOohPreset", "SynthRobotVoicePreset", "SynthCritterChirpPreset"]
+const VOWELS: Array[String] = ["a", "e", "i", "o", "u"]
+# The first three formants of each vowel, as the engine's table has them.
+const FORMANTS := [[650.0, 1080.0, 2650.0], [400.0, 1700.0, 2600.0], [290.0, 1870.0, 2800.0],
+		[400.0, 800.0, 2600.0], [350.0, 600.0, 2700.0]]
+# Every knob at rest, so that a test hears one thing.
+const PLAIN := {"breath": 0.0, "vibrato": 0.0}
+
+var failures: Array[String] = []
+
+func check(name: String, ok: bool, detail: String) -> void:
+	print(("PASS " if ok else "FAIL ") + name + ": " + detail)
+	if not ok:
+		failures.append(name)
+
+func make(values := {}) -> SynthFormantConfiguration:
+	var sound := SynthFormantConfiguration.new()
+	for key: String in PLAIN:
+		sound.set(key, PLAIN[key])
+	for key: String in values:
+		sound.set(key, values[key])
+	return sound
+
+func render(sound: SynthConfiguration, note: float, seconds: float, velocity := 1.0, release_at := -1.0, rate := SR, block := 512) -> PackedFloat32Array:
+	return SynthOfflineRenderer.render_note(sound, note, velocity, seconds, release_at, rate, block)
+
+func hertz(note: float) -> float:
+	return 440.0 * pow(2.0, (note - 69.0) / 12.0)
+
+func db(value: float) -> float:
+	return linear_to_db(maxf(value, 1.0e-12))
+
+func rms(s: PackedFloat32Array, from := 0.2, to := -1.0, rate := SR) -> float:
+	var first := int(from * rate)
+	var last := s.size() if to < 0.0 else mini(int(to * rate), s.size())
+	var sum := 0.0
+	for i in range(first, last):
+		sum += s[i] * s[i]
+	return sqrt(sum / maxi(last - first, 1))
+
+func peak(s: PackedFloat32Array) -> float:
+	var largest := 0.0
+	for v in s:
+		largest = maxf(largest, absf(v))
+	return largest
+
+func largest_step(s: PackedFloat32Array, from := 1, to := -1) -> float:
+	var largest := 0.0
+	for i in range(maxi(from, 1), s.size() if to < 0 else mini(to, s.size())):
+		largest = maxf(largest, absf(s[i] - s[i - 1]))
+	return largest
+
+func all_finite(s: PackedFloat32Array) -> bool:
+	for v in s:
+		if not is_finite(v):
+			return false
+	return true
+
+func last_heard(s: PackedFloat32Array) -> float:
+	for i in range(s.size() - 1, -1, -1):
+		if absf(s[i]) > 1.0e-4:
+			return i / SR
+	return 0.0
+
+func left(frames: PackedVector2Array) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	out.resize(frames.size())
+	for i in frames.size():
+		out[i] = frames[i].x
+	return out
+
+# Hann-windowed DFT at one frequency: (amplitude, phase at `from`).
+func dft(s: PackedFloat32Array, frequency: float, from: int, count: int, rate := SR) -> Vector2:
+	count = mini(count, s.size() - from)
+	var step := TAU * frequency / rate
+	var window := TAU / count
+	var re := 0.0
+	var im := 0.0
+	for i in count:
+		var v := s[from + i] * (0.5 - 0.5 * cos(window * i))
+		re += v * cos(step * (from + i))
+		im -= v * sin(step * (from + i))
+	return Vector2(4.0 * sqrt(re * re + im * im) / count, atan2(im, re))
+
+func partial(s: PackedFloat32Array, frequency: float, rate := SR, from := 8820, count := 22050) -> float:
+	return dft(s, frequency, from, count, rate).x
+
+# The frequency near `about` from how the phase moves between two windows.
+func measured(s: PackedFloat32Array, about: float, at: float, gap := 0.05, length := 0.1) -> float:
+	var a := dft(s, about, int(at * SR), int(length * SR))
+	var b := dft(s, about, int((at + gap) * SR), int(length * SR))
+	return about + wrapf(b.y - a.y, -PI, PI) / (TAU * int(gap * SR) / SR)
+
+func test_pitch() -> void:
+	var worst := 0.0
+	var where := 0
+	for note: int in [24, 31, 36, 45, 52, 60, 69, 76, 84, 91, 96]:
+		var out := render(make(), note, 0.8)
+		var cents := absf(1200.0 * log(measured(out, hertz(note), 0.3) / hertz(note)) / log(2.0))
+		if cents > worst:
+			worst = cents
+			where = note
+	check("pitch from MIDI 24 to 96", worst < 3.0, "%.3f cents off at note %d" % [worst, where])
+	var shifted := render(make({"pitch": 7.0}), 60, 0.8)
+	var f := measured(shifted, hertz(67), 0.3)
+	check("pitch parameter", absf(f / hertz(67) - 1.0) < 0.002, "%.2f Hz" % f)
+	var throat: Array[float] = []
+	for size: float in [0.5, 1.0, 2.0]:
+		throat.append(measured(render(make({"size": size}), 57, 0.8), hertz(57), 0.3))
+	check("size leaves the pitch", absf(throat.max() - throat.min()) < 0.3, str(throat))
+
+# The peak of a 55 Hz note's harmonics closest to `about`: one that is higher
+# than both its neighbours.
+func formant_at(s: PackedFloat32Array, about: float) -> float:
+	var f0 := hertz(33)
+	var found := 0.0
+	for k in range(maxi(int(about * 0.8 / f0), 2), int(about * 1.25 / f0) + 2):
+		var level := partial(s, k * f0, SR, 8820, 44100)
+		if level > partial(s, (k - 1) * f0, SR, 8820, 44100) and level >= partial(s, (k + 1) * f0, SR, 8820, 44100):
+			if absf(k * f0 - about) < absf(found - about):
+				found = k * f0
+	return found
+
+func test_formants() -> void:
+	for vowel in 5:
+		for size: float in [0.6, 1.0, 1.8]:
+			var out := render(make({"vowel": vowel, "size": size}), 33, 1.3)
+			var off: Array[String] = []
+			# F3 of "o" and "u" is one hump with the F4 next to it: not looked for.
+			for i in 3 if vowel < 3 else 2:
+				var wanted: float = FORMANTS[vowel][i] / size
+				var found := formant_at(out, wanted)
+				if absf(found - wanted) > 56.0 + 0.02 * wanted:
+					off.append("F%d %.0f for %.0f" % [i + 1, found, wanted])
+			check("formants of '%s', size %.1f" % [VOWELS[vowel], size], off.is_empty(), str(off))
+	# Half way between two vowels, half way in log frequency.
+	var between := render(make({"vowel": 0.5}), 33, 1.3)
+	var wanted := sqrt(650.0 * 400.0)
+	check("between two vowels", absf(formant_at(between, wanted) - wanted) < 66.0, "%.0f Hz for %.0f" % [formant_at(between, wanted), wanted])
+
+# Level of the harmonics between two frequencies.
+func band(s: PackedFloat32Array, f0: float, from: float, to: float, offset := 0.0) -> float:
+	var sum := 0.0
+	for k in range(1, 200):
+		var f := (k + offset) * f0
+		if f >= from and f < to:
+			sum += pow(partial(s, f), 2.0)
+	return sqrt(sum)
+
+func test_knobs() -> void:
+	var f0 := hertz(45)
+	var tilt: Array[float] = []
+	for tension: float in [0.0, 0.25, 0.5, 0.75, 1.0]:
+		var out := render(make({"tension": tension}), 45, 0.8)
+		tilt.append(db(band(out, f0, 2000.0, 4000.0) / band(out, f0, 50.0, 800.0)))
+	var rising := true
+	for i in range(1, tilt.size()):
+		rising = rising and tilt[i] > tilt[i - 1] + 1.0
+	check("tension brightens step by step", rising, str(tilt))
+
+	var air: Array[float] = []
+	for breath: float in [0.0, 0.3, 0.7, 1.0]:
+		var out := render(make({"breath": breath}), 45, 0.8)
+		air.append(db(band(out, f0, 400.0, 1400.0, 0.5) / maxf(band(out, f0, 400.0, 1400.0), 1.0e-9)))
+	check("breath adds noise between the harmonics", air[0] < -50.0 and air[1] > air[0] + 15.0 and air[2] > air[1] + 6.0 and air[3] > -6.0, str(air))
+	var whisper := render(make({"breath": 1.0}), 45, 2.0)
+	var loudness := db(rms(whisper) / rms(render(make(), 45, 2.0)))
+	check("a whisper is softer but heard", loudness < -2.0 and loudness > -10.0, "%.1f dB" % loudness)
+
+	# A period of 200 samples exactly.
+	var note := 69.0 + 12.0 * log(220.5 / 440.0) / log(2.0)
+	var differs: Array[float] = []
+	for growl: float in [0.0, 0.3, 1.0]:
+		var out := render(make({"growl": growl}), note, 1.0)
+		var sum := 0.0
+		var total := 0.0
+		for i in range(22050, 33075):
+			sum += pow(out[i + 200] - out[i], 2.0)
+			total += out[i] * out[i]
+		differs.append(sqrt(sum / total))
+	check("growl 0 is periodic, more growl is less so", differs[0] < 0.01 and differs[1] > 0.05 and differs[2] > differs[1] * 1.5, str(differs))
+	var growled := render(make({"growl": 1.0}), note, 1.0)
+	var subharmonic := db(partial(growled, 110.25 * 5.0) / partial(growled, 220.5 * 3.0))
+	check("growl has an octave below", subharmonic > -25.0, "%.1f dB" % subharmonic)
+
+func test_vibrato() -> void:
+	var out := render(make({"vibrato": 0.5}), 69, 2.6)
+	var cents: Array[float] = []
+	for k in 250:
+		cents.append(1200.0 * log(measured(out, 440.0, 0.02 + k * 0.01, 0.01, 0.03) / 440.0) / log(2.0))
+	var early := 0.0
+	var late := 0.0
+	var crossings := 0
+	for k in cents.size():
+		if k < 25:
+			early = maxf(early, absf(cents[k]))
+		elif k >= 70:
+			late = maxf(late, absf(cents[k]))
+			if k > 70 and cents[k - 1] < 0.0 and cents[k] >= 0.0:
+				crossings += 1
+	check("vibrato waits", early < 5.0, "%.1f cents in the first 0.25 s" % early)
+	check("vibrato depth", late > 40.0 and late < 56.0, "%.1f cents for 50" % late)
+	var rate := crossings / 1.8
+	check("vibrato rate", rate > 4.5 and rate < 6.5, "%.2f Hz" % rate)
+
+func test_singers() -> void:
+	for note: int in [48, 60]:
+		var levels: Array[float] = []
+		for count in range(1, 7):
+			levels.append(db(rms(render(make({"singers": count}), note, 6.0), 0.2)))
+		check("singers are as loud as one, note %d" % note, levels.max() - levels.min() < 1.2, str(levels))
+	var one := render(make(), 57, 1.0)
+	var choir := render(make({"singers": 4}), 57, 1.0)
+	check("singers differ from one voice", one != choir and peak(choir) < 1.0, "peak %.3f" % peak(choir))
+	check("singers are kept in range", make({"singers": 40}).singers == 6 and make({"singers": -1}).singers == 1, "1 to 6")
+
+func test_levels() -> void:
+	var lowest := 100.0
+	var highest := -100.0
+	var largest := 0.0
+	for note: int in [36, 41, 47, 54, 60, 65, 72, 77, 84]:
+		for vowel: float in [0.0, 1.0, 1.5, 2.0, 3.0, 4.0]:
+			var sound := make({"vowel": vowel, "breath": 0.1})
+			var out := render(sound, note, 0.7)
+			var level := db(rms(out))
+			lowest = minf(lowest, level)
+			highest = maxf(highest, level)
+			largest = maxf(largest, peak(out))
+	check("level is even over vowels and notes", highest - lowest < 4.0, "%.2f to %.2f dB" % [lowest, highest])
+	check("below full scale", largest < 0.95, "peak %.3f" % largest)
+	var growls: Array[float] = []
+	for note: int in [38, 50, 62]:
+		growls.append(db(rms(render(make({"growl": 0.9, "vowel": 3.4}), note, 1.5))))
+	check("a growl is about as loud", growls.max() < -12.0 and growls.min() > -20.0, str(growls))
+	var soft := db(rms(render(make(), 57, 0.7, 0.5)) / rms(render(make(), 57, 0.7)))
+	check("velocity", absf(soft + 6.02) < 0.5, "%.2f dB at half" % soft)
+
+func test_aliasing() -> void:
+	for note: int in [84, 96]:
+		for tension: float in [0.5, 1.0]:
+			var out := render(make({"tension": tension}), note, 1.3)
+			var f0 := hertz(note)
+			var strongest := 0.0
+			for k in range(1, int(20000.0 / f0) + 1):
+				strongest = maxf(strongest, partial(out, k * f0, SR, 8820, 44100))
+			var worst := 0.0
+			var at := 61.0
+			while at < 21000.0:
+				if absf(at - roundf(at / f0) * f0) > 30.0 or at < f0 * 0.5:
+					worst = maxf(worst, partial(out, at, SR, 8820, 44100))
+				at += 89.0
+			var level := db(worst / strongest)
+			check("aliasing, note %d, tension %.1f" % [note, tension], level < -50.0, "%.1f dB under the strongest harmonic" % -level)
+
+func test_sample_rates() -> void:
+	for breath: float in [0.0, 1.0]:
+		var sound := make({"breath": breath})
+		var base := render(sound, 45, 1.5)
+		for rate: float in [22050.0, 48000.0, 96000.0]:
+			var out := render(sound, 45, 1.5, 1.0, -1.0, rate)
+			var level := db(rms(out, 0.2, -1.0, rate) / rms(base))
+			var shape := 0.0
+			for f: float in [650.0, 1080.0, 2650.0]:
+				var from := int(0.2 * rate)
+				var here := 0.0
+				var there := 0.0
+				# Noise has no lines to pick: many frequencies around the formant.
+				var spread := 2 if breath == 0.0 else 40
+				for k in range(-spread, spread + 1):
+					var line := (roundf(f / 110.0) + k) * 110.0 if breath == 0.0 else f + k * 4.0
+					here += pow(partial(out, line, rate, from, int(rate)), 2.0)
+					there += pow(partial(base, line, SR, 8820, 44100), 2.0)
+				shape = maxf(shape, absf(10.0 * log(here / there) / log(10.0)))
+			check("%d Hz, breath %.0f" % [int(rate), breath], absf(level) < 1.0 and shape < (1.5 if breath == 0.0 else 3.0),
+					"level %+.2f dB, formants within %.2f dB" % [level, shape])
+	var small := render(make({"size": 0.4}), 57, 0.5, 1.0, -1.0, 8000.0)
+	check("formants above the band are left out", all_finite(small) and peak(small) < 1.0, "8 kHz, peak %.3f" % peak(small))
+
+func test_determinism() -> void:
+	var sound := make({"breath": 0.4, "vibrato": 0.3, "growl": 0.5, "singers": 3})
+	var out := render(sound, 50, 1.0)
+	check("renders repeat", out == render(sound, 50, 1.0), "two renders")
+	check("block size", out == render(sound, 50, 1.0, 1.0, -1.0, SR, 37), "512 and 37")
+	var seeded := func(seed_value: int, polyphony: int) -> PackedFloat32Array:
+		var mixer := SynthOfflineMixer.new()
+		mixer.init(int(SR))
+		mixer.add_track(sound, polyphony)
+		if polyphony > 1:
+			mixer.schedule_note(0, 72, 0.0, 0, 100)
+		mixer.schedule_note(0, 50, 1.0, 0, -1, {"seed": seed_value})
+		return left(mixer.render(int(SR)))
+	check("a seed repeats a note", seeded.call(7, 1) == seeded.call(7, 4), "another voice")
+	check("another seed differs", seeded.call(7, 1) != seeded.call(8, 1), "7 and 8")
+	var mixer := SynthOfflineMixer.new()
+	mixer.init(int(SR))
+	mixer.add_track(make({"breath": 1.0}), 1)
+	mixer.schedule_note(0, 50, 1.0, 0, 4410)
+	mixer.schedule_note(0, 50, 1.0, int(SR), int(SR) + 4410)
+	var two := left(mixer.render(int(1.5 * SR)))
+	check("noise differs from note to note", two.slice(0, 4410) != two.slice(int(SR), int(SR) + 4410), "without a seed")
+
+func test_clicks() -> void:
+	var usual := 0.0
+	for vowel: float in [0.0, 1.0, 2.0, 3.0, 4.0]:
+		for size: float in [0.6, 1.8]:
+			for tension: float in [0.0, 1.0]:
+				usual = maxf(usual, largest_step(render(make({"vowel": vowel, "size": size, "tension": tension}), 45, 0.8), 8820))
+	var mixer := SynthOfflineMixer.new()
+	mixer.init(int(SR))
+	mixer.add_track(make(), 1)
+	mixer.schedule_note(0, 45, 1.0, 0, -1)
+	for k in 60:
+		mixer.schedule_parameter(0, "vowel", float((k * 3) % 5), 4410 + k * 700)
+		mixer.schedule_parameter(0, "size", 0.6 if k % 2 == 0 else 1.8, 4410 + k * 700 + 350)
+		mixer.schedule_parameter(0, "tension", float(k % 3) / 2.0, 4410 + k * 700 + 500)
+	var jumping := left(mixer.render(int(1.2 * SR)))
+	check("jumps of vowel, size and tension do not click", largest_step(jumping, 4400) < usual * 1.5,
+			"step %.4f, standing %.4f" % [largest_step(jumping, 4400), usual])
+	check("and stay in bounds", peak(jumping) < 1.0, "peak %.3f" % peak(jumping))
+
+	var fast := make()
+	for name: String in ["vowel", "size"]:
+		var lfo := LFO.new()
+		lfo.rate = 40.0
+		var modulation: ModulatedParameter = fast.get(name + "_modulation")
+		modulation.source = lfo
+		modulation.mod_amount = 1.5
+	var wobble := render(fast, 45, 1.0)
+	check("vowel and size at 40 Hz", largest_step(wobble, 100) < usual * 1.6 and peak(wobble) < 1.0, "step %.4f" % largest_step(wobble, 100))
+
+	var sharp := make()
+	(sharp.amplitude_modulation.source as ADSR).attack = 0.0
+	var start := render(sharp, 45, 0.3)
+	var first := 0.0
+	for i in 8:
+		first = maxf(first, absf(start[i]))
+	check("a note starts from rest", first < 0.01 and largest_step(start, 1, 200) < usual, "%.5f in the first 8 samples" % first)
+
+func test_voices() -> void:
+	var sound := make()
+	var mixer := SynthOfflineMixer.new()
+	mixer.init(int(SR))
+	mixer.add_track(sound, 1)
+	mixer.schedule_note(0, 45, 1.0, 0, -1)
+	mixer.schedule_note(0, 52, 1.0, 22050, -1)
+	var out := left(mixer.render(33075))
+	var usual := largest_step(out, 8820, 22000)
+	var there := largest_step(out, 22030, 22400)
+	check("a stolen voice does not click", there < usual * 1.3, "step %.4f, usual %.4f" % [there, usual])
+	# Taken by a note too soft to hear: what follows is the old one dying away.
+	mixer = SynthOfflineMixer.new()
+	mixer.init(int(SR))
+	mixer.add_track(sound, 1)
+	mixer.schedule_note(0, 45, 1.0, 0, -1)
+	mixer.schedule_note(0, 52, 0.001, 22050, -1)
+	var taken := left(mixer.render(26460))
+	var before := rms(taken, 0.49, 0.5)
+	var dying := rms(taken, 0.5, 0.501)
+	var gone := rms(taken, 0.51, 0.52)
+	check("and it dies away over a few milliseconds", dying > before * 0.3 and gone < before * 0.02,
+			"%.4f before, %.4f in the next ms, %.5f after" % [before, dying, gone])
+
+	mixer = SynthOfflineMixer.new()
+	mixer.init(int(SR))
+	mixer.add_track(sound, 1)
+	for k in 20:
+		mixer.schedule_note(0, 57, 1.0, k * 11025, k * 11025 + 2000)
+	mixer.render(21 * 11025)
+	check("released notes free their voice", mixer.get_stolen_note_count() == 0, "%d stolen" % mixer.get_stolen_note_count())
+
+	for mode: int in [SynthConfiguration.VOICE_MONO, SynthConfiguration.VOICE_LEGATO]:
+		var mono := make()
+		mono.voice_mode = mode
+		mono.glide_time = 0.2
+		mixer = SynthOfflineMixer.new()
+		mixer.init(int(SR))
+		mixer.add_track(mono, 4)
+		mixer.schedule_note(0, 45, 1.0, 0, 33075)
+		mixer.schedule_note(0, 57, 1.0, 22050, 44100)
+		var slide := left(mixer.render(48510))
+		var name := "mono" if mode == SynthConfiguration.VOICE_MONO else "legato"
+		var halfway := measured(slide, hertz(51), 0.58, 0.01, 0.04)
+		var arrived := measured(slide, hertz(57), 0.8)
+		check(name + " glides", halfway > hertz(48) and halfway < hertz(54) and absf(arrived / 220.0 - 1.0) < 0.003,
+				"%.1f Hz half way, %.2f Hz at the end" % [halfway, arrived])
+		check(name + " glides without a click", largest_step(slide, 21900, 32000) < usual * 1.6, "step %.4f" % largest_step(slide, 21900, 32000))
+
+func test_envelopes() -> void:
+	var sound := make()
+	var envelope := sound.amplitude_modulation.source as ADSR
+	envelope.attack = 0.4
+	envelope.release = 0.2
+	var out := render(sound, 57, 2.0, 1.0, 1.0)
+	check("attack", db(rms(out, 0.02, 0.07) / rms(out, 0.6, 0.9)) < -12.0, "%.1f dB early" % db(rms(out, 0.02, 0.07) / rms(out, 0.6, 0.9)))
+	var end := last_heard(out)
+	check("note-off releases and ends the voice", end > 1.05 and end < 1.35, "last heard at %.3f s" % end)
+	var bare := make()
+	bare.amplitude_modulation = ModulatedParameter.new()
+	bare.amplitude = 1.0
+	end = last_heard(render(bare, 57, 1.0, 1.0, 0.5))
+	check("without an envelope a note-off still ends it", end > 0.49 and end < 0.53, "%.3f s" % end)
+
+func test_bad_values() -> void:
+	var bad: Array[String] = []
+	var names := ["pitch", "amplitude", "vowel", "size", "tension", "breath", "growl", "vibrato"]
+	for value: float in [NAN, INF, -INF, 1.0e30, -1.0e30]:
+		for name: String in names:
+			var mixer := SynthOfflineMixer.new()
+			mixer.init(int(SR))
+			mixer.add_track(make({"breath": 0.2}), 1)
+			mixer.schedule_note(0, 50, 1.0, 0, -1)
+			mixer.schedule_parameter(0, name, value, 4410)
+			mixer.schedule_parameter(0, name, {"amplitude": 1.0, "size": 1.0}.get(name, 0.0), 13230)
+			var out := left(mixer.render(33075))
+			if not all_finite(out) or peak(out) >= 1.0 or rms(out, 0.5) < 0.02:
+				bad.append("%s %s: peak %.3f, after %.4f" % [name, value, peak(out), rms(out, 0.5)])
+	check("broken numbers give finite sound and the voice recovers", bad.is_empty(), str(bad))
+	var odd := true
+	for note: float in [-10.0, 0.0, 140.0, NAN]:
+		var out := render(make({"singers": 6, "growl": 1.0}), note, 0.2)
+		odd = odd and all_finite(out) and peak(out) < 1.0
+	check("notes out of range", odd, "-10, 0, 140, NaN")
+
+func test_presets() -> void:
+	for cls: String in PRESETS:
+		var sound := SynthFormantConfiguration.new()
+		sound.preset = ClassDB.instantiate(cls)
+		var file := PRESET_DIR + cls.trim_prefix("Synth").trim_suffix("Preset").to_snake_case() + ".tres"
+		var note := int(load(file).get_meta("synth_note"))
+		var out := render(sound, note, 1.5, 1.0, 1.0)
+		check(cls + " is heard and in bounds", all_finite(out) and peak(out) > 0.1 and peak(out) < 0.98, "peak %.3f" % peak(out))
+		var path := OS.get_temp_dir().path_join("godot_synth_formant_%d.tres" % OS.get_process_id())
+		var saved := ResourceSaver.save(sound, path)
+		var loaded := ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE_DEEP) as SynthFormantConfiguration
+		var copy: SynthFormantConfiguration = sound.duplicate(true)
+		check(cls + " save, load and duplicate", saved == OK and loaded != null and loaded.singers == sound.singers
+				and render(loaded, note, 0.6) == render(sound, note, 0.6) and render(copy, note, 0.6) == render(sound, note, 0.6), "the same samples")
+		DirAccess.remove_absolute(path)
+	var chirp: SynthConfiguration = load(PRESET_DIR + "critter_chirp.tres")
+	check("the chirp ends by itself", last_heard(render(chirp, 81, 1.5)) < 0.4, "%.2f s" % last_heard(render(chirp, 81, 1.5)))
+	var roar: SynthConfiguration = load(PRESET_DIR + "monster_roar.tres")
+	var out := render(roar, 40, 3.0)
+	check("the roar ends by itself", last_heard(out) > 0.8 and last_heard(out) < 2.2, "%.2f s" % last_heard(out))
+	var high := measured(out, hertz(46), 0.1, 0.01, 0.04)
+	var low := measured(out, hertz(41), 1.0, 0.01, 0.04)
+	check("the roar falls", high > low * 1.15, "%.1f Hz, then %.1f Hz" % [high, low])
+
+func cue(source: String, catalog: CueCatalog) -> PackedFloat32Array:
+	var result: Dictionary = RendererScript.render(source, {"duration_cycles": 1.0, "tail_sec": 0.2, "sample_rate": int(SR)}, catalog)
+	if not bool(result["ok"]):
+		check("cue renders", false, str(result["diagnostics"]))
+		return PackedFloat32Array()
+	return left(result["frames"])
+
+func test_cue() -> void:
+	var catalog := CatalogScript.from_dict({"version": 1, "instruments": {
+		"choir": {"config": PRESET_DIR + "choir_aah.tres", "role": "pad"},
+		"mouth": {"config": PRESET_DIR + "robot_voice.tres", "role": "lead",
+				"controls": {"vowel": {"target": "vowel", "lo": 0, "hi": 1, "out_lo": 0, "out_hi": 4}}},
+	}})
+	check("catalog entries load", catalog.errors.is_empty() and catalog.warnings.is_empty(), "%s %s" % [catalog.errors, catalog.warnings])
+	check("a saved formant sound has a vowel control", catalog.create_configuration("choir") != null
+			and catalog.control_names("choir").has("vowel") and catalog.control_range("choir", "vowel") == Vector2(0, 4),
+			str(catalog.control_names("choir")))
+	var head := "tempo 60\nstate calm:\n  note(\"a2 a2\").s(\"choir\")"
+	var moving := cue(head + ".vowel(\"0 4\")\n", catalog)
+	var standing := cue(head + ".vowel(0)\n", catalog)
+	if moving.is_empty() or standing.is_empty():
+		return
+	var same := moving.slice(8820, int(1.9 * SR)) == standing.slice(8820, int(1.9 * SR))
+	# "u" has far less at 1080 Hz than "a".
+	var fall := db(partial(moving, 1100.0, SR, int(2.8 * SR), 44100) / partial(standing, 1100.0, SR, int(2.8 * SR), 44100))
+	check("a cue pattern moves the vowel", same and fall < -8.0, "first note alike %s, 1100 Hz %.1f dB" % [same, fall])
+	var mapped := cue("tempo 60\nstate calm:\n  note(\"a2\").s(\"mouth\").vowel(1)\n", catalog)
+	var direct := cue("tempo 60\nstate calm:\n  note(\"a2\").s(\"mouth\").vowel(0)\n", catalog)
+	check("a control of the catalog is mapped", mapped != direct, "vowel 1 of 0..1 and vowel 0")
+	var named := CheckerScript.check_source("let vowel = note(\"a2\")\nstate calm:\n  vowel.s(\"choir\")\n",
+			"test.cue", catalog.validator_catalog())
+	check("'vowel' stays a free name", named["ok"], str(named["diagnostics"]))
+
+func test_player_side() -> void:
+	var player := AudioSynthPlayer.new()
+	player.configuration = make()
+	var missing: Array[String] = []
+	for name: String in ["pitch", "amplitude", "vowel", "size", "tension", "breath", "growl", "vibrato",
+			"vowel.note", "amplitude.source.release"]:
+		if not player.has_parameter(name):
+			missing.append(name)
+	check("parameters by name", missing.is_empty(), "missing %s" % [missing])
+	player.free()
+
+	var layer := SynthLayer.new()
+	layer.configuration = make({"singers": 2})
+	var layered := SynthLayeredConfiguration.new()
+	layered.layers = [layer]
+	var inside := render(layered, 50, 0.6)
+	check("as a layer", rms(inside) > 0.05 and absf(db(rms(inside) / rms(render(layer.configuration, 50, 0.6)))) < 1.0, "%.3f" % rms(inside))
+
+	var chain := EffectChain.new()
+	var low := LowPassFilter.new()
+	low.cutoff_base_value = 300.0
+	chain.add_effect(low)
+	var filtered := make()
+	filtered.effect_chain = chain
+	check("voice effects are heard", band(render(filtered, 45, 0.8), 110.0, 2000.0, 4000.0) < band(render(make(), 45, 0.8), 110.0, 2000.0, 4000.0) * 0.3, "low-pass")
+
+	var recipe := SynthSfxRecipe.new()
+	recipe.configuration = make({"breath": 0.5})
+	check("sfx recipe repeats a shot", recipe.render(3) == recipe.render(3) and recipe.render(3) != recipe.render(4)
+			and recipe.get_problems().is_empty(), str(recipe.get_problems()))
+
+	var bake := SynthBake.new()
+	bake.source = make()
+	bake.notes = PackedInt32Array([50])
+	bake.length = 0.3
+	var folder := "res://formant_bake_test_%d" % OS.get_process_id()
+	DirAccess.make_dir_recursive_absolute(folder)
+	bake.set("output_path", folder.path_join("voice.wav"))
+	var error := bake.bake()
+	var files := bake.get_baked_files()
+	var seconds := 0.0
+	if error == OK and not files.is_empty():
+		seconds = AudioStreamWAV.load_from_file(files[0]).get_length()
+	check("bake", seconds > 0.3 and seconds < 1.0, "error %d, %.3f s" % [error, seconds])
+	for file in DirAccess.get_files_at(folder):
+		DirAccess.remove_absolute(folder.path_join(file))
+	DirAccess.remove_absolute(folder)
+
+func _initialize() -> void:
+	test_pitch()
+	test_formants()
+	test_knobs()
+	test_vibrato()
+	test_singers()
+	test_levels()
+	test_aliasing()
+	test_sample_rates()
+	test_determinism()
+	test_clicks()
+	test_voices()
+	test_envelopes()
+	test_bad_values()
+	test_presets()
+	test_cue()
+	test_player_side()
+	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
+	quit(0 if failures.is_empty() else 1)

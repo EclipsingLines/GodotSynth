@@ -35,6 +35,13 @@ const PRESETS := {
 	"SynthRimshotPreset": ["drums", 60, 6.6, ["drums", "rim", "short"]],
 	"SynthCowbellPreset": ["drums", 60, 5.0, ["drums", "cowbell", "metal"]],
 	"SynthCymbalPreset": ["drums", 60, 7.5, ["drums", "cymbal", "metal"]],
+	"SynthChoirAahPreset": ["voice", 60, 5.5, ["voice", "choir", "sustained"]],
+	"SynthChoirOohPreset": ["voice", 60, 3.8, ["voice", "choir", "sustained"]],
+	"SynthMonsterRoarPreset": ["voice", 40, 3.7, ["voice", "monster", "roar"]],
+	"SynthCreatureGrowlPreset": ["voice", 38, 4.1, ["voice", "creature", "growl", "sustained"]],
+	"SynthGhostOohPreset": ["voice", 64, 1.5, ["voice", "ghost", "sustained"]],
+	"SynthRobotVoicePreset": ["voice", 48, 6.7, ["voice", "robot", "sustained"]],
+	"SynthCritterChirpPreset": ["voice", 81, 0.0, ["voice", "creature", "short"]],
 	"ArpeggiatorPreset": ["synth", 72, 2.0, ["synth", "arp", "plucky"]],
 	"BassPreset": ["synth", 36, 2.8, ["synth", "bass", "sustained"]],
 	"LeadSynthPreset": ["synth", 72, 9.5, ["synth", "lead", "sustained"]],
@@ -88,6 +95,8 @@ func _from_preset(type: String) -> SynthConfiguration:
 	var config: SynthConfiguration
 	if ClassDB.is_parent_class(type, "SynthDrumPreset"):
 		config = SynthDrumConfiguration.new()
+	elif ClassDB.is_parent_class(type, "SynthFormantPreset"):
+		config = SynthFormantConfiguration.new()
 	elif ClassDB.is_parent_class(type, "ResonatorSynthPreset"):
 		config = ResonatorSynthConfiguration.new()
 	else:

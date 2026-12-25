@@ -41,6 +41,7 @@ On Linux, MIDI needs an ALSA sound device (`/dev/snd`).
 
 - **Virtual Analog Synthesis**: High-quality oscillators with multiple waveform types
 - **Drum Engine**: kick, snare, hats, clap, tom, rimshot, cowbell and cymbal from a few knobs. See [the engine guide](docs/engines.md#drum-engine)
+- **Formant Engine**: choirs, roars, growls, ghosts, robots and chirps from a few knobs. See [the engine guide](docs/engines.md#formant-engine)
 - **Physical Modelling**: Plucked strings and struck objects (guitar, harp, marimba, bell, glass), with a helper that sounds rigid body collisions. See [the engine guide](docs/engines.md#physical-modelling-strings-and-struck-objects)
 - **Extensive Modulation System**: ADSR envelopes, LFOs, velocity tracking, keyboard tracking, and note duration modulation
 - **Rich Effects Processing**: Filters, delays, chorus, flanger, phaser, distortion, reverb and more

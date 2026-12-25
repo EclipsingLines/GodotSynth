@@ -178,6 +178,12 @@ func _initialize() -> void:
 		drum.set_preset(preset)
 		drum.decay = 6.0 # Sounding for the whole measurement.
 		case("drum %s 16 voices" % preset.get_class().trim_prefix("Synth").trim_suffix("Preset").to_snake_case(), drum, 16)
+	# One formant voice against a plain voice with a low-pass filter.
+	case("va low-pass 16 voices", va_config([effect("LowPassFilter")]), 16)
+	for singers: int in [1, 5]:
+		var formant := SynthFormantConfiguration.new()
+		formant.singers = singers
+		case("formant %d singer%s 16 voices" % [singers, "" if singers == 1 else "s"], formant, 16)
 	# Each effect in the voice chain of four voices (or once on the master).
 	case("effect baseline, no effect 4 voices", va_config(), 4)
 	var classes := Array(ClassDB.get_inheriters_from_class("SynthAudioEffect"))

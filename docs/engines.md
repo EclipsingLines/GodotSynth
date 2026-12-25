@@ -291,6 +291,78 @@ Changing `model` keeps the values; the presets hold values that suit each.
 - Hats, cymbal and cowbell use band-limited (polyBLEP) squares. At 44.1 kHz the aliases of the closed hat are 37 dB or more under its strongest harmonic, those of the cowbell 66 dB.
 - There are no choke groups yet: a closed hat does not stop an open one.
 
+## Formant Engine
+
+`SynthFormantConfiguration` is a voice with a throat: a choir "aah" under the music, a monster's roar, a growl, a ghost's "ooh", a robot, a small creature's chirp. A glottal pulse and breath noise go through five formant filters, and a few knobs say who is singing.
+
+| Parameter | Range | Meaning |
+|---|---|---|
+| `vowel` | 0..4 | 0 "a", 1 "e", 2 "i", 3 "o", 4 "u", and every blend between. Move it and the voice "talks". |
+| `size` | 0.4..2.5 | Length of the throat: 1 an adult, below a child or critter, above a giant. The pitch stays. |
+| `tension` | 0..1 | Soft and dull to pressed and buzzing. |
+| `breath` | 0..1 | Air. At 1 it is a whisper, and the vowel stays clear. |
+| `growl` | 0..1 | Roughness: every other period weaker and longer, none alike. |
+| `vibrato` | 0..2 semitones | About 5.5 Hz, coming in after 0.3 s. Default 0.15. |
+| `pitch` | semitones | Added to the note. |
+| `amplitude` | 0..1 | The envelope: a new sound has an `ADSR` on `amplitude_modulation`. |
+
+`singers` (1 to 6) puts several sources with their own small differences through one throat, for choirs. It costs little, as the filters run once.
+
+All knobs but `singers` have a base value (`vowel`) and a `ModulatedParameter` (`vowel_modulation`), so `set_parameter()`, ramps, note controls, LFOs, curves and macros reach them. The envelope is `amplitude_modulation.source`; the number `amplitude` is used only without one. Note-offs release it, and mono and legato voices glide. A `seed` note control repeats a note sample for sample.
+
+The preset files under `addons/godot_synth/presets/voice/` are `choir_aah`, `choir_ooh`, `monster_roar`, `creature_growl`, `ghost_ooh`, `robot_voice` and `critter_chirp`; each has a class too (`SynthMonsterRoarPreset`). The roar and the chirp end by themselves, the others sound until their note-off.
+
+### A roar from a script
+
+Put this on a creature (any `Node`). Space makes it roar, each time a little differently.
+
+```gdscript
+extends Node
+
+var voice := AudioSynthPlayer.new()
+
+func _ready() -> void:
+	var roar: SynthFormantConfiguration = load("res://addons/godot_synth/presets/voice/monster_roar.tres").duplicate(true)
+	roar.size = 2.2 # A bigger beast than the preset.
+	voice.configuration = roar
+	add_child(voice)
+	roar_once()
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_accept"):
+		roar_once()
+
+func roar_once() -> void:
+	voice.set_parameter("growl", randf_range(0.6, 0.9))
+	# The roar dies away by itself: it needs no note-off.
+	voice.get_context().note_on_deferred(randi_range(38, 43), 1.0)
+```
+
+To have it come from a place in the world, see [positional sound](positional-audio.html).
+
+### A choir in a cue
+
+Name the preset file in [your project's catalog](cue-language.html#project-catalog), `res://cue_instruments.json`:
+
+```json
+{
+	"version": 1,
+	"instruments": {
+		"choir": {"config": "res://addons/godot_synth/presets/voice/choir_aah.tres", "role": "pad", "polyphony": 8}
+	}
+}
+```
+
+A saved formant sound has a `vowel` control, which a pattern writes as `.vowel()`. This choir sings a new vowel on each chord:
+
+```cue
+tempo 72
+state calm:
+  note("<[a2,e3,c4] [f2,c3,a3] [c3,g3,e4] [g2,d3,b3]>").s("choir").vowel("<0 3 4 1>")
+```
+
+A pattern sets the vowel where a note starts. To move it from the game, also under held notes, bind it to a parameter: drop `.vowel(...)` and add the lines `param mood 0..1 = 0` and `bind choir.vowel <- mood 0..4` to the file.
+
 ## Physical Modelling: Strings and Struck Objects
 
 `ResonatorSynthConfiguration` models something that is plucked or hit and then rings. Give it to an `AudioSynthPlayer` like any other configuration.
