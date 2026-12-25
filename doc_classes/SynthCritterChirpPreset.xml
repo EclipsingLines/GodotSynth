@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthCritterChirpPreset" inherits="SynthFormantPreset" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		A short rising chirp of a small creature. It ends by itself. Play it high, around MIDI 81.
+	</brief_description>
+	<description>
+		Assign it to [member SynthFormantConfiguration.preset].
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

@@ -125,6 +125,8 @@ const FUNCTIONS: Dictionary = {
 		"help": "Seconds a note slides to its pitch. Only on a saved patch of yours with a mono or legato voice (no built-in instrument has it).", "example": "s(\"lead*4\").note(\"c3 c4\").legato(1.1).glide(0.08)"},
 	"detune": {"kind": "method", "min_args": 1, "max_args": 1, "arg_kinds": ["numeric"],
 		"help": "Pitch offset in cents, on instruments that have it.", "example": "s(\"lead\").detune(5)"},
+	"vowel": {"kind": "method", "min_args": 1, "max_args": 1, "arg_kinds": ["numeric"],
+		"help": "The vowel sung: 0 a, 1 e, 2 i, 3 o, 4 u, and blends between. On saved formant sounds of yours (no built-in instrument has it).", "example": "s(\"lead*4\").vowel(\"0 4\")"},
 }
 
 const RANDOM_METHODS: Array[String] = [
@@ -135,8 +137,12 @@ const RANDOM_METHODS: Array[String] = [
 
 const CONTROL_METHODS: Array[String] = [
 	"gain", "velocity", "legato", "lpf", "hpf", "lpq", "attack", "decay",
-	"sustain", "release", "pan", "glide", "detune",
+	"sustain", "release", "pan", "glide", "detune", "vowel",
 ]
+
+## Method names that stay free for a cue's own names, which could use them before the
+## method existed.
+const FREE_NAMES: Array[String] = ["vowel"]
 
 ## The margin of a layer without one, as a part of its param's range.
 const DEFAULT_MARGIN := 0.05

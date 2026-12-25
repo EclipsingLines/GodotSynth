@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthFormantEngine" inherits="AudioStreamGeneratorEngine" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		The voice engine of [SynthFormantConfiguration].
+	</brief_description>
+	<description>
+		One sung or growled voice. A [SynthFormantConfiguration] makes one for every voice; you rarely need it yourself.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="clone" qualifiers="const">
+			<return type="AudioStreamGeneratorEngine" />
+			<description>
+				Returns a copy of the engine with its own parameters.
+			</description>
+		</method>
+		<method name="get_mod_update_rate" qualifiers="const">
+			<return type="int" />
+			<description>
+				Samples between two readings of the parameters.
+			</description>
+		</method>
+		<method name="get_parameter" qualifiers="const">
+			<return type="ModulatedParameter" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Returns the parameter of this name, or [code]null[/code].
+			</description>
+		</method>
+		<method name="get_parameters" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns all parameters by name.
+			</description>
+		</method>
+		<method name="get_singers" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of singers.
+			</description>
+		</method>
+		<method name="set_mod_update_rate">
+			<return type="void" />
+			<param index="0" name="rate" type="int" />
+			<description>
+				Sets the samples between two readings of the parameters, 1 to 64.
+			</description>
+		</method>
+		<method name="set_parameter">
+			<return type="void" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="param" type="ModulatedParameter" />
+			<description>
+				Sets the parameter of this name.
+			</description>
+		</method>
+		<method name="set_singers">
+			<return type="void" />
+			<param index="0" name="count" type="int" />
+			<description>
+				Sets the number of singers, 1 to 6. Only before the engine plays.
+			</description>
+		</method>
+	</methods>
+</class>

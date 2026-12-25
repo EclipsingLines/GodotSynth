@@ -80,6 +80,13 @@ All of them follow the note you play. The note below is the one each file is lev
 | `drums/rimshot` | 60 | Drum engine: rimshot |
 | `drums/cowbell` | 60 | Drum engine: cowbell |
 | `drums/cymbal` | 60 | Drum engine: cymbal |
+| `voice/choir_aah` | 60 | [Formant engine](engines.html#formant-engine): choir on "a" |
+| `voice/choir_ooh` | 60 | Formant engine: soft choir on "u" |
+| `voice/monster_roar` | 40 | Formant engine: falling roar, ends by itself |
+| `voice/creature_growl` | 38 | Formant engine: held growl |
+| `voice/ghost_ooh` | 64 | Formant engine: breathy, wavering "u" |
+| `voice/robot_voice` | 48 | Formant engine: flat, tense "e" |
+| `voice/critter_chirp` | 81 | Formant engine: short chirp |
 | `synth/bass` | 36 | Warm low bass with light overdrive |
 | `synth/lead_synth` | 72 | Bright lead with vibrato and delay |
 | `synth/pad_synth` | 60 | Slow soft pad |
@@ -101,7 +108,7 @@ All of them follow the note you play. The note below is the one each file is lev
 | `struck/mallet` | 60 | Short soft knock on a tuned bar (string resonator) |
 | `synth/bowed_string` | 60 | Held saw with vibrato bowing a string |
 
-`wide_pad`, `unison_lead`, `plucked_string`, `mallet`, `bowed_string`, `sync_lead`, `fm_bell`, `metal_hit` and `engine_rumble` have no class. Each of the others is the same sound as a preset class named after it (`synth/bass` is `BassPreset`; the drum engine's start with `Synth`, so `drums/clap` is `SynthClapPreset`), turned down with `headroom_db` to a common level: held sounds (those tagged `sustained`, such as `pad`, `bass`, `lead`, `wind`, `sync_lead` and `engine_rumble`) to -19 LUFS, all others to a peak of -10 dBFS. `ui_error`, `laser_beam` and `wind` are a little below that already and are left as they are. The classes are not turned down, so `preset = BassPreset.new()` is louder than the file. How loud a sound is in your game is up to you.
+`wide_pad`, `unison_lead`, `plucked_string`, `mallet`, `bowed_string`, `sync_lead`, `fm_bell`, `metal_hit` and `engine_rumble` have no class. Each of the others is the same sound as a preset class named after it (`synth/bass` is `BassPreset`; the drum engine's start with `Synth`, so `drums/clap` is `SynthClapPreset`; the formant engine's too), turned down with `headroom_db` to a common level: held sounds (those tagged `sustained`, such as `pad`, `bass`, `lead`, `wind`, `sync_lead` and `engine_rumble`) to -19 LUFS, all others to a peak of -10 dBFS. `ui_error`, `laser_beam` and `wind` are a little below that already and are left as they are. The classes are not turned down, so `preset = BassPreset.new()` is louder than the file. How loud a sound is in your game is up to you.
 
 A project that exports all resources includes these files (about 110 KB). One that exports only selected scenes or resources includes the ones you refer to; add any that you load by a path built in code to the include filter.
 
@@ -109,9 +116,9 @@ A project that exports all resources includes these files (about 110 KB). One th
 
 A new sound needs no C++.
 
-1. Make a `VASynthConfiguration`, `ResonatorSynthConfiguration` or `SynthDrumConfiguration` in the inspector and shape it.
+1. Make a `VASynthConfiguration`, `ResonatorSynthConfiguration`, `SynthDrumConfiguration` or `SynthFormantConfiguration` in the inspector and shape it.
 2. In the inspector, **Add Metadata**: `synth_note` (int, the note it sounds best at) and `synth_tags` (PackedStringArray; include `sustained` if it is meant to be held).
-3. Save it from the editor as `addons/godot_synth/presets/<ui|sfx|drums|synth|struck>/<name>.tres`. Keep everything inside the file: no references to other files.
+3. Save it from the editor as `addons/godot_synth/presets/<ui|sfx|drums|synth|struck|voice>/<name>.tres`. Keep everything inside the file: no references to other files.
 4. Run `bash tests/verify.sh --no-build tests/test_preset_files.gd` (it needs a built library). If the level is off, it prints the `headroom_db` to set.
 5. Open a pull request with the file and a line in the table above.
 

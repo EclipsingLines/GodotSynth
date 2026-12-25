@@ -398,7 +398,7 @@ To hear what a player heard, give the saved data to the offline renderer as `"fr
 
 A cue can play any sound you have made, not only the built-in instruments.
 
-1. In the inspector, save the sound's configuration (`VASynthConfiguration`, `ResonatorSynthConfiguration` or `SynthDrumConfiguration`) as a resource, for example `res://sounds/choir.tres`.
+1. In the inspector, save the sound's configuration (`VASynthConfiguration`, `ResonatorSynthConfiguration`, `SynthDrumConfiguration` or `SynthFormantConfiguration`) as a resource, for example `res://sounds/choir.tres`.
 2. Open the **Instruments** dock at the bottom of the editor, beside **Cue**. The first time, press **Create**: it writes `res://cue_instruments.json` and sets the project setting `godot_synth/cue/project_catalog`.
 3. Drag `choir.tres` from the FileSystem dock onto the panel (or use **Add Patch...**). The instrument gets the file's name, and the usual controls the sound has (`lpf`, `lpq`, `hpf`, `detune`).
 4. Set the role and the default note, listen with **Play note** and **Phrase**, and press **Measure**: it sets `trim_db` so that the sound is as loud as the built-in instruments.

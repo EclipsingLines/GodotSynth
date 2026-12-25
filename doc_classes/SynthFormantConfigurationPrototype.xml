@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthFormantConfigurationPrototype" inherits="ConfigurationPrototype" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		The settings of a formant preset.
+	</brief_description>
+	<description>
+		Returned by [method SynthPreset.get_configuration] of a [SynthFormantPreset].
+	</description>
+	<tutorials>
+	</tutorials>
+</class>
