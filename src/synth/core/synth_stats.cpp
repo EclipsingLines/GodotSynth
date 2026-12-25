@@ -43,8 +43,9 @@ float SynthStats::get_load_limit() {
 	return SynthLoadLimit::get();
 }
 
-float SynthStats::get_limited_load() {
-	return (float)SynthLoadLimit::sum(SynthLoadMeter::now_nsec()).total;
+Vector2 SynthStats::get_limited_load() {
+	const SynthLoadLimit::Sum sum = SynthLoadLimit::sum(SynthLoadMeter::now_nsec());
+	return Vector2((float)sum.total, (float)sum.exempt);
 }
 
 // p_voices: the voices each synth wants to sound, negative for one that sheds

@@ -140,6 +140,9 @@ public:
 	bool is_released() const {
 		return context.is_valid() && context->get_note_state() >= SynthNoteContext::NOTE_STATE_RELEASING;
 	}
+	// Audio thread: it has a note whose note_on() is still to come.
+	bool is_waiting() const { return active && context.is_valid() && context->is_note_ready(); }
+	bool waited = false; // For the load limit, which saw it waiting
 	bool plays(const SynthNoteContext *p_context) const {
 		return active && context.ptr() == p_context;
 	}

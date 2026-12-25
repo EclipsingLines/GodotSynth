@@ -109,5 +109,4 @@ A fast computer renders this well below the limit and nothing changes. To hear t
 
 **Which players.** The limit is for all synths together, cue players and one-shot sounds included. Set `load_shedding = false` on a player whose notes must not drop out; the others then give up more. Offline renders and bakes are never limited.
 
-**What it cannot do.** It only removes voices. If one voice per synth, or a master effect chain, already costs more than the limit, the load stays over it: use a cheaper sound. A peak of a single block is not prevented either.
-
+**What it cannot do.** It only removes voices. If one voice per synth, or a master effect chain, already costs more than the limit, the load stays over it: use a cheaper sound. A peak of a single block is not prevented either, nor are bursts of load that last less than about 0.1 s, however often they come. Only 256 synths at a time are counted and limited: any beyond that play as without a limit.

@@ -31,6 +31,7 @@ void SynthAudioStreamPlayback::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_late_event_count"), &SynthAudioStreamPlayback::get_late_event_count);
 	ClassDB::bind_method(D_METHOD("get_stolen_note_count"), &SynthAudioStreamPlayback::get_stolen_note_count);
 	ClassDB::bind_method(D_METHOD("get_shed_note_count"), &SynthAudioStreamPlayback::get_shed_note_count);
+	ClassDB::bind_method(D_METHOD("get_voice_limit"), &SynthAudioStreamPlayback::get_voice_limit);
 	ClassDB::bind_method(D_METHOD("get_ramp_overflow_count"), &SynthAudioStreamPlayback::get_ramp_overflow_count);
 	ClassDB::bind_method(D_METHOD("get_pending_event_count"), &SynthAudioStreamPlayback::get_pending_event_count);
 	ClassDB::bind_method(D_METHOD("get_clipped_sample_count"), &SynthAudioStreamPlayback::get_clipped_sample_count);
@@ -851,7 +852,7 @@ void SynthAudioStreamPlayback::start_note(const SynthNoteEvent &p_event) {
 	bool limited = false;
 	pool_size = p_event.pool->get_voice_count();
 	// Under a load limit a note takes a voice as if the polyphony were the ceiling.
-	const bool full = limited_at != 0 && active_voice_count >= load_limiter.get_ceiling();
+	const bool full = limited_at != 0 && count_limited_voices() >= load_limiter.get_ceiling();
 	const Ref<SynthVoice> *voice = p_event.pool->choose(stolen, full, limited);
 	std::atomic<int64_t> &lost = limited ? shed_notes : stolen_notes;
 	if (voice == nullptr) {
@@ -1186,13 +1187,38 @@ void SynthAudioStreamPlayback::begin_limit(float p_limit) {
 	if (limited_at != 0 && SynthLoadMeter::now_nsec() - limited_at > SynthLoadMeter::STALE_NSEC) {
 		end_limit();
 	}
+	if (limited_at == 0) {
+		return;
+	}
+	// A voice that waited for its note_on() and has had it now counts as the
+	// newest: it goes to the end, so that an older note is shed before it.
+	int count = active_voice_count;
+	for (int i = 0; i < count;) {
+		SynthVoice *voice = active_voices[i].ptr();
+		if (voice->is_waiting()) {
+			voice->waited = true;
+			i++;
+		} else if (voice->waited) {
+			voice->waited = false;
+			const Ref<SynthVoice> moved = active_voices[i];
+			remove_active_voice_at(i);
+			active_voices[active_voice_count++] = moved;
+			voices_published.store(active_voice_count, std::memory_order_relaxed);
+			count--;
+		} else {
+			i++;
+		}
+	}
 	const int ceiling = load_limiter.get_ceiling();
-	while (limited_at != 0 && active_voice_count > ceiling && load_shedding.load(std::memory_order_relaxed)) {
+	while (count_limited_voices() > ceiling && load_shedding.load(std::memory_order_relaxed)) {
 		int chosen = 0;
 		int chosen_rank = 3;
 		float chosen_key = 0.0f;
 		for (int i = 0; i < active_voice_count; i++) {
 			const SynthVoice *voice = active_voices[i].ptr();
+			if (voice->is_waiting()) {
+				continue; // It costs next to nothing, and its note would be lost.
+			}
 			const int32_t rung = voice->get_rung_frames();
 			// Ringing out (the longest first), released (the quietest), held (the oldest).
 			const int rank = rung >= 0 ? 0 : (voice->is_released() ? 1 : 2);
@@ -1205,6 +1231,14 @@ void SynthAudioStreamPlayback::begin_limit(float p_limit) {
 		}
 		shed_voice(chosen);
 	}
+}
+
+int SynthAudioStreamPlayback::count_limited_voices() const {
+	int count = 0;
+	for (int i = 0; i < active_voice_count; i++) {
+		count += active_voices[i]->is_waiting() ? 0 : 1;
+	}
+	return count;
 }
 
 void SynthAudioStreamPlayback::end_limit() {
@@ -1225,7 +1259,7 @@ void SynthAudioStreamPlayback::follow_limit(float p_limit, int64_t p_end_nsec, d
 	const float load = (float)load_estimate.add(p_block_load, p_block_seconds, p_limit);
 	SynthLoadLimit::publish(load_slot, load, exempt, p_end_nsec);
 	const SynthLoadLimit::Sum sum = SynthLoadLimit::sum(p_end_nsec);
-	const int ceiling = load_limiter.update(sum.total, sum.exempt, p_limit, active_voice_count,
+	const int ceiling = load_limiter.update(sum.total, sum.exempt, p_limit, count_limited_voices(),
 			pool_size > 0 ? pool_size : MAX_ACTIVE_VOICES, exempt, p_block_seconds);
 	voice_limit_published.store(ceiling == SynthLoadLimiter::UNLIMITED ? 0 : ceiling, std::memory_order_relaxed);
 }

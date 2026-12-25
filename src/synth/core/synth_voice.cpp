@@ -49,6 +49,7 @@ void SynthVoice::start(const Ref<SynthNoteContext> &p_context, bool p_keep_previ
 		context->drop();
 	}
 	context = p_context;
+	waited = false;
 	// A voice that is still heard moves to the new note's place, else it is there.
 	pan.note_start(active && level > SILENT_OUTPUT);
 	active = true;

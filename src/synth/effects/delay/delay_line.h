@@ -22,6 +22,10 @@ class DelayLine {
 	std::vector<float> buffer = std::vector<float>(4, 0.0f);
 	size_t mask = 3;
 	size_t write_index = 0;
+	// Samples pushed since clear(), up to the capacity. What lies further back
+	// reads as 0, so that clear() does not have to write the buffer: the audio
+	// thread clears the lines of many voices in one block.
+	size_t filled = 0;
 	int max_delay = 1;
 
 public:
@@ -51,28 +55,31 @@ public:
 			buffer = std::move(fresh); // Also releases memory when shrinking
 			mask = capacity - 1;
 			write_index = 0;
+			filled = 0;
 		}
 	}
 
 	int get_max_delay() const { return max_delay; }
 	size_t get_capacity() const { return buffer.size(); }
 
+	// Takes no time that grows with the line.
 	void clear() {
-		for (float &value : buffer) {
-			value = 0.0f;
-		}
 		write_index = 0;
+		filled = 0;
 	}
 
 	void push(float p_sample) {
 		buffer[write_index] = p_sample;
 		write_index = (write_index + 1) & mask;
+		filled += filled <= mask ? 1 : 0;
 	}
 
 	// Unclamped access to the sample pushed p_delay pushes ago; p_delay must
 	// be in [1, get_capacity()].
-	float &at(int p_delay) { return buffer[(write_index - static_cast<size_t>(p_delay)) & mask]; }
-	float at(int p_delay) const { return buffer[(write_index - static_cast<size_t>(p_delay)) & mask]; }
+	float at(int p_delay) const {
+		const size_t delay = static_cast<size_t>(p_delay);
+		return delay <= filled ? buffer[(write_index - delay) & mask] : 0.0f;
+	}
 
 	float read(int p_delay) const {
 		const int delay = p_delay < 1 ? 1 : (p_delay > max_delay ? max_delay : p_delay);

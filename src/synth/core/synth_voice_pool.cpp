@@ -86,11 +86,13 @@ const Ref<SynthVoice> *SynthVoicePool::choose(bool &r_stolen, bool p_full, bool 
 	// A synth keeps one voice: a pool with none sounding takes a free one.
 	if (p_full) {
 		int sounding = 0;
+		int active = 0;
 		for (int i = 0; i < count; i++) {
-			sounding += voices[i]->is_active() ? 1 : 0;
+			sounding += voices[i]->is_active() && !voices[i]->is_waiting() ? 1 : 0;
+			active += voices[i]->is_active() ? 1 : 0;
 		}
 		p_full = sounding > 0;
-		r_limited = p_full && sounding < count;
+		r_limited = p_full && active < count;
 	}
 
 	// A free voice. Going round keeps a voice out of use for as long as possible.
@@ -111,7 +113,7 @@ const Ref<SynthVoice> *SynthVoicePool::choose(bool &r_stolen, bool p_full, bool 
 	int oldest = -1;
 	for (int i = 0; i < count; i++) {
 		const SynthVoice *voice = voices[i].ptr();
-		if (p_full && !voice->is_active()) {
+		if (p_full && (!voice->is_active() || voice->is_waiting())) {
 			continue;
 		}
 		const int32_t rung = voice->get_rung_frames();

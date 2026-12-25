@@ -173,6 +173,8 @@ private:
 	void end_limit();
 	void follow_limit(float p_limit, int64_t p_end_nsec, double p_block_load, double p_block_seconds);
 	void shed_voice(int p_index);
+	// The voices the limit counts: all but those that wait for their note_on().
+	int count_limited_voices() const;
 	// Set by render_offline(): its blocks are not timed, so no load and no totals.
 	std::atomic<bool> offline{ false };
 	std::atomic<bool> retired{ false }; // See retire()

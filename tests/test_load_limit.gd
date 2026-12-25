@@ -50,6 +50,15 @@ func _run() -> void:
 	await test_kit_and_layers()
 	await test_host_and_restart()
 	await test_idle_players()
+	await test_one_block()
+	await test_no_old_echoes()
+	await test_waiting_notes()
+	await test_exempt_load()
+	await test_pause_forgets()
+	await test_silence_cuts_the_fade()
+	await test_slots()
+	test_reset_time()
+	test_reset_empties()
 	SynthStats.set_load_limit(0.0)
 	print("%d failure(s)" % failures.size())
 	quit(0 if failures.is_empty() else 1)
@@ -576,12 +585,259 @@ func test_idle_players() -> void:
 		hold(synth, 2)
 	SynthStats.set_load_limit(NEVER)
 	await wait(0.4)
-	var busy: float = SynthStats._get_limited_load()
+	var busy: float = SynthStats._get_limited_load().x
 	synths[0].stop()
 	synths[1].stream_paused = true
 	synths[2].queue_free()
 	await wait(0.6)
-	var idle: float = SynthStats._get_limited_load()
+	var idle: float = SynthStats._get_limited_load().x
 	check("stopped, paused and freed players leave the sum", busy > 0.0 and idle == 0.0, "%f, then %f" % [busy, idle])
 	synths.remove_at(2)
 	await done(synths)
+
+# --- Block by block --------------------------------------------------------------
+# A paused player's playback, mixed by hand: the block in which voices are shed
+# is known exactly, and nothing else mixes it.
+
+func paused(sound: SynthConfiguration, polyphony: int) -> AudioSynthPlayer:
+	var synth := make_synth(sound, polyphony)
+	await mixed(synth)
+	synth.stream_paused = true
+	await wait(0.1) # Past the block the server still mixes
+	return synth
+
+func roll(synth: AudioSynthPlayer, out: PackedVector2Array, count: int) -> void:
+	var playback := synth.get_stream_playback()
+	for i in count:
+		out.append_array(playback.mix_audio(1.0, 512))
+
+func voice_limit(synth: AudioSynthPlayer) -> int:
+	return (synth.get_stream_playback() as SynthAudioStreamPlayback).get_voice_limit()
+
+# Mixes under ALWAYS until p_count voices have been shed. Returns where the first
+# block with a shed voice begins in r_out, and how many went in that block.
+func shed_by_hand(synth: AudioSynthPlayer, r_out: PackedVector2Array, p_count: int) -> Array[int]:
+	SynthStats.set_load_limit(ALWAYS)
+	var at := -1
+	var together := 0
+	for i in 400:
+		var before := synth.get_shed_note_count()
+		var from := r_out.size()
+		r_out.append_array(synth.get_stream_playback().mix_audio(1.0, 512))
+		if at < 0 and synth.get_shed_note_count() > before:
+			at = from
+			together = synth.get_shed_note_count() - before
+		if synth.get_shed_note_count() >= p_count:
+			break
+	return [at, together]
+
+func schedule(synth: AudioSynthPlayer, note: int, pan: float) -> SynthNoteContext:
+	return synth.schedule_note(note, 0.8, synth.get_mixed_frames(), -1, {"pan": pan})
+
+func roughness_of(x: PackedVector2Array, from: int, to: int, side: int) -> float:
+	var worst := 0.0
+	for i in range(maxi(from, 1), mini(to, x.size() - 1)):
+		worst = maxf(worst, absf(x[i + 1][side] - 2.0 * x[i][side] + x[i - 1][side]))
+	return worst
+
+func peak_of(x: PackedVector2Array, from: int, to: int, side: int) -> float:
+	var worst := 0.0
+	for i in range(from, to):
+		worst = maxf(worst, absf(x[i][side]))
+	return worst
+
+# Several voices go in one block, and each of them fades, where it is.
+func test_one_block() -> void:
+	var sound := patch(4.0, [], 0.2)
+	sound.reset_phase_on_note = true
+	var synth: AudioSynthPlayer = await paused(sound, 8)
+	# The notes to go are hard right, the one that stays hard left.
+	for i in 7:
+		schedule(synth, 60 + 2 * i, 1.0)
+	schedule(synth, 45, -1.0)
+	var out := PackedVector2Array()
+	roll(synth, out, 20)
+	var steady := roughness_of(out, out.size() - 2048, out.size(), 1)
+	var went := shed_by_hand(synth, out, 7)
+	roll(synth, out, 4)
+	off()
+	var at := went[0]
+	check("several voices are shed in one block", at >= 0 and went[1] >= 2, "%d in the first" % went[1])
+	var step := roughness_of(out, at - 64, out.size(), 1)
+	check("each of them fades", step < steady * 1.5, "%f, steady %f" % [step, steady])
+	# The kept note is all there is on the left, and the faded ones stay on the right.
+	var left := roughness_of(out, at - 64, out.size(), 0)
+	check("a panned voice fades where it is", at >= 0 and left < 0.001 and peak_of(out, out.size() - 512, out.size(), 1) == 0.0,
+			"left %f, right after %f" % [left, peak_of(out, out.size() - 512, out.size(), 1)])
+	await done([synth])
+
+func echo_chain(kind: String) -> Array:
+	var effect: SynthAudioEffect = ClassDB.instantiate(kind)
+	return [effect]
+
+# The next note on a shed voice sounds as on a player that never played another.
+func test_no_old_echoes() -> void:
+	for kind: String in ["DelayEffect", "PingPongDelay", "ReverseDelay", "MultiTapDelay", "TapeDelay",
+			"FilteredDelay", "Reverb", "CombFilterDelay", "Chorus", "Flanger"]:
+		var sound := patch(0.02, echo_chain(kind), 0.3)
+		sound.reset_phase_on_note = true
+		var renders: Array[PackedVector2Array] = []
+		for used: bool in [true, false]:
+			var synth: AudioSynthPlayer = await paused(sound, 2)
+			var out := PackedVector2Array()
+			if used:
+				schedule(synth, 64, 1.0) # To be shed: the older one
+				var kept := schedule(synth, 45, -1.0)
+				roll(synth, out, 60)
+				shed_by_hand(synth, out, 1)
+				off()
+				release(kept)
+				roll(synth, out, 4)
+				out.clear()
+			schedule(synth, 57, 1.0) # The free voice: the shed one
+			roll(synth, out, 60)
+			renders.append(out)
+			synth.queue_free()
+			await process_frame
+		var worst := 0.0
+		var loudest_right := 0.0
+		for i in mini(renders[0].size(), renders[1].size()):
+			worst = maxf(worst, absf(renders[0][i].y - renders[1][i].y))
+			loudest_right = maxf(loudest_right, absf(renders[1][i].y))
+		check("%s: no old echoes on a shed voice" % kind, loudest_right > 0.01 and worst < 1e-5,
+				"differs by %f, peak %f" % [worst, loudest_right])
+
+# get_context() without a note_on() yet: not shed, and it sounds when it comes.
+func test_waiting_notes() -> void:
+	var synth: AudioSynthPlayer = await paused(patch(), 8)
+	var waiting: Array[SynthNoteContext] = []
+	for i in 4:
+		waiting.append(synth.get_context())
+	var notes := hold(synth, 4)
+	var out := PackedVector2Array()
+	roll(synth, out, 4)
+	shed_by_hand(synth, out, 3)
+	roll(synth, out, 40)
+	check("notes that wait for note_on() are not shed", not true in finished(waiting) and finished(notes).count(true) == 3
+			and synth.get_shed_note_count() == 3, "waiting %s, sounding %s" % [finished(waiting), finished(notes)])
+	# Still limited to one voice: the note that comes late is the newest.
+	waiting[0].note_on(72, 0.8)
+	roll(synth, out, 4)
+	check("its note_on() sounds under the limit too", not waiting[0].is_note_finished() and finished(notes).count(true) == 4,
+			"%s, sounding %s" % [waiting[0].is_note_finished(), finished(notes)])
+	off()
+	waiting[1].note_on(76, 0.8)
+	roll(synth, out, 4)
+	check("and without one", not waiting[0].is_note_finished() and not waiting[1].is_note_finished()
+			and waiting[1].is_note_on(), "%s" % [finished(waiting)])
+	await done([synth])
+
+func test_exempt_load() -> void:
+	var lead := make_synth(patch())
+	lead.load_shedding = false
+	await mixed(lead)
+	SynthStats.set_load_limit(NEVER)
+	hold(lead, 4)
+	await wait(0.4)
+	var seen: Vector2 = SynthStats._get_limited_load()
+	check("an exempt player's load is marked as exempt", seen.x > 0.0 and is_equal_approx(seen.x, seen.y), str(seen))
+	await done([lead])
+
+func test_pause_forgets() -> void:
+	var synth: AudioSynthPlayer = await paused(patch(), 6)
+	hold(synth, 6)
+	var out := PackedVector2Array()
+	roll(synth, out, 4)
+	shed_by_hand(synth, out, 5)
+	roll(synth, out, 1)
+	var before := voice_limit(synth)
+	SynthStats.set_load_limit(NEVER)
+	await wait(0.8)
+	roll(synth, out, 1)
+	var after := voice_limit(synth)
+	hold(synth, 6, 70)
+	roll(synth, out, 2)
+	check("after a pause nothing of the old limit is left", before == 1 and after == 0
+			and (synth.get_stream_playback() as SynthAudioStreamPlayback).get_active_voice_count() == 6,
+			"limit %d, then %d" % [before, after])
+	await done([synth])
+
+# schedule_silence() cuts the fade of a shed voice too.
+func test_silence_cuts_the_fade() -> void:
+	var synth: AudioSynthPlayer = await paused(patch(4.0, [], 0.3), 2)
+	hold(synth, 2)
+	var out := PackedVector2Array()
+	roll(synth, out, 4)
+	SynthStats.set_load_limit(ALWAYS)
+	# The limit is set at the end of a block, and acts at the start of the next.
+	for i in 400:
+		roll(synth, out, 1)
+		if voice_limit(synth) == 1:
+			break
+	synth.schedule_silence(synth.get_mixed_frames() + 16)
+	var from := out.size()
+	roll(synth, out, 1)
+	off()
+	var before := maxf(peak_of(out, from, from + 16, 0), peak_of(out, from, from + 16, 1))
+	var after := maxf(peak_of(out, from + 16, out.size(), 0), peak_of(out, from + 16, out.size(), 1))
+	check("schedule_silence() cuts a fading voice", synth.get_shed_note_count() == 1 and before > 0.0 and after == 0.0,
+			"shed %d, %f then %f" % [synth.get_shed_note_count(), before, after])
+	await done([synth])
+
+# A freed playback gives its place in the sum back.
+func test_slots() -> void:
+	for i in 600:
+		SynthAudioStreamPlayback.new()
+	var synth := make_synth(patch(), 4)
+	await mixed(synth)
+	var notes := hold(synth, 4)
+	await mixed(synth)
+	await shed_all(synth, notes)
+	check("the limit still acts after hundreds of playbacks", synth.get_active_voice_count() == 1, str(synth.get_stats()))
+	await done([synth])
+
+# --- What shedding costs ---------------------------------------------------------
+# A shed voice's effects are reset on the audio thread, many voices in one block:
+# that must not grow with the delay lines (Reverb's own lines are short). Compared with itself, so the machine's
+# speed does not matter; writing the lines would take 24 times as long at 192 kHz.
+func resets_usec(effect: SynthAudioEffect, rate: float) -> int:
+	effect.set_sample_rate(rate)
+	var best := 1 << 62
+	for trial in 3:
+		var began := Time.get_ticks_usec()
+		for i in 1000:
+			effect.reset()
+		best = mini(best, Time.get_ticks_usec() - began)
+	return best
+
+func test_reset_time() -> void:
+	for kind: String in ["DelayEffect", "PingPongDelay", "ReverseDelay", "MultiTapDelay", "TapeDelay",
+			"FilteredDelay"]:
+		var effect: SynthAudioEffect = ClassDB.instantiate(kind)
+		var short := resets_usec(effect, 8000.0)
+		var long := resets_usec(effect, 192000.0)
+		check("%s: reset() takes no longer with long lines" % kind, long < short * 4 + 5000,
+				"1000 resets: %d us at 8 kHz, %d us at 192 kHz" % [short, long])
+
+# What was in an effect before a reset is gone.
+func test_reset_empties() -> void:
+	var context := SynthNoteContext.new()
+	context.note_on(60, 1.0)
+	for kind: String in ["DelayEffect", "PingPongDelay", "ReverseDelay", "MultiTapDelay", "TapeDelay",
+			"FilteredDelay", "Reverb", "CombFilterDelay"]:
+		var used: SynthAudioEffect = ClassDB.instantiate(kind)
+		var fresh: SynthAudioEffect = ClassDB.instantiate(kind)
+		var random := RandomNumberGenerator.new()
+		random.seed = 3
+		for i in 100000:
+			used.process_sample(random.randf_range(-0.5, 0.5), context)
+		used.reset()
+		var worst := 0.0
+		var heard_something := 0.0
+		for i in 100000:
+			var x := sin(i * 0.031) * 0.4 if i < 3000 else 0.0
+			var expected: float = fresh.process_sample(x, context)
+			worst = maxf(worst, absf(used.process_sample(x, context) - expected))
+			heard_something = maxf(heard_something, absf(expected))
+		check("%s: empty after reset()" % kind, worst == 0.0 and heard_something > 0.05,
+				"differs by %f, peak %f" % [worst, heard_something])
