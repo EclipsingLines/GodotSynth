@@ -258,6 +258,7 @@ public:
 	// restart_stream() makes a new playback, so the gain is back to 1.0 afterwards.
 	void schedule_gain_ramp(float p_gain, int64_t p_frame, int p_ramp_frames, int p_stage = 0);
 	void schedule_pitch_scale_ramp(float p_scale, int64_t p_frame, int p_ramp_frames);
+	bool schedule_silence(int64_t p_frame = -1);
 	// True if p_name resolves to a parameter: an engine parameter ("pitch", ...), "fx<i>.<param>"
 	// or "master.fx<i>.<param>".
 	// Uses a pooled voice engine when one exists, otherwise a temporary engine built from the

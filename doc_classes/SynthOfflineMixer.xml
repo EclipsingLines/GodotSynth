@@ -152,12 +152,12 @@
 				As [method AudioSynthPlayer.schedule_pitch_scale_ramp], for one track. Returns false for bad arguments.
 			</description>
 		</method>
-		<method name="schedule_release_all">
+		<method name="schedule_silence">
 			<return type="bool" />
 			<param index="0" name="track" type="int" />
 			<param index="1" name="frame" type="int" />
 			<description>
-				As [method AudioSynthPlayer.schedule_release_all], for one track: releases at [param frame] what sounds there, and leaves notes that start later alone. Returns false for bad arguments.
+				As [method AudioSynthPlayer.schedule_silence], for one track. Returns false for bad arguments.
 			</description>
 		</method>
 		<method name="schedule_tempo">

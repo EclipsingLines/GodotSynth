@@ -73,11 +73,11 @@ func pitch_ramp(group: String, scale: float, frame: int, ramp_frames: int) -> vo
 	for index: int in groups[group]:
 		mixer.schedule_pitch_scale_ramp(index, scale, maxi(origin_frame + frame, 0), ramp_frames)
 
-func release(group: String, frame: int) -> void:
+func silence(group: String, frame: int) -> void:
 	if mixer == null or not groups.has(group):
 		return
 	for index: int in groups[group]:
-		mixer.schedule_release_all(index, maxi(origin_frame + frame, 0))
+		mixer.schedule_silence(index, maxi(origin_frame + frame, 0))
 
 func _track_ramp(track: String, gain: float, frame: int, ramp_frames: int, stage: int) -> void:
 	if mixer == null:

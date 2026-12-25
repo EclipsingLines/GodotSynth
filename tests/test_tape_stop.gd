@@ -43,11 +43,16 @@ func _initialize() -> void:
 		finish()
 		return
 	test_ramp()
+	test_silence()
 	test_language()
 	test_wind_events()
 	test_wind_changes_of_mind()
 	test_wind_and_the_rest()
 	test_wind_sound()
+	test_outro_shorter_than_stop()
+	test_silent_after()
+	test_offline_sink_pitch()
+	test_stems_and_loops()
 	root.add_child.call_deferred(InTree.new(self))
 
 # --- the ramp -------------------------------------------------------------------------------
@@ -150,6 +155,9 @@ func test_ramp() -> void:
 	var low := render([[0.0, AT, 0]])
 	check("the scale is kept within 0.01 and 4", absf(hertz(high, AT + 100, 66150) - 1760.0) < 2.0
 			and hertz(low, AT + 100, 66150) < 6.0 and low.size() == 66150, "%f %f" % [hertz(high, AT + 100, 66150), hertz(low, AT + 100, 66150)])
+	var taken := render([[0.5, AT, 20000], [1.0, AT + 10000, 10000]])
+	check("a ramp takes over from where the running one is", hertz(taken, AT + 10000, AT + 12000) > 320.0
+			and hertz(taken, AT + 10000, AT + 12000) < 370.0, str(hertz(taken, AT + 10000, AT + 12000)))
 	# A note that starts during a held ramp has its pitch from the first sample.
 	var m := SynthOfflineMixer.new()
 	m.init(SR)
@@ -158,6 +166,81 @@ func test_ramp() -> void:
 	m.schedule_note(t, 69.0, 1.0, AT, -1)
 	var born := m.render(44100)
 	check("a new note starts at the pitch of the moment", absf(hertz(born, AT, AT + 2000) - 220.0) < 1.0, str(hertz(born, AT, AT + 2000)))
+
+# --- silence --------------------------------------------------------------------------------
+
+func chain(effects: Array) -> EffectChain:
+	var out := EffectChain.new()
+	for e: SynthAudioEffect in effects:
+		out.add_effect(e)
+	return out
+
+func echo() -> DelayEffect:
+	var delay := DelayEffect.new()
+	delay.delay_time = 0.05
+	delay.feedback = 0.8
+	delay.mix = 0.5
+	return delay
+
+# Notes of [on, off] on one track of `sound`, silenced at `at` (-1: not), then `later` notes queued.
+func silenced(sound: SynthConfiguration, notes: Array, at: int, later: Array = [], total: int = 44100) -> PackedVector2Array:
+	var m := SynthOfflineMixer.new()
+	m.init(SR)
+	var t := m.add_track(sound, 4)
+	for n: Array in notes:
+		m.schedule_note(t, 69.0, 1.0, n[0], n[1])
+	if at >= 0:
+		m.schedule_silence(t, at)
+	for n: Array in later:
+		m.schedule_note(t, 69.0, 1.0, n[0], n[1])
+	return m.render(total)
+
+func loudest(a: PackedVector2Array, from: int, to: int) -> float:
+	var out := 0.0
+	for i in range(from, mini(a.size(), to)):
+		out = maxf(out, maxf(absf(a[i].x), absf(a[i].y)))
+	return out
+
+func test_silence() -> void:
+	var sound := make_config()
+	sound.effect_chain = chain([echo()])
+	sound.master_effect_chain = chain([Reverb.new(), echo()])
+	var ringing := silenced(sound, [[0, 8000]], -1)
+	var cut := silenced(sound, [[0, 8000], [30000, 35000]], 10000)
+	check("silence ends voices, their echoes and the master's", loudest(ringing, 10000, 20000) > 0.01 and loudest(cut, 10000, 44100) == 0.0
+			and cut.slice(0, 10000) == ringing.slice(0, 10000), "%f %f" % [loudest(ringing, 10000, 20000), loudest(cut, 10000, 44100)])
+	# Asked for after it, also on its frame: as on a mixer that never played.
+	var after := silenced(sound, [[0, -1]], 10000, [[10000, 14000]])
+	var fresh := silenced(sound, [], -1, [[10000, 14000]])
+	var off := 0.0
+	for i in range(10000, 44100):
+		off = maxf(off, absf(after[i].x - fresh[i].x))
+	check("a note asked for after it, on its frame, is untouched", off < 0.001 and loudest(after, 10000, 12000) > 0.05, str(off))
+	for row: Array in [["drum", SynthDrumConfiguration.new()], ["resonator", ResonatorSynthConfiguration.new()], ["formant", SynthFormantConfiguration.new()]]:
+		var out := silenced(row[1], [[0, 8000]], 2000, [[20000, 28000]])
+		check("%s: silent, then the next note sounds" % row[0], loudest(out, 2000, 20000) == 0.0 and loudest(out, 20000, 28000) > 0.001,
+				"%f %f" % [loudest(out, 2000, 20000), loudest(out, 20000, 28000)])
+	# What it costs: a block of 512 frames with a reverb and a 2 s delay to empty.
+	var long := echo()
+	long.delay_time = 2.0
+	var heavy := make_config()
+	heavy.master_effect_chain = chain([Reverb.new(), long])
+	var took: Array = []
+	for silence: bool in [false, true]:
+		var best := 1 << 30
+		for k in 5:
+			var m := SynthOfflineMixer.new()
+			m.init(SR)
+			var t := m.add_track(heavy)
+			m.schedule_note(t, 69.0, 1.0, 0, -1)
+			m.render(4096)
+			if silence:
+				m.schedule_silence(t, 4096)
+			var from := Time.get_ticks_usec()
+			m.render(512)
+			best = mini(best, Time.get_ticks_usec() - from)
+		took.append(best)
+	print("PERF silence of a reverb and a 2 s delay: a block of 512 frames took %d us with it, %d us without" % [took[1], took[0]])
 
 # --- the language ---------------------------------------------------------------------------
 
@@ -273,8 +356,8 @@ func test_wind_events() -> void:
 			and pitch[0]["frame"] == FRAMES / 2 and pitch[0]["scale"] == 0.01 and pitch[0]["ramp_frames"] == roundi(FRAMES / 2 * 0.99)
 			and pitch[1]["frame"] == FRAMES and pitch[1]["scale"] == 1.0 and pitch[1]["ramp_frames"] == 0
 			and events(sink, "pitch_ramp", "over").is_empty(), str(pitch))
-	check("the old state is released on the switch", events(sink, "release", "combat").map(func(e: Dictionary) -> int: return e["frame"]) == [FRAMES],
-			str(events(sink, "release")))
+	check("the old state is released on the switch", events(sink, "silence", "combat").map(func(e: Dictionary) -> int: return e["frame"]) == [FRAMES],
+			str(events(sink, "silence")))
 	var fade_from := FRAMES - roundi(FRAMES / 2 * 0.3)
 	check("the gain goes to nothing over the last 30 %", absf(gain_at(sink, "combat", fade_from - 1) - 1.0) < 0.001
 			and absf(gain_at(sink, "combat", (fade_from + FRAMES) / 2) - 0.5) < 0.01 and gain_at(sink, "combat", FRAMES) == 0.0
@@ -313,7 +396,7 @@ func test_wind_changes_of_mind() -> void:
 		run(cut[0], row[1], 1.0 / 64.0)
 		cut[0].set_state("over")
 		run(cut[0], 2.0, 1.0 / 64.0)
-		check("no time for it (%s at %s): a plain cut" % row, events(cut[1], "pitch_ramp").is_empty() and events(cut[1], "release").is_empty()
+		check("no time for it (%s at %s): a plain cut" % row, events(cut[1], "pitch_ramp").is_empty() and events(cut[1], "silence").is_empty()
 				and cut[0].get_state() == "over", str(events(cut[1], "pitch_ramp")))
 	# Before it begins the request can be taken back.
 	made = make(CUE)
@@ -351,11 +434,11 @@ func test_wind_changes_of_mind() -> void:
 	var first_at := -1
 	for i in made[1].events.size():
 		var e: Dictionary = made[1].events[i]
-		if e["type"] == "release":
+		if e["type"] == "silence":
 			release_at = i
 		elif first_at < 0 and e["type"] == "note" and e["on_frame"] == FRAMES:
 			first_at = i
-	check("its release is sent before its new notes", release_at >= 0 and release_at < first_at, "%d %d" % [release_at, first_at])
+	check("its silence is sent before its new notes", release_at >= 0 and release_at < first_at, "%d %d" % [release_at, first_at])
 	# A stinger during it is not wound down.
 	made = make(CUE + "stinger hit on beat: note(\"90\").s(\"lead\")\n")
 	c = made[0]
@@ -390,6 +473,26 @@ func test_wind_and_the_rest() -> void:
 	run(c, 2.0)
 	check("a rule's switch winds down, and nothing takes it back once begun", c.get_state() == "over" and events(made[1], "pitch_ramp", "combat").size() == 2
 			and notes(made[1], "combat") == wanted(0, 0.5, 40), c.get_state())
+	# Rules that are on wait for the switch, and the layers fall too.
+	made = make(CUE + "when p > 0.5: combat -> calm\n")
+	c = made[0]
+	run(c, 0.25)
+	c.set_state("over")
+	run(c, 0.625)
+	c.set_param("p", 1.0)
+	run(c, 0.9)
+	check("a rule does not act during a wind-down", c.get_pending_state() == "over" and c.get_state() == "combat", c.get_pending_state())
+	check("the layers fall in pitch too", events(made[1], "pitch_ramp", "combat#drums").size() == 1, str(events(made[1], "pitch_ramp")))
+	# A rule's own switch, and another rule that would now lead elsewhere.
+	made = make(CUE + "when p > 0.5: combat -> calm\nwhen die > 0.5: combat -> over\n")
+	c = made[0]
+	run(c, 0.25)
+	c.set_param("die", 1.0)
+	run(c, 0.625)
+	c.set_param("die", 0.0)
+	c.set_param("p", 1.0)
+	run(c, 0.9)
+	check("nor on a rule's own wind-down", c.get_pending_state() == "over" and c.get_state() == "combat", c.get_pending_state())
 	# With an outro the wind-down is its end; skip outro leaves it out.
 	var sectioned := CUE.replace("state over:", "  outro 1:\n    note(\"20 21 22 23 24 25 26 27\").s(\"bass\")\nstate over:")
 	made = make(sectioned)
@@ -450,6 +553,81 @@ func test_wind_sound() -> void:
 	for i in range(4410, 44100):
 		off = maxf(off, absf(a[from + i].x - a[i].x))
 	check("entered again, the state sounds as at first", off < 0.01 and peak(a, from, from + 22050) > 0.02, "%f %f" % [off, peak(a, from, from + 22050)])
+
+func test_outro_shorter_than_stop() -> void:
+	var source := CUE.replace("state over:", "  outro 1:\n    note(\"20 21 22 23 24 25 26 27\").s(\"bass\")\nstate over:").replace("on bar stop 0.5", "on bar stop 2")
+	var first: Array = []
+	for step: float in [1.0 / 64.0, 1.0 / 16.0, 0.0137, 0.11, 0.3, 0.77]:
+		var made := make(source)
+		run(made[0], 0.25, 0.25)
+		made[0].set_state("over")
+		run(made[0], 3.0, step)
+		var pitch := events(made[1], "pitch_ramp", "combat")
+		var outro: Array = notes(made[1], "combat").filter(func(n: Array) -> bool: return n[2] < 30)
+		if first.is_empty():
+			first = outro
+		check("a short outro winds down from where it begins (windows of %.4f)" % step, not pitch.is_empty() and pitch[0]["frame"] == FRAMES
+				and not outro.is_empty() and outro[0][0] == FRAMES and outro == first
+				and notes(made[1], "combat").filter(func(n: Array) -> bool: return n[2] >= 30) == range(8).map(func(i: int) -> Array:
+						return [c2f(i / 8.0), c2f((i + 1) / 8.0), 40 + i]), "%s %s" % [pitch.slice(0, 1), outro])
+	var out := song(source, [{"at": 0.25, "set_state": "over"}], 3.0)
+	var wound: Array = out["events"].filter(func(e: Dictionary) -> bool: return e["type"] == "pitch_ramp" and e["group"] == "combat")
+	var rendered: Array = out["events"].filter(func(e: Dictionary) -> bool: return e["type"] == "note" and e["track"] == "combat/bass" and e["note"] < 30) \
+			.map(func(e: Dictionary) -> Array: return [e["on_frame"], e["off_frame"], int(e["note"])])
+	rendered.sort()
+	# The render is at 44100 and a bar of 2 s, as the events above.
+	check("and offline the same", wound[0]["frame"] == FRAMES and rendered == first, "%s %s for %s" % [wound.slice(0, 1), rendered, first])
+
+# A state with a rest at its start, entered again after it has wound down.
+func test_silent_after() -> void:
+	for row: Array in [["bass", 0.75], ["lead", 0.75], ["pad", 0.75], ["pad", 0.55]]:
+		var source := "tempo 120\nstate a:\n  s(\"[~ %s*4]\")\nstate b:\n  s(\"~\")\ntransition a -> b on bar stop 0.5\ntransition b -> a on %s\n" \
+				% [row[0], "bar" if row[1] == 0.75 else "beat"]
+		var out := song(source, [{"at": 0.1, "set_state": "b"}, {"at": 1.1 if row[1] != 0.75 else row[1], "set_state": "a"}], 3.0)
+		var back: Array = out["log"].filter(func(e: Dictionary) -> bool: return e["type"] == "switch" and e["to"] == "a")
+		var at := roundi(float(back[0]["cycle"]) * 2 * SR)
+		var rest := roundi((ceilf(float(back[0]["cycle"])) - float(back[0]["cycle"]) + 0.5) * 2 * SR)
+		rest = mini(rest, SR / 8)
+		check("%s entered again at %s: silent until its first note" % [row[0], back[0]["cycle"]], loudest(out["frames"], at, at + rest) < 0.001
+				and loudest(out["frames"], 0, at) > 0.02, str(loudest(out["frames"], at, at + rest)))
+
+# The offline sink, judged by its sound: a sine held through a wind-down.
+func test_offline_sink_pitch() -> void:
+	var mixer := SynthOfflineMixer.new()
+	mixer.init(SR)
+	var sink := CueOfflineSink.new(mixer)
+	sink.register_track("a", "lead", mixer.add_track(make_config()))
+	sink.register_group("b")
+	var r: Dictionary = ParserScript.parse("state a:\n  note(\"69\").s(\"lead\").slow(2).legato(1)\nstate b:\n  s(\"~\")\ntransition a -> b on bar stop 0.5\n")
+	var conductor := ConductorScript.new(LibScript.compile(r["ast"], 0), catalog, sink, c2f, ScanScript.instruments(r["ast"]))
+	conductor.start()
+	run(conductor, 0.25)
+	conductor.set_state("b")
+	run(conductor, 2.0)
+	var out := mixer.render(2 * FRAMES)
+	var mid := hertz(out, FRAMES / 2 + FRAMES / 4 - 2000, FRAMES / 2 + FRAMES / 4 + 2000)
+	check("offline: the sound falls in pitch and ends", absf(hertz(out, 4410, 22050) - 440.0) < 2.0 and mid > 180.0 and mid < 260.0
+			and loudest(out, FRAMES, 2 * FRAMES) == 0.0, "%f %f %f" % [hertz(out, 4410, 22050), mid, loudest(out, FRAMES, 2 * FRAMES)])
+
+# Stems of a wind-down add up to the mix, and a loop of a state is that of the cue without "stop".
+func test_stems_and_loops() -> void:
+	var source := "tempo 120\nstate a:\n  note(\"57*4\").s(\"lead\")\n  s(\"kick*4\")\nstate b:\n  s(\"hat*4\")\ntransition a -> b on bar stop 0.5\n"
+	var out: Dictionary = RendererScript.render(source, {"duration_cycles": 2.0, "sample_rate": SR, "tail_sec": 0.0,
+			"events": [{"at": 0.25, "set_state": "b"}]}, catalog, Callable(), {"stems": true})
+	var worst := 0.0
+	var frames: PackedVector2Array = out["frames"]
+	for i in frames.size():
+		var sum := Vector2()
+		for name: String in out["stems"]:
+			sum += out["stems"][name][i]
+		worst = maxf(worst, (sum - frames[i]).length())
+	var lead: PackedVector2Array = out["stems"]["lead"]
+	check("stems of a wind-down add up to the mix", worst < 0.001 and loudest(lead, 0, SR) > 0.02 and loudest(lead, 2 * SR, 4 * SR) == 0.0,
+			"%f %f" % [worst, loudest(lead, 2 * SR, 4 * SR)])
+	var loops: Array = []
+	for text: String in [source, source.replace(" stop 0.5", "")]:
+		loops.append(RendererScript.render_loop(text, {"state": "a", "bars": 1, "sample_rate": SR}, catalog))
+	check("a loop of a state is not changed by stop", loops[0]["ok"] and loops[0]["frames"] == loops[1]["frames"] and loudest(loops[0]["frames"], 0, SR) > 0.02)
 
 # --- CuePlayer ------------------------------------------------------------------------------
 
@@ -570,6 +748,167 @@ func check_live(at: Node) -> void:
 	check("live: tape_stop() ends by itself", told[0] and not cp.is_playing(), "%s after %f s" % [told[0], waited])
 	cp.free()
 
+# What the bus of a CuePlayer gives while `script` runs.
+func heard(at: Node, source: String, script: Callable, release: float = 2.0) -> PackedVector2Array:
+	var bus := AudioServer.bus_count
+	AudioServer.add_bus()
+	AudioServer.set_bus_name(bus, "Tape")
+	var capture := AudioEffectCapture.new()
+	capture.buffer_length = 12.0
+	AudioServer.add_bus_effect(bus, capture)
+	var cp := PlayerScript.new()
+	at.add_child(cp)
+	cp.bus = &"Tape"
+	cp.load_source(source)
+	for name: String in cp.players:
+		var sound := make_config()
+		var amp := ModulatedParameter.new()
+		amp.base_value = 0.0
+		amp.mod_amount = 1.0
+		amp.mod_type = 0
+		var adsr := ADSR.new()
+		adsr.attack = 0.005
+		adsr.sustain_level = 1.0
+		adsr.release = release
+		amp.source = adsr
+		sound.amplitude_modulation = amp
+		cp.players[name].configuration = sound
+	await script.call(cp)
+	var out := capture.get_buffer(capture.get_frames_available())
+	cp.free()
+	AudioServer.remove_bus(bus)
+	return out
+
+func pause(at: Node, seconds: float) -> void:
+	await at.get_tree().create_timer(seconds).timeout
+
+# The first frame from `from` on that is, or is not, louder than 0.005 for 10 ms.
+func edge(a: PackedVector2Array, from: int, sounds: bool) -> int:
+	var step := 441
+	var i := from
+	while i + step <= a.size():
+		if (loudest(a, i, i + step) > 0.005) == sounds:
+			return i
+		i += step
+	return a.size()
+
+func check_live_sound(at: Node) -> void:
+	var rate := AudioServer.get_mix_rate()
+	var held := "state a:\n  note(\"69\").s(\"lead\").slow(8).legato(1)\n"
+	var out: PackedVector2Array = await heard(at, held, func(cp: PlayerScript) -> void:
+		cp.play()
+		await pause(at, 0.4)
+		cp.tape_stop(1.0)
+		await pause(at, 1.6))
+	var start := edge(out, 0, true)
+	var end := edge(out, start, false)
+	var whole := loudest(out, start + 2000, start + 8000)
+	var half := hertz(out, end - int(rate * 0.55), end - int(rate * 0.4)) * rate / SR
+	check("live: tape_stop() falls in pitch", absf(hertz(out, start + 2000, start + 10000) * rate / SR - 440.0) < 5.0 and half > 120.0 and half < 320.0,
+			"%f, %d frames" % [half, end - start])
+	var near := loudest(out, end - int(rate * 0.09), end - int(rate * 0.05))
+	check("live: and fades to nothing", near < whole * 0.5 and near > 0.0 and loudest(out, end + 441, out.size()) < 0.01,
+			"%f of %f" % [near, whole])
+	# a, its wind-down, a bar of rest, a again after a quarter bar of rest. The notes ring for 2 s unless silenced.
+	var two := "tempo 240\nstate a:\n  note(\"~ 69 69 69\").s(\"lead\").legato(1)\nstate b:\n  s(\"~\")\ntransition a -> b on bar stop 0.5\ntransition b -> a on bar\n"
+	out = await heard(at, two, func(cp: PlayerScript) -> void:
+		cp.play()
+		await pause(at, 0.3)
+		cp.set_state("b")
+		await pause(at, 1.0)
+		cp.set_state("a")
+		await pause(at, 1.7))
+	start = edge(out, 0, true)
+	var quiet := edge(out, start, false)
+	var again := edge(out, quiet, true)
+	var falls := hertz(out, quiet - int(rate * 0.25), quiet - int(rate * 0.12)) * rate / SR
+	check("live: a transition's wind-down falls in pitch", falls > 60.0 and falls < 330.0, str(falls))
+	check("live: entered again nothing comes back before its first note", again < out.size() and again - quiet > int(rate * 1.15),
+			"%f s of silence" % ((again - quiet) / rate))
+	check("live: and it is at its pitch", absf(hertz(out, again + 2000, again + 8000) * rate / SR - 440.0) < 5.0,
+			str(hertz(out, again + 2000, again + 8000) * rate / SR))
+
+# A cue that is taken over in the middle of its wind-down starts nothing more.
+func check_live_takeover(at: Node) -> void:
+	var source := "tempo 480\nstate a:\n  note(\"69*8\").s(\"lead\").legato(0.5)\nstate b:\n  s(\"~\")\ntransition a -> b on 3 bars stop 2\n"
+	var seen := {"voices": 0, "told": false}
+	var out: PackedVector2Array = await heard(at, source, func(cp: PlayerScript) -> void:
+		cp.cue_changed.connect(func(_to: CueFile) -> void: seen["told"] = true)
+		cp.play()
+		await pause(at, 0.08)
+		cp.set_state("b")
+		await pause(at, 0.85)
+		var old: Array = cp.players.values()
+		cp.change_source("tempo 480\nstate c:\n  s(\"~\")\n", {"at": "beat"})
+		var end: int = cp._deck.end_frame
+		var clock: AudioSynthPlayer = old[0]
+		while end < 0:
+			await at.get_tree().process_frame
+			end = cp._deck.end_frame if cp._deck.players.values() == old else cp._old[0].end_frame
+		while is_instance_valid(clock) and clock.get_mixed_frames() < end + 1024:
+			await at.get_tree().process_frame
+		for i in 40:
+			for p: Variant in old:
+				if is_instance_valid(p):
+					seen["voices"] = maxi(seen["voices"], p.get_active_voice_count())
+			await pause(at, 0.01), 0.02)
+	var step := max_step(out, 0, out.size())
+	check("change of cue in a wind-down: nothing of the old cue after it", seen["told"] and seen["voices"] == 0, str(seen))
+	check("and without a click", step > 0.0 and step < 0.067, str(step))
+
+# tape_stop() and what else there is: a change that waits, an earlier cue, one-shots, stop().
+func check_live_others(at: Node) -> void:
+	var rate := AudioServer.get_mix_rate()
+	var held := "state a:\n  note(\"69\").s(\"lead\").slow(8).legato(1)\n"
+	var rest := "state c:\n  s(\"~\")\n"
+	var seen := {}
+	var out: PackedVector2Array = await heard(at, held, func(cp: PlayerScript) -> void:
+		cp.play()
+		await pause(at, 0.3)
+		cp.change_source(rest, {"at": "now"})
+		await pause(at, 0.4)
+		cp.change_source(held, {"at": "bar"})
+		seen["waited"] = cp.get_pending_cue() != null
+		cp.tape_stop(1.0)
+		seen["dropped"] = cp.get_pending_cue() == null
+		await pause(at, 0.5)
+		seen["pitch_at"] = true
+		await pause(at, 1.0))
+	check("tape_stop() drops a change that waits", seen["waited"] and seen["dropped"], str(seen))
+	var start := edge(out, 0, true)
+	var end := edge(out, start, false)
+	var half := hertz(out, end - int(rate * 0.55), end - int(rate * 0.4)) * rate / SR
+	check("live: an earlier cue that rings out falls too", half > 100.0 and half < 340.0, str(half))
+	out = await heard(at, rest, func(cp: PlayerScript) -> void:
+		cp.play()
+		cp.prepare_one_shots(PackedStringArray(["lead"]))
+		var sound := make_config()
+		var amp := ModulatedParameter.new()
+		amp.base_value = 0.5
+		sound.amplitude_modulation = amp
+		cp._one_shots.players["lead"].configuration = sound
+		await pause(at, 0.2)
+		cp.play_quantized("lead", 69, "now", {"duration": 10.0, "snap": false})
+		await pause(at, 0.3)
+		cp.tape_stop(1.0)
+		await pause(at, 1.5))
+	start = edge(out, 0, true)
+	end = edge(out, start, false)
+	half = hertz(out, end - int(rate * 0.55), end - int(rate * 0.4)) * rate / SR
+	check("live: a one-shot that sounds falls too", start < out.size() and half > 100.0 and half < 340.0, str(half))
+	var cp := PlayerScript.new()
+	at.add_child(cp)
+	cp.load_source(held)
+	cp.play()
+	cp.tape_stop(1.0)
+	var refused := cp.reload_source(rest)
+	check("reload_source() during it is refused and keeps the text", refused[0]["severity"] == "error" and cp._deck.newer == rest, str(refused))
+	cp.stop()
+	check("after stop() nothing is refused any more", cp.play_quantized("lead", 60)["reason"] != "tape_stop" and cp.change_source(held).is_empty())
+	cp.play()
+	check("and the player plays on", cp.set_state("a"))
+	cp.free()
+
 class InTree extends Node:
 	var test: SceneTree
 
@@ -579,4 +918,7 @@ class InTree extends Node:
 	func _ready() -> void:
 		test.check_player(self)
 		await test.check_live(self)
+		await test.check_live_sound(self)
+		await test.check_live_takeover(self)
+		await test.check_live_others(self)
 		test.finish()

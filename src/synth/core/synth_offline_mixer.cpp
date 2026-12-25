@@ -22,7 +22,7 @@ void SynthOfflineMixer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_ramp_overflow_count"), &SynthOfflineMixer::get_ramp_overflow_count);
 	ClassDB::bind_method(D_METHOD("schedule_gain_ramp", "track", "gain", "frame", "ramp_frames", "stage"), &SynthOfflineMixer::schedule_gain_ramp, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("schedule_pitch_scale_ramp", "track", "scale", "frame", "ramp_frames"), &SynthOfflineMixer::schedule_pitch_scale_ramp);
-	ClassDB::bind_method(D_METHOD("schedule_release_all", "track", "frame"), &SynthOfflineMixer::schedule_release_all);
+	ClassDB::bind_method(D_METHOD("schedule_silence", "track", "frame"), &SynthOfflineMixer::schedule_silence);
 	ClassDB::bind_method(D_METHOD("schedule_tempo", "bpm", "frame", "beat"), &SynthOfflineMixer::schedule_tempo);
 	ClassDB::bind_method(D_METHOD("render", "frames"), &SynthOfflineMixer::render);
 	ClassDB::bind_method(D_METHOD("render_stems", "frames"), &SynthOfflineMixer::render_stems);
@@ -299,13 +299,26 @@ bool SynthOfflineMixer::schedule_pitch_scale_ramp(int p_track, float p_scale, in
 	return true;
 }
 
-bool SynthOfflineMixer::schedule_release_all(int p_track, int64_t p_frame) {
+bool SynthOfflineMixer::schedule_silence(int p_track, int64_t p_frame) {
 	ERR_FAIL_INDEX_V_MSG(p_track, (int)tracks.size(), false, "SynthOfflineMixer: invalid track index.");
 	ERR_FAIL_COND_V_MSG(p_frame < 0, false, "SynthOfflineMixer: frame must be >= 0.");
+	Track &track = tracks[p_track];
+	// Notes queued before this for after p_frame have not reached the playback, which
+	// would take them for later ones: dropped here.
+	for (size_t i = track.queue_head; i < track.queue.size(); i++) {
+		SynthNoteEvent &event = track.queue[i];
+		const bool starts = event.type == SynthNoteEvent::START_NOTE || event.type == SynthNoteEvent::START_VOICE;
+		if (event.frame > p_frame && (starts || event.type == SynthNoteEvent::NOTE_ON || event.type == SynthNoteEvent::NOTE_OFF || event.type == SynthNoteEvent::SET_NOTE_PARAMETER)) {
+			if (starts && event.context.is_valid()) {
+				event.context->drop();
+			}
+			event.type = SynthNoteEvent::DROPPED;
+		}
+	}
 	SynthNoteEvent event;
-	event.type = SynthNoteEvent::RELEASE_ALL;
+	event.type = SynthNoteEvent::SILENCE;
 	event.frame = p_frame;
-	tracks[p_track].queue.push_back(event);
+	track.queue.push_back(event);
 	return true;
 }
 

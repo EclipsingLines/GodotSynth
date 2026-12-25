@@ -110,12 +110,12 @@ func pitch_ramp(group: String, scale: float, frame: int, ramp_frames: int) -> vo
 			var at := maxi(origin_frame + frame, 0)
 			_submit(player, 1, at, false, player.schedule_pitch_scale_ramp.bind(scale, at, ramp_frames), "pitch", MAX_HELD_RAMPS)
 
-func release(group: String, frame: int) -> void:
+func silence(group: String, frame: int) -> void:
 	for player: Variant in groups.get(group, []):
 		# Without a playback nothing sounds, and this must not start one.
 		if is_instance_valid(player) and player.has_stream_playback():
 			var at := maxi(origin_frame + frame, 0)
-			_submit(player, 1, at, false, player.schedule_release_all.bind(at), "release", MAX_HELD_RAMPS)
+			_submit(player, 1, at, false, player.schedule_silence.bind(at), "silence", MAX_HELD_RAMPS)
 
 func _track_ramp(track: String, gain: float, frame: int, ramp_frames: int, stage: int) -> void:
 	if not tracks.has(track):

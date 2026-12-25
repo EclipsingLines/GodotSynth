@@ -35,9 +35,9 @@ func duck_gain_ramp(_track: String, _gain: float, _frame: int, _ramp_frames: int
 func pitch_ramp(_group: String, _scale: float, _frame: int, _ramp_frames: int) -> void:
 	pass
 
-## Releases what still sounds of a group at [param frame]: notes that start from then on are not
-## touched.
-func release(_group: String, _frame: int) -> void:
+## Ends all sound of a group at [param frame], what rings in its effects too, and drops the notes
+## asked for before this call. See [method AudioSynthPlayer.schedule_silence].
+func silence(_group: String, _frame: int) -> void:
 	pass
 
 ## A note of a layer that is off: it plays, at gain 0, but the game is not told of it. A sink

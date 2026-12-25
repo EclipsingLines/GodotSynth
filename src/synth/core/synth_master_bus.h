@@ -81,6 +81,9 @@ public:
 	// a left out chain back.
 	void flush();
 
+	// Audio thread: flush(), and nothing is left to ring.
+	void silence();
+
 	// Audio thread: no voice is playing and no tail is left. A chain that had
 	// been left out starts again with the next note.
 	void idle();

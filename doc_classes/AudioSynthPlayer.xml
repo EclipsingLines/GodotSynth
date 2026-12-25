@@ -234,6 +234,13 @@
 				Like [method stop_all_notes], at frame [param frame] of the audio clock (see [method get_mixed_frames]), for example [code]player.schedule_release_all(player.get_mixed_frames() + 22050)[/code]. With -1 the notes are released at once. It is a single release: notes that start after that frame play. It also works while the player has a host. Returns [code]false[/code] if the queue is full, so that the call can be made again. A player that is not playing has nothing to release and returns [code]true[/code].
 			</description>
 		</method>
+		<method name="schedule_silence">
+			<return type="bool" />
+			<param index="0" name="frame" type="int" default="-1" />
+			<description>
+				Ends all sound on [param frame] ([method get_mixed_frames] scale; -1: at once): every voice stops there, what rings in the voice effects and the master chain is cleared, and notes asked for before this call do not start, however late their frame. Their contexts read as finished. Notes asked for after the call are untouched, on the same frame too. Nothing is faded, so bring the gain to 0 first ([method schedule_gain_ramp]) or it clicks. Clearing takes time that grows with the number of voices and the size of the effects' buffers. Returns false if the event queue is full.
+			</description>
+		</method>
 		<method name="schedule_tempo">
 			<return type="bool" />
 			<param index="0" name="bpm" type="float" />

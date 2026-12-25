@@ -380,7 +380,7 @@ bool SynthAudioStreamPlayback::push_events(const SynthNoteEvent *p_events, int p
 	bool release = true;
 	int waiting = 0; // Events that will count against the pending array.
 	for (int i = 0; i < p_count; i++) {
-		release = release && (p_events[i].type == SynthNoteEvent::NOTE_OFF || p_events[i].type == SynthNoteEvent::RELEASE_ALL);
+		release = release && (p_events[i].type == SynthNoteEvent::NOTE_OFF || p_events[i].type == SynthNoteEvent::RELEASE_ALL || p_events[i].type == SynthNoteEvent::SILENCE);
 		waiting += takes_pending_slot(p_events[i]) ? 1 : 0;
 	}
 	const int reserve = release ? 0 : RELEASE_RESERVE;
@@ -426,6 +426,7 @@ void SynthAudioStreamPlayback::push_events_locked(const SynthNoteEvent *p_events
 	for (int i = 0; i < p_count; i++) {
 		keep_locked(p_events[i]);
 		event_queue[(write + i) & (EVENT_QUEUE_SIZE - 1)] = p_events[i];
+		event_queue[(write + i) & (EVENT_QUEUE_SIZE - 1)].serial = ++push_serial;
 		waiting += takes_pending_slot(p_events[i]) ? 1 : 0;
 	}
 	outstanding_events.fetch_add(waiting, std::memory_order_relaxed);
@@ -586,6 +587,11 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 		case SynthNoteEvent::SET_MASTER_CHAIN:
 			// Applied in process_events and never queued as pending.
 			break;
+		case SynthNoteEvent::SILENCE:
+			silence(p_event.serial);
+			break;
+		case SynthNoteEvent::DROPPED:
+			break;
 		case SynthNoteEvent::PITCH_RAMP: {
 			if (OutputStage::is_non_finite(p_event.value)) {
 				break;
@@ -622,6 +628,48 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 			}
 		} break;
 	}
+}
+
+// Audio thread. Allocates and frees nothing: the queued references are also held by the
+// producer side (keep_locked). The work is bounded by the voices, the pending events and
+// the size of the effects' buffers.
+void SynthAudioStreamPlayback::silence(uint32_t p_serial) {
+	// Notes asked for before and still to come.
+	for (int i = 0; i < pending_count; i++) {
+		SynthNoteEvent &event = pending_events[i];
+		if ((int32_t)(event.serial - p_serial) >= 0) {
+			continue;
+		}
+		switch (event.type) {
+			case SynthNoteEvent::START_VOICE:
+			case SynthNoteEvent::START_NOTE:
+				if (event.context.is_valid()) {
+					event.context->drop();
+				}
+				event.type = SynthNoteEvent::DROPPED;
+				break;
+			case SynthNoteEvent::NOTE_ON:
+			case SynthNoteEvent::NOTE_OFF:
+			case SynthNoteEvent::SET_NOTE_PARAMETER:
+				event.type = SynthNoteEvent::DROPPED;
+				break;
+			default:
+				break;
+		}
+	}
+	drop_tracked(); // Held and waiting mono notes
+	while (active_voice_count > 0) {
+		SynthVoice *voice = active_voices[active_voice_count - 1].ptr();
+		const Ref<AudioStreamGeneratorEngine> engine = voice->get_engine();
+		if (engine.is_valid()) {
+			engine->reset_realtime(); // Its effects too
+			engine->forget_output(); // And what fades of a stolen note
+		}
+		voice->reset(); // The note reads as finished
+		remove_active_voice_at(active_voice_count - 1);
+	}
+	master_bus.silence();
+	sounded_until = 0;
 }
 
 void SynthAudioStreamPlayback::clear_event(SynthNoteEvent &p_event) {
@@ -1243,6 +1291,13 @@ bool SynthAudioStreamPlayback::add_voice(const Ref<SynthVoice> &p_voice, const R
 	event.type = SynthNoteEvent::START_VOICE;
 	event.voice = p_voice;
 	event.context = p_context;
+	event.frame = p_frame;
+	return push_event(event);
+}
+
+bool SynthAudioStreamPlayback::queue_silence(int64_t p_frame) {
+	SynthNoteEvent event;
+	event.type = SynthNoteEvent::SILENCE;
 	event.frame = p_frame;
 	return push_event(event);
 }

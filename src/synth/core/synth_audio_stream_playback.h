@@ -42,6 +42,10 @@ class SynthConfiguration;
  * still ends on `frame + ramp_frames` (see LATE_GAIN_RAMP_FRAMES).
  *
  * PITCH_RAMP does the same for the scale of the voices' pitch (see PITCH_SCALE_MIN).
+ *
+ * SILENCE ends, on `frame`, every voice and empties the effects, and drops the notes
+ * that were pushed before it (see `serial`), however late their frame is. Events pushed
+ * after it are untouched, on the same frame too.
  */
 struct SynthNoteEvent {
 	enum Type {
@@ -58,10 +62,13 @@ struct SynthNoteEvent {
 		SET_MACRO, ///< Send macro `macro` to `value`, over its smoothing time or `ramp_frames` if longer, from `frame` on.
 		SET_TEMPO, ///< The tempo is `bpm` from `frame` on; `beat` is the position at `anchor_frame`, or NaN to go on.
 		PITCH_RAMP, ///< Ramp the pitch scale of the voices to `value` over `ramp_frames` frames, starting at `frame`.
+		SILENCE, ///< Cut every voice and what rings in the effects, and drop the notes pushed before this.
+		DROPPED, ///< A note's event that a SILENCE has cancelled: nothing happens.
 	};
 
 	Type type = START_VOICE;
 	int64_t frame = -1;
+	uint32_t serial = 0; // The order of the pushes, set by the playback
 	Ref<SynthVoice> voice;
 	Ref<SynthNoteContext> context;
 	std::shared_ptr<SynthParameterSet> targets;
@@ -150,6 +157,7 @@ private:
 	std::atomic<uint32_t> event_write_index{ 0 };
 	std::atomic<uint32_t> event_read_index{ 0 };
 	std::mutex producer_mutex;
+	uint32_t push_serial = 0; // Guarded by producer_mutex
 
 	// A reference to everything the queued events point at, so that the audio
 	// thread never lets go of the last one and nothing is freed there. Guarded by
@@ -328,6 +336,8 @@ private:
 	void apply_note_control(const Ref<SynthVoicePool> &p_pool, int p_slot, const SynthNoteContext *p_context, float p_value);
 	void release_held();
 	void drop_tracked();
+	// Audio thread: SILENCE.
+	void silence(uint32_t p_serial);
 
 	// A master chain is installed as it is read from the queue and never waits in pending_events.
 	static bool takes_pending_slot(const SynthNoteEvent &p_event) { return p_event.type != SynthNoteEvent::SET_MASTER_CHAIN; }
@@ -460,6 +470,8 @@ public:
 	// Queues a note_off for every voice in the mix (they ring out through their
 	// release). Returns false if the queue is full.
 	bool release_all_voices(int64_t p_frame = -1);
+	// Queues a SILENCE. Returns false if the queue is full.
+	bool queue_silence(int64_t p_frame);
 	// Main thread: the left and right parameters p_name ("fx<i>.<param>") of the
 	// master chain last queued, or null.
 	std::shared_ptr<SynthParameterSet> master_parameter_set(const String &p_name);

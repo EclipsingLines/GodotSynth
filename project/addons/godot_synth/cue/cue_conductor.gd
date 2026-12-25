@@ -376,13 +376,17 @@ func process_window(from_c: float, to_c: float) -> void:
 		if has_tempo_changes() and _started:
 			cut = minf(cut, _tempo_cut(at))
 		# Where the wind-down before the switch begins: the window ends there, so that it starts
-		# on the same note however long the windows are.
+		# on the same note however long the windows are. It never begins before the outro.
 		var wind_at := INF
 		if not _winding and not _tape and _wind_bars() > 0.0:
 			var entry := float(_pending["t_sw"])
 			if not _outro:
 				entry = _on_beat(entry + _outro_bars())
 			wind_at = entry - _wind_bars()
+			if _outro:
+				wind_at = maxf(wind_at, _outro_from)
+			elif _outro_bars() > 0:
+				wind_at = maxf(wind_at, float(_pending["t_sw"]))
 			if wind_at > at + ON_BEAT:
 				cut = minf(cut, wind_at)
 		var live: Array[Dictionary] = []
@@ -762,6 +766,10 @@ func _start_wind(at: float) -> void:
 	_ramp(_current, gain, 0.0, from, end)
 	_record({"type": "wind", "cycle": at, "state": _current, "until": end})
 
+## Whether a wind-down is under way: notes may have been sent that start after what is scheduled.
+func is_winding() -> bool:
+	return _winding or _tape
+
 ## Winds the whole cue down from the cycle [param at] on, as CuePlayer.tape_stop() does: every
 ## source slows to a stand over [param length] cycles and nothing switches any more. The pitch
 ## and the gain are the caller's.
@@ -1069,10 +1077,10 @@ func _apply_switch() -> void:
 	var sync: bool = rule.get("sync", false)
 	var old := _current
 	if wind:
-		# Back to full speed, on the switch and before its first notes, and nothing left ringing.
+		# Everything of it ends and back to full speed, on the switch and before its first notes.
 		for group: String in _groups_of(old):
+			sink.silence(group, int(cycle_to_frame.call(t)))
 			sink.pitch_ramp(group, 1.0, int(cycle_to_frame.call(t)), 0)
-			sink.release(group, int(cycle_to_frame.call(t)))
 	var old_end := t + fade if fade > 0.0 else t
 	var to_sounding := _is_sounding(to)
 	# A synced state takes over the count of the one it replaces. One that was left during its

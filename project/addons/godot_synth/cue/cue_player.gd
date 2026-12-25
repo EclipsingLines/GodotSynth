@@ -340,13 +340,17 @@ func change_source(source: String, options: Dictionary = {}) -> Array[Dictionary
 ## glides, it is put off to the first bar line after that, for at most 16 bars. With "state" given,
 ## that state starts from its beginning instead. With an error, the old text plays on. If stop() or
 ## play() comes first, the next play() plays the new text.
-## [signal cue_changed] is emitted as for any change.
+## [signal cue_changed] is emitted as for any change. While [method tape_stop] winds the music down
+## it returns the error of a refused change, and the next [method play] plays the new text (its own
+## errors are not listed then).
 ##
 ## Saving a .cue in the editor does this by itself in a game run from the editor.
 func reload_source(source: String, options: Dictionary = {}) -> Array[Dictionary]:
 	var file := CueFile.new()
 	file.source = source
 	var deck := _deck
+	if _tape_end >= 0:
+		_deck.newer = source   # not lost: the next play() plays it
 	var found := _change(file, options, true, _deck.path)
 	if deck == _deck and not found.any(func(d: Dictionary) -> bool: return d["severity"] == "error"):
 		_deck.newer = source
@@ -1134,6 +1138,9 @@ func stop() -> void:
 ## [method set_tempo], [method change_cue] and [method play_quantized] are refused. [method play]
 ## and [method stop] end it at once. It waits while the player is paused. A change of cue that was
 ## waiting is dropped.
+##
+## A cue that was changed away from and still rings out falls in pitch too but is not faded: what
+## is left of it is cut at the end as by [method stop].
 func tape_stop(seconds: float = 1.0) -> bool:
 	if not _loaded or not _playing or conductor == null or not is_instance_valid(transport):
 		push_warning("CuePlayer: tape_stop before play")

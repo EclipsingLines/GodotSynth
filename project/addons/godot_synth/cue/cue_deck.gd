@@ -14,6 +14,8 @@ extends RefCounted
 const FADE_SEGMENTS := 16
 ## The ramp that ends a cue which may not ring out any longer.
 const KILL_FRAMES := 2048
+## The ramp to silence of a cue that is taken over in the middle of a wind-down without a fade.
+const CUT_FRAMES := 1024
 ## A change of gain is queued this far ahead of the clock at least.
 const SOON_FRAMES := 1024
 ## An old cue is over after this long without a sound, in seconds.
@@ -168,12 +170,25 @@ func _schedule_next(at_least_sec: float) -> bool:
 	return not w.is_empty()
 
 # Releases every note at end_frame, also those whose note-off lies far behind it.
+#
+# A deck that is winding down has sent notes that start later than they stand in the music, some
+# after end_frame. Releasing does not stop those: the deck is silenced at end_frame instead, at a
+# gain of 0 so that nothing clicks.
 func _release() -> void:
+	var cut := conductor.is_winding()
+	if cut and _fade_from < 0 and not is_ending():
+		var from := maxi(transport.now_frame() + SOON_FRAMES, end_frame - CUT_FRAMES)
+		if from < end_frame:
+			fade_out(from, end_frame - from)
+			_send_ramps(float(end_frame - transport.now_frame()) / transport.sample_rate)
 	var done := true
 	for player: AudioSynthPlayer in players.values().filter(func(p: Variant) -> bool: return is_instance_valid(p)):
 		if player.has_stream_playback():
 			release_sent = true
-			done = player.schedule_release_all(maxi(0, end_frame)) and done
+			if cut:
+				done = player.schedule_silence(maxi(0, end_frame)) and done
+			else:
+				done = player.schedule_release_all(maxi(0, end_frame)) and done
 	_released = done
 
 # The gain stage a fade may use on a track, see the class description.
