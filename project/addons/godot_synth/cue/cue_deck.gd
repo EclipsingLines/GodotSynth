@@ -159,6 +159,8 @@ func _schedule_next(at_least_sec: float) -> bool:
 			var e: Dictionary = log[i]
 			if e["type"] == "request" and e.has("when_line"):
 				changed = true
+			elif e["type"] == "stutter":
+				changed = true
 			elif e["type"] == "layer":
 				changed = true # its notes are now reported, or no longer
 			elif e["type"] == "switch":

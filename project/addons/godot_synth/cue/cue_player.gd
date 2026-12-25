@@ -1181,6 +1181,33 @@ func tape_stop(seconds: float = 1.0) -> bool:
 	_pump()
 	return true
 
+## The beat repeat before a drop: from the next beat that the look-ahead allows, the whole cue
+## hangs on one slice for [param bars] bars, then goes on where it would have been by then. The
+## first [param into]th of that span is played [param into] times; 0, the default, means slices of
+## an eighth of a bar. The notes are repeated, so it sounds the same with every instrument.
+## Stingers and [method play_quantized] sounds are not repeated.
+##
+## [param bars] is above 0 and at most 4, [param into] 0 or 2 to 64. Returns false, and changes
+## nothing, for other values, before [method play] and while the music winds down to a stop.
+## Music that a switch or [method change_cue] brings in during it plays as ever; a second call
+## replaces what is left of the first. See also "stutter" on a cue's transition.
+func stutter(bars: float = 1.0, into: int = 0) -> bool:
+	if not _loaded or not _playing or conductor == null or not is_instance_valid(transport):
+		push_warning("CuePlayer: stutter before play")
+		return false
+	if _refused_by_tape("stutter"):
+		return false
+	if not (bars > 0.0 and bars <= CueConductor.MAX_STUTTER_BARS) \
+			or (into != 0 and (into < 2 or into > CueConductor.MAX_STUTTER_INTO)):
+		push_warning("CuePlayer: stutter() takes bars above 0 and at most 4, and into 0 or 2 to 64, not %s and %d" % [bars, into])
+		return false
+	_pump()   # the first window, where none has been made yet
+	if not conductor.stutter(bars, into, maxf(_deck.made_to, _deck.from_cycle)):
+		return false
+	_upcoming_void = true
+	_pump()
+	return true
+
 # For tape_stop(): a cue that waits for its boundary is not wanted any more, unless it is heard.
 func _drop_waiting_change() -> void:
 	if _after != null:
@@ -1486,7 +1513,7 @@ func get_upcoming_notes(instrument: String, cycles: float = 2.0) -> Dictionary:
 		_one_shots.warn_once("unknown instrument '%s'" % instrument)
 		return out
 	var end := get_heard_cycle() + clampf(cycles, 0.0, MAX_UPCOMING_CYCLES)
-	var pending := conductor.get_pending_cycle()
+	var pending := conductor.get_prediction_limit()
 	if pending >= 0.0:
 		end = minf(end, pending)
 	if _next != null:

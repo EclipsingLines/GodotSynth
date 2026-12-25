@@ -52,7 +52,9 @@ static func default_scenario() -> Dictionary:
 ## Checks the scenario against the compiled cue and normalizes it.
 ## Returns {diagnostics: Array, scenario: Dictionary}. The normalized scenario is
 ## {duration_cycles: float, sample_rate: int, tail_sec: float,
-##  events: Array of {at: float, kind: "set_state"|"stinger"|"set_param", name: String, value: float}}
+##  events: Array of {at: float, kind: "set_state"|"stinger"|"set_param"|"stutter", name: String, value: float}}
+## A "stutter" event is {"at", "stutter": bars, "into": n ("into" optional)}, as CuePlayer.stutter(); its
+## normalized form has the bars in "value" and "into" besides.
 ## sorted by (at, original index). Defaults are filled in. If diagnostics is non-empty the
 ## scenario must not be used.
 static func validate_scenario(scenario: Dictionary, compiled: Dictionary) -> Dictionary:
@@ -103,7 +105,7 @@ static func validate_scenario(scenario: Dictionary, compiled: Dictionary) -> Dic
 			input_events = raw
 
 	var normalized: Array = []
-	var actions: Array[String] = ["set_state", "stinger", "set_param"]
+	var actions: Array[String] = ["set_state", "stinger", "set_param", "stutter"]
 	for index: int in range(input_events.size()):
 		var raw_event: Variant = input_events[index]
 		if not raw_event is Dictionary:
@@ -122,7 +124,8 @@ static func validate_scenario(scenario: Dictionary, compiled: Dictionary) -> Dic
 				at_ok = false
 		for key: Variant in event.keys():
 			var key_name := String(key)
-			if key_name != "at" and key_name != "set_state" and key_name != "stinger" and key_name != "set_param" and key_name != "value":
+			if key_name != "at" and key_name != "set_state" and key_name != "stinger" and key_name != "set_param" and key_name != "stutter" and key_name != "value" \
+					and not (key_name == "into" and event.has("stutter")):
 				diagnostics.append(_diag("event %d: unknown key '%s'" % [index, key_name]))
 
 		var found: Array[String] = []
@@ -130,10 +133,24 @@ static func validate_scenario(scenario: Dictionary, compiled: Dictionary) -> Dic
 			if event.has(action):
 				found.append(action)
 		if found.size() != 1:
-			diagnostics.append(_diag("event %d: needs exactly one of set_state, stinger or set_param (got %d)" % [index, found.size()]))
+			diagnostics.append(_diag("event %d: needs exactly one of set_state, stinger, set_param or stutter (got %d)" % [index, found.size()]))
 			continue
 
 		var kind := found[0]
+		if kind == "stutter":
+			var bars: Variant = event[kind]
+			var into: Variant = event.get("into", 0)
+			if not (_is_number(bars) and float(bars) > 0.0 and float(bars) <= ConductorScript.MAX_STUTTER_BARS):
+				diagnostics.append(_diag("event %d: stutter is a number of bars above 0, at most 4 (got %s)" % [index, _value_text(bars)]))
+			elif not (_is_number(into) and float(into) == floorf(float(into))
+					and (float(into) == 0.0 or float(into) >= 2.0 and float(into) <= ConductorScript.MAX_STUTTER_INTO)):
+				diagnostics.append(_diag("event %d: into is a whole number, 2 to 64 (got %s)" % [index, _value_text(into)]))
+			elif event.has("value"):
+				diagnostics.append(_diag("event %d: value is only allowed with set_param" % index))
+			elif at_ok:
+				normalized.append({"at": at, "kind": kind, "name": "", "value": float(bars), "into": int(into), "_index": index})
+			continue
+
 		var raw_name: Variant = event[kind]
 		if not raw_name is String or String(raw_name).is_empty():
 			diagnostics.append(_diag("event %d: %s must be a non-empty string (got %s)" % [index, kind, _value_text(raw_name)]))
@@ -178,6 +195,8 @@ static func validate_scenario(scenario: Dictionary, compiled: Dictionary) -> Dic
 			"name": String(entry["name"]),
 			"value": float(entry["value"]),
 		})
+		if entry.has("into"):
+			events.back()["into"] = entry["into"]
 
 	var tempo: Dictionary = compiled["tempo"]
 	var cps: float = float(tempo["bpm"]) / 60.0 / float(tempo["beats"])
@@ -320,6 +339,8 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog, ca
 					conductor.stinger(String(event["name"]))
 				"set_param":
 					conductor.set_param(String(event["name"]), float(event["value"]))
+				"stutter":
+					conductor.stutter(float(event["value"]), int(event["into"]), start_cycle + float(event["at"]))
 			next_event += 1
 		conductor.process_window(from_c, to_c)
 	conductor.finish_ducks()

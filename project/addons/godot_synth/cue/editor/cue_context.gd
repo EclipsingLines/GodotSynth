@@ -348,12 +348,18 @@ static func _clauses(out: Dictionary, tokens: Array, used: int, order: Array) ->
 		_words(out, ["now", "beat", "bar"])
 	elif tokens[tokens.size() - 1][0] == Tok.NUMBER and tokens.size() > 1 and tokens[tokens.size() - 2][1] == "on":
 		_words(out, ["bars", "beats"])
-	elif last != "fade" and last != "len" and last != "tempo":
+	elif not last in ["fade", "len", "tempo", "stop", "stutter", "into"]:
 		var left: Array = order.duplicate()
 		for i: int in range(used, tokens.size()):
 			var at := left.find(tokens[i][1])
 			if at >= 0:
 				left = left.slice(at + 1)
+		# "into" belongs to "stutter", and a transition has that or "stop".
+		var said := tokens.map(func(token: Array) -> Variant: return token[1])
+		if not "stutter" in said:
+			left.erase("into")
+		if "stop" in said:
+			left.erase("stutter")
 		_words(out, left)
 
 
@@ -368,7 +374,7 @@ static func _transition(out: Dictionary, tokens: Array) -> void:
 		if tokens[tokens.size() - 1][1] == "skip":
 			_words(out, ["outro"])
 		else:
-			_clauses(out, tokens, arrow + 2, ["on", "fade", "tempo", "sync", "skip", "stop", "fill"])
+			_clauses(out, tokens, arrow + 2, ["on", "fade", "tempo", "sync", "skip", "stop", "stutter", "into", "fill"])
 
 
 static func _rule(out: Dictionary, tokens: Array) -> void:

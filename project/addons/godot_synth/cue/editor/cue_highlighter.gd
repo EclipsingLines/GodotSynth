@@ -132,7 +132,7 @@ static func _words_here(line: String) -> PackedStringArray:
 				and after_word.strip_edges() != "" and not after_word.strip_edges().begins_with("//"):
 			return [word]
 	if line.begins_with("transition "):
-		return ["sync", "skip", "outro", "stop"]
+		return ["sync", "skip", "outro", "stop", "stutter", "into"]
 	for word: String in ["intro", "outro"]:
 		var rest := line.substr(7).strip_edges(true, false)
 		# The header of a section, not a let of that name: the word, then a length or a colon.

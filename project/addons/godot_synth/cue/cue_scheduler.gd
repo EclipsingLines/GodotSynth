@@ -30,6 +30,8 @@ const HELD_LOOKBACK := 16
 const HELD_LEAST := 0.125
 ## And at most this many notes are looked at for one source. A dense cue takes a moment here.
 const HELD_WORK := 4096
+## Positions of a stutter's repeats that differ by less than this are the same, in cycles.
+const EPS := 1.0e-9
 
 var _held: Array[Dictionary] = []   # entries of hold_over(), for the next window
 var _sources: Array[Dictionary] = []
@@ -88,6 +90,31 @@ static func wound(c: float, wind: Vector2) -> float:
 		return c
 	return wind.x + wind.y * (1.0 - sqrt(maxf(0.0, 1.0 - 2.0 * x)))
 
+## A stutter: from the cycle [param at] to [param until] the source plays the notes that start in
+## [at, at + slice) over and over, each no longer than to the end of its slice, and nothing else of
+## that span. The slice is asked of the pattern anew for each window, with the params as they are
+## now, so that every repeat is the same. A stutter that runs on there ends at [param at].
+func stutter_source(id: String, at: float, slice: float, until: float) -> void:
+	end_stutter(id, at)
+	for src in _sources:
+		if src["id"] == id:
+			var all: Array = src.get("stutters", [])
+			all.append({"at": at, "slice": slice, "until": until,
+					"params": (controls.get("params", {}) as Dictionary).duplicate()})
+			src["stutters"] = all
+			return
+
+## Nothing of the source is repeated from the cycle [param at] on.
+func end_stutter(id: String, at: float) -> void:
+	for src in _sources:
+		if src["id"] == id and src.has("stutters"):
+			var kept: Array = []
+			for stutter: Dictionary in src["stutters"]:
+				if float(stutter["at"]) < at - EPS:
+					stutter["until"] = minf(float(stutter["until"]), at)
+					kept.append(stutter)
+			src["stutters"] = kept
+
 ## Ends the source at [param end], unless it ends earlier as it is.
 func limit_source(id: String, end: float) -> void:
 	for src in _sources:
@@ -107,37 +134,23 @@ func get_sources() -> Array[Dictionary]:
 	return out
 
 ## The onsets of every source in [from_c, to_c), in the order they are emitted: {on: cycle, si, hi,
-## hap, src, muted}. It changes nothing: the same sources and controls give the same entries again.
+## hap, src, muted}, and "off" where the note does not end with its hap. It changes nothing: the
+## same sources and controls give the same entries again.
 func collect(from_c: float, to_c: float) -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
 	for si in _sources.size():
 		var src: Dictionary = _sources[si]
-		var b := maxf(from_c, float(src["start"]))
-		var e := minf(to_c, float(src["end"]))
-		if e <= b:
+		var stutters: Array = src.get("stutters", [])
+		if stutters.is_empty():
+			_collect_plain(entries, si, src, from_c, to_c, false)
 			continue
-		var pattern: CuePattern = src["pattern"]
-		var begin := CueFrac.from_float(b - float(src["t0"]))
-		var stop := CueFrac.from_float(e - float(src["t0"]))
-		if skip_empty_spans and not begin.lt(stop):
-			continue
-		controls["t0"] = float(src["t0"])
-		controls["count"] = src.get("count", [])
-		var haps := pattern.onsets_in(begin, stop, controls)
-		var until: float = audible_until.get(src["group"], INF)
-		for hi in haps.size():
-			var hap: CueHap = haps[hi]
-			var on: float = float(src["t0"]) + hap.whole.begin.to_float()
-			var entry := {"on": on, "si": si, "hi": hi, "hap": hap, "src": src, "muted": on >= until}
-			if src.has("wind"):
-				var wind: Vector2 = src["wind"]
-				# Half way through the span the tape stands still.
-				if on - wind.x >= wind.y * 0.5 - 1.0e-9:
-					continue
-				var legato := _num(hap.value.get("legato", 1.0), 1.0) if hap.value is Dictionary else 1.0
-				entry["on"] = wound(on, wind)
-				entry["off"] = wound(on + (hap.whole.end.to_float() - hap.whole.begin.to_float()) * legato, wind)
-			entries.append(entry)
+		# Between the stutters the source plays as ever.
+		var at := from_c
+		for stutter: Dictionary in stutters:
+			_collect_plain(entries, si, src, at, minf(to_c, float(stutter["at"])), true)
+			_collect_repeats(entries, si, src, stutter, from_c, to_c)
+			at = maxf(at, float(stutter["until"]))
+		_collect_plain(entries, si, src, at, to_c, true)
 	entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		if a["on"] != b["on"]:
 			return a["on"] < b["on"]
@@ -145,6 +158,79 @@ func collect(from_c: float, to_c: float) -> Array[Dictionary]:
 			return a["si"] < b["si"]
 		return a["hi"] < b["hi"])
 	return entries
+
+# The source's own notes of [from_c, to_c). [param piece]: a part of a window, whose ends may be
+# the same position to the pattern, which would give the note on it twice.
+func _collect_plain(entries: Array[Dictionary], si: int, src: Dictionary, from_c: float, to_c: float, piece: bool) -> void:
+	var b := maxf(from_c, float(src["start"]))
+	var e := minf(to_c, float(src["end"]))
+	if e <= b:
+		return
+	var pattern: CuePattern = src["pattern"]
+	var begin := CueFrac.from_float(b - float(src["t0"]))
+	var stop := CueFrac.from_float(e - float(src["t0"]))
+	if (skip_empty_spans or piece) and not begin.lt(stop):
+		return
+	controls["t0"] = float(src["t0"])
+	controls["count"] = src.get("count", [])
+	var haps := pattern.onsets_in(begin, stop, controls)
+	var until: float = audible_until.get(src["group"], INF)
+	for hi in haps.size():
+		var hap: CueHap = haps[hi]
+		var on: float = float(src["t0"]) + hap.whole.begin.to_float()
+		var entry := {"on": on, "si": si, "hi": hi, "hap": hap, "src": src, "muted": on >= until}
+		if src.has("wind"):
+			var wind: Vector2 = src["wind"]
+			# Half way through the span the tape stands still.
+			if on - wind.x >= wind.y * 0.5 - 1.0e-9:
+				continue
+			var legato := _legato_of(hap)
+			entry["on"] = wound(on, wind)
+			entry["off"] = wound(on + (hap.whole.end.to_float() - hap.whole.begin.to_float()) * legato, wind)
+		entries.append(entry)
+
+# The repeats of a stutter that start in [from_c, to_c).
+func _collect_repeats(entries: Array[Dictionary], si: int, src: Dictionary, stutter: Dictionary, from_c: float, to_c: float) -> void:
+	var at: float = stutter["at"]
+	var slice: float = stutter["slice"]
+	var lo := maxf(from_c, at)
+	var hi := minf(to_c, float(stutter["until"]))
+	if hi <= lo:
+		return
+	# What of the source the slice holds. The repeats go on where the source has ended: an intro
+	# that is stuttered into the body.
+	var b := maxf(at, float(src["start"]))
+	var e := minf(at + slice, float(src["end"]))
+	if e <= b:
+		return
+	var t0: float = src["t0"]
+	var begin := CueFrac.from_float(b - t0)
+	var stop := CueFrac.from_float(e - t0)
+	if not begin.lt(stop):
+		return
+	controls["t0"] = t0
+	controls["count"] = src.get("count", [])
+	var live: Variant = controls.get("params")
+	controls["params"] = stutter["params"]
+	var haps: Array = (src["pattern"] as CuePattern).onsets_in(begin, stop, controls)
+	controls["params"] = live
+	var muted_from: float = audible_until.get(src["group"], INF)
+	var k := maxi(0, floori((lo - at) / slice) - 1)
+	while at + k * slice < hi - EPS:
+		var cut := minf(at + (k + 1) * slice, float(stutter["until"]))
+		for i in haps.size():
+			var hap: CueHap = haps[i]
+			var first := t0 + hap.whole.begin.to_float()
+			var on := first + k * slice
+			if on < lo - EPS or on >= hi - EPS:
+				continue
+			var length := (hap.whole.end.to_float() - hap.whole.begin.to_float()) * _legato_of(hap)
+			entries.append({"on": on, "off": minf(on + length, cut), "si": si, "hi": i, "hap": hap,
+					"src": src, "muted": on >= muted_from})
+		k += 1
+
+static func _legato_of(hap: CueHap) -> float:
+	return _num(hap.value.get("legato", 1.0), 1.0) if hap.value is Dictionary else 1.0
 
 ## For music that starts at [param at] as if it had been playing: the notes of [param pattern],
 ## counted from [param t0] and playing since [param since], that began before [param at] and still
@@ -233,7 +319,8 @@ func process_window(from_c: float, to_c: float) -> void:
 
 	# Sources past their end can never produce another onset.
 	for i in range(_sources.size() - 1, -1, -1):
-		if float(_sources[i]["end"]) <= to_c:
+		var stutters: Array = _sources[i].get("stutters", [])
+		if float(_sources[i]["end"]) <= to_c and (stutters.is_empty() or float(stutters.back()["until"]) <= to_c):
 			_sources.remove_at(i)
 
 ## The MIDI note (not yet rounded) of a hap value that plays [param instrument].
