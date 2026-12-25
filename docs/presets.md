@@ -101,6 +101,29 @@ All of them follow the note you play. The note below is the one each file is lev
 
 A project that exports all resources includes these files (about 110 KB). One that exports only selected scenes or resources includes the ones you refer to; add any that you load by a path built in code to the include filter.
 
+## Variations
+
+For a sound that is nearly right: press **Variations...** on top of it in the inspector. A window opens with your sound in the middle and eight relatives around it, each with its waveform.
+
+- Click a cell to hear it. Arrows move, Enter or Space hears.
+- **How different** sets how far the next eight go, and **Keep** leaves a group of settings alone: pitch, tone, envelope, effects or modulation.
+- **New eight** makes eight others. **Make this the middle** (or a double click) makes eight relatives of the chosen one. **Mix the last two** puts a child of the two sounds you heard last into the middle. **Back** returns to the grid before.
+- **Use** turns the sound you opened into the chosen one, and Undo turns it back. Scenes and files that refer to it keep working. **Save as...** writes it to a new file. The sounds that come with the addon can only be saved under a new name.
+
+It works for every saved or built-in sound and for sound-effect recipes. Recipes have no **Keep** boxes and no mix. A relative is about as loud as the original: the difference is set with `headroom_db`, and with the amplitude only where that is not enough. It keeps the note of a tuned sound, except far to the right, where it may move by a fifth or an octave. The last step is kept in the result's `synth_variation` metadata.
+
+The same works in a running game, for example for a shop where each weapon sounds a little different:
+
+```gdscript
+var swing: SynthConfiguration = load("res://addons/godot_synth/presets/struck/glass.tres")
+var weapons: Array[SynthConfiguration] = []
+for i in 5:
+	weapons.append(SynthSoundMutator.mutate(swing, 0.3, i, ["pitch"]))
+$AudioSynthPlayer.configuration = weapons[2]
+```
+
+`SynthSoundMutator.cross(a, b, seed)` mixes two sounds of the same class. Each call renders the sound to check it, so make variations while loading or on a thread.
+
 ## Contribute a sound
 
 A new sound needs no C++.

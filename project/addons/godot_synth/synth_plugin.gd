@@ -10,6 +10,7 @@ var lfo_inspector: EditorInspectorPlugin
 var adsr_inspector: EditorInspectorPlugin
 var sfx_inspector: EditorInspectorPlugin
 var bake_inspector: EditorInspectorPlugin
+var variations_inspector: EditorInspectorPlugin
 var missing_library_dialog: AcceptDialog
 var cue_check
 var cue_export
@@ -54,6 +55,9 @@ func _enter_tree() -> void:
 	bake_inspector = load("res://addons/godot_synth/bake/bake_inspector_plugin.gd").new()
 	add_inspector_plugin(bake_inspector)
 	add_tool_menu_item(BAKE_MENU, _bake_all)
+	
+	variations_inspector = load("res://addons/godot_synth/variations/variations_inspector_plugin.gd").new()
+	add_inspector_plugin(variations_inspector)
 	
 	load("res://addons/godot_synth/cue/cue_catalog.gd").register_project_setting()
 	
@@ -142,6 +146,11 @@ func _exit_tree() -> void:
 	_remove_audition()
 	if bake_inspector != null:
 		remove_tool_menu_item(BAKE_MENU)
+
+	if variations_inspector != null:
+		variations_inspector.close()
+		remove_inspector_plugin(variations_inspector)
+		variations_inspector = null
 
 	for inspector: EditorInspectorPlugin in [modulated_parameter_inspector, lfo_inspector, adsr_inspector, sfx_inspector, bake_inspector]:
 		if inspector != null:
