@@ -104,6 +104,58 @@ The **Cue** dock plays the open tab, so you can hear a cue without running a sce
 godot --headless --path project -s ../tools/cue_render.gd -- res://addons/godot_synth/cue/demo/forest_demo.cue --scenario scenario.json --out forest.wav
 ```
 
+### Check the mix
+
+**Check mix** in the Cue dock's toolbar renders every state of the open tab, saved or not, and says in plain sentences what would go wrong. It only runs when you press it, takes seconds, and can be cancelled. Click a finding to go to its line. After an edit the result says that the text has changed since.
+
+It warns about:
+
+- **Clipping:** the instruments of a state add up to more than full scale. In a game every instrument is its own `AudioSynthPlayer`, so this means that a bus at volume 0 dB gets too much. The finding names the instruments that add most and how far to turn them down with `trim_db` in [your instrument catalog](#3-play-your-own-patches). A single instrument that is over full scale by itself is cut off by its own player and gets its own warning.
+- **A silent state:** it has lines, but nothing is heard. A state written as `silence` is left alone.
+- **Cut notes:** all voices of an instrument were busy. Release tails count.
+
+It also lists the loudness of each state in LUFS and how far apart they are, each instrument's peak and voices, and about what it costs in percent of real time. The cost is a rough guide: it is measured on your machine, and the editor uses the debug library.
+
+What is rendered: every state by itself from its start, its intro included, with `when` rules off. Once with the params at their defaults, and once turned up so that the layers are on (a param that a layer needs low is set low). Each state plays 8 bars after its intro, or up to 32 when a line repeats less often (`slow`, `every`, `<...>`). Each stinger plays once, at the start of the second bar of the first state. **Not** checked: transition fills, outros, crossfades between two states, params in between, bus and player volumes, and your game's other sounds. No warnings does not mean that it sounds good.
+
+The same check from the command line, for example in CI. It takes files and folders:
+
+```
+godot --headless --path project -s ../tools/cue_mix_check.gd -- res://addons/godot_synth/cue/demo/forest_demo.cue
+```
+
+The exit code is 0 without warnings, 1 with warnings and 2 for wrong usage or a cue with errors. `--json` prints one line per file. `--max-spread <lu>` and `--target <lufs>` (within 2 LU) turn loudness into warnings. `--bars <n>`, `--sample-rate <hz>`, `--no-cost` and `--catalog <file>` change what is rendered and listed. In your own project, copy `tools/cue_mix_check.gd` next to your project files and run it with `-s res://cue_mix_check.gd`, or call `CueMixCheck.run(source, CueCatalog.load_project())`.
+
+For this cue:
+
+```
+tempo 120
+
+state explore:
+  s("hat*4").gain(0.5)
+  n("<0 2>").scale("D4:minor").s("pad")
+
+state combat:
+  s("kick*4")
+  s("snare*4")
+  note("[48,55,60,63]").s("lead")
+
+state ruins:
+  s("hat*8").gain(0)
+```
+
+it says (the instrument lines and costs are cut here):
+
+```
+res://example.cue: 2 warnings
+  warning: line 10: State "combat": 14 notes of "lead" cut off, as all its 6 voices were busy. Raise its "polyphony" in the instrument catalog, shorten its release, or play fewer notes at once.
+  warning: line 12: State "ruins" is silent: it has lines, but nothing is heard with its params at their defaults or turned up. Look for a gain of 0, a mask or a pattern of rests.
+  info: line 3: The states are 6.5 LU apart, from "explore" at -19.1 LUFS to "combat" at -12.6 LUFS.
+  state explore: -19.1 LUFS, peak -10.7 dBFS (8 bars)
+  state combat: -12.6 LUFS, peak -1.9 dBFS (8 bars)
+  state ruins: too short or quiet for LUFS, peak -120.0 dBFS (8 bars)
+```
+
 ## 2. Change state
 
 ```gdscript
