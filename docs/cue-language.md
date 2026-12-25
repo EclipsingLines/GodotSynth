@@ -48,7 +48,7 @@ bind pad.lpf <- danger 400..4000
 
 - The language is line-oriented: a statement ends at a newline. The loader appends a final newline to the file and strips `\r`.
 - A comment starts with `//` and runs to the end of the line. There are no block comments.
-- Identifiers match `[a-zA-Z_][a-zA-Z0-9_]*`. Function names are camelCase (`degradeBy`), and user names (let, state, param, stinger) match `[a-z_][a-z0-9_]*` and must not be a keyword or a library function (`E_RESERVED`).
+- Identifiers match `[a-zA-Z_][a-zA-Z0-9_]*`. Function names are camelCase (`degradeBy`), and user names (let, state, param, stinger) match `[a-z_][a-z0-9_]*` and must not be a keyword or a library function (`E_RESERVED`); `vowel` is the one function whose name stays free.
 - Keywords are `tempo seed let param state transition stinger bind on fade fill len now beat bar bars beats`. `layer`, `when`, `margin`, `sync`, `intro`, `outro`, `skip`, `key` and `chords` mean something only where a layer header, a section header, a transition or a [key or chords line](#key-and-chords) has them, and stay free as names.
 - Numbers match `-?[0-9]+(\.[0-9]+)?`.
 - Strings are double-quoted, have no escapes and no newlines, and every string is mini-notation: a name such as `"danger"` or a scale such as `"C:minor"` is a one-atom mini sequence.
@@ -211,6 +211,7 @@ Patterned arguments: every numeric argument of a method accepts a number, a mini
 | `transpose` | method | `transpose(numeric)` | Moves the notes by semitones. |
 | `tri` | signal | `tri` | A triangle wave from 0 to 1, one period per cycle. |
 | `velocity` | method | `velocity(numeric)` | How hard the notes are played, 0 to 1 (default 0.8). |
+| `vowel` | method | `vowel(numeric)` | The vowel sung: 0 a, 1 e, 2 i, 3 o, 4 u, and blends between. On saved formant sounds of yours (no built-in instrument has it). |
 <!-- END GENERATED: functions -->
 
 What the groups do:
@@ -222,7 +223,7 @@ What the groups do:
 - Random (seeded): `degrade degradeBy sometimesBy sometimes often rarely almostNever almostAlways someCyclesBy someCycles` drop or keep events; the `sometimes*` shortcuts use probabilities 0.5, 0.75, 0.25, 0.1 and 0.9, and `someCycles` uses 0.5.
 - Higher-order: `every(k, t)` applies transform t when the cycle count mod k is 0, `superimpose(t)` layers t of the pattern on top of it, and `off(c, t)` superimposes t of a copy shifted late by c.
 - Pitch: `scale transpose add` map scale degrees, transpose by semitones or add to numbers.
-- Controls: `s n note gain velocity legato lpf hpf lpq attack decay sustain release pan glide detune` set notes and controls; which of them an instrument accepts is in section 8.
+- Controls: `s n note gain velocity legato lpf hpf lpq attack decay sustain release pan glide detune vowel` set notes and controls; which of them an instrument accepts is in section 8.
 
 Scales are written `root[octave]:mode` with octave default 3: `major minor dorian phrygian lydian mixolydian locrian harmonicMinor melodicMinor majPent minPent blues chromatic`. Degrees index the scale and wrap into octaves both ways, so degree -1 in `C:major` is B2.
 
@@ -433,7 +434,7 @@ Every diagnostic is `{code, message, line, col, severity}` with 1-based line and
 | `E_ARG_TYPE` | An argument has the wrong type, for example a number where a string is required. |
 | `E_KIND` | A pattern is used where a transform is required, or the other way round. |
 | `E_DUPLICATE` | A name is declared twice, or a state has two intros or two outros. |
-| `E_RESERVED` | A user name is a keyword or a library function. |
+| `E_RESERVED` | A user name is a keyword or a library function (`vowel` excepted). |
 | `E_RANGE` | A param default, tempo or range is out of bounds, the length of an intro or outro is not a whole number of bars of 1 or more, or a `for`, a `hold`, a state's tempo or a bound tempo is not above 0. |
 | `E_NO_STATE` | The file declares no state. |
 | `E_BIND_CONFLICT` | A bind targets a control that a pattern also sets on the same instrument, or a `bind tempo` stands beside state tempos or a transition's `tempo`. |
@@ -453,6 +454,8 @@ Every diagnostic is `{code, message, line, col, severity}` with 1-based line and
 | `W_CATALOG` | Given when a cue is loaded or rendered, not by `cue_check`: a control of an instrument it plays has a `target` the sound does not have, or a catalog of your own given as `CuePlayer.catalog` or `--catalog` has an unknown key or control name. |
 
 `tools/cue_check.gd` prints one JSON line per file, and `tools/cue_render.gd` renders a cue plus a scenario to WAV, and with `--midi` writes what it played to a [MIDI file](midi.md).
+
+A scenario is a JSON object with `duration_cycles` (8), `sample_rate` (44100), `tail_sec` (2) and `events`, each `{"at": cycle, ...}` with one of `"set_state": name`, `"stinger": name` or `"set_param": name, "value": number`. It may have `from`, a position as `CuePlayer.get_position_data()` gives it or [written by hand](adaptive-music.md#saving-and-resuming-the-music): the render then starts there, and `duration_cycles` and `at` count from that bar.
 
 ## 8. Instruments
 
@@ -483,7 +486,7 @@ The ranges, outside which a number is clamped:
 
 A decay marked "rings" is heard in full however short the note is, so the step length does not cut it: `s("hat*8").decay("0.05 0.05 0.05 0.4")` opens every fourth hi-hat. On the other instruments the release starts when the note ends, whatever stage the envelope is in.
 
-A control belongs to the note it is written on: the next note on the same voice starts from the instrument's own sound again, unless a bind has set the control. This holds for `attack decay sustain release pan glide`. The older controls (`lpf hpf lpq detune`) stay on the voice until a later note sets them again, so when some notes of an instrument use one, set it on the others too (`detune(0)`).
+A control belongs to the note it is written on: the next note on the same voice starts from the instrument's own sound again, unless a bind has set the control. This holds for `attack decay sustain release pan glide`. The older controls (`lpf hpf lpq detune`), and `vowel`, stay on the voice until a later note sets them again, so when some notes of an instrument use one, set it on the others too (`detune(0)`).
 
 A bind on these glides like any other, without clicks: an envelope time that changes while its stage is running changes the speed of what is left of the stage, not the level, a sustain level moves over 5 ms, and a voice that is heard moves to its new place over 3 ms.
 

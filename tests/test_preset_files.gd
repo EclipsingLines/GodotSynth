@@ -30,7 +30,7 @@ func check(name: String, ok: bool, detail: String = "") -> void:
 
 func preset_classes() -> Array[String]:
 	var found: Array[String] = []
-	for base: String in ["VASynthPreset", "ResonatorSynthPreset", "SynthDrumPreset"]:
+	for base: String in ["VASynthPreset", "ResonatorSynthPreset", "SynthDrumPreset", "SynthFormantPreset"]:
 		for type: String in ClassDB.get_inheriters_from_class(base):
 			# The plain default is what a new configuration holds, not a sound to pick.
 			if type != "VADefaultPreset":
@@ -51,6 +51,8 @@ func from_class(type: String) -> SynthConfiguration:
 	var config: SynthConfiguration
 	if ClassDB.is_parent_class(type, "SynthDrumPreset"):
 		config = SynthDrumConfiguration.new()
+	elif ClassDB.is_parent_class(type, "SynthFormantPreset"):
+		config = SynthFormantConfiguration.new()
 	elif ClassDB.is_parent_class(type, "ResonatorSynthPreset"):
 		config = ResonatorSynthConfiguration.new()
 	else:

@@ -46,6 +46,7 @@ This builds the debug DLL with SCons, imports the project headlessly, and runs `
   - The stream and playback classes (`SynthAudioStream`, `SynthAudioStreamPlayback`). The playback mixes on the audio thread.
 - `src/synth/va/` is the virtual analog engine (the shipped one). `src/synth/chord/` is the chord engine (work in progress).
 - `src/synth/drum/` is the drum engine: nine models in `SynthDrumEngine`, `SynthDrumConfiguration` and its presets. Hits are one-shots that ignore note-off.
+- `src/synth/formant/` is the formant (voice) engine: a glottal pulse and breath noise through five formant resonators, in `SynthFormantEngine`, `SynthFormantConfiguration` and its presets.
 - `src/synth/mod/`: modulation sources (adsr, lfo, velocity, keyboard tracking, note duration, articulation).
 - `src/synth/effects/`: the `SynthAudioEffect` base, `EffectChain`, and the `filter/`, `delay/`, `distortion/` and `spatial/` effects.
 - `src/synth/time/`: `BpmManager` (runs on `_process`, so it's frame-jittered) and an empty `Sequencer` placeholder.

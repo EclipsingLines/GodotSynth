@@ -5,6 +5,17 @@
 #include "../core/wave_helper.h"
 #include <memory>
 
+// Kept out of line and apart from the code of a plain voice, which measured
+// slower when this code lay among it.
+#if defined(__GNUC__)
+#define SYNTH_COLD __attribute__((noinline, cold))
+// What runs every sample: apart too, but not optimised for size.
+#define SYNTH_APART __attribute__((noinline))
+#else
+#define SYNTH_COLD
+#define SYNTH_APART
+#endif
+
 namespace godot {
 
 class VAOscillatorEngine : public AudioStreamGeneratorEngine {
@@ -73,9 +84,69 @@ private:
 	ModulatedParameter *param_unison_detune = nullptr;
 	ModulatedParameter *param_unison_spread = nullptr;
 
+	// Oscillator B and the noise types that keep state. Apart from the engine,
+	// like the unison copies; a voice with either renders through extra_sample().
+	struct Extra {
+		static constexpr int MAX_COPIES = Unison::MAX_COPIES;
+		// The noise of the voice, one for A's slots and one for B.
+		struct Noise {
+			uint32_t rng = 1;
+			float pink[7] = {};
+			float brown = 0.0f;
+			// Sample and hold: its clock, the value held, the one after it and
+			// the PolyBLEP left for the next sample.
+			float clock = 0.0f;
+			float held = 0.0f;
+			float next = 0.0f;
+			float pending = 0.0f;
+		};
+		Noise noise_a;
+		Noise noise_b;
+		float brown_pole = 0.0f;
+		float brown_gain = 0.0f;
+
+		bool osc_b = false;
+		bool sync = false;
+		WaveHelper::WaveType wave = WaveHelper::SAW;
+		ModulatedParameter *param_pitch = nullptr;
+		ModulatedParameter *param_mix = nullptr;
+		ModulatedParameter *param_ring = nullptr;
+		ModulatedParameter *param_fm = nullptr;
+		// From the parameters, at each update.
+		float pitch = 0.0f;
+		float ratio = 1.0f; // B's frequency over A's
+		float mix = 0.0f;
+		float ring = 0.0f;
+		float depth = 0.0f; // Peak phase deviation of A, in cycles
+		float bases[4] = {};
+		bool bad = false; // One of them is NaN or infinite
+
+		// The mean of a synced B as it is played: with A's, what the unison copies
+		// share and what is taken out of each and added once. And the ratio and
+		// pulse width it was worked out from.
+		float mean_b = 0.0f;
+		float mean_from[2] = { -1.0f, -1.0f };
+
+		float phase[MAX_COPIES] = {};
+		float pending[MAX_COPIES] = {}; // PolyBLEP left for the next sample
+		float last_shift[MAX_COPIES] = {}; // A's phase modulation a sample ago
+		bool fresh_phase = true;
+		bool fresh_shift = true;
+	};
+	// Main thread: makes or drops `extra` as the settings need.
+	void refresh_extra();
+	SYNTH_COLD void update_extra(const Ref<SynthNoteContext> &context);
+	void reset_extra_phases();
+	SYNTH_COLD void update_shared_means();
+	void seed_extra();
+	SYNTH_APART float next_colour(Extra::Noise &p_noise, WaveHelper::WaveType p_type, float p_increment);
+	SYNTH_APART float next_osc_b(int p_copy, float p_phase_a, float p_increment_a, float p_pulse_width);
+	// One sample of the oscillators of all copies; moves B on, not A.
+	SYNTH_APART void extra_sample(float morph_position, float pulse_width, float phase_increment, float &r_left, float &r_right);
+
 	// The render loop. UNISON: two sides into `out` and `right`, or their mean into
-	// `out` when `right` is null.
-	template <bool UNISON>
+	// `out` when `right` is null. EXTRA: oscillator B or voice noise.
+	template <bool UNISON, bool EXTRA>
 	void render_block(float *out, float *right, int frames, const Ref<SynthNoteContext> &context, bool use_fast_pitch);
 	void update_unison(const Ref<SynthNoteContext> &context);
 	void unison_sample(float morph_position, float pulse_width, float &r_left, float &r_right);
@@ -124,6 +195,11 @@ private:
 	mutable uint32_t noise_state = 0;
 	int mod_update_rate;
 	ModulatedParameter *param_seed = nullptr;
+	// Last, so that what a plain note reads stays where it was.
+	std::unique_ptr<Extra> extra;
+	bool osc_b = false;
+	bool osc_b_sync = false;
+	WaveHelper::WaveType osc_b_waveform = WaveHelper::SAW;
 
 protected:
 	static void _bind_methods();
@@ -175,6 +251,14 @@ public:
 	virtual void render(float *out, int frames, const Ref<SynthNoteContext> &context, bool use_fast_pitch) override;
 	virtual bool is_stereo() const override { return unison != nullptr; }
 	virtual void render_stereo(float *left, float *right, int frames, const Ref<SynthNoteContext> &context, bool use_fast_pitch) override;
+
+	// Main thread, before the engine plays.
+	void set_osc_b(bool p_enabled);
+	bool get_osc_b() const { return osc_b; }
+	void set_osc_b_sync(bool p_sync);
+	bool get_osc_b_sync() const { return osc_b_sync; }
+	void set_osc_b_waveform(WaveHelper::WaveType p_type);
+	WaveHelper::WaveType get_osc_b_waveform() const { return osc_b_waveform; }
 
 	// Main thread, before the engine plays: copies of the oscillator, 1 to 7.
 	void set_unison(int p_count);

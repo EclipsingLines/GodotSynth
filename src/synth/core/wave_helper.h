@@ -25,10 +25,15 @@ public:
 		SINE_FOLD,
 		ADDITIVE,
 		SYNC_SAW,
+		// Noise made by the virtual analog voice itself. New types go here, at
+		// the end: saved files hold the numbers.
+		PINK_NOISE,
+		BROWN_NOISE,
+		PITCHED_NOISE,
 		WAVE_TYPE_MAX
 	};
 
-#define WAVE_ENUM_VALUES "Sine,Square,Triangle,Saw,Log Saw,Exp Saw,Pulse,Noise,Super Saw,Sub Square,Pulse Train,Sine Fold,Additive,Sync Saw"
+#define WAVE_ENUM_VALUES "Sine,Square,Triangle,Saw,Log Saw,Exp Saw,Pulse,Noise,Super Saw,Sub Square,Pulse Train,Sine Fold,Additive,Sync Saw,Pink Noise,Brown Noise,Pitched Noise"
 
 	// Math::fposmod(phase, 1.0f), without the call into libm for a phase that
 	// is already in range. Adding 0 turns -0 into 0, as fposmod does.
@@ -190,8 +195,26 @@ public:
 			}
 
 			default:
-				return 0.0f;
+				// Out of line and not a case of the switch: the loop of a plain
+				// note measured slower with more code here.
+				return is_voice_noise(wave_type) ? get_stepped_noise(phase, unipolar) : 0.0f;
 		}
+	}
+
+	// Coloured and pitched noise need the state of a voice (see
+	// VAOscillatorEngine). Without one, as in an LFO, each cycle holds the same
+	// 16 random steps.
+	static _NO_INLINE_ float get_stepped_noise(float phase, bool unipolar) {
+		uint32_t x = static_cast<uint32_t>(phase * 16.0f) * 0x9e3779b9u + 0x85ebca6bu;
+		x = (x ^ (x >> 16)) * 0x85ebca6bu;
+		x = (x ^ (x >> 13)) * 0xc2b2ae35u;
+		x ^= x >> 16;
+		const float value = static_cast<float>(x >> 8) * (2.0f / 16777216.0f) - 1.0f;
+		return unipolar ? 0.5f * (value + 1.0f) : value;
+	}
+
+	static bool is_voice_noise(WaveType wave_type) {
+		return wave_type == PINK_NOISE || wave_type == BROWN_NOISE || wave_type == PITCHED_NOISE;
 	}
 
 	// The mean over one cycle (the DC part) of the shapes above; 0 for noise and

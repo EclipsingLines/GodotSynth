@@ -1,0 +1,71 @@
+[gd_resource type="SynthFormantConfiguration" format=3 uid="uid://dtmpund4c7mho"]
+
+[sub_resource type="ADSR" id="ADSR_2dwdv"]
+attack = 0.15
+sustain_level = 0.85
+release = 0.35
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_qrdf0"]
+base_value = 1.0
+mod_amount = 1.0
+source = SubResource("ADSR_2dwdv")
+mod_type = 2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_qmrta"]
+base_value = 0.3
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_wje5o"]
+base_value = 0.9
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_jmi3g"]
+mod_min = -48.0
+mod_max = 48.0
+
+[sub_resource type="LFO" id="LFO_l5ihg"]
+rate = 0.8
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_8lr3j"]
+base_value = 3.4
+mod_amount = 0.5
+mod_max = 4.0
+source = SubResource("LFO_l5ihg")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_q6avb"]
+base_value = 1.5
+mod_min = 0.4
+mod_max = 2.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_5ypgx"]
+base_value = 0.65
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_nxuln"]
+mod_max = 2.0
+
+[resource]
+vowel = 3.4
+size = 1.5
+tension = 0.65
+breath = 0.3
+growl = 0.9
+vibrato = 0.0
+pitch_modulation = SubResource("ModulatedParameter_jmi3g")
+amplitude_modulation = SubResource("ModulatedParameter_qrdf0")
+vowel_modulation = SubResource("ModulatedParameter_8lr3j")
+size_modulation = SubResource("ModulatedParameter_q6avb")
+tension_modulation = SubResource("ModulatedParameter_5ypgx")
+breath_modulation = SubResource("ModulatedParameter_qmrta")
+growl_modulation = SubResource("ModulatedParameter_wje5o")
+vibrato_modulation = SubResource("ModulatedParameter_nxuln")
+headroom_db = 4.1
+parameters = {
+"amplitude": SubResource("ModulatedParameter_qrdf0"),
+"breath": SubResource("ModulatedParameter_qmrta"),
+"growl": SubResource("ModulatedParameter_wje5o"),
+"pitch": SubResource("ModulatedParameter_jmi3g"),
+"size": SubResource("ModulatedParameter_q6avb"),
+"tension": SubResource("ModulatedParameter_5ypgx"),
+"vibrato": SubResource("ModulatedParameter_nxuln"),
+"vowel": SubResource("ModulatedParameter_8lr3j")
+}
+metadata/synth_note = 38
+metadata/synth_tags = PackedStringArray("voice", "creature", "growl", "sustained")

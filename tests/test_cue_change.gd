@@ -58,7 +58,7 @@ func _initialize() -> void:
 
 func _process(delta: float) -> bool:
 	_wall += delta
-	if _wall > 200.0:
+	if _wall > 300.0:
 		check("test finished in time", false, "timeout")
 		quit(1)
 		return true
@@ -87,6 +87,8 @@ func _run() -> void:
 	await test_late_count()
 	await test_output()
 	await test_two_changes()
+	test_release_all()
+	await test_emitters()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
 	quit(0 if failures.is_empty() else 1)
 
@@ -1181,3 +1183,128 @@ func test_two_changes() -> void:
 		check("output, two changes at fade %d: no hole" % fade, held > 0.02 and rest.x > held * 0.6,
 				"%f alone, %f to %f through both fades" % [held, rest.x, rest.y])
 	AudioServer.remove_bus(bus)
+
+const HEARD_A := """tempo 120
+state one:
+  s("kick*4")
+  note("48").s("pad").slow(4)
+"""
+const HEARD_B := """tempo 120
+state two:
+  s("kick*2")
+  note("55").s("pad").slow(4)
+"""
+
+# The player plays the playback that is not its own, as it does once a host is attached.
+func driven(player: AudioSynthPlayer) -> bool:
+	return player.has_stream_playback() and player.get_stream_playback().get_class() == "SynthDriverPlayback"
+
+# change_source() while the instruments are heard through an emitter. `set_at`: the emitter is set
+# "before" play() or while the change "waits"; "freed" sets it before and frees it in the wait.
+func change_heard(kind: String, fade: int, set_at: String) -> void:
+	var name := "emitter %s, fade %d, %s" % [kind, fade, set_at]
+	var box: Node = AudioStreamPlayer2D.new() if kind == "2D" else AudioStreamPlayer3D.new()
+	root.add_child(box)
+	var cp := make(HEARD_A)
+	cp.meter_enabled = true
+	if set_at != "waits":
+		cp.set_track_emitter("pad", box)
+	cp.play()
+	cp._process(0.0)
+	var old: CueDeck = cp._deck
+	var pad: AudioSynthPlayer = old.players["one/pad"]
+	if set_at != "waits":
+		await wait_for(driven.bind(pad))
+	run_to(cp, at(cp, 0.3))
+	cp.change_source(HEARD_B, {"fade": fade})
+	if set_at == "waits":
+		cp.set_track_emitter("pad", box)
+	var was_driven := await wait_for(driven.bind(pad))
+	var note := hold(pad)
+	var sounds := await wait_for(func() -> bool: return pad.get_level() > 0.01)
+	if set_at == "freed":
+		box.free()
+		await process_frame
+		await process_frame
+	var end := at(cp, 1.0 + fade)
+	# With the mix held, so that the release is queued before its frame however long this takes.
+	AudioServer.lock()
+	var before := pad.get_mixed_frames() < end and not is_released(note)
+	run_to(cp, end + 2000)
+	AudioServer.unlock()
+	# Between two mixes the note is released exactly when the block with the boundary is done.
+	var wrong: Array[String] = []
+	var passed := await wait_for(func() -> bool:
+			AudioServer.lock()
+			var frame := pad.get_mixed_frames()
+			var off := is_released(note)
+			AudioServer.unlock()
+			if off != (frame > end):
+				wrong.append("%s at %d" % [off, frame])
+			return frame > end)
+	check(name + ": a held note is released at the boundary", was_driven and sounds and before and passed and wrong.is_empty(),
+			"%s %s %s %s, boundary %d, %s" % [was_driven, sounds, before, passed, end, ", ".join(wrong.slice(0, 3))])
+	var quiet := await wait_for(func() -> bool: return old.all_players().all(
+			func(p: AudioSynthPlayer) -> bool: return p.get_level() <= 0.0005))
+	run_to(cp, clock + 3 * RATE)
+	check(name + ": the old cue is removed", quiet and cp._old.is_empty() and cp._next == null and nodes(cp) == cp.players.size() + 1,
+			"%s, %d old, %d nodes" % [quiet, cp._old.size(), nodes(cp)])
+	if set_at != "freed":
+		var next: AudioSynthPlayer = cp.players["two/pad"]
+		var heard := await wait_for(func() -> bool: return driven(next) and box.playing and next.get_level() > 0.005)
+		check(name + ": the new cue plays through the emitter", heard and next.get_host() == box
+				and box.stream.get_class() == "SynthSpeakerStream", "%s %f" % [heard, next.get_level()])
+	drop(cp)
+	if set_at != "freed":
+		box.free()
+
+func is_released(note: SynthNoteContext) -> bool:
+	return note.is_releasing() or note.is_note_finished()
+
+# Call with the AudioServer locked.
+func mix_by_hand(player: AudioSynthPlayer, frames: int) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	while out.size() < frames:
+		out.append_array(player.get_stream_playback().render_offline(mini(512, frames - out.size())))
+	return out
+
+# A note from a new stream, ended by its own note-off or by schedule_release_all(), mixed by hand.
+func released_at(player: AudioSynthPlayer, off_frame: int, all_at: int) -> PackedVector2Array:
+	player.restart_stream()
+	player.schedule_note(69, 1.0, 0, off_frame)
+	if all_at >= 0:
+		player.schedule_release_all(all_at)
+	return mix_by_hand(player, 16384)
+
+func test_release_all() -> void:
+	var player := AudioSynthPlayer.new()
+	player.configuration = VASynthConfiguration.new()
+	check("schedule_release_all() without a stream does nothing", player.schedule_release_all() and not player.playing)
+	root.add_child(player)
+
+	AudioServer.lock()
+	var wanted := released_at(player, 6000, -1)
+	check("schedule_release_all() releases on the frame of a note-off there", released_at(player, -1, 6000) == wanted)
+	check("and a release 4096 frames early or late is another sound",
+			released_at(player, -1, 6000 - 4096) != wanted and released_at(player, -1, 6000 + 4096) != wanted)
+
+	var queued := 0
+	while queued < 5000 and player.schedule_release_all():
+		queued += 1
+	var refused := not player.schedule_release_all()
+	mix_by_hand(player, 512)
+	check("schedule_release_all() says when the queue is full", queued > 0 and queued < 5000 and refused
+			and player.schedule_release_all(), str(queued))
+	AudioServer.unlock()
+
+	player.stop()
+	check("schedule_release_all() does not start a stopped player", player.schedule_release_all() and not player.playing
+			and not player.has_stream_playback())
+	root.remove_child(player)
+	player.free()
+
+func test_emitters() -> void:
+	for kind: String in ["2D", "3D"]:
+		for fade: int in [0, 1]:
+			for set_at: String in ["before", "waits", "freed"]:
+				await change_heard(kind, fade, set_at)

@@ -562,8 +562,9 @@ func without(layer: String, method: String) -> String:
 	return layer
 
 
-# Controls only saved patches have (a built-in instrument has no mono voice to slide).
-const SAVED_PATCH_CONTROLS := ["glide"]
+# Controls only saved patches have (a built-in instrument has no mono voice to slide
+# and no formant sound to sing a vowel).
+const SAVED_PATCH_CONTROLS := ["glide", "vowel"]
 
 
 # With the instrument the examples use for the controls no built-in one has.
@@ -576,7 +577,8 @@ static func example_catalog() -> CueCatalog:
 	var catalog := CueCatalog.load_default()
 	for name: String in own._inst:
 		catalog._inst[name] = own._inst[name]
-	# As if "lead" were a saved patch with a mono voice, for SAVED_PATCH_CONTROLS.
+	# As if "lead" were a saved patch with a mono formant voice, for SAVED_PATCH_CONTROLS.
+	catalog._inst["lead"]["controls"]["vowel"] = {"target": "vowel", "lo": 0.0, "hi": 4.0, "curve": "linear", "out_lo": 0.0, "out_hi": 4.0}
 	catalog._inst["lead"]["controls"]["glide"] = {"target": "glide", "lo": 0.0, "hi": 2.0, "curve": "linear", "out_lo": 0.0, "out_hi": 2.0}
 	return catalog
 

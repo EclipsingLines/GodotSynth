@@ -39,8 +39,9 @@ On Linux, MIDI needs an ALSA sound device (`/dev/snd`).
 
 ## Features
 
-- **Virtual Analog Synthesis**: High-quality oscillators with multiple waveform types
+- **Virtual Analog Synthesis**: High-quality oscillators with multiple waveform types, white, pink, brown and pitched noise, unison, and a [second oscillator](docs/engines.md#oscillator-b) with hard sync, ring modulation and FM
 - **Drum Engine**: kick, snare, hats, clap, tom, rimshot, cowbell and cymbal from a few knobs. See [the engine guide](docs/engines.md#drum-engine)
+- **Formant Engine**: choirs, roars, growls, ghosts, robots and chirps from a few knobs. See [the engine guide](docs/engines.md#formant-engine)
 - **Physical Modelling**: Plucked strings and struck objects (guitar, harp, marimba, bell, glass), with a helper that sounds rigid body collisions. See [the engine guide](docs/engines.md#physical-modelling-strings-and-struck-objects)
 - **Extensive Modulation System**: ADSR envelopes, LFOs, velocity tracking, keyboard tracking, and note duration modulation
 - **Rich Effects Processing**: Filters, delays, chorus, flanger, phaser, distortion, reverb and more
@@ -58,7 +59,7 @@ On Linux, MIDI needs an ALSA sound device (`/dev/snd`).
 
 ## Adaptive Music
 
-`CuePlayer` plays a text cue whose states, stingers and parameters your game changes while it runs. Start with the [Adaptive Music Quickstart](docs/adaptive-music.md). With the plugin enabled, double-click a `.cue` file to [edit it in Godot](docs/adaptive-music.md#editing-cues-in-godot), with highlighting and errors shown while you type. The game can follow [the music's time](docs/adaptive-music.md#10-the-musics-time-in-your-game): signals on the beat and on notes, judging a press, and showing notes before they sound. To play your own patches in a cue, drop them into the [**Instruments** dock](docs/adaptive-music.md#3-play-your-own-patches).
+`CuePlayer` plays a text cue whose states, stingers and parameters your game changes while it runs. Start with the [Adaptive Music Quickstart](docs/adaptive-music.md). With the plugin enabled, double-click a `.cue` file to [edit it in Godot](docs/adaptive-music.md#editing-cues-in-godot), with highlighting and errors shown while you type. Its [timeline](docs/adaptive-music.md#the-timeline-see-hear-and-export-a-cue) shows what a cue will play, plays it and exports a WAV. The game can follow [the music's time](docs/adaptive-music.md#10-the-musics-time-in-your-game): signals on the beat and on notes, judging a press, and showing notes before they sound. A save game can [bring the music back where it was](docs/adaptive-music.md#saving-and-resuming-the-music). To play your own patches in a cue, drop them into the [**Instruments** dock](docs/adaptive-music.md#3-play-your-own-patches).
 
 ## Core Components
 

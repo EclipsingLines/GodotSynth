@@ -1090,7 +1090,7 @@ class _Run:
 			var digit := c >= 48 and c <= 57
 			if not (lower or digit or c == 95):
 				return false
-		return not KEYWORDS.has(name) and not CueLib.FUNCTIONS.has(name)
+		return not KEYWORDS.has(name) and (CueLib.FREE_NAMES.has(name) or not CueLib.FUNCTIONS.has(name))
 
 	func _valid_scale(root: String, suffix: String) -> bool:
 		if not SCALES.has(suffix):

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthMonsterRoarPreset" inherits="SynthFormantPreset" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		A large rough throat that opens from "o" to "a" while the pitch falls. It dies away by itself. Play it low, around MIDI 40.
+	</brief_description>
+	<description>
+		Assign it to [member SynthFormantConfiguration.preset].
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

@@ -195,6 +195,14 @@ static func _mutate_part(part: SynthSfxRecipe, by: float, rng: RandomNumberGener
 		configuration.decay = clampf(configuration.decay * _ratio(rng, by), 0.01, 3.0)
 		configuration.brightness = clampf(configuration.brightness + rng.randf_range(-0.3, 0.3) * by, 0.0, 1.0)
 		configuration.material = clampf(configuration.material + rng.randf_range(-1.0, 1.0) * by, 0.0, 5.0)
+	elif configuration is SynthFormantConfiguration:
+		configuration.vowel = clampf(configuration.vowel + rng.randf_range(-1.0, 1.0) * by, 0.0, 4.0)
+		configuration.size = clampf(configuration.size * _ratio(rng, 0.4 * by), 0.4, 2.5)
+		configuration.tension = clampf(configuration.tension + rng.randf_range(-0.3, 0.3) * by, 0.0, 1.0)
+		configuration.breath = clampf(configuration.breath + rng.randf_range(-0.2, 0.2) * by, 0.0, 1.0)
+		# A smooth voice stays smooth.
+		if configuration.growl > 0.0:
+			configuration.growl = clampf(configuration.growl + rng.randf_range(-0.2, 0.2) * by, 0.0, 1.0)
 	var chain: EffectChain = configuration.get("effect_chain")
 	if chain != null:
 		for effect: SynthAudioEffect in chain.get_effects():

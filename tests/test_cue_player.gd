@@ -26,6 +26,7 @@ var fired_from := ""
 var fired_to := ""
 var fired_cycle := 0.0
 var switch_cycle := 0.0
+var mine := Node.new()
 
 func check(name: String, ok: bool, detail: String) -> void:
 	print(("PASS " if ok else "FAIL ") + name + ": " + detail)
@@ -71,6 +72,16 @@ func _initialize() -> void:
 	var d6: Array = cp.load_source("state a:\n  n(\"0 2\").s(\"lead\")\n")
 	check("warnings do not block loading", cp.is_loaded() and "W_N_WITHOUT_SCALE" in codes(d6), str(codes(d6)))
 	check("one player and the transport", cp.players.keys() == ["a/lead"] and cp.get_child_count() == 2, str(cp.players.keys()))
+	mine.name = "Mine"
+	cp.add_child(mine)
+	cp.load_source("state a:\n  s(\"kick\")\n")
+	check("a node of the user stays on a load", is_instance_valid(mine) and mine.get_parent() == cp and cp.get_child_count() == 3, str(cp.get_children()))
+	cp.load_source("state a:\n  s(\"kick\"\n")
+	check("and on a failed one", is_instance_valid(mine) and mine.get_parent() == cp and cp.get_child_count() == 1, str(cp.get_children()))
+	cp.load_source("state a:\n  s(\"kick\")\n")
+	cp.change_source("state b:\n  s(\"kick hat\")\n")
+	check("and on a change", is_instance_valid(mine) and mine.get_parent() == cp and cp.get_child_count() == 4, str(cp.get_children()))
+	cp.remove_child(mine)
 
 	# 3. The real cue.
 	var d7: Array = cp.load_source(CUE)
@@ -129,6 +140,12 @@ func _process(delta: float) -> bool:
 		3:
 			if wall > 0.6:
 				check("transport advanced", cp.get_current_cycle() > switch_cycle, str(cp.get_current_cycle()))
+				cp.add_child(mine)
+				var before: Array = cp.players.values()
+				cp.load_source("state a:\n  s(\"kick\")\n")
+				check("a load while playing removes the old players only", mine.get_parent() == cp and cp.get_child_count() == 2 + 1
+						and before.all(func(p: Node) -> bool: return p.get_parent() == null), str(cp.get_children()))
+				cp.play()
 				cp.stop()
 				check("stopped", not cp.is_playing(), "")
 				cp.queue_free()
