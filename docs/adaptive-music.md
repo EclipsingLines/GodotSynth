@@ -630,6 +630,49 @@ What does not follow:
 - A structural change to a patch that a cue plays puts its bound controls back to the patch's values until their params change.
 - The instrument catalog and sound effect recipes are not sent. The sounds inside a recipe are.
 
+## See and steer the game's music
+
+Run the game from the editor (F5), open the **Cue** dock and press **Game**. The dock shows what the music of the running game does now:
+
+- the state that is heard, with its intro or outro, the switch that waits and in how many bars it comes;
+- bar and beat, tempo, key and the cue's file;
+- the params, moving as the game moves them.
+
+A state or stinger button calls `set_state()` or `stinger()`, a slider calls `set_param()`, and **Stop** and **Play** call `stop()` and `play()`. These are the `CuePlayer`'s own methods, so the game gets the same signals as from its own code. A slider you hold stays where your hand is. When you let go, it shows the game's value: a game that writes a param on every frame takes it back at once.
+
+With several `CuePlayer` nodes, or several running instances of the game, choose one in the list at the top. At first it is the first one that plays. The choice holds when the same node path comes back after a change of scene.
+
+The view asks the game about ten times a second, only while it is visible and the game is not paused in the debugger. A game that nobody watches does nothing extra, no node or autoload is added to it, and an exported release build has none of it. It works whether **Editor Settings > Godot Synth > Live Editing** is on or off; that setting is about edits.
+
+### Save a session
+
+**Save session...** writes what was played (the game's and your own calls to `set_state()`, `stinger()` and `set_param()`) as a scenario, the JSON that `tools/cue_render.gd` takes. Render it with the cue the game played:
+
+```
+godot --headless --path project -s ../tools/cue_render.gd -- res://addons/godot_synth/cue/demo/forest_demo.cue --scenario res://session.json --out res://session.wav
+```
+
+After saving, a window shows this command with your paths, to copy. The dock's timeline cannot open a scenario file.
+
+The replay has the same states and stingers on the same beats and bars. The times of the events are rounded to 1/32 of a bar, and of the values a param gets within that only the last is kept. The cue's `when` rules are not written down: they act again as the params move.
+
+A session is one run of the player: `play()` starts a new one, and after `stop()` the last run can still be saved. It starts where `play()` or `play_from()` did, if the view saw the music soon enough. A cue keeps only its latest calls (`CueConductor.log_limit`), so with a param written on every frame, opening the view a few seconds late gives a session from then on. Once the view watches, the run is kept:
+
+- up to about six minutes, the longest that can be rendered at once (longer at a slower tempo);
+- up to 60,000 events. A param counts at most 32 times a bar, so at 120 BPM ten params written on every frame still fit into six minutes; with more, the start goes earlier.
+
+The session also starts later after a change of cue, or after a time with the view hidden in which much happened. It then has a `from` position, and the message says which bar it starts at and why. Such a session is close but not exact: long notes, stingers asked for before that bar and the "for" of a rule start as with [`play_from()`](#saving-and-resuming-the-music). The view waits for a moment with no outro, fade or waiting switch to take that position, at most 16 bars; a session that had to start inside one can switch a bar late.
+
+A scenario cannot say these, and the message names those it saw:
+
+- `set_tempo()`: the replay keeps the tempo of its start;
+- `rules_enabled = false`: the replay runs the rules;
+- `change_cue()` and a saved edit of the cue: the session starts after it, and belongs to the new cue;
+- `tape_stop()`: the replay plays on;
+- a cue loaded with `load_source()` has no file: save its text as a `.cue` to render it.
+
+A `set_state()` for the state that a rule already waits to switch to is not recorded.
+
 ## 3. Play your own patches
 
 A cue can play any sound you have made, not only the built-in instruments.
