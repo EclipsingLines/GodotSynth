@@ -37,7 +37,7 @@ const PRESETS := {
 	"SynthCymbalPreset": ["drums", 60, 7.5, ["drums", "cymbal", "metal"]],
 	"SynthChoirAahPreset": ["voice", 60, 5.5, ["voice", "choir", "sustained"]],
 	"SynthChoirOohPreset": ["voice", 60, 3.8, ["voice", "choir", "sustained"]],
-	"SynthMonsterRoarPreset": ["voice", 40, 3.7, ["voice", "monster", "roar"]],
+	"SynthMonsterRoarPreset": ["voice", 40, 4.8, ["voice", "monster", "roar"]],
 	"SynthCreatureGrowlPreset": ["voice", 38, 4.1, ["voice", "creature", "growl", "sustained"]],
 	"SynthGhostOohPreset": ["voice", 64, 1.5, ["voice", "ghost", "sustained"]],
 	"SynthRobotVoicePreset": ["voice", 48, 6.7, ["voice", "robot", "sustained"]],

@@ -40,18 +40,21 @@ constexpr float FORMANT_DB[SynthFormantEngine::VOWELS][SynthFormantEngine::FORMA
 
 constexpr float LOUDNESS = 0.16f; // RMS of a held voice at amplitude and velocity 1.
 constexpr float WHISPER = 0.6f; // Breath alone against the voice.
+constexpr float FORMANT_APART = 0.25f; // How far a pushed formant stays above the one below.
 constexpr float NOISE_CORNER = 800.0f; // Above it the noise falls like the voice.
 constexpr float SMOOTH_SECONDS = 0.005f;
+constexpr float THROAT_SECONDS = 0.02f; // Vowel and size: slower, so that a jump does not burst.
+constexpr float RISE_SECONDS = 0.01f; // The level correction on its way up.
 constexpr float START_SECONDS = 0.002f;
 constexpr float STEAL_FADE_SECONDS = 0.003f;
 constexpr float VIBRATO_HERTZ = 5.5f;
 constexpr float VIBRATO_DELAY = 0.3f;
 constexpr float DETUNE_SEMITONES[SynthFormantEngine::MAX_SINGERS] = { 0.0f, 0.11f, -0.10f, 0.06f, -0.15f, 0.16f };
 
-// The harmonics the loudness correction adds up.
-constexpr int NORM_HARMONICS = 64;
-constexpr float NORM_HERTZ = 6000.0f;
-constexpr int NORM_PERIOD = 64; // Samples between two corrections.
+// The most harmonics the loudness correction adds up one by one. It reaches
+// past the upper formants for notes from about 90 Hz up.
+constexpr int NORM_HARMONICS = 128;
+constexpr float MOST_NORM = 1000.0f;
 
 // One period of a sawtooth of sines, amplitude 1 / harmonic, with a limited
 // number of harmonics. The glottal pulse's derivative, before the tilt.
@@ -81,13 +84,17 @@ struct Tables {
 		}
 	}
 
-	// The table with the most harmonics that are at most p_wanted.
-	const float *get(float p_wanted) const {
+	// The level with the most harmonics that are at most p_wanted.
+	static int level_for(float p_wanted) {
 		int level = 0;
 		while (level + 1 < LEVELS && (float)HARMONICS[level + 1] <= p_wanted) {
 			level++;
 		}
-		return &data[(SIZE + 1) * level];
+		return level;
+	}
+
+	const float *get(int p_level) const {
+		return &data[(SIZE + 1) * p_level];
 	}
 };
 
@@ -149,7 +156,7 @@ void SynthFormantEngine::_bind_methods() {
 }
 
 SynthFormantEngine::SynthFormantEngine() {
-	table = tables().get(1.0f);
+	table = tables().get(0);
 }
 
 SynthFormantEngine::~SynthFormantEngine() {
@@ -193,7 +200,7 @@ void SynthFormantEngine::clear_state() {
 	for (Resonator &resonator : bank) {
 		resonator.s1 = resonator.s2 = 0.0f;
 	}
-	tilt_state = 0.0f;
+	tilt_state = air_state = 0.0f;
 	noise_low = 0.0f;
 	level = level_step = 0.0f;
 }
@@ -248,20 +255,32 @@ void SynthFormantEngine::start_note(SynthNoteContext *p_context) {
 void SynthFormantEngine::update_formants(float p_size) {
 	const int from = CLAMP((int)vowel, 0, VOWELS - 2);
 	const float t = CLAMP(vowel - (float)from, 0.0f, 1.0f);
-	const float nyquist_limit = 0.45f * sample_rate;
 	for (int i = 0; i < FORMANTS; i++) {
 		const float low = FORMANT_HERTZ[from][i];
-		const float hertz = low * std::pow(FORMANT_HERTZ[from + 1][i] / low, t) / p_size;
-		const float width = (FORMANT_WIDTH[from][i] + t * (FORMANT_WIDTH[from + 1][i] - FORMANT_WIDTH[from][i])) / p_size;
+		table_hertz[i] = low * std::pow(FORMANT_HERTZ[from + 1][i] / low, t) / p_size;
+		formant_width[i] = (FORMANT_WIDTH[from][i] + t * (FORMANT_WIDTH[from + 1][i] - FORMANT_WIDTH[from][i])) / p_size;
 		const float db = FORMANT_DB[from][i] + t * (FORMANT_DB[from + 1][i] - FORMANT_DB[from][i]);
+		table_level[i] = std::pow(10.0f, db / 20.0f);
+	}
+}
+
+// p_first is where the first formant is: the table's place, or the note where
+// that is higher, as a soprano opens the mouth. The others stay above it. With
+// a harmonic right on the first formant the five cannot cancel each other. Else
+// a high note can fall where they almost do: the level correction would have to
+// be huge there, and whatever moved would set the other formants ringing far
+// louder than the note.
+void SynthFormantEngine::tune_formants(float p_first) {
+	const float nyquist_limit = 0.45f * sample_rate;
+	for (int i = 0; i < FORMANTS; i++) {
+		const float hertz = MAX(table_hertz[i], p_first * (1.0f + FORMANT_APART * (float)i));
 		// A formant near the top of the band fades out.
-		const float heard = CLAMP((nyquist_limit - hertz) / (0.08f * sample_rate), 0.0f, 1.0f);
+		const float heard = i == 0 ? 1.0f : CLAMP((nyquist_limit - hertz) / (0.08f * sample_rate), 0.0f, 1.0f);
 		formant_hertz[i] = MIN(hertz, nyquist_limit);
-		formant_width[i] = width;
 		// The source falls by 6 dB an octave, and more above the tilt of a
 		// middle tension: taken back, so that the table's levels are heard.
 		const float tilt = formant_hertz[i] / tilt_hertz(0.5f);
-		formant_level[i] = std::pow(10.0f, db / 20.0f) * heard * (formant_hertz[i] / 500.0f) * std::sqrt(1.0f + tilt * tilt);
+		formant_level[i] = table_level[i] * heard * (formant_hertz[i] / 500.0f) * std::sqrt(1.0f + tilt * tilt);
 	}
 }
 
@@ -276,7 +295,13 @@ float SynthFormantEngine::compute_norm(float p_hertz) {
 		g[i] = (i & 1) ? -formant_level[i] : formant_level[i];
 	}
 	const float wt = tilt_coefficient / (1.0f - tilt_coefficient);
-	const int count = CLAMP((int)(MIN(NORM_HERTZ, 0.45f * sample_rate) / p_hertz), 1, NORM_HARMONICS);
+	// Every harmonic the source has, up to well past the highest formant.
+	float top = 0.0f;
+	for (int i = 0; i < FORMANTS; i++) {
+		top = formant_level[i] > 0.0f ? MAX(top, formant_hertz[i]) : top;
+	}
+	const int count = CLAMP((int)(MIN(1.5f * top, 0.45f * sample_rate) / p_hertz) + 1, 1, MIN(harmonics, NORM_HARMONICS));
+	norm_cost = MAX(32, 3 * count);
 	// Growl puts lines half way between the harmonics too.
 	const int parts = growl > 0.0f ? 2 : 1;
 	// tan() of each line by turning a vector.
@@ -302,6 +327,15 @@ float SynthFormantEngine::compute_norm(float p_hertz) {
 		s = s * step_c + c * step_s;
 		c = next;
 	}
+	// A low note has harmonics beyond the last one added. They are dense there:
+	// each formant above gets those in its noise bandwidth.
+	for (int i = 0; i < FORMANTS; i++) {
+		if (count < harmonics && formant_hertz[i] > (float)count * p_hertz) {
+			const float order = formant_hertz[i] / p_hertz;
+			const float ratio = wf[i] / wt;
+			power += g[i] * g[i] * 0.5f * PI_F * formant_width[i] / (p_hertz * order * order * (1.0f + ratio * ratio));
+		}
+	}
 	power *= 0.5f;
 
 	// The noise: flat up to NOISE_CORNER, then both low-passes, over the noise
@@ -314,16 +348,17 @@ float SynthFormantEngine::compute_norm(float p_hertz) {
 	}
 	// Uniform noise in -1..1 has a variance of 1/3, here per Hertz as at 44.1 kHz.
 	noise_norm = WHISPER * LOUDNESS / std::sqrt(MAX(noise_power / 3.0f, 1.0e-12f));
-	return MIN(LOUDNESS / std::sqrt(MAX(power, 1.0e-12f)), 100.0f);
+	return MIN(LOUDNESS / std::sqrt(MAX(power, 1.0e-12f)), MOST_NORM);
 }
 
-void SynthFormantEngine::update_singers(float p_note, float p_vibrato) {
+float SynthFormantEngine::update_singers(float p_note, float p_vibrato) {
 	const float seconds = (float)samples / sample_rate;
 	const float elapsed = (float)(samples - updated_at) / sample_rate;
 	updated_at = samples;
 	const float swell = CLAMP((seconds - VIBRATO_DELAY) / VIBRATO_DELAY, 0.0f, 1.0f);
 	const float inv_period = 1.0f / (float)mod_update_rate;
 	float highest = 0.0f;
+	float sum = 0.0f;
 	for (int i = 0; i < singers; i++) {
 		Singer &singer = voices[i];
 		const float wander = advance_sine(singer.wander_phase, 0.7f * elapsed);
@@ -332,6 +367,7 @@ void SynthFormantEngine::update_singers(float p_note, float p_vibrato) {
 		if (singers > 1) {
 			semitones += singer.detune + 0.05f * advance_sine(singer.drift_phase, singer.drift_rate * elapsed);
 		}
+		sum += semitones;
 		const float hertz = 440.0f * std::pow(2.0f, semitones / 12.0f);
 		const float increment = MIN(hertz / sample_rate, 0.45f);
 		highest = MAX(highest, increment);
@@ -347,7 +383,10 @@ void SynthFormantEngine::update_singers(float p_note, float p_vibrato) {
 			singer.gain_step = (gain - singer.gain) * inv_period;
 		}
 	}
-	table = tables().get(MIN(0.47f * sample_rate, 20000.0f) / (MAX(highest, 1.0e-6f) * sample_rate));
+	const int harmonic_level = Tables::level_for(MIN(0.47f * sample_rate, 20000.0f) / (MAX(highest, 1.0e-6f) * sample_rate));
+	table = tables().get(harmonic_level);
+	harmonics = Tables::HARMONICS[harmonic_level];
+	return sum / (float)singers + 69.0f;
 }
 
 void SynthFormantEngine::update_controls(const Ref<SynthNoteContext> &p_context) {
@@ -366,8 +405,9 @@ void SynthFormantEngine::update_controls(const Ref<SynthNoteContext> &p_context)
 		level_step = CLAMP(level_step, -most, most);
 	}
 
-	vowel += smooth * (read_parameter(FORMANT_VOWEL, p_context) - vowel);
-	size += smooth * (read_parameter(FORMANT_SIZE, p_context) - size);
+	const float throat = fresh ? 1.0f : 1.0f - std::exp(-(float)mod_update_rate / (THROAT_SECONDS * sample_rate));
+	vowel += throat * (read_parameter(FORMANT_VOWEL, p_context) - vowel);
+	size += throat * (read_parameter(FORMANT_SIZE, p_context) - size);
 	tension += smooth * (read_parameter(FORMANT_TENSION, p_context) - tension);
 	breath += smooth * (read_parameter(FORMANT_BREATH, p_context) - breath);
 	growl += smooth * (read_parameter(FORMANT_GROWL, p_context) - growl);
@@ -384,20 +424,30 @@ void SynthFormantEngine::update_controls(const Ref<SynthNoteContext> &p_context)
 		note = 69.0f;
 	}
 	ctx->set_sounding_note(note);
-	update_singers(note, read_parameter(FORMANT_VIBRATO, p_context));
-	const float hertz = CLAMP(440.0f * std::pow(2.0f, (note - 69.0f) / 12.0f), 1.0f, 0.45f * sample_rate);
+	const float heard = update_singers(note, read_parameter(FORMANT_VIBRATO, p_context));
+	const float hertz = CLAMP(440.0f * std::pow(2.0f, (heard - 69.0f) / 12.0f), 1.0f, 0.45f * sample_rate);
+	const float inv_rate = 1.0f / sample_rate;
 
-	norm_age += mod_update_rate;
-	const float key[5] = { hertz, vowel, size, tension, growl };
-	const bool moved = fresh || !std::equal(key, key + 5, norm_key);
 	const float voiced = std::cos(0.5f * PI_F * breath);
 	const float air = std::sin(0.5f * PI_F * breath);
 	pulse_depth = 0.8f * (1.0f - breath);
-	if (moved) {
-		update_formants(size);
-		tilt_coefficient = low_pass_coefficient(MAX(tilt_hertz(tension), 1.5f * hertz), sample_rate);
+	const float cutoff = MAX(tilt_hertz(tension), 1.5f * hertz);
+	if (fresh || cutoff != tilt_key[0] || sample_rate != tilt_key[1]) {
+		tilt_key[0] = cutoff;
+		tilt_key[1] = sample_rate;
+		tilt_coefficient = low_pass_coefficient(cutoff, sample_rate);
 		noise_coefficient = low_pass_coefficient(NOISE_CORNER, sample_rate);
-		const float inv_rate = 1.0f / sample_rate;
+	}
+	const bool reshaped = fresh || vowel != formant_key[0] || size != formant_key[1];
+	if (reshaped) {
+		formant_key[0] = vowel;
+		formant_key[1] = size;
+		update_formants(size);
+	}
+	const float first = MAX(table_hertz[0], hertz);
+	if (reshaped || first != formant_key[2]) {
+		formant_key[2] = first;
+		tune_formants(first);
 		for (int i = 0; i < FORMANTS; i++) {
 			Resonator &resonator = bank[i];
 			const float g = std::tan(PI_F * formant_hertz[i] * inv_rate);
@@ -411,15 +461,24 @@ void SynthFormantEngine::update_controls(const Ref<SynthNoteContext> &p_context)
 				resonator.gain = gain;
 			}
 		}
-		if (fresh || norm_age >= NORM_PERIOD) {
-			std::copy(key, key + 5, norm_key);
-			norm_goal = compute_norm(hertz);
-			norm_age = 0;
-		}
 	} else {
 		for (Resonator &resonator : bank) {
 			resonator.gain_step = 0.0f;
 		}
+	}
+
+	// The correction is for the pitch and formants of this very period. It costs
+	// a few operations per harmonic and formant, so what only drifts (vibrato, a
+	// slow glide) waits, longer with more harmonics. A jump does not.
+	norm_age += mod_update_rate;
+	const float key[5] = { hertz, vowel, size, tension, growl };
+	const bool moved = !std::equal(key, key + 5, norm_key);
+	const bool jumped = std::fabs(hertz - norm_key[0]) > 0.02f * norm_key[0] || std::fabs(vowel - norm_key[1]) > 0.02f ||
+			std::fabs(size - norm_key[2]) > 0.01f * norm_key[2] || std::fabs(tension - norm_key[3]) > 0.02f;
+	if (fresh || (moved && (jumped || norm_age >= norm_cost))) {
+		std::copy(key, key + 5, norm_key);
+		norm_goal = compute_norm(hertz);
+		norm_age = 0;
 	}
 
 	// Growl takes level away in every other period; some is given back.
@@ -427,6 +486,7 @@ void SynthFormantEngine::update_controls(const Ref<SynthNoteContext> &p_context)
 	const float voiced_target = voiced * rough / std::sqrt((float)singers);
 	const float noise_target = air * noise_norm;
 	const float norm_target = norm_goal;
+	const float rise = 1.0f - std::exp(-(float)mod_update_rate / (RISE_SECONDS * sample_rate));
 	if (fresh) {
 		voiced_gain = voiced_target;
 		noise_gain = noise_target;
@@ -435,7 +495,9 @@ void SynthFormantEngine::update_controls(const Ref<SynthNoteContext> &p_context)
 	} else {
 		voiced_step = (voiced_target - voiced_gain) * inv_period;
 		noise_step = (noise_target - noise_gain) * inv_period;
-		norm_step = smooth * (norm_target - norm) * inv_period;
+		// Down with the pitch and the formants, on the same line. Up more slowly,
+		// while what rang at the old place dies away.
+		norm_step = (norm_target < norm ? 1.0f : rise) * (norm_target - norm) * inv_period;
 	}
 	fresh = false;
 }
@@ -471,26 +533,29 @@ float SynthFormantEngine::next_sample() {
 	}
 	source *= voiced_gain;
 
+	float air = 0.0f;
 	if (noise_gain != 0.0f || noise_step != 0.0f) {
 		const float white = (2.0f * next_random(noise_state) - 1.0f) * std::sqrt(sample_rate / 44100.0f);
 		const float step = (white - noise_low) * noise_coefficient;
 		const float low = step + noise_low;
 		noise_low = low + step;
-		// The source's gain is taken out again by `norm` below.
 		const float open = 1.0f + pulse_depth * (1.0f - 2.0f * std::fabs(2.0f * (float)voices[0].phase - 1.0f));
-		source += low * open * noise_gain / MAX(norm, 1.0e-6f);
+		const float breathed = (low * open * noise_gain - air_state) * tilt_coefficient;
+		air = breathed + air_state;
+		air_state = air + breathed;
 	}
 
 	const float step = (source - tilt_state) * tilt_coefficient;
-	const float tilted = step + tilt_state;
-	tilt_state = tilted + step;
+	const float smoothed = step + tilt_state;
+	tilt_state = smoothed + step;
+	const float tilted = smoothed * norm + air;
 
 	float out = 0.0f;
 	for (Resonator &resonator : bank) {
 		out += resonator.process(tilted) * resonator.gain;
 		resonator.gain += resonator.gain_step;
 	}
-	out *= norm * level;
+	out *= level;
 	level += level_step;
 	voiced_gain += voiced_step;
 	noise_gain += noise_step;

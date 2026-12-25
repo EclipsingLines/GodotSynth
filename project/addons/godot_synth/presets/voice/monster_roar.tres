@@ -66,7 +66,7 @@ tension_modulation = SubResource("ModulatedParameter_fgt7v")
 breath_modulation = SubResource("ModulatedParameter_mksvu")
 growl_modulation = SubResource("ModulatedParameter_f7gp0")
 vibrato_modulation = SubResource("ModulatedParameter_edep3")
-headroom_db = 3.7
+headroom_db = 4.8
 parameters = {
 "amplitude": SubResource("ModulatedParameter_lxu41"),
 "breath": SubResource("ModulatedParameter_mksvu"),

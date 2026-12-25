@@ -48,7 +48,7 @@ bind pad.lpf <- danger 400..4000
 
 - The language is line-oriented: a statement ends at a newline. The loader appends a final newline to the file and strips `\r`.
 - A comment starts with `//` and runs to the end of the line. There are no block comments.
-- Identifiers match `[a-zA-Z_][a-zA-Z0-9_]*`. Function names are camelCase (`degradeBy`), and user names (let, state, param, stinger) match `[a-z_][a-z0-9_]*` and must not be a keyword or a library function (`E_RESERVED`).
+- Identifiers match `[a-zA-Z_][a-zA-Z0-9_]*`. Function names are camelCase (`degradeBy`), and user names (let, state, param, stinger) match `[a-z_][a-z0-9_]*` and must not be a keyword or a library function (`E_RESERVED`); `vowel` is the one function whose name stays free.
 - Keywords are `tempo seed let param state transition stinger bind on fade fill len now beat bar bars beats`. `layer`, `when`, `margin`, `sync`, `intro`, `outro`, `skip`, `key` and `chords` mean something only where a layer header, a section header, a transition or a [key or chords line](#key-and-chords) has them, and stay free as names.
 - Numbers match `-?[0-9]+(\.[0-9]+)?`.
 - Strings are double-quoted, have no escapes and no newlines, and every string is mini-notation: a name such as `"danger"` or a scale such as `"C:minor"` is a one-atom mini sequence.
@@ -434,7 +434,7 @@ Every diagnostic is `{code, message, line, col, severity}` with 1-based line and
 | `E_ARG_TYPE` | An argument has the wrong type, for example a number where a string is required. |
 | `E_KIND` | A pattern is used where a transform is required, or the other way round. |
 | `E_DUPLICATE` | A name is declared twice, or a state has two intros or two outros. |
-| `E_RESERVED` | A user name is a keyword or a library function. |
+| `E_RESERVED` | A user name is a keyword or a library function (`vowel` excepted). |
 | `E_RANGE` | A param default, tempo or range is out of bounds, the length of an intro or outro is not a whole number of bars of 1 or more, or a `for`, a `hold`, a state's tempo or a bound tempo is not above 0. |
 | `E_NO_STATE` | The file declares no state. |
 | `E_BIND_CONFLICT` | A bind targets a control that a pattern also sets on the same instrument, or a `bind tempo` stands beside state tempos or a transition's `tempo`. |

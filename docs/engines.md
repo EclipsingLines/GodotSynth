@@ -306,6 +306,8 @@ Changing `model` keeps the values; the presets hold values that suit each.
 | `pitch` | semitones | Added to the note. |
 | `amplitude` | 0..1 | The envelope: a new sound has an `ADSR` on `amplitude_modulation`. |
 
+A note above the first formant of its vowel takes the formant up with it, as a soprano opens the mouth: vowels are less distinct up there, and the level stays even. A jump of `vowel` or `size` is reached within a few hundredths of a second.
+
 `singers` (1 to 6) puts several sources with their own small differences through one throat, for choirs. It costs little, as the filters run once.
 
 All knobs but `singers` have a base value (`vowel`) and a `ModulatedParameter` (`vowel_modulation`), so `set_parameter()`, ramps, note controls, LFOs, curves and macros reach them. The envelope is `amplitude_modulation.source`; the number `amplitude` is used only without one. Note-offs release it, and mono and legato voices glide. A `seed` note control repeats a note sample for sample.

@@ -86,11 +86,21 @@ private:
 	float pulse_depth = 0.0f; // How much the noise follows the glottis.
 	float norm = 0.0f, norm_step = 0.0f, norm_goal = 0.0f;
 	float noise_norm = 0.0f;
-	float tilt_coefficient = 1.0f, tilt_state = 0.0f;
+	// The voice and the noise go through the same tilt, apart: `norm` scales the
+	// voice before the formants, so that what rings in them is at its level.
+	float tilt_coefficient = 1.0f, tilt_state = 0.0f, air_state = 0.0f;
 	float noise_coefficient = 1.0f, noise_low = 0.0f;
-	// What the normalisation was last computed from.
+	float tilt_key[2] = {}; // Cutoff and sample rate of tilt_coefficient.
+	float formant_key[3] = {}; // Vowel, size and first formant.
+	// The table's formants for these, before a high note moves the first one up.
+	float table_hertz[FORMANTS] = {};
+	float table_level[FORMANTS] = {};
+	// What the normalisation was last computed from: pitch, vowel, size,
+	// tension, growl.
 	float norm_key[5] = {};
 	int norm_age = 0;
+	int norm_cost = 0; // Samples until a drift is followed again.
+	int harmonics = 1; // In the source table in use.
 	float formant_hertz[FORMANTS] = {};
 	float formant_width[FORMANTS] = {};
 	float formant_level[FORMANTS] = {};
@@ -108,7 +118,9 @@ private:
 	void start_note(SynthNoteContext *p_context);
 	void update_controls(const Ref<SynthNoteContext> &p_context);
 	void update_formants(float p_size);
-	void update_singers(float p_note, float p_vibrato);
+	void tune_formants(float p_first);
+	// Returns the mean pitch of the singers, vibrato included.
+	float update_singers(float p_note, float p_vibrato);
 	float compute_norm(float p_hertz);
 	void start_period(Singer &p_singer);
 	float next_sample();

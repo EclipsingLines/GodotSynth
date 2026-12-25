@@ -248,8 +248,145 @@ func test_levels() -> void:
 	var soft := db(rms(render(make(), 57, 0.7, 0.5)) / rms(render(make(), 57, 0.7)))
 	check("velocity", absf(soft + 6.02) < 0.5, "%.2f dB at half" % soft)
 
+# The same over every note and throat: a high note on a small or a large one is
+# where a correction that misses a formant shows.
+func test_level_range() -> void:
+	for rate: float in [44100.0, 48000.0]:
+		var lowest := Vector2(100.0, 0.0)
+		var highest := Vector2(-100.0, 0.0)
+		var where := ["", ""]
+		var largest := 0.0
+		for size: float in [0.4, 0.5, 0.6, 0.8, 1.0, 1.5, 2.0, 2.5]:
+			for vowel in 5:
+				var sound := make({"size": size, "vowel": vowel})
+				for note in range(36, 109):
+					var out := render(sound, note, 0.25, 1.0, -1.0, rate)
+					var level := db(rms(out, 0.1, -1.0, rate))
+					var at := "size %.1f %s note %d" % [size, VOWELS[vowel], note]
+					if level < lowest.x:
+						lowest.x = level
+						where[0] = at
+					if level > highest.x:
+						highest.x = level
+						where[1] = at
+					# The lowest notes are spiky and reach the bend at 0.9.
+					if note >= 60 and peak(out) > largest:
+						largest = peak(out)
+						where.append(at)
+		check("level over all notes, sizes and vowels, %d Hz" % int(rate), highest.x - lowest.x < 4.0,
+				"%.2f dB (%s) to %.2f dB (%s)" % [lowest.x, where[0], highest.x, where[1]])
+		check("no note from middle C up near full scale, %d Hz" % int(rate), largest < 0.9, "peak %.3f at %s" % [largest, where.back()])
+
+# The loudest 5 ms (RMS) and the peak between two times.
+func loudest(s: PackedFloat32Array, from: float, to: float) -> Vector2:
+	var window := int(0.005 * SR)
+	var best := 0.0
+	var top := 0.0
+	var sum := 0.0
+	var first := int(from * SR)
+	for i in range(first, mini(int(to * SR), s.size())):
+		sum += s[i] * s[i]
+		top = maxf(top, absf(s[i]))
+		if i - first >= window:
+			sum -= s[i - window] * s[i - window]
+		if i - first >= window - 1:
+			best = maxf(best, sum / window)
+	return Vector2(sqrt(maxf(best, 0.0)), top)
+
+# How far the change at 0.3 s goes over the louder of the steady sound before and
+# after it: (dB of 5 ms RMS, peak). The old note ringing on under the new one
+# makes 3 dB; a little more is allowed.
+func burst(s: PackedFloat32Array) -> Vector2:
+	var before := loudest(s, 0.15, 0.3)
+	var after := loudest(s, 0.5, 0.65)
+	var during := loudest(s, 0.29, 0.45)
+	return Vector2(db(during.x / maxf(before.x, after.x)), during.y)
+
+func moved(sound: SynthConfiguration, note: int, second: int, parameter := "", value := 0.0) -> PackedFloat32Array:
+	var mixer := SynthOfflineMixer.new()
+	mixer.init(int(SR))
+	mixer.add_track(sound, 4)
+	mixer.schedule_note(0, note, 1.0, 0, -1)
+	if parameter.is_empty():
+		mixer.schedule_note(0, second, 1.0, int(0.3 * SR), -1)
+	else:
+		mixer.schedule_parameter(0, parameter, value, int(0.3 * SR))
+	return left(mixer.render(int(0.66 * SR)))
+
+func test_moves() -> void:
+	for glide: float in [0.0, 0.03, 0.2]:
+		var worst := Vector2(-100.0, 0.0)
+		var where := ""
+		for size: float in [0.5, 1.0, 2.0]:
+			for vowel: int in [0, 2, 4]:
+				var sound := make({"size": size, "vowel": vowel})
+				sound.voice_mode = SynthConfiguration.VOICE_LEGATO
+				sound.glide_time = glide
+				for note in range(60, 101, 3):
+					for step: int in [1, 2, 5, -4]:
+						var found := burst(moved(sound, note, note + step))
+						if found.x > worst.x:
+							worst.x = found.x
+							where = "size %.1f %s %d to %d" % [size, VOWELS[vowel], note, note + step]
+						worst.y = maxf(worst.y, found.y)
+		check("legato, glide %.2f s: no burst" % glide, worst.x < 4.0 and worst.y < 0.9,
+				"%+.2f dB (%s), peak %.3f" % [worst.x, where, worst.y])
+	for entry: Array in [["pitch", 2.0], ["pitch", -5.0], ["pitch", 12.0], ["size", 0.45], ["size", 0.6], ["size", 2.5], ["vowel", 4.0], ["vowel", 0.0]]:
+		var worst := Vector2(-100.0, 0.0)
+		var where := ""
+		for size: float in [0.6, 1.0, 2.5]:
+			for vowel: int in [0, 4]:
+				for note in range(60, 101, 3):
+					var found := burst(moved(make({"size": size, "vowel": vowel}), note, 0, entry[0], entry[1]))
+					if found.x > worst.x:
+						worst.x = found.x
+						where = "size %.1f %s note %d" % [size, VOWELS[vowel], note]
+					worst.y = maxf(worst.y, found.y)
+		check("jump of %s to %s: no burst" % entry, worst.x < 4.0 and worst.y < 0.9,
+				"%+.2f dB (%s), peak %.3f" % [worst.x, where, worst.y])
+
+# A strong vibrato takes a high note on and off a formant.
+func test_high_vibrato() -> void:
+	var widest := 0.0
+	var largest := 0.0
+	var where := ""
+	for depth: float in [0.15, 1.0]:
+		for note: int in [76, 81, 88, 93, 100]:
+			for vowel: int in [0, 2, 4]:
+				var out := render(make({"vibrato": depth, "vowel": vowel}), note, 1.6)
+				var lowest := 1.0e9
+				var highest := 0.0
+				var window := int(0.02 * SR)
+				for start in range(int(0.7 * SR), out.size() - window, window):
+					var level := rms(out, start / SR, (start + window) / SR)
+					lowest = minf(lowest, level)
+					highest = maxf(highest, level)
+				largest = maxf(largest, peak(out))
+				if db(highest / lowest) > widest:
+					widest = db(highest / lowest)
+					where = "%s note %d, depth %.2f" % [VOWELS[vowel], note, depth]
+	check("vibrato does not swing the level of high notes", widest < 4.0 and largest < 0.9,
+			"%.1f dB (%s), peak %.3f" % [widest, where, largest])
+
+# What a note does in its first moments, and what a copy of the engine keeps.
+func test_details() -> void:
+	var sharp := make()
+	(sharp.amplitude_modulation.source as ADSR).attack = 0.0
+	var start := render(sharp, 60, 0.2)
+	check("a note without an attack still rises", loudest(start, 0.0, 0.0006).y < 0.15 * peak(start),
+			"%.4f in the first 0.6 ms, peak %.4f" % [loudest(start, 0.0, 0.0006).y, peak(start)])
+	var engine: Object = make({"singers": 4}).create_engine()
+	check("a copy of the engine keeps its singers", engine.clone().get_singers() == 4, str(engine.clone().get_singers()))
+	var mono := make()
+	mono.voice_mode = SynthConfiguration.VOICE_MONO
+	var path := "res://formant_cue_test_%d.tres" % OS.get_process_id()
+	ResourceSaver.save(mono, path)
+	var catalog := CatalogScript.from_dict({"version": 1, "instruments": {"solo": {"config": path}}})
+	check("a mono formant sound has a glide control", catalog.control_names("solo").has("glide"), str(catalog.control_names("solo")))
+	DirAccess.remove_absolute(path)
+
 func test_aliasing() -> void:
-	for note: int in [84, 96]:
+	for note: int in [84, 96, 108]:
 		for tension: float in [0.5, 1.0]:
 			var out := render(make({"tension": tension}), note, 1.3)
 			var f0 := hertz(note)
@@ -263,7 +400,7 @@ func test_aliasing() -> void:
 					worst = maxf(worst, partial(out, at, SR, 8820, 44100))
 				at += 89.0
 			var level := db(worst / strongest)
-			check("aliasing, note %d, tension %.1f" % [note, tension], level < -50.0, "%.1f dB under the strongest harmonic" % -level)
+			check("aliasing, note %d, tension %.1f" % [note, tension], level < -80.0, "%.1f dB under the strongest harmonic" % -level)
 
 func test_sample_rates() -> void:
 	for breath: float in [0.0, 1.0]:
@@ -425,7 +562,9 @@ func test_bad_values() -> void:
 			mixer.schedule_parameter(0, name, value, 4410)
 			mixer.schedule_parameter(0, name, {"amplitude": 1.0, "size": 1.0}.get(name, 0.0), 13230)
 			var out := left(mixer.render(33075))
-			if not all_finite(out) or peak(out) >= 1.0 or rms(out, 0.5) < 0.02:
+			# While it is broken a number is its default: only a broken level is silence.
+			var during := rms(out, 0.15, 0.29)
+			if not all_finite(out) or peak(out) >= 1.0 or rms(out, 0.5) < 0.02 or (name != "amplitude" and during < 0.02):
 				bad.append("%s %s: peak %.3f, after %.4f" % [name, value, peak(out), rms(out, 0.5)])
 	check("broken numbers give finite sound and the voice recovers", bad.is_empty(), str(bad))
 	var odd := true
@@ -522,6 +661,13 @@ func test_player_side() -> void:
 	check("sfx recipe repeats a shot", recipe.render(3) == recipe.render(3) and recipe.render(3) != recipe.render(4)
 			and recipe.get_problems().is_empty(), str(recipe.get_problems()))
 
+	(recipe.configuration as SynthFormantConfiguration).vowel = 2.0 # Room to move both ways.
+	var varied := SynthSfxGenerator.mutate(recipe, 1.0, 5)
+	var other: SynthFormantConfiguration = varied.configuration
+	var before: SynthFormantConfiguration = recipe.configuration
+	check("a variation turns the knobs", other.vowel != before.vowel and other.size != before.size and other.tension != before.tension
+			and other.growl == 0.0 and before.size == 1.0, "vowel %.2f, size %.2f, tension %.2f" % [other.vowel, other.size, other.tension])
+
 	var bake := SynthBake.new()
 	bake.source = make()
 	bake.notes = PackedInt32Array([50])
@@ -546,6 +692,10 @@ func _initialize() -> void:
 	test_vibrato()
 	test_singers()
 	test_levels()
+	test_level_range()
+	test_moves()
+	test_high_vibrato()
+	test_details()
 	test_aliasing()
 	test_sample_rates()
 	test_determinism()
