@@ -200,7 +200,7 @@ func check_plugin() -> void:
 	var text := FileAccess.get_file_as_string("res://addons/godot_synth/synth_plugin.gd")
 	check("the plugin adds the rack and takes it away", "effect_rack_inspector_plugin.gd" in text
 			and "add_inspector_plugin(effect_rack_inspector)" in text
-			and text.get_slice("func _exit_tree", 1).get_slice("\nfunc ", 0).contains("effect_rack_inspector]"))
+			and text.get_slice("func _exit_tree", 1).get_slice("\nfunc ", 0).contains("effect_rack_inspector,"))
 
 func check_model() -> void:
 	var a := effect("LowPassFilter")
