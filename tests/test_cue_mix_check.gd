@@ -59,9 +59,12 @@ func _run() -> void:
 	test_stinger()
 	test_long_stingers()
 	test_long_patterns()
+	test_stinger_memory()
 	test_layer_lines()
 	test_not_checked()
 	test_noise_doubt()
+	test_noise_that_matters()
+	test_small_stinger()
 	test_advice_holds()
 	test_compare_renderer()
 	test_soft_clip_and_markers()
@@ -193,6 +196,14 @@ func test_long_stingers() -> void:
 			func(f: Dictionary) -> bool: return "Stinger" in String(f["message"])), describe(where))
 
 
+func test_stinger_memory() -> void:
+	var result := run_cue(["tempo 20", "state a:", "  s(\"kick\")", "stinger far on 32 bars: s(\"kick\")"], null,
+			{"sample_rate": 44100, "bars": 1, "max_bars": 32})
+	var left := found(result, "stinger_not_checked")
+	check("a stinger that does not fit in memory says so", left.size() == 1
+			and "memory" in String(left[0]["message"]) and not "too late" in String(left[0]["message"]), describe(result))
+
+
 func test_long_patterns() -> void:
 	var rep := run_cue(["tempo 120", "state rep:", "  s(\"kick*4\").mask(\"<0!15 1>\")"], null, {"bars": 8, "max_bars": 32})
 	check("repeats inside <...> are counted", not MixCheckScript.has_warnings(rep) and rep["states"][0]["bars"] == 16
@@ -231,6 +242,91 @@ func test_not_checked() -> void:
 	check("command: exit 1 and said in the first line", command["exit_code"] == 1
 			and String(command["lines"][0]).ends_with("1 warning; 1 state not checked"), str(command["lines"].slice(0, 2)))
 	DirAccess.remove_absolute(path)
+
+
+# LOUD turned down until it is about 1.3 dB over: the peaks of its renders are 0.3 dB apart, so
+# every one is over, and it is within the room for noise, so they are rendered again.
+const BARELY_LOUD := {"kick": {"trim_db": -2.0}, "snare": {"trim_db": -2.0}, "bass": {"trim_db": -4.8},
+		"lead": {"trim_db": -11.5}}
+
+
+# As if every further render were under full scale.
+class UnderAgain:
+	extends MixCheckScript._Check
+
+	var asked: int = 0
+	var under: int = 1   # the number of calls that come out under
+
+	func _peaks_again(_tracks: Array[MixCheckScript._Track], _frames: int) -> PackedFloat64Array:
+		asked += 1
+		return PackedFloat64Array([0.9 if asked <= under else 1.2])
+
+
+# Keeps the peaks of the further renders.
+class Listening:
+	extends MixCheckScript._Check
+
+	var peaks := PackedFloat64Array()
+
+	func _peaks_again(tracks: Array[MixCheckScript._Track], frames: int) -> PackedFloat64Array:
+		peaks = super._peaks_again(tracks, frames)
+		return peaks
+
+
+func run_stubbed(check_of: MixCheckScript._Check, lines: Array, catalog: CueCatalog) -> Dictionary:
+	check_of.options = MixCheckScript.DEFAULTS.duplicate()
+	check_of.options.merge({"sample_rate": SR, "bars": 2, "max_bars": 8}, true)
+	check_of.catalog = catalog
+	return check_of.run("\n".join(PackedStringArray(lines)) + "\n")
+
+
+func test_noise_that_matters() -> void:
+	var result := run_cue(LOUD, catalog_with(BARELY_LOUD))
+	var clipping := found(result, "clipping")
+	check("noise: over in every render stays a warning", clipping.size() == 1 and clipping[0]["severity"] == "warning"
+			and not "now and then" in String(clipping[0]["message"]), describe(result))
+	var listening := Listening.new()
+	run_stubbed(listening, LOUD, catalog_with(BARELY_LOUD))
+	var peaks: Array = Array(listening.peaks).map(func(peak: float) -> float: return linear_to_db(peak))
+	check("noise: a further render is as loud as the first", peaks.size() == 3
+			and peaks.all(func(db: float) -> bool: return db > 0.5 and db < 2.0), str(peaks))
+	var doubted := UnderAgain.new()
+	result = run_stubbed(doubted, LOUD, catalog_with(BARELY_LOUD))
+	clipping = found(result, "clipping")
+	check("noise: under in another render is information", doubted.asked == 1 and clipping.size() == 1
+			and clipping[0]["severity"] == "info" and "now and then (1 of 2" in String(clipping[0]["message"]),
+			describe(result))
+	# The defaults are the louder setting and come out as information, the other one as a warning.
+	var cue: Array = ["param d 0..1 = 0"] + LOUD + ["bind bass.gain <- d 1..0.7"]
+	var both := UnderAgain.new()
+	result = run_stubbed(both, cue, catalog_with(BARELY_LOUD))
+	clipping = found(result, "clipping")
+	check("noise: a warning ranks over louder information", both.asked == 2 and clipping.size() == 1
+			and clipping[0]["severity"] == "warning", describe(result))
+
+
+# A lead chord over a bass, no noise, a little over full scale: the bass is the louder part, and the
+# stinger is what to name.
+func test_small_stinger() -> void:
+	var cue := ["tempo 120", "state a:", "  note(\"[36,43,48]\").s(\"bass\")",
+			"stinger chord on beat: note(\"[60,64,67]\").s(\"lead\")"]
+	var changes := {"bass": {"trim_db": 0.0}, "lead": {"trim_db": 0.0}}
+	var probe := run_cue(cue, catalog_with(changes))
+	var said := RegEx.create_from_string("add up to ([0-9.]+) dB")
+	var m: RegExMatch = null
+	if found(probe, "clipping").size() == 1:
+		m = said.search(found(probe, "clipping")[0]["message"])
+	check("small stinger: the probe clips", m != null, describe(probe))
+	if m == null:
+		return
+	for name: String in changes:
+		changes[name]["trim_db"] += 0.3 - float(m.get_string(1))
+	var result := run_cue(cue, catalog_with(changes))
+	var clipping := found(result, "clipping")
+	check("small stinger: under 0.5 dB over is still told", clipping.size() == 1
+			and "Stinger" in String(clipping[0]["message"]), describe(result))
+	check("small stinger: the stinger is named, not the state under it", clipping.size() == 1
+			and clipping[0]["instrument"] == "lead" and not "\"bass\"" in String(clipping[0]["message"]), describe(result))
 
 
 # A small overshoot is only put down to noise when other renders show it.
@@ -276,8 +372,6 @@ func test_advice_holds() -> void:
 	var drums := ["tempo 120", "state a:", "  s(\"kick*4\")", "  s(\"snare*4\")", "  s(\"hat*8\")"]
 	var cues := {
 		"the loud cue": [LOUD, {"kick": {"trim_db": 0}, "snare": {"trim_db": 0}}],
-		# 0.3 to 0.9 dB over, from one render to the next.
-		"quiet drums": [drums, {"snare": {"trim_db": -1}, "kick": {"trim_db": -3}}],
 		"drums": [drums, {"snare": {"trim_db": 0}, "kick": {"trim_db": 0}, "hat": {"trim_db": 0}}],
 	}
 	for name: String in cues:

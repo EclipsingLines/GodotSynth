@@ -597,7 +597,8 @@ class _Check:
 		return copy
 
 	# The track rendered once more, with new noise.
-	func _render_again(track: _Track) -> _Track:
+	func _render_again(track: _Track, frames: int) -> _Track:
+		var length := mini(frames, track.raw.size())
 		var own := track.config.headroom_db
 		track.config.headroom_db = 24.0
 		var mixer := _mixer(track.config, track.group, track.instrument, track.events, track.performance)
@@ -605,8 +606,8 @@ class _Check:
 		var again := _Track.new()
 		again.soft = track.soft
 		var raw := PackedVector2Array()
-		while raw.size() < track.raw.size() and not _stopped():
-			raw.append_array(mixer.render(mini(CHUNK, track.raw.size() - raw.size())))
+		while raw.size() < length and not _stopped():
+			raw.append_array(mixer.render(mini(CHUNK, length - raw.size())))
 		for from: int in range(0, raw.size(), CHUNK):
 			if _stopped():
 				break
@@ -621,7 +622,7 @@ class _Check:
 		for n: int in DOUBT_RENDERS:
 			var renewed: Array[_Track] = []
 			for track: _Track in tracks:
-				renewed.append(_render_again(track) if track.noisy else track)
+				renewed.append(_render_again(track, frames) if track.noisy else track)
 				if _stopped():
 					return peaks
 			peaks.append(_peak(_sum(renewed, frames), 0))
@@ -984,9 +985,11 @@ class _Check:
 		if start >= 0.0 and int(start) < bar_frames.size() - 1:
 			start_frame = bar_frames[int(start)]
 		if start_frame >= frames:
+			var why := "it starts too late, the check renders stingers up to bar %d at most." % [int(STINGER_AT) + _most_bars()]
+			if start >= 0.0 and start < STINGER_AT + _most_bars():
+				why = "it starts after more audio than the check keeps in memory (a slow tempo or many instruments)."
 			_add("long/stinger/" + name, 0.0, "warning", "stinger_not_checked", _stinger_line(name), "", "",
-					"%s is not checked: it starts too late, the check renders stingers up to bar %d at most." % [
-							label, int(STINGER_AT) + _most_bars()])
+					"%s is not checked: %s" % [label, why])
 			return
 		if ceili(over) > bar_frames.size() - 1 or bar_frames[ceili(over)] > room:
 			_add("long/stinger/" + name, 0.0, "info", "stinger_partly_checked", _stinger_line(name), "", "",
@@ -1012,8 +1015,8 @@ class _Check:
 			for i: int in range(from, mini(from + CHUNK, frames)):
 				mix[i] += under[i]
 		var peak := _peak(mix, 0)
-		# A state that clips by itself has its own finding.
-		if peak > CLIP_LIMIT and peak > maxf(1.0, under_peak) * 1.06:
+		# A state that clips by itself has its own finding, unless the stinger adds to it.
+		if peak > CLIP_LIMIT and (under_peak <= CLIP_LIMIT or peak > under_peak * 1.06):
 			# The tracks of the state under it count, but are not the ones to name.
 			var every: Array[_Track] = tracks.duplicate()
 			for track: _Track in under_tracks:
