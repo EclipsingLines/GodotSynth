@@ -11,6 +11,7 @@ var adsr_inspector: EditorInspectorPlugin
 var sfx_inspector: EditorInspectorPlugin
 var bake_inspector: EditorInspectorPlugin
 var variations_inspector: EditorInspectorPlugin
+var effect_rack_inspector: EditorInspectorPlugin
 var missing_library_dialog: AcceptDialog
 var cue_check
 var cue_export
@@ -43,6 +44,8 @@ func _enter_tree() -> void:
 	add_inspector_plugin(modulated_parameter_inspector)
 	add_inspector_plugin(lfo_inspector)
 	add_inspector_plugin(adsr_inspector)
+	effect_rack_inspector = load("res://addons/godot_synth/effect_rack/effect_rack_inspector_plugin.gd").new(get_undo_redo())
+	add_inspector_plugin(effect_rack_inspector)
 	
 	# Waveform thumbnails for saved sounds
 	sound_thumbnails = load("res://addons/godot_synth/thumbnails/sound_thumbnail_generator.gd").new()
@@ -156,7 +159,8 @@ func _exit_tree() -> void:
 		remove_inspector_plugin(variations_inspector)
 		variations_inspector = null
 
-	for inspector: EditorInspectorPlugin in [modulated_parameter_inspector, lfo_inspector, adsr_inspector, sfx_inspector, bake_inspector]:
+	for inspector: EditorInspectorPlugin in [modulated_parameter_inspector, lfo_inspector, adsr_inspector, sfx_inspector, bake_inspector,
+			effect_rack_inspector]:
 		if inspector != null:
 			remove_inspector_plugin(inspector)
 
@@ -165,6 +169,7 @@ func _exit_tree() -> void:
 	adsr_inspector = null
 	sfx_inspector = null
 	bake_inspector = null
+	effect_rack_inspector = null
 
 	if missing_library_dialog != null:
 		missing_library_dialog.queue_free()

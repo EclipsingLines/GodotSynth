@@ -165,7 +165,8 @@ static func _add_chain(chain: EffectChain, prefix: String, semitones: float,
 	# Numbered as the voices number them: empty slots are left out.
 	for effect: Variant in chain.get_effects():
 		if effect != null:
-			_add(effect.get_parameters(), "%s%d." % [prefix, index], semitones, found, skipped)
+			if effect.enabled:
+				_add(effect.get_parameters(), "%s%d." % [prefix, index], semitones, found, skipped)
 			index += 1
 
 

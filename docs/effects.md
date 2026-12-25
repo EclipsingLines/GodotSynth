@@ -238,6 +238,37 @@ The bitcrusher's `bit_depth` goes from 1 bit (0) to 16 bits (1). Its `sample_rat
 
 Its `pre_delay` (0 to 0.1 s) holds back the late reverb by that long, after the early reflections that feed it. At 0 the dry signal feeds the late reverb directly.
 
+## Bypass an effect
+
+Every effect has `enabled` (default `true`). An effect that is off is passed over: the sound is the same as without it, and it adds no tail. It keeps its place in the chain, so `fx<i>.<param>` still counts it and your controls do not move to another effect. Setting a parameter of a disabled effect does no harm.
+
+```gdscript
+var synth := AudioSynthPlayer.new()
+add_child(synth)
+var sound := VASynthConfiguration.new()
+sound.set_preset(BassPreset.new())
+synth.configuration = sound
+
+# Hear the bass without its distortion, the second effect of the preset.
+sound.effect_chain.effects[1].enabled = false
+synth.configuration = sound  # a player takes the change when it gets the sound
+var now := synth.get_mixed_frames()
+synth.schedule_note(36, 1.0, now, now + 44100)
+```
+
+There is no `schedule_parameter` for `enabled`. To fade an effect in time, ramp its `mix` where it has one.
+
+## The effect rack in the inspector
+
+With the plugin enabled, the `effects` of an `EffectChain` show as a rack: one card for each effect, in the order the signal goes through them.
+
+- The checkbox bypasses the effect.
+- Drag a card by `≡`, or use the arrows, to move it. In a narrow inspector the arrows are only in the menu. The menu `⋮` has Move up, Move down, Duplicate, Reset to defaults, Remove and Open in inspector. Click the name to fold a card.
+- Each parameter has a slider over its range, logarithmic for wide ones such as `cutoff`, and a number. `~ADSR` (or `~LFO` and so on) marks a parameter with a modulation source. Edit sources, and ranges, under **Open in inspector**.
+- **Add effect** lists the effects by kind. Reverb is expensive: put it on `master_effect_chain`.
+
+Every change can be undone, and a drag of a slider or a number is one step. Moving or removing an effect changes the `fx<i>` of the effects behind it, so check the controls in your cues and scripts afterwards. A bypass does not.
+
 ## Using Effects
 
 The effect chain is an array of modulated effects wrapped in a resource.
