@@ -7,6 +7,7 @@ const PanelScript = preload("res://addons/godot_synth/cue/editor/cue_editor_pane
 const AuditionScript = preload("res://addons/godot_synth/cue/editor/cue_audition.gd")
 const AuditionPlayerScript = preload("res://addons/godot_synth/cue/editor/cue_audition_player.gd")
 const TimelineScript = preload("res://addons/godot_synth/cue/editor/timeline/cue_timeline_panel.gd")
+const MixScript = preload("res://addons/godot_synth/cue/editor/cue_mix_panel.gd")
 
 ## Where the playback volume is kept, in the editor's settings for this project.
 const VOLUME_KEY: Array[String] = ["godot_synth", "cue_volume_db"]
@@ -23,6 +24,7 @@ var panel: PanelScript
 var audition: AuditionScript
 var timeline: TimelineScript
 var timeline_button: Button
+var mix: MixScript
 var _connected: bool = false
 var _cue_check: RefCounted   # cue_editor_check.gd, shared with the plugin
 
@@ -41,6 +43,8 @@ func _init(cue_check: RefCounted = null, audition_player: AuditionPlayerScript =
 	timeline = TimelineScript.new(panel, audition)
 	timeline_button = panel.set_alternate("Timeline", timeline)
 	timeline_button.tooltip_text = "Show what the cue plays, hear it and export it, in place of the text."
+	mix = MixScript.new(panel)
+	mix.line_requested.connect(func() -> void: timeline_button.button_pressed = false)
 
 
 ## Connects to the editor. Call it once the dock is added.
@@ -77,6 +81,7 @@ func disconnect_editor() -> void:
 	fs.resources_reload.disconnect(_on_resources_reload)
 	EditorInterface.get_editor_settings().settings_changed.disconnect(_apply_editor_style)
 	_connected = false
+	mix.shutdown()
 	timeline.shutdown()
 	panel.shutdown()
 
