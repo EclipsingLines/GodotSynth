@@ -662,6 +662,19 @@ after 2: c -> a | b
 		check("after rules replay%s" % (" from a position" if late else ""), live.size() >= 5 and from.has("visit") == late
 				and same(live.filter(later), again.filter(later), 24.0 if late else 14.0), "%s %s %s" % [from, live, again])
 		drop(cp)
+	# Started by play_from on a later visit: the session says which.
+	fresh()
+	var cp := make(source, "Music", false)
+	cp.play_from({"state": "a", "bar": 2, "visit": 7})
+	cp._process(0.0)
+	poll()
+	var live := play_and_watch(cp, 8.0, [])
+	var path := save("after_from")
+	var from: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path)).get("from", {})
+	var again := rendered(path, source)
+	check("after rules replay a play_from", live.size() >= 3 and from.get("visit") == 7 and same(live, again, 9.0),
+			"%s %s %s" % [from, live, again])
+	drop(cp)
 
 
 # Longer than the renderer takes: the last part.

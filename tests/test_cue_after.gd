@@ -62,10 +62,22 @@ func _initialize() -> void:
 	test_with_when_and_game()
 	test_rules_off()
 	test_windows()
+	test_prediction()
 	test_resume()
 	test_model()
 	test_render()
 	root.add_child.call_deferred(InTree.new(self))
+
+# A script error leaves the tree running: end it then.
+var _wall := 0.0
+
+func _process(delta: float) -> bool:
+	_wall += delta
+	if _wall > 300.0:
+		check("test finished in time", false, "timeout")
+		quit(1)
+		return true
+	return false
 
 # --- helpers --------------------------------------------------------------------------------
 
@@ -143,6 +155,8 @@ func test_language() -> void:
 	var words := "let after = s(\"hat\")\nparam p = 0\nstate after:\n  after\n  after.fast(2)\nstate b:\n  s(\"pad\").gain(game(\"p\"))\nafter 2: after -> b\nafter 2: b -> after\n"
 	check("after is no reserved name", codes(words).is_empty() and gbnf.accepts(words), str(diagnose(words)))
 	var head := "state a:\n  s(\"pad\")\nstate b:\n  s(\"pad\")\n"
+	var three := head + "state c:\n  s(\"pad\")\nstate d:\n  s(\"pad\")\nafter 1: a -> b | c@2 | d\n"
+	check("more than two alternatives", codes(three).is_empty() and gbnf.accepts(three), str(diagnose(three)))
 	for bad: String in ["after: a -> b", "after 8 a -> b", "after 8: a b", "after 8 bars: a -> b", "after 8: a -> b,c",
 			"after 8: a -> b |", "after 8: a -> b @", "after 8: a -> b on bar", "after 8: a | b -> a", "after x: a -> b",
 			"after 8: a -> *"]:
@@ -174,9 +188,13 @@ func test_diagnostics() -> void:
 		"after 2: a -> b\nafter 2: b -> a": [],
 		"transition a -> b stutter 2\nafter 1: a -> b": ["W_AFTER_CUT 8"],
 		"transition a -> b stop 2\nafter 2: a -> b": [],
+		"transition a -> b stutter 2\nafter 1.5: a -> b": [],
+		"transition a -> b on 4 bars stop 2\nafter 1: a -> b": [],
 	}
 	for text: String in cases:
 		check("diagnostics of " + text.c_escape(), codes(head + text + "\n") == cases[text], str(diagnose(head + text + "\n")))
+	var held := "state a hold 2:\n  s(\"pad\")\nstate b:\n  s(\"pad\")\ntransition a -> b stutter 2\nafter 1: a -> b\n"
+	check("hold gives a stutter its time", codes(held).is_empty(), str(diagnose(held)))
 	var many := head
 	for i: int in ValidatorScript.MAX_ALTERNATIVES + 1:
 		many += "state s%d:\n  s(\"pad\")\n" % i
@@ -291,6 +309,14 @@ func test_gestures() -> void:
 		run(c, 5.0)
 		check(kind + " in a state the game switched to", times(c) == [1.0, 3.0] and entries(c, log_type).size() == 1
 				and entries(c, log_type)[0]["cycle"] == 2.0, str(entries(c, log_type)) + str(switches(c)))
+	# An outro comes first: nothing has to be known early. "skip outro": it does.
+	var outro := "  outro 2:\n    s(\"kick\")\n"
+	var early := make(pair("after 4: a -> b", outro, "transition a -> b stutter 1"))
+	run(early, 7.0)
+	check("with an outro the switch is asked for when the time is up", entries(early, "request")[0]["cycle"] == 4.0, str(entries(early, "request")))
+	early = make(pair("after 4: a -> b", outro, "transition a -> b skip outro stutter 1"))
+	run(early, 7.0)
+	check("skip outro: the stutter is complete", times(early) == [4.0] and entries(early, "stutter")[0]["cycle"] == 3.0, str(entries(early, "stutter")))
 	# With an outro the gesture runs over its end, as for set_state().
 	var c := make(pair("after 4: a -> b", "  outro 2:\n    s(\"kick\")\n", "transition a -> b stutter 1"))
 	run(c, 7.0)
@@ -406,6 +432,31 @@ transition bridge -> explore stutter 1.5
 			str(results.map(func(r: Array) -> int: return r[1].size())))
 	check("and there are switches to compare", results[0][0].size() >= 8, str(results[0][0]))
 
+# The notes ahead are promised only as far as they will sound like that.
+func test_prediction() -> void:
+	for kind: String in ["stop", "stutter"]:
+		var c := make(pair("after 4: a -> b", "", "transition a -> b on 4 bars %s 1" % kind))
+		run(c, 2.5)
+		check("notes ahead end where the %s of an after begins" % kind, c.get_prediction_limit() == 3.0, str(c.get_prediction_limit()))
+	var three := pair("", "").replace("state b:", "state b:\n  s(\"pad\")\nstate c:") + "param d 0..1 = 0\n"
+	var above := make(three + "transition a -> c on 16 bars\nafter 4: a -> b\nwhen d > 0.5: a -> c\n")
+	run(above, 0.5)
+	above.set_param("d", 1.0)
+	run(above, 2.0)
+	check("an after above a waiting when rule takes over sooner", above.get_pending_state() == "c" and above.get_prediction_limit() == 4.0,
+			str(above.get_prediction_limit()))
+	run(above, 5.0)
+	check("and does", switches(above) == [[4.0, "a", "b"]], str(switches(above)))
+	var below := make(three + "transition a -> c on 16 bars\nwhen d > 0.5: a -> c\nafter 4: a -> b\n")
+	run(below, 0.5)
+	below.set_param("d", 1.0)
+	run(below, 2.0)
+	check("one below does not", below.get_prediction_limit() == 16.0, str(below.get_prediction_limit()))
+	var game := make(three + "transition a -> c on 16 bars\nafter 4: a -> b\n")
+	run(game, 2.0)
+	game.set_state("c")
+	check("nor past a request of the game", game.get_prediction_limit() == 16.0, str(game.get_prediction_limit()))
+
 # --- saving and resuming --------------------------------------------------------------------
 
 func test_resume() -> void:
@@ -437,7 +488,7 @@ func test_resume() -> void:
 			wrong.append("%s: %s, expected %s (%s)" % [heard, got.slice(0, 3), expected.slice(0, 3), data])
 	check("a resumed cue leaves at the same bar for the same alternative", wrong.is_empty(), "\n".join(wrong))
 	var made := compile(cue)
-	for bad: Dictionary in [{"visit": -1}, {"visit": 1.5}, {"visit": "1"}, {"timer": 5.0}, {"timer": -1}]:
+	for bad: Dictionary in [{"visit": -1}, {"visit": 1.5}, {"visit": "1"}, {"timer": 100.0}, {"timer": -1}]:
 		check("refused data %s" % bad, ResumeScript.read(bad, made["compiled"], cue).has("error"))
 	var by_hand := bare(cue)
 	by_hand.start_at(ResumeScript.read({"state": "explore", "bar": 2}, made["compiled"], cue))
@@ -454,6 +505,46 @@ func test_resume() -> void:
 	again.start_at(ResumeScript.read(data, made["compiled"], cue))
 	again.process_window(8.0, 11.0)
 	check("the time from turning the rules on is saved", data.get("timer") == 6.0 and times(again) == [10.0], str(data) + str(switches(again)))
+	# Rules turned on and saved in the same moment: the time is past the position.
+	c = make(cue)
+	c.rules_enabled = false
+	run(c, 10.6)
+	c.rules_enabled = true
+	data = ResumeScript.describe(c, cue, 10.5, 240.0, "")
+	var read: Dictionary = ResumeScript.read(data, made["compiled"], cue)
+	again = bare(cue)
+	if not read.has("error"):
+		again.start_at(read)
+		again.process_window(float(read["at"]), 16.0)
+	check("rules turned on in what is not yet heard", data.get("timer") == 10.6 and times(again) == [15.0], str(data) + str(read.get("error")) + str(switches(again)))
+	# Saved before a switch that is scheduled, with the one after it waiting already, and during a
+	# gesture down to its last slice, with a rule that falls due before the switch.
+	for kind: String in ["", "stop 1", "stutter 1"]:
+		var chain := HEAD + STATES + "transition explore_b -> bridge %s\nafter 2: explore -> explore_b\nafter 1: explore_b -> bridge\nafter 4: bridge -> explore\n" % kind
+		var whole_c := make(chain)
+		run(whole_c, 12.0)
+		var lost: Array[String] = []
+		for case: Array in [[1.97, 2.1], [1.0, 2.5], [2.9, 3.1], [2.97, 3.0]]:
+			var saved := make(chain)
+			run(saved, case[1])
+			var position := ResumeScript.describe(saved, chain, case[0], 240.0, "")
+			var resumed := bare(chain)
+			resumed.start_at(ResumeScript.read(position, compile(chain)["compiled"], chain))
+			resumed.process_window(resumed.get_scheduled_to(), 12.0)
+			var expected: Array = switches(whole_c).filter(func(s: Array) -> bool: return s[0] > case[0])
+			var got: Array = switches(resumed).filter(func(s: Array) -> bool: return s[0] > case[0])
+			if got != expected:
+				lost.append("%s: %s, expected %s (%s)" % [case, got, expected, position])
+		check("no state is skipped, saved within the lookahead %s" % kind, lost.is_empty(), "\n".join(lost))
+	var tail := HEAD + STATES + "param q 0..1 = 0\ntransition explore -> explore_b stutter 2\nwhen q > 0.5: explore -> bridge\nafter 4: explore -> explore_b\n"
+	var last_slice := make(tail)
+	run(last_slice, 3.9)
+	data = ResumeScript.describe(last_slice, tail, 3.9, 240.0, "")
+	var resumed_tail := bare(tail)
+	resumed_tail.start_at(ResumeScript.read(data, compile(tail)["compiled"], tail))
+	resumed_tail.set_param("q", 1.0)
+	resumed_tail.process_window(3.0, 4.5)
+	check("saved in the last slice of a stutter, the switch stays decided", switches(resumed_tail) == [[4.0, "explore", "explore_b"]], str(data) + str(switches(resumed_tail)))
 	var plain := make(HEAD + STATES)
 	run(plain, 2.0)
 	plain.set_state("bridge")
@@ -691,5 +782,37 @@ func check_player(at: Node) -> void:
 	check("a reload keeps the time and the way", got.map(func(s: Array) -> String: return s[1])
 			== expected.filter(func(s: Array) -> bool: return s[2] > 8.5 and s[2] <= 28.0).map(func(s: Array) -> String: return s[1])
 			and got.size() > 5, str(got) + str(expected))
+	# A reload keeps from when the time counts where the rules were turned on in the state.
+	cp.stop()
+	var slow := "tempo 240\n" + STATES + "after 4: explore -> explore_b\n"
+	cp.load_source(slow)
+	drive(cp)
+	cp.rules_enabled = false
+	got.clear()
+	start(cp)
+	run_to(cp, 10.0)
+	cp.rules_enabled = true
+	run_to(cp, 11.0)
+	cp.reload_source(slow.replace("\"45*4\"", "\"46*4\""))
+	run_to(cp, 17.0)
+	check("a reload keeps the time from turning the rules on", got.size() == 1 and got[0][2] == 15.0, str(got))
+	# Saved through the player within its lookahead and after prebuffer(), with a stutter: what is
+	# heard next is the same.
+	var chain := "tempo 120\n" + STATES + "transition explore_b -> bridge stutter 1\nafter 2: explore -> explore_b\nafter 1: explore_b -> bridge\n"
+	for ahead: float in [0.0, 5.0]:
+		cp.stop()
+		cp.load_source(chain)
+		drive(cp)
+		start(cp)
+		run_to(cp, 1.0 if ahead > 0.0 else 1.97)
+		if ahead > 0.0:
+			cp.prebuffer(ahead)
+		var saved: Dictionary = cp.get_position_data()
+		cp.stop()
+		got.clear()
+		start(cp, saved)
+		run_to(cp, 5.0)
+		check("play_from() skips no state, %s ahead" % ahead, got.map(func(s: Array) -> String: return s[1]) == ["explore_b", "bridge"],
+				str(got) + str(saved))
 	cp.stop()
 	cp.free()

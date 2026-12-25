@@ -587,12 +587,26 @@ func _lead_of(to: String) -> float:
 		return 0.0
 	return float(rule.get("stop", 0.0)) + float(rule.get("stutter", 0.0))
 
-# The first place where an "after" rule would leave the current state, INF without one.
-func _timed_switch() -> float:
+# The first place where an "after" rule that has still to ask would change the music: its switch, or
+# where the "stop" or "stutter" before it begins. INF without one. Not before what is scheduled.
+func _timed_change() -> float:
+	if _tape or _outro or _winding or _stuttering or not (_pending.is_empty() or is_pending_by_rule()):
+		return INF
+	# A rule that waits for its quant gives way only to those above it.
+	var end: int = _rules.size() if _pending.is_empty() else int(_pending["by"])
 	var first := INF
-	for i in range(_rules.size()):
-		if _sites[i] >= 0 and _rules[i]["from"] == _current:
-			first = minf(first, _switch_cycle(_choice(i), _due(i)))
+	for i in range(end):
+		if _sites[i] < 0 or _rules[i]["from"] != _current:
+			continue
+		var to := _choice(i)
+		var at := _switch_cycle(to, _due(i))
+		# One that is past has been blocked by a rule above it.
+		if at < _scheduled_to - ON_BEAT or to == get_pending_state():
+			continue
+		var lead := _lead_of(to)
+		if lead > 0.0:
+			at = maxf(_entry, _on_beat(at - lead))
+		first = minf(first, maxf(at, _scheduled_to))
 	return first
 
 # A state has just been entered within a window that ends at `cut`: looks at the rules for it, as
@@ -926,10 +940,9 @@ func get_prediction_limit() -> float:
 		var lead := _lead_cycle()
 		if lead != INF:
 			limit = minf(limit, maxf(lead, _scheduled_to))
-	if _timed and rules_enabled and _started and not _tape and _pending.is_empty():
-		var timed := _timed_switch()
-		# One that is past has been blocked by a rule above it.
-		if timed != INF and timed >= _scheduled_to - ON_BEAT:
+	if _timed and rules_enabled and _started:
+		var timed := _timed_change()
+		if timed != INF and (limit < 0.0 or timed < limit):
 			limit = timed
 	return limit
 
@@ -965,6 +978,14 @@ func _start_wind(at: float) -> void:
 	_cut_envelope(_current, from)
 	_ramp(_current, gain, 0.0, from, end)
 	_record({"type": "wind", "cycle": at, "state": _current, "until": end})
+
+## Whether the "stop" or "stutter" before the pending switch has begun: the switch is then decided.
+func is_gesture_begun() -> bool:
+	return _winding or _stuttering
+
+## The state entered after the one of heard_span()'s "index".
+func state_after(index: int) -> String:
+	return _spans[index + 1]["state"]
 
 ## Whether a wind-down is under way: notes may have been sent that start after what is scheduled.
 func is_winding() -> bool:

@@ -647,6 +647,10 @@ class _Run:
 				held[String(item.get("name", ""))] = float(item["hold"])
 			elif item.get("type") == "transition":
 				transitions.append(item)
+		var beats := 4
+		for item: Variant in items:
+			if item is Dictionary and item.get("type") == "tempo":
+				beats = int(item.get("beats", 4))
 		var first: Dictionary = {}   # from -> the sound "after" above with the shortest time
 		var count := 0
 		for item: Variant in items:
@@ -700,9 +704,12 @@ class _Run:
 					if section["kind"] == "outro" and not transition.get("skip_outro", false):
 						outro = int(section["bars"])
 				var length := float(transition[kind].get("value", 0.0) if transition[kind] is Dictionary else transition[kind])
-				if outro == 0 and length > time:
-					_warn("W_AFTER_CUT", "the %s of %s bars into '%s' does not fit into the %s bars of '%s': it is cut short" % [
-							kind, length, target["to"], time, from], line, int(item["bars_col"]))
+				# Where the switch is for a state entered at the start of the cue: the quant can put
+				# it past the time.
+				var at := CueScheduler.next_boundary(time, CueLib._quant(transition.get("quant"), "bar", 1), beats)
+				if outro == 0 and length > at:
+					_warn("W_AFTER_CUT", "the %s of %s bars into '%s' does not fit before the switch out of '%s' at %s bars: it is cut short" % [
+							kind, length, target["to"], from, at], line, int(item["bars_col"]))
 					break
 			if first.has(from) and bars >= float(first[from]["bars"]) and not gesture:
 				_warn("W_RULE_NEVER", "this rule never applies: the after on line %d leaves '%s' first" % [_node_line(first[from]), from],

@@ -431,7 +431,7 @@ after 4: victory -> calm
 
 - **The time** counts from where the state was entered, its intro included, as `hold` does. Entering it again starts again from 0.
 - **The switch** is exactly that of `set_state`: the transition of the pair, with its quant, fade, fill, `sync` and outro. `after 8` on a transition `on bar` leaves 8 bars after the entry. A time that is not on the transition's quant, as `1.5` with `on bar`, waits for the next place the quant allows. With an [outro](#intro-and-outro) the outro begins there.
-- **`stop` and `stutter`** on the transition run in the last bars *before* the switch, so the switch is decided when they begin: from then on rules wait, and `set_state` only changes where it leads. One that is longer than the time is cut short and the switch stays where it is (`W_AFTER_CUT`).
+- **`stop` and `stutter`** on the transition run in the last bars *before* the switch, so the switch is decided when they begin: from then on rules wait, and `set_state` only changes where it leads. One that is longer than the time up to the switch is cut short and the switch stays where it is (`W_AFTER_CUT`).
 - **Alternatives.** `to | other` chooses between states. `@W` is a weight above 0, 1 when left out: `bridge@2` comes twice as often as a state without one. The choice is drawn from the cue's `seed`, the rule and the number of states entered before, so the same history takes the same way in the game, in `cue_render` and in the timeline, and one visit differs from the next. `seed` gives a different way through the same cue.
 - **`hold`** still holds: the state is left at the later of the two.
 - **With `when`.** All rules stand in one list in file order, and the first that applies wins. An `after` applies from the moment its time is up (or its `stop` or `stutter` has to begin). If another rule moves the music elsewhere before that, the time is gone with the state.
@@ -579,7 +579,7 @@ Every diagnostic is `{code, message, line, col, severity}` with 1-based line and
 | `W_RULE_ALWAYS` | A rule whose condition holds for every value of the param. |
 | `W_RULE_SELF` | A rule from a state to itself. It never switches, and only blocks the rules below it in that state. |
 | `W_RULE_FLAPS` | Two rules without `for` or `hold` that lead back and forth on the same param with no gap between their limits. |
-| `W_AFTER_CUT` | A transition's `stop` or `stutter` is longer than the time of the `after` that leads through it. |
+| `W_AFTER_CUT` | A transition's `stop` or `stutter` is longer than the time up to the switch of the `after` that leads through it. |
 | `W_OUTRO_NEVER` | An outro that cannot play: the cue has no other state, or every transition out of this one says `skip outro`. |
 | `W_CATALOG` | Given when a cue is loaded or rendered, not by `cue_check`: a control of an instrument it plays has a `target` the sound does not have, or a catalog of your own given as `CuePlayer.catalog` or `--catalog` has an unknown key or control name. |
 
