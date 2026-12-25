@@ -1140,6 +1140,7 @@ func test_underlines() -> void:
 	var rects: Array = found.map(func(e: Dictionary) -> Rect2: return e["rect"])
 	check("underlines sit under the wrong words, after tabs too",
 			expected.all(func(r: Rect2) -> bool: return r in rects) and found.size() == 3, "%s, not %s" % [rects, expected])
+	hold_checks(editor, true)
 	underlines.set_diagnostics([diagnostic(2, 6)])
 	code.text = "state a:\n  s(\"漢字 gong\")\n"
 	underlines.set_diagnostics([diagnostic(2, 9)])
@@ -1235,6 +1236,7 @@ func test_underlines() -> void:
 	code.remove_theme_font_size_override("font_size")
 
 	# Hover.
+	hold_checks(editor, false)
 	editor.set_text("state a:\n  s(\"gong\").fast(2)\n")
 	await wait_checked(editor)
 	await frames()
@@ -1263,6 +1265,7 @@ func test_underlines() -> void:
 			editor.diagnostics.size() > 3000 and found.size() < 100 and msec < 30.0,
 			"%d rects, %.1f ms" % [found.size(), msec])
 	print("%d errors: %d rectangles in %.2f ms" % [editor.diagnostics.size(), found.size(), msec])
+	hold_checks(editor, true)
 	code.text = "  s(\"" + "x ".repeat(1500) + "\")"
 	var diagnostics: Array = []
 	for i: int in 1500:
@@ -1327,6 +1330,7 @@ func test_wrapped_lines() -> void:
 	# A word that is broken over rows is underlined on each, up to the row's end.
 	code.indent_wrapped_lines = false
 	editor.size = Vector2(200, 600)
+	hold_checks(editor, true)
 	code.text = "gong".repeat(20)
 	code.underlines.set_diagnostics([diagnostic(1, 1)])
 	await frames()
@@ -1349,6 +1353,7 @@ func test_off_the_list_and_hint() -> void:
 	var editor := make_editor()
 	var code := editor.code
 	var underlines := code.underlines
+	hold_checks(editor, true)
 	await start(editor, "  gonk(1)     gang(2)\n  s(\"a\").every¦")
 	await type_text("(")
 	underlines.set_diagnostics([diagnostic(1, 3), diagnostic(1, 15)])
@@ -1368,6 +1373,16 @@ func test_off_the_list_and_hint() -> void:
 	code.cancel_code_completion()
 	check("and they come back", underlines.drawn().size() == 1)
 	drop_editor(editor)
+
+
+# Holds the check that follows a change of the text. On a slow machine it ends in the middle of
+# a test, and its result takes the place of the diagnostics that the test has set itself.
+func hold_checks(editor: CodeScript, held: bool) -> void:
+	if held:
+		editor.shutdown()
+		editor._timer.timeout.disconnect(editor.check_now)
+	else:
+		editor._timer.timeout.connect(editor.check_now)
 
 
 func wait_checked(editor: CodeScript) -> void:
