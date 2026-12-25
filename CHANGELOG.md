@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `CuePlayer.stutter(bars, into)`: the beat repeat. The whole cue plays one slice over and over for `bars` bars, then goes on where it would have been. Also a `"stutter"` event in a `cue_render` scenario, and part of a session saved from the **Cue** dock. See [Stutter](docs/adaptive-music.md#stutter) (`tests/test_cue_stutter.gd`).
+- `stutter B [into N]` on a cue `transition`: over the last `B` bars before the switch the old state repeats a slice of its notes. See [Stutter](docs/cue-language.md#stutter).
 - Drum kits: `SynthDrumKitConfiguration` plays a whole kit as one sound, the note picking the drum. Each `SynthDrumKitPiece` has its key, level and pan, and choke groups let a closed hat cut the open one, on the exact sample. `presets/drums/drum_kit.tres` is a kit on the General MIDI keys.
 - `CuePlayer.tape_stop(seconds)`: the music winds down like a record that is switched off, then the player stops and emits `tape_stopped`.
 - `stop B` on a cue `transition`: the old state winds down over the last `B` bars before the switch, and the new one starts at full speed.
