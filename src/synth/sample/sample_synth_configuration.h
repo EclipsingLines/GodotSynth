@@ -30,6 +30,7 @@ private:
 	int loop_end = 0;
 	bool reverse = false;
 	bool one_shot = false;
+	bool granular = false;
 
 	// Made for the first engine, shared by all of them.
 	mutable std::shared_ptr<const SampleData> data;
@@ -40,6 +41,8 @@ private:
 
 protected:
 	static void _bind_methods();
+	// Hides the grain settings while `granular` is off. They stay stored.
+	void _validate_property(PropertyInfo &p_property) const;
 
 public:
 	SynthSampleConfiguration();
@@ -61,6 +64,8 @@ public:
 	bool get_reverse() const { return reverse; }
 	void set_one_shot(bool p_one_shot);
 	bool get_one_shot() const { return one_shot; }
+	void set_granular(bool p_granular);
+	bool get_granular() const { return granular; }
 
 	void set_base_value(int p_index, float p_value);
 	float get_base_value(int p_index) const;

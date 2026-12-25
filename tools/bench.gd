@@ -203,6 +203,17 @@ func _initialize() -> void:
 		sampled.loop_mode = SynthSampleConfiguration.LOOP_FORWARD
 		sampled.pitch = note_offset
 		case("sample pitch %.1f 16 voices" % note_offset, sampled, 16)
+	# The same recording in grains: in step, and scattered.
+	for overlap: float in [4.0, 8.0]:
+		for spray: float in [0.0, 0.01]:
+			var grains := SynthSampleConfiguration.new()
+			grains.sample = tone(false)
+			grains.loop_mode = SynthSampleConfiguration.LOOP_FORWARD
+			grains.granular = true
+			grains.speed = 0.5
+			grains.overlap = overlap
+			grains.spray = spray
+			case("sample grains overlap %d spray %.2f 16 voices" % [int(overlap), spray], grains, 16)
 	# Each effect in the voice chain of four voices (or once on the master).
 	case("effect baseline, no effect 4 voices", va_config(), 4)
 	var classes := Array(ClassDB.get_inheriters_from_class("SynthAudioEffect"))

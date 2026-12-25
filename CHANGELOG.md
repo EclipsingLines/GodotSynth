@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CuePlayer.tape_stop(seconds)`: the music winds down like a record that is switched off, then the player stops and emits `tape_stopped`.
 - `stop B` on a cue `transition`: the old state winds down over the last `B` bars before the switch, and the new one starts at full speed.
 - `AudioSynthPlayer.schedule_pitch_scale_ramp()` and `SynthOfflineMixer.schedule_pitch_scale_ramp()`: a sample-timed ramp of the pitch of the voices, on top of `pitch_scale`. `schedule_silence()` on both ends all sound on an exact frame, effect echoes too.
+- Granular playback in the sample engine: `SynthSampleConfiguration.granular` plays a recording in short overlapping grains, so that `speed` (also 0, frozen, and backwards) changes without the pitch and the pitch without the length. Also `position`, `grain_size`, `overlap`, `spray`, `pitch_spray` and `grain_spread`, all modulated parameters. See [Grains](docs/engines.md#grains-stretch-freeze-scatter) (`tests/test_granular.gd`).
 - A sample engine: `SynthSampleConfiguration` plays an `AudioStreamWAV` as an instrument, pitched by the note from `root_note`, with forward and ping-pong loops (or the file's own), `reverse`, `one_shot` and the parameters `amplitude`, `pitch` and `start`. See [Sample Engine](docs/engines.md#sample-engine) (`tests/test_sample_engine.gd`).
 - Stems and loops from a cue: `cue_render --stems <folder>` and **Export stems...** in the timeline write one WAV per instrument that add up to the mix; `cue_render --loop <state>` and **Export loop...** write a state as a WAV that repeats without a gap, its tail folded onto its start, and that Godot imports as a loop. `CueRenderer.render_loop()` and `SynthOfflineMixer.render_stems()` do the same in code. See [Stems](docs/adaptive-music.md#stems-one-file-per-instrument) and [Loops](docs/adaptive-music.md#loops-a-state-as-a-wav-that-repeats) (`tests/test_stems_loops.gd`).
 - **Check mix** in the **Cue** dock and `tools/cue_mix_check.gd`: renders every state of a cue and says what clips (and what to turn down), which state is silent, where notes are cut off, how loud the states are and what each instrument costs, without listening. It says what it could not check. `CueMixCheck.run()` does the same in code. See [Check the mix](docs/adaptive-music.md#check-the-mix) (`tests/test_cue_mix_check.gd`).
@@ -121,6 +122,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Quitting while a synth was sounding, or just after, could still crash Godot now and then (about 1 or 2 of 100 times): its audio thread mixed the last bit of sound after the extension had shut down. The extension now waits for that mix first, 0.3 seconds at most.
 - The `unison` property of `VASynthConfiguration` had no label in the inspector.
 - In mono and legato, a resonator note that rang out with a voice effect on it made the notes held under it sound again.
 - Loading or changing the cue of a `CuePlayer` no longer deletes nodes that you put under it, only its own.

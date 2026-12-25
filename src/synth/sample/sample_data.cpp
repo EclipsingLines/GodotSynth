@@ -112,6 +112,36 @@ uint64_t hash_bytes(const uint8_t *p_data, int64_t p_size) {
 
 } // namespace
 
+int SampleData::coarse_level(double p_rate) {
+	int level = -1;
+	while (level + 1 < COARSE_LEVELS && p_rate >= 11000.0 * (double)(1 << (level + 1))) {
+		level++;
+	}
+	return level;
+}
+
+void SampleData::prepare_coarse(int p_level) const {
+	if (p_level < 0 || p_level >= COARSE_LEVELS || !coarse_left[p_level].empty()) {
+		return;
+	}
+	const int size = 1 << (p_level + 1);
+	const auto average = [&](const std::vector<float> &p_from, std::vector<float> &r_to) {
+		r_to.resize((p_from.size() + size - 1) / size);
+		for (size_t i = 0; i < r_to.size(); i++) {
+			const size_t end = MIN((i + 1) * size, p_from.size());
+			float sum = 0.0f;
+			for (size_t k = i * size; k < end; k++) {
+				sum += p_from[k];
+			}
+			r_to[i] = sum / (float)(end - i * size);
+		}
+	};
+	if (is_stereo()) {
+		average(right, coarse_right[p_level]);
+	}
+	average(left, coarse_left[p_level]);
+}
+
 std::shared_ptr<const SampleData> SampleData::decode(const Ref<AudioStreamWAV> &p_stream) {
 	if (p_stream.is_null()) {
 		return nullptr;
