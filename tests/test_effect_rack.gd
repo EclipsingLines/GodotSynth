@@ -195,6 +195,13 @@ func check_undo() -> void:
 	check("redo", not fx.enabled)
 	manager.history.free()
 
+# Only the editor can run the plugin, so its source is read.
+func check_plugin() -> void:
+	var text := FileAccess.get_file_as_string("res://addons/godot_synth/synth_plugin.gd")
+	check("the plugin adds the rack and takes it away", "effect_rack_inspector_plugin.gd" in text
+			and "add_inspector_plugin(effect_rack_inspector)" in text
+			and text.get_slice("func _exit_tree", 1).get_slice("\nfunc ", 0).contains("effect_rack_inspector]"))
+
 func check_model() -> void:
 	var a := effect("LowPassFilter")
 	var b := effect("DelayEffect")
@@ -306,10 +313,43 @@ func check_view() -> void:
 	var turned: float = low.get_parameter("resonance").base_value
 	check("one undo step per number drag", actions == ["Set resonance"] and turned > 0.0005,
 			"%s %f" % [actions, turned])
+	check("the number is not left in editing", not spin.get_line_edit().is_editing())
+	await process_frame
+	check("and shows the value", is_equal_approx(spin.get_line_edit().text.to_float(), turned),
+			"%s, %f" % [spin.get_line_edit().text, turned])
 	check("the slider follows the number", absf(card.controls.resonance.slider.value - turned) <= 0.001)
 	undo.undo()
 	view.refresh()
 	check("undo of a number drag", low.get_parameter("resonance").base_value == 0.0)
+	await process_frame
+	check("the box shows it", spin.get_line_edit().text.to_float() == 0.0 and spin.value == 0.0,
+			spin.get_line_edit().text)
+
+	# So after a single click.
+	actions.clear()
+	mouse(arrow, true)
+	mouse(arrow, false)
+	await process_frame
+	check("a click on an arrow is one step, and ends the editing", actions == ["Set resonance"]
+			and not spin.get_line_edit().is_editing(), "%s %s" % [actions, spin.get_line_edit().is_editing()])
+	undo.undo()
+	view.refresh()
+	await process_frame
+	check("and the box follows the undo", spin.get_line_edit().text.to_float() == 0.0, spin.get_line_edit().text)
+	actions.clear()
+
+	# A setting's number is heard while it is dragged: its setter tells nobody.
+	var tracked: SpinBox = card.controls.key_tracking.spin
+	var told := [0]
+	low.changed.connect(func() -> void: told[0] += 1)
+	var tracked_arrow := tracked.get_global_rect().position + Vector2(tracked.size.x - 6.0, tracked.size.y * 0.25)
+	mouse(tracked_arrow, true)
+	check("a held setting is heard", low.get("key_tracking") > 0.0 and told[0] > 0 and actions.is_empty(),
+			"%s %d %s" % [low.get("key_tracking"), told[0], actions])
+	mouse(tracked_arrow, false)
+	check("and is one step", actions == ["Set key_tracking"], str(actions))
+	undo.undo()
+	view.refresh()
 
 	# The inspector goes away while a slider is held: the step is still made.
 	actions.clear()
@@ -326,13 +366,22 @@ func check_view() -> void:
 	undo.undo()
 	view.refresh()
 
+	var first_menu: PopupMenu = card.menu.get_popup()
+	var last_menu: PopupMenu = view.cards[-1].menu.get_popup()
+	check("no move past the ends", first_menu.is_item_disabled(first_menu.get_item_index(Card.MOVE_UP))
+			and not first_menu.is_item_disabled(first_menu.get_item_index(Card.MOVE_DOWN))
+			and last_menu.is_item_disabled(last_menu.get_item_index(Card.MOVE_DOWN)))
+
 	# A narrow card keeps the arrows in the menu.
 	check("arrows on a wide card", card.up_button.visible)
+	card.down_button.grab_focus()
 	view.size.x = 250.0
 	await process_frame
 	await process_frame
 	check("none on a narrow one", not card.up_button.visible and not card.down_button.visible
 			and card.fold_button.size.x >= 170.0, str(card.fold_button.size.x))
+	check("a focused arrow hands on to the menu", root.gui_get_focus_owner() == card.menu,
+			str(root.gui_get_focus_owner()))
 	var kept_order := chain.effects.duplicate()
 	view.cards[0].menu.grab_focus()
 	view.cards[0].menu_action(Card.MOVE_DOWN)
@@ -408,6 +457,7 @@ func _initialize() -> void:
 	check_tools()
 	check_variations()
 	check_undo()
+	check_plugin()
 	check_model()
 	await check_view()
 	if failures.is_empty():

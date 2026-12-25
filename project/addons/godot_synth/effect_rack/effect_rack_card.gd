@@ -341,12 +341,23 @@ func _hold(name: String) -> void:
 		_held_from = target[0].get(target[1])
 
 
+# Pressing a number's arrows leaves its text in editing, where it would take
+# Ctrl+Z for itself and later write what it still shows.
+func _end_editing(spin: SpinBox) -> void:
+	var line := spin.get_line_edit()
+	if line.is_editing():
+		line.text = str(spin.value) # Ending the editing submits the text
+		line.unedit()
+
+
 # gone: the card is leaving, so the step is made when that is over.
 func _release(gone: bool = false) -> void:
 	if _held == "":
 		return
 	var name := _held
 	_held = ""
+	if not gone and controls[name].has("spin"):
+		_end_editing(controls[name].spin)
 	var target := _target(name)
 	var value: Variant = target[0].get(target[1])
 	if value == _held_from:

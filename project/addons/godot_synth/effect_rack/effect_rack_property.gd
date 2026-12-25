@@ -34,4 +34,3 @@ func _update_property() -> void:
 
 func _set_read_only(value: bool) -> void:
 	_view.read_only = value
-
