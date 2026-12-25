@@ -1062,8 +1062,10 @@ func judge(quant: String = "beat", time_usec: int = -1) -> float:
 
 ## The notes of the catalog instrument [param instrument] that will be heard within the next
 ## [param cycles] cycles (at most MAX_UPCOMING_CYCLES), for showing them before they sound.
+## [param instrument] "" asks for every instrument at once, silent ones included; the notes then
+## come in no particular order.
 ##
-## Returns {"notes": an Array of {"cycle", "note", "velocity"} in the order they are heard,
+## Returns {"notes": an Array of {"cycle", "note", "velocity", "instrument"} in the order they are heard,
 ## "until_cycle": the cycle up to which this answer is complete}. Compare "cycle" with
 ## [method get_heard_cycle]. The notes are those that then sound, random choices included.
 ## "until_cycle" is short of what was asked while a state switch is waiting (it stops where the
@@ -1078,7 +1080,7 @@ func get_upcoming_notes(instrument: String, cycles: float = 2.0) -> Dictionary:
 	var out := {"notes": notes, "until_cycle": 0.0}
 	if not _playing or not is_instance_valid(transport) or not is_finite(cycles):
 		return out
-	if not catalog.has_instrument(instrument):
+	if instrument != "" and not catalog.has_instrument(instrument):
 		_one_shots.warn_once("unknown instrument '%s'" % instrument)
 		return out
 	var end := get_heard_cycle() + clampf(cycles, 0.0, MAX_UPCOMING_CYCLES)
