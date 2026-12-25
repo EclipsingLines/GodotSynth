@@ -632,6 +632,8 @@ var cue: CueFile = load("res://music/forest.cue")
 $CuePlayer.load_source(cue.source)
 ```
 
+**Rendering to files.** `tools/cue_render.gd` renders a cue to WAV and MIDI, to [one WAV per instrument](adaptive-music.md#stems-one-file-per-instrument) (`--stems`) and to [a seamless loop of one state](adaptive-music.md#loops-a-state-as-a-wav-that-repeats) (`--loop`).
+
 **Errors in the editor.** With the Godot Synth plugin enabled, a `.cue` that is added or saved with errors is reported as a warning in the Output panel, one line per error: `res://music/forest.cue:3:6: E_UNKNOWN_INSTRUMENT: unknown instrument 'gong'`. The editor notices outside changes when its window regains focus. A file with errors still loads as a `CueFile`; `CuePlayer` refuses to play it and returns the diagnostics.
 
 **Exporting.** With the default export mode, "Export all resources in the project", `.cue` files are included without an include filter. The source text is what ends up in the game, so `FileAccess` and `load_cue` work on the same `res://` paths as in the editor. In the "selected scenes" and "selected resources" modes:

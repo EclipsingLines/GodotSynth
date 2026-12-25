@@ -29,6 +29,9 @@ class State:
 	var result: Dictionary = {}
 	var wav: AudioStreamWAV
 	var roles: Dictionary = {}
+	## The text and the scenario the picture was made from, for the stems.
+	var source: String = ""
+	var scenario: Dictionary = {}
 	## What the picture was made from, "" while there is none.
 	var rendered: String = ""
 	var error: String = ""
@@ -50,6 +53,14 @@ var event_button: MenuButton
 var copy_button: Button
 var reset_button: Button
 var export_button: Button
+var stems_button: Button
+var loop_button: Button
+var stems_dialog: FileDialog
+var loop_dialog: ConfirmationDialog
+var loop_state_box: OptionButton
+var loop_bars_box: SpinBox
+var loop_params_box: GridContainer
+var loop_file_dialog: FileDialog
 var volume_slider: HSlider
 var status_label: Label
 var summary_box: VBoxContainer
@@ -105,6 +116,10 @@ func _init(cue_panel: PanelScript, audition: AuditionScript = null) -> void:
 	copy_button = _button(bar, "Copy scenario", copy_scenario,
 			"Copy the length and events as the JSON that tools/cue_render.gd takes with --scenario.")
 	export_button = _button(bar, "Export WAV...", _ask_export, "Write the preview to a WAV file and measure its loudness.")
+	stems_button = _button(bar, "Export stems...", _ask_stems,
+			"Write the preview as one WAV per instrument, all of one length, into a folder.")
+	loop_button = _button(bar, "Export loop...", _ask_loop,
+			"Write one state as a WAV that loops without a gap, its tail folded onto its start.")
 	volume_slider = HSlider.new()
 	volume_slider.custom_minimum_size.x = 70.0
 	volume_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -214,6 +229,8 @@ func preview() -> void:
 			if not catalog.role(name).is_empty():
 				_state.roles[name] = catalog.role(name)
 	job.set_meta("rendered", _key(source, scenario))
+	job.set_meta("source", source)
+	job.set_meta("scenario", scenario)
 	if _rendering != null and _rendering != _state:
 		_rendering.render_error = "Its render gave way to another tab's: press Preview again."
 	_rendering = _state
@@ -366,6 +383,53 @@ func export_wav(path: String) -> void:
 	job.roles = _state.roles
 	_exporting = true
 	_note = "Writing %s and measuring it..." % path
+	_export.request(job)
+	set_process(true)
+	_refresh()
+
+
+## Writes the preview as stems, <cue>_<instrument>.wav, into `dir`.
+func export_stems(dir: String) -> void:
+	if _state == null or _state.wav == null or _exporting:
+		return
+	var job := TaskScript.Stems.new()
+	job.source = _state.source
+	job.scenario = _state.scenario
+	job.catalog = _ready_catalog(_state.source)
+	job.dir = dir
+	job.prefix = _entry.doc.path.get_file().get_basename()
+	_start_export(job, "Writing stems into %s..." % dir)
+
+
+## Writes `bars` bars of a state of the tab's text as a loop to `path`.
+func export_loop(path: String, state_name: String, bars: int, params: Dictionary = {}) -> void:
+	if _state == null or _exporting:
+		return
+	if path.get_extension().to_lower() != "wav":
+		path += ".wav"
+	var source := _entry.editor.get_text()
+	if not _compile(source, CatalogScript.load_project()):
+		_refresh()
+		return
+	var job := TaskScript.Loop.new()
+	job.source = source
+	job.options = {"state": state_name, "bars": bars, "params": params}
+	job.catalog = _ready_catalog(source)
+	job.path = path
+	_start_export(job, "Writing the loop %s..." % path)
+
+
+# A catalog whose sounds are made here, for a render on the worker thread.
+func _ready_catalog(source: String) -> CueCatalog:
+	var made := TimelineCatalogScript.new()
+	made.prepare(CatalogScript.load_project(), ScanScript.instruments(ParserScript.parse(source)["ast"]))
+	return made
+
+
+func _start_export(job: TaskScript.Job, note: String) -> void:
+	job.set_meta("state", _state)
+	_exporting = true
+	_note = note
 	_export.request(job)
 	set_process(true)
 	_refresh()
@@ -555,6 +619,8 @@ func _on_rendered(job: TaskScript.Job) -> void:
 		state.result = done.result
 		state.wav = done.wav
 		state.rendered = done.get_meta("rendered")
+		state.source = done.get_meta("source")
+		state.scenario = done.get_meta("scenario")
 	if state == _state:
 		# Zoom, scroll and playhead stay where the user has them.
 		stop()
@@ -563,9 +629,15 @@ func _on_rendered(job: TaskScript.Job) -> void:
 
 
 func _on_exported(job: TaskScript.Job) -> void:
-	var done := job as TaskScript.Export
-	var state: State = done.get_meta("state")
+	var state: State = job.get_meta("state")
 	_exporting = false
+	if job is TaskScript.Stems:
+		_on_stems(job as TaskScript.Stems, state)
+		return
+	if job is TaskScript.Loop:
+		_on_loop(job as TaskScript.Loop, state)
+		return
+	var done := job as TaskScript.Export
 	if done.error != OK:
 		_note = "Cannot write %s: %s" % [done.path, error_string(done.error)]
 	else:
@@ -575,6 +647,38 @@ func _on_exported(job: TaskScript.Job) -> void:
 			_note = "Written: " + done.path
 			_show_summary()
 	_refresh()
+
+
+func _on_stems(done: TaskScript.Stems, state: State) -> void:
+	if done.saved["error"] != "":
+		_note = "No stems: " + String(done.saved["error"])
+	else:
+		var lines := PackedStringArray(["%d stems written to %s" % [done.saved["files"].size(), done.dir]])
+		for path: String in done.saved["files"]:
+			var peak: float = done.saved["clipped"].get(path, 0.0)
+			lines.append(path.get_file() + ("" if peak == 0.0 else ": CLIPPED, peak %.2f of full scale" % peak))
+		if not (done.saved["silent"] as Array).is_empty():
+			lines.append("Silent, so not written: " + ", ".join(PackedStringArray(done.saved["silent"])))
+		_tell(state, "\n".join(lines), "Stems written: " + done.dir)
+	_refresh()
+
+
+func _on_loop(done: TaskScript.Loop, state: State) -> void:
+	if done.error != "":
+		_note = "No loop: " + done.error
+	else:
+		var lines := PackedStringArray(["%s: %d bars of %s as a loop, %d frames" % [done.path,
+				done.result["bars"], done.result["state"], done.result["frames"].size()]])
+		lines.append_array(PackedStringArray(RendererScript.loop_notes(done.result)))
+		_tell(state, "\n".join(lines), "Loop written: " + done.path)
+	_refresh()
+
+
+func _tell(state: State, summary: String, note: String) -> void:
+	state.summary = summary
+	if state == _state:
+		_note = note
+		_show_summary()
 
 
 func _on_finished() -> void:
@@ -600,6 +704,8 @@ func _refresh() -> void:
 	play_button.disabled = not made
 	stop_button.disabled = not speaker.playing
 	export_button.disabled = not made or _exporting
+	stems_button.disabled = not made or _exporting
+	loop_button.disabled = not has or _exporting
 
 	var message := "Open a cue file."
 	var color := ""
@@ -742,6 +848,100 @@ func _ask_export() -> void:
 		add_child(file_dialog)
 	file_dialog.current_file = _entry.doc.path.get_file().get_basename() + ".wav"
 	file_dialog.popup_centered_ratio(0.6)
+
+
+func _ask_stems() -> void:
+	if stems_dialog == null:
+		stems_dialog = FileDialog.new()
+		stems_dialog.access = FileDialog.ACCESS_FILESYSTEM
+		stems_dialog.file_mode = FileDialog.FILE_MODE_OPEN_DIR
+		stems_dialog.title = "Export stems into a folder"
+		stems_dialog.current_dir = ProjectSettings.globalize_path("res://")
+		stems_dialog.dir_selected.connect(export_stems)
+		add_child(stems_dialog)
+	stems_dialog.popup_centered_ratio(0.6)
+
+
+func _ask_loop() -> void:
+	if _state == null:
+		return
+	if not _compile(_entry.editor.get_text(), CatalogScript.load_project()) \
+			or (_state.compiled.get("states", {}) as Dictionary).is_empty():
+		_refresh()
+		return
+	if loop_dialog == null:
+		_make_loop_dialog()
+	loop_state_box.clear()
+	for name: String in _state.compiled["states"]:
+		loop_state_box.add_item(name)
+	for child: Node in loop_params_box.get_children():
+		loop_params_box.remove_child(child)
+		child.queue_free()
+	for name: String in _state.compiled["params"]:
+		var param: Dictionary = _state.compiled["params"][name]
+		var label := Label.new()
+		label.text = name
+		loop_params_box.add_child(label)
+		var box := SpinBox.new()
+		box.step = 0.01
+		box.min_value = param["lo"]
+		box.max_value = param["hi"]
+		box.value = param["default"]
+		box.set_meta("param", name)
+		loop_params_box.add_child(box)
+	loop_dialog.popup_centered()
+
+
+func _make_loop_dialog() -> void:
+	loop_dialog = ConfirmationDialog.new()
+	loop_dialog.title = "Export a loop"
+	loop_dialog.ok_button_text = "Choose file..."
+	var rows := VBoxContainer.new()
+	loop_dialog.add_child(rows)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	rows.add_child(grid)
+	for text: String in ["State", "Bars"]:
+		var label := Label.new()
+		label.text = text
+		grid.add_child(label)
+		if text == "State":
+			loop_state_box = OptionButton.new()
+			grid.add_child(loop_state_box)
+		else:
+			loop_bars_box = SpinBox.new()
+			loop_bars_box.min_value = 1
+			loop_bars_box.max_value = ModelScript.SCENARIO_MAX_BARS
+			loop_bars_box.value = 4
+			grid.add_child(loop_bars_box)
+	loop_params_box = GridContainer.new()
+	loop_params_box.columns = 2
+	rows.add_child(loop_params_box)
+	loop_dialog.confirmed.connect(_ask_loop_file)
+	add_child(loop_dialog)
+
+
+func _ask_loop_file() -> void:
+	if loop_file_dialog == null:
+		loop_file_dialog = FileDialog.new()
+		loop_file_dialog.access = FileDialog.ACCESS_FILESYSTEM
+		loop_file_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+		loop_file_dialog.filters = PackedStringArray(["*.wav ; WAV files"])
+		loop_file_dialog.title = "Export a loop"
+		loop_file_dialog.current_dir = ProjectSettings.globalize_path("res://")
+		loop_file_dialog.file_selected.connect(_on_loop_file)
+		add_child(loop_file_dialog)
+	loop_file_dialog.current_file = "%s_%s_loop.wav" % [_entry.doc.path.get_file().get_basename(),
+			loop_state_box.get_item_text(loop_state_box.selected)]
+	loop_file_dialog.popup_centered_ratio(0.6)
+
+
+func _on_loop_file(path: String) -> void:
+	var params: Dictionary = {}
+	for child: Node in loop_params_box.get_children():
+		if child is SpinBox:
+			params[child.get_meta("param")] = (child as SpinBox).value
+	export_loop(path, loop_state_box.get_item_text(loop_state_box.selected), int(loop_bars_box.value), params)
 
 
 # Hidden, there is nothing to stop the sound with. Deferred: moving the dock hides it for a moment.

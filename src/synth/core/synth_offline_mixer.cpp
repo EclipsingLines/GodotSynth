@@ -23,6 +23,7 @@ void SynthOfflineMixer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("schedule_gain_ramp", "track", "gain", "frame", "ramp_frames", "stage"), &SynthOfflineMixer::schedule_gain_ramp, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("schedule_tempo", "bpm", "frame", "beat"), &SynthOfflineMixer::schedule_tempo);
 	ClassDB::bind_method(D_METHOD("render", "frames"), &SynthOfflineMixer::render);
+	ClassDB::bind_method(D_METHOD("render_stems", "frames"), &SynthOfflineMixer::render_stems);
 	ClassDB::bind_method(D_METHOD("get_mixed_frames"), &SynthOfflineMixer::get_mixed_frames);
 	ClassDB::bind_method(D_METHOD("get_track_count"), &SynthOfflineMixer::get_track_count);
 	ClassDB::bind_method(D_METHOD("get_late_event_count"), &SynthOfflineMixer::get_late_event_count);
@@ -294,15 +295,14 @@ void SynthOfflineMixer::push_due_events(Track &r_track, int64_t p_until_frame) {
 	}
 }
 
-PackedVector2Array SynthOfflineMixer::render(int p_frames) {
-	PackedVector2Array output;
-	ERR_FAIL_COND_V_MSG(sample_rate <= 0, output, "SynthOfflineMixer: init() must be called before render().");
-	ERR_FAIL_COND_V_MSG(p_frames < 0 || p_frames > (1 << 26), output, "SynthOfflineMixer: invalid frame count.");
-	ERR_FAIL_COND_V_MSG(tracks.empty(), output, "SynthOfflineMixer: no tracks to render.");
-	if (p_frames == 0) {
-		return output;
-	}
+bool SynthOfflineMixer::can_render(int p_frames) const {
+	ERR_FAIL_COND_V_MSG(sample_rate <= 0, false, "SynthOfflineMixer: init() must be called before render().");
+	ERR_FAIL_COND_V_MSG(p_frames < 0 || p_frames > (1 << 26), false, "SynthOfflineMixer: invalid frame count.");
+	ERR_FAIL_COND_V_MSG(tracks.empty(), false, "SynthOfflineMixer: no tracks to render.");
+	return true;
+}
 
+void SynthOfflineMixer::mix(int p_frames, Vector2 *const *p_outputs, size_t p_output_count) {
 	for (Track &track : tracks) {
 		if (track.queue_head > 0) {
 			track.queue.erase(track.queue.begin(), track.queue.begin() + track.queue_head);
@@ -315,19 +315,15 @@ PackedVector2Array SynthOfflineMixer::render(int p_frames) {
 		});
 	}
 
-	output.resize(p_frames);
-	Vector2 *dst = output.ptrw();
-	for (int i = 0; i < p_frames; i++) {
-		dst[i] = Vector2();
-	}
-
 	int done = 0;
 	while (done < p_frames) {
 		const int64_t position = mixed_frames + done;
 		const int slice = MIN(SynthAudioStreamPlayback::MIX_CHUNK - (int)(position % SynthAudioStreamPlayback::MIX_CHUNK), p_frames - done);
 		const int64_t slice_end = position + slice;
 
-		for (Track &track : tracks) {
+		for (size_t t = 0; t < tracks.size(); t++) {
+			Track &track = tracks[t];
+			Vector2 *dst = p_outputs[p_output_count == 1 ? 0 : t];
 			push_due_events(track, slice_end);
 			PackedVector2Array part = track.playback->render_offline(slice);
 			const int count = MIN(slice, (int)part.size());
@@ -339,7 +335,43 @@ PackedVector2Array SynthOfflineMixer::render(int p_frames) {
 	}
 
 	mixed_frames += p_frames;
+}
+
+PackedVector2Array SynthOfflineMixer::render(int p_frames) {
+	PackedVector2Array output;
+	if (!can_render(p_frames) || p_frames == 0) {
+		return output;
+	}
+	output.resize(p_frames);
+	output.fill(Vector2());
+	Vector2 *dst = output.ptrw();
+	mix(p_frames, &dst, 1);
 	return output;
+}
+
+TypedArray<PackedVector2Array> SynthOfflineMixer::render_stems(int p_frames) {
+	TypedArray<PackedVector2Array> stems;
+	if (!can_render(p_frames)) {
+		return stems;
+	}
+	// 8 bytes per frame and track.
+	ERR_FAIL_COND_V_MSG((int64_t)p_frames * (int64_t)tracks.size() > (1 << 26), stems,
+			"SynthOfflineMixer: render_stems() of more than 2^26 frames over all tracks; render in smaller pieces.");
+
+	std::vector<PackedVector2Array> outputs(tracks.size());
+	std::vector<Vector2 *> pointers(tracks.size(), nullptr);
+	for (size_t t = 0; t < tracks.size(); t++) {
+		outputs[t].resize(p_frames);
+		outputs[t].fill(Vector2());
+		pointers[t] = outputs[t].ptrw();
+	}
+	if (p_frames > 0) {
+		mix(p_frames, pointers.data(), pointers.size());
+	}
+	for (const PackedVector2Array &output : outputs) {
+		stems.push_back(output);
+	}
+	return stems;
 }
 
 int64_t SynthOfflineMixer::get_mixed_frames() const {

@@ -75,6 +75,13 @@
 				Renders the next [param frames] frames and returns the sum of the tracks (x left, y right). Each track goes through its headroom, its gain ramp and its clip stage like an [AudioSynthPlayer]; the sum is not limited.
 			</description>
 		</method>
+		<method name="render_stems">
+			<return type="PackedVector2Array[]" />
+			<param index="0" name="frames" type="int" />
+			<description>
+				As [method render], but returns one array per track, in the order of [method add_track]: what each track adds to the mix, its master effects included. Added up in that order they are exactly what [method render] returns. Takes the place of [method render] for those frames. [param frames] times the number of tracks may be at most 2^26; render longer music in pieces of a whole number of 512 frames.
+			</description>
+		</method>
 		<method name="schedule_gain_ramp">
 			<return type="bool" />
 			<param index="0" name="track" type="int" />

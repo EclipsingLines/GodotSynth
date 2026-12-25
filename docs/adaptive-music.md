@@ -104,6 +104,65 @@ The **Cue** dock plays the open tab, so you can hear a cue without running a sce
 godot --headless --path project -s ../tools/cue_render.gd -- res://addons/godot_synth/cue/demo/forest_demo.cue --scenario scenario.json --out forest.wav
 ```
 
+### Stems: one file per instrument
+
+**Export stems...** in the timeline (or `--stems <folder>` on the command line) writes the preview as one WAV per instrument, `<cue>_<instrument>.wav`, to mix in a DAW. All files have the same length and start together. An instrument that plays in several states has one file.
+
+```
+godot --headless --path project -s ../tools/cue_render.gd -- res://addons/godot_synth/cue/demo/forest_demo.cue --stems res://forest_stems
+```
+
+- Each stem holds its instrument's effects, level, fades and ducking, so the stems added up are the mix. The files are 16-bit, so the sum differs from the mix file by rounding.
+- A file is clipped on its own. A stem above full scale is listed with its peak under `clipped`; turn that instrument down and export again.
+- An instrument that never sounds gets no file and is listed under `silent`. Silent markers have no sound and no stem.
+
+To fade instruments in a game, put the stems into an `AudioStreamSynchronized`, which keeps them together:
+
+```gdscript
+var stream := AudioStreamSynchronized.new()
+var files := DirAccess.get_files_at("res://forest_stems")
+var names: Array[String] = []
+for file: String in files:
+	if file.ends_with(".wav"):
+		names.append(file)
+stream.stream_count = names.size()
+for i: int in names.size():
+	stream.set_sync_stream(i, AudioStreamWAV.load_from_file("res://forest_stems/" + names[i]))
+var music := AudioStreamPlayer.new()
+music.stream = stream
+add_child(music)
+music.play()
+stream.set_sync_stream_volume(0, -12.0)
+```
+
+`load_from_file` reads the files as they are on disk, which suits a tool or a test. In an exported game, `load()` the imported streams instead.
+
+### Loops: a state as a WAV that repeats
+
+Where a platform is too slow to synthesize live, export a state as a loop: **Export loop...** in the timeline (state, bars and params), or:
+
+```
+godot --headless --path project -s ../tools/cue_render.gd -- res://addons/godot_synth/cue/demo/forest_demo.cue --loop explore --bars 8 --out res://forest_explore.wav
+```
+
+The loop is `--bars` bars (default 4) of the state's body, without intro, outro or `when` rules. `--param danger=0.8` sets a param, which also decides the layers. What still rings after the last bar (releases, delays, reverb) is added onto the start, so the end leads into the beginning. With `--stems` you get one loop per instrument, `<cue>_<state>_<instrument>.wav`, all of one length.
+
+The file carries its loop (a `smpl` chunk), and Godot's importer reads it with **Loop Mode: Detect From WAV**, the default. Play it like any stream:
+
+```gdscript
+var music := AudioStreamPlayer.new()
+music.stream = load("res://forest_explore.wav")
+add_child(music)
+music.play()
+```
+
+- The file has one frame more than the loop: a copy of the first, on which Godot's loop end sits. Cut it off if you lay the file end to end in a DAW.
+- Godot's import may compress the sound. For an exact seam set **Compress > Mode** to **PCM (Uncompressed)** in the Import dock.
+- The result line says `repeats: false` when the notes of the next pass differ (a `<a b c>` longer than the loop, `degradeBy`, a slow signal), and `repeat_bars` gives the shortest length that does repeat, up to 64 bars. Only the notes are checked: a free-running LFO or noise inside a sound is not.
+- Effects add up exactly. A compressor, ducking, the soft clip and voice stealing do not, so with them the start of the loop is close to a later pass of the music, but not the same.
+- If the tempo gives the bars no whole number of frames, the length is rounded to the nearest frame once, and the output says so.
+- A sound that has not died 30 s after the last bar is cut off there, and the output says so.
+
 ## 2. Change state
 
 ```gdscript

@@ -528,6 +528,25 @@ func test_panel() -> void:
 	check("the WAV holds every frame of the render", wav != null and wav.data == expected,
 			"%d of %d bytes" % [0 if wav == null else wav.data.size(), expected.size()])
 
+	timeline.export_stems(DIR + "/stems")
+	await rendered()
+	await frames(2)
+	var stem_files := DirAccess.get_files_at(DIR + "/stems")
+	check("Export stems writes a file per instrument", not stem_files.is_empty() and timeline.summary_text.text.contains("stems written"),
+			"%s: %s" % [stem_files, timeline.status_label.text])
+	if not stem_files.is_empty():
+		var stem := AudioStreamWAV.load_from_file(DIR + "/stems/" + stem_files[0])
+		check("a stem is as long as the preview", stem.data.size() == expected.size(), str(stem.data.size()))
+	timeline._ask_loop()
+	check("the loop dialog offers the states", timeline.loop_state_box.item_count > 0)
+	timeline.loop_dialog.hide()
+	timeline.export_loop(DIR + "/loop", timeline.loop_state_box.get_item_text(0), 2)
+	await rendered()
+	await frames(2)
+	var loop := AudioStreamWAV.load_from_file(DIR + "/loop.wav")
+	check("Export loop writes a looping WAV", loop != null and loop.loop_mode == AudioStreamWAV.LOOP_FORWARD
+			and loop.loop_end > 0 and timeline.summary_text.text.contains("as a loop"), timeline.status_label.text)
+
 	var other := open_cue("b", BAD)
 	await frames(2)
 	check("another tab has its own picture", timeline.model().is_empty() and not timeline.summary_box.visible)
