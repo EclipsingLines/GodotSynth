@@ -8,6 +8,7 @@ extends RefCounted
 
 const WINDOW_CYCLES: float = 1.0 / 32.0
 const MAX_FRAMES: int = 1 << 24
+const MIX_PIECE: int = 1 << 14
 
 const ParserScript = preload("res://addons/godot_synth/cue/cue_parser.gd")
 const ValidatorScript = preload("res://addons/godot_synth/cue/cue_validator.gd")
@@ -205,7 +206,8 @@ static func validate_scenario(scenario: Dictionary, compiled: Dictionary) -> Dic
 ##   beats: int                beats in a cycle (one bar); 0 on failure
 ##   start_cycle: float        the cue's cycle the render starts on, 0 without "from"; the cycles
 ##                             and frames of the rest of the result count from there
-static func render(source: String, scenario: Dictionary, catalog: CueCatalog) -> Dictionary:
+## `cancelled`, when given, is asked now and then; once it says true the render stops and fails.
+static func render(source: String, scenario: Dictionary, catalog: CueCatalog, cancelled := Callable()) -> Dictionary:
 	var parsed: Dictionary = ParserScript.parse(source)
 	if not bool(parsed.get("ok", false)):
 		return _failure(parsed.get("diagnostics", []))
@@ -327,6 +329,9 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog) ->
 	for k: int in range(n_windows):
 		var from_c: float = start_cycle + float(k) * WINDOW_CYCLES
 		var to_c: float = start_cycle + minf(float(k + 1) * WINDOW_CYCLES, duration)
+		if cancelled.is_valid() and cancelled.call():
+			transport.free()
+			return _failure(diagnostics)
 		while next_event < events.size() and start_cycle + float(events[next_event]["at"]) < to_c:
 			var event: Dictionary = events[next_event]
 			match String(event["kind"]):
@@ -353,7 +358,10 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog) ->
 				mixer.schedule_tempo(bpm, int(segment["start_frame"]), float(segment["start_cycle"]) * beats)
 	if not scenario.has("tail_sec"):
 		total_frames = mini(MAX_FRAMES, maxi(total_frames, _envelope_end(recording.events, sample_rate)))
-	var frames: PackedVector2Array = mixer.render(total_frames)
+	var frames := _mix(mixer, total_frames, cancelled)
+	if cancelled.is_valid() and cancelled.call():
+		transport.free()
+		return _failure(diagnostics)
 	var log: Array[Dictionary] = conductor.get_log()
 	var sections: Array = _build_sections(compiled, log, start_cycle, from.get("state", ""), start_cycle + duration, total_frames, transport)
 	var tempo_map: Array[Dictionary] = transport.get_segments()
@@ -383,6 +391,18 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog) ->
 		"beats": int(beats),
 		"start_cycle": start_cycle,
 	}
+
+# In pieces, to look at `cancelled` between them. Whole mix chunks, so that the samples are those
+# of one call. A cue with nothing to hear has no track to mix.
+static func _mix(mixer: SynthOfflineMixer, total: int, cancelled: Callable) -> PackedVector2Array:
+	if mixer.get_track_count() == 0:
+		return PackedVector2Array()
+	if not cancelled.is_valid():
+		return mixer.render(total)
+	var frames := PackedVector2Array()
+	while frames.size() < total and not cancelled.call():
+		frames.append_array(mixer.render(mini(MIX_PIECE, total - frames.size())))
+	return frames
 
 # The frame by which the notes are over whose release or ringing decay the cue has lengthened, so
 # that the default tail does not cut them. 0 when the cue sets neither. A release starts when the
