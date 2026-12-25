@@ -243,6 +243,10 @@ Ref<AudioStreamGeneratorEngine> SynthSampleConfiguration::create_engine() const 
 		settings.file_loop_end = sample->get_loop_end();
 	}
 
+	if (granular && data) {
+		data->prepare_coarse(SampleData::coarse_level(settings.file_rate));
+	}
+
 	Ref<SynthSampleEngine> engine = memnew(SynthSampleEngine);
 	engine->set_settings(settings);
 	engine->set_mod_update_rate(get_mod_update_rate());

@@ -24,12 +24,19 @@ constexpr float WINDOW_FLOOR = 0.25f;
 constexpr double MIN_GRAIN = 32.0; // Samples.
 // Grains this far apart in the file (seconds) count as unrelated.
 constexpr double ALIKE_SECONDS = 0.0005;
-// Lining up: how far from its own place a grain may move, how much of the wave
-// is compared, and how alike it must be to count as the same.
-constexpr double SEARCH_SECONDS = 0.006;
-constexpr int COMPARED = 96; // Points, COARSE frames apart.
-constexpr int COARSE = 4;
-constexpr float ALIKE = 0.5f;
+// Lining up: how far either way a grain may move from its own place, how much
+// of the wave is compared, and how alike it must be to count as the same. Both
+// spans are no longer than the grain, and the number of points is fixed, so the
+// work a second does not grow as grains get shorter.
+constexpr double SEARCH_SECONDS = 0.013; // Either way: a period of 40 Hz.
+constexpr double COMPARE_SECONDS = 0.02;
+constexpr int POINTS = 32; // Shared by the two sides of a stereo file.
+constexpr double SHORTEST_LINED = 0.001; // Seconds: below it, no lining up.
+// Where the means of frames have lost most of the wave, its content is high and
+// its periods are short: it is compared frame by frame over a short way.
+constexpr float LOST = 0.5f;
+constexpr double FINE_SECONDS = 0.0015;
+constexpr float ALIKE = 0.6f;
 constexpr double END_SECONDS = 0.003; // The fade when the playhead leaves the file.
 constexpr double EDGE_SECONDS = 0.001; // Of a grain at an end of the file that is not zero.
 constexpr double MAX_RATE = 4096.0;
@@ -61,7 +68,17 @@ bool SynthSampleEngine::is_stereo() const {
 }
 
 bool SynthSampleEngine::speed_is_modulated() const {
-	return params[SAMPLE_SPEED] && params[SAMPLE_SPEED]->get_mod_source_ptr() != nullptr;
+	const ModulatedParameter *speed = params[SAMPLE_SPEED];
+	return speed && speed->get_mod_source_ptr() != nullptr && speed->get_mod_amount() != 0.0f;
+}
+
+float SynthSampleEngine::fixed_speed() const {
+	const ModulatedParameter *speed = params[SAMPLE_SPEED];
+	if (!speed) {
+		return 1.0f;
+	}
+	// A source with no amount still says what the value is.
+	return speed->get_mod_source_ptr() ? speed->get_value_for(0.0f) : speed->get_base_value();
 }
 
 bool SynthSampleEngine::plays_once() const {
@@ -69,7 +86,7 @@ bool SynthSampleEngine::plays_once() const {
 		return settings.one_shot;
 	}
 	// A frozen or modulated playhead may never arrive: then note-off counts.
-	return !speed_is_modulated() && !(params[SAMPLE_SPEED] && params[SAMPLE_SPEED]->get_base_value() == 0.0f);
+	return !speed_is_modulated() && fixed_speed() != 0.0f;
 }
 
 void SynthSampleEngine::start_grains(uint32_t p_seed) {
@@ -87,6 +104,7 @@ void SynthSampleEngine::start_grains(uint32_t p_seed) {
 	has_lead = false;
 	head_step = head_step_change = 0.0;
 	head_waits = false;
+	exit_level = 1.0f;
 	spread_gain = 1.0f;
 	spread_gain_step = 0.0f;
 	gain_counter = 0;
@@ -101,80 +119,172 @@ double SynthSampleEngine::loop_period() const {
 	return loop.kind == Loop::PINGPONG || loop.kind == Loop::MIRROR ? 2.0 * loop.length : loop.length;
 }
 
+int64_t SynthSampleEngine::file_frame(int64_t p_frame) const {
+	const int64_t i = frame(p_frame);
+	return settings.reverse ? settings.data->frames - 1 - i : i;
+}
+
 // Many sounds repeat themselves, a voice every few milliseconds. A grain that
 // starts in step with the one before adds to it; out of step the two would
-// cancel in part and the pitch would waver. The left side decides for both.
-double SynthSampleEngine::line_up(double p_place, bool &r_alike) const {
-	const int count = settings.data->frames;
-	const float *data = settings.data->left.data();
-	const auto at = [&](int64_t p_index) {
-		const int i = frame(p_index);
-		return data[settings.reverse ? count - 1 - i : i];
-	};
-	const int64_t from = (int64_t)lead;
-	float wanted[COMPARED];
-	float wanted_power = 0.0f;
-	for (int k = 0; k < COMPARED; k++) {
-		wanted[k] = at(from + k * COARSE);
-		wanted_power += wanted[k] * wanted[k];
+// cancel in part and the pitch would waver.
+double SynthSampleEngine::line_up(double p_place, double p_length, double p_highest, bool &r_alike) const {
+	r_alike = false;
+	if (p_length < SHORTEST_LINED * sample_rate) {
+		return p_place;
 	}
-	// How alike the wave p_offset frames on is, -1 to 1.
+	const SampleData *data = settings.data.get();
+	const int sides = data->is_stereo() ? 2 : 1;
+	const int points = POINTS / sides;
+	const double span = p_length / sample_rate * settings.file_rate; // Frames.
+	const int compared = (int)MIN(COMPARE_SECONDS * settings.file_rate, span);
+	const int64_t from = (int64_t)lead;
+	// Frames that are their own place in the file, which need no mapping.
+	const int64_t plain = settings.reverse ? -1 : (loop.kind == Loop::NONE ? data->frames - 1 : loop.last);
+	const int64_t lowest = (int64_t)std::ceil(-lead);
+	const int64_t highest = (int64_t)MIN(p_highest - lead, 1.0e15);
+
+	// The wave the last grain goes on with, at p_stride frames a point.
+	float wanted[POINTS];
+	float wanted_power = 0.0f;
+	const float *source[2] = {};
+	int shift = 0;
+	int stride = 1;
+	const auto value = [&](int p_side, int64_t p_frame) {
+		const int64_t i = p_frame >= 0 && p_frame <= plain ? p_frame : file_frame(p_frame);
+		return source[p_side][i >> shift];
+	};
+	const auto take = [&](int p_level, int p_step) {
+		shift = p_level + 1;
+		stride = MAX(p_step, 1);
+		source[0] = p_level < 0 ? data->left.data() : data->coarse_left[p_level].data();
+		if (sides == 2) {
+			source[1] = p_level < 0 ? data->right.data() : data->coarse_right[p_level].data();
+		}
+		wanted_power = 0.0f;
+		for (int c = 0; c < sides; c++) {
+			for (int k = 0; k < points; k++) {
+				const float v = value(c, from + k * (int64_t)stride);
+				wanted[c * points + k] = v;
+				wanted_power += v * v;
+			}
+		}
+	};
+	// How alike the wave p_offset frames on is, -1 to 1. Both sides together,
+	// so that opposite phases do not cancel.
 	const auto likeness = [&](int64_t p_offset) {
 		float dot = 0.0f;
 		float power = 0.0f;
-		for (int k = 0; k < COMPARED; k++) {
-			const float value = at(from + p_offset + k * COARSE);
-			dot += wanted[k] * value;
-			power += value * value;
+		for (int c = 0; c < sides; c++) {
+			for (int k = 0; k < points; k++) {
+				const float v = value(c, from + p_offset + k * (int64_t)stride);
+				dot += wanted[c * points + k] * v;
+				power += v * v;
+			}
 		}
 		return power > 1.0e-9f ? dot / std::sqrt(power * wanted_power) : 0.0f;
 	};
 
-	r_alike = false;
-	if (wanted_power < 1.0e-6f) {
-		return p_place;
-	}
 	const int64_t middle = (int64_t)std::llround(p_place - lead);
-	const int reach = (int)(SEARCH_SECONDS * settings.file_rate);
 	int64_t best = middle;
-	float best_likeness = likeness(middle);
+	float best_likeness = -2.0f;
+	const auto try_offset = [&](int64_t p_offset) {
+		if (p_offset < lowest || p_offset > highest) {
+			return;
+		}
+		const float found = likeness(p_offset);
+		if (found > best_likeness + 1.0e-4f) {
+			best_likeness = found;
+			best = p_offset;
+		}
+	};
 	// Outwards from the grain's own place, which wins a draw.
-	for (int d = COARSE; d <= reach; d += COARSE) {
-		for (const int64_t offset : { middle - d, middle + d }) {
-			const float found = likeness(offset);
-			if (found > best_likeness + 1.0e-4f) {
-				best_likeness = found;
-				best = offset;
-			}
+	const auto search = [&](int64_t p_middle, int64_t p_reach, int p_step) {
+		try_offset(p_middle);
+		for (int64_t d = p_step; d <= p_reach; d += p_step) {
+			try_offset(p_middle - d);
+			try_offset(p_middle + d);
 		}
+	};
+
+	// Closer in by halves around the best.
+	const auto refine = [&](int p_step) {
+		for (int step_left = p_step / 2; step_left >= 1; step_left /= 2) {
+			const int64_t around = best;
+			try_offset(around - step_left);
+			try_offset(around + step_left);
+		}
+	};
+
+	int level = SampleData::coarse_level(settings.file_rate);
+	if (level >= 0 && data->coarse_left[level].empty()) {
+		level = -1; // Never for an engine of a configuration.
 	}
-	const int64_t coarse = best;
-	for (int d = 1; d < COARSE; d++) {
-		for (const int64_t offset : { coarse - d, coarse + d }) {
-			const float found = likeness(offset);
-			if (found > best_likeness + 1.0e-4f) {
-				best_likeness = found;
-				best = offset;
-			}
+	const int size = 1 << (level + 1);
+	bool fine = false;
+	if (level >= 0) {
+		const int step = compared / (points * size) * size;
+		take(-1, MAX(step, size));
+		const float full = wanted_power;
+		take(level, MAX(step, size));
+		fine = wanted_power < LOST * full;
+	}
+	if (!fine) {
+		take(level, compared / (points * size) * size);
+		if (wanted_power < 1.0e-6f) {
+			return p_place;
 		}
+		// Whole means apart from the last grain, where they compare like with like.
+		const int64_t reach = (int64_t)MIN(SEARCH_SECONDS * settings.file_rate, 0.5 * span);
+		const int64_t whole = (int64_t)std::llround((double)middle / size) * size;
+		search(whole, reach / size * size, size);
+		if (level >= 0 && best_likeness > -2.0f) {
+			// Then frame by frame around the best.
+			const int64_t coarse = best;
+			take(-1, compared / points);
+			best_likeness = -2.0f;
+			try_offset(coarse);
+			refine(size);
+		}
+	} else {
+		take(-1, MIN(compared / points, 3));
+		if (wanted_power < 1.0e-6f) {
+			return p_place;
+		}
+		search(middle, (int64_t)MIN(FINE_SECONDS * settings.file_rate, 0.125 * span), 2);
+		refine(2);
+	}
+	if (best_likeness <= -2.0f) {
+		return p_place; // Nowhere to look.
 	}
 	r_alike = best_likeness > ALIKE;
-	return MAX(lead + (double)best, 0.0);
+	// Between two frames, by the parabola through the best and its neighbours:
+	// else the rounding of one grain after another would put the pitch off.
+	double between = 0.0;
+	if (best > lowest && best < highest) {
+		const float before = likeness(best - 1);
+		const float after = likeness(best + 1);
+		const float bend = before - 2.0f * best_likeness + after;
+		if (bend < -1.0e-7f) {
+			between = CLAMP(0.5f * (before - after) / bend, -0.5f, 0.5f);
+		}
+	}
+	return MAX(lead + (double)best + between, 0.0);
 }
 
-// No longer than a file that does not loop lasts at this pitch.
+// No longer than half of a file that does not loop lasts at this pitch, so that
+// there is room to line it up.
 double SynthSampleEngine::grain_length(double p_pace) const {
 	const double length = MAX((double)grain_seconds * sample_rate, MIN_GRAIN);
 	if (loop.kind != Loop::NONE) {
 		return length;
 	}
-	return MIN(length, MAX((double)settings.data->frames / MAX(p_pace, 1.0e-9), MIN_GRAIN));
+	return MIN(length, MAX(0.5 * settings.data->frames / MAX(p_pace, 1.0e-9), MIN_GRAIN));
 }
 
 // A grain that began p_age samples ago. With p_at_playhead it reads the
 // playhead's place now, so that the grains of a new note agree.
 void SynthSampleEngine::spawn_grain(int p_age, bool p_at_playhead) {
-	// Always four draws, so that a seed gives the same grains whatever is set.
+	// Always three draws, so that a seed gives the same grains whatever is set.
 	const float draw_place = next_random(random_state) * 2.0f - 1.0f;
 	const float draw_pitch = next_random(random_state) * 2.0f - 1.0f;
 	const float draw_pan = next_random(random_state) * 2.0f - 1.0f;
@@ -212,7 +322,9 @@ void SynthSampleEngine::spawn_grain(int p_age, bool p_at_playhead) {
 	double shift = 0.0;
 	if (!p_at_playhead && has_lead && spray == 0.0f && pitch_spray == 0.0f && std::fabs(place - lead) >= 1.0) {
 		bool alike = false;
-		place = line_up(place, alike);
+		// Inside the file as far as its own place is.
+		const double highest = loop.kind == Loop::NONE ? MAX(place, count - 1.0 - length * pace) : 1.0e18;
+		place = line_up(place, length, highest, alike);
 		shift = alike ? place - lead + lead_shift : 0.0;
 	} else if (has_lead && std::fabs(place - lead) < 1.0) {
 		shift = lead_shift;
@@ -312,20 +424,28 @@ bool SynthSampleEngine::next_grains(float &r_left, float &r_right) {
 			const double held_in = CLAMP(position, 0.0, end);
 			head_waits = held_in != position;
 			position = held_in;
-		} else if (head_step != 0.0) {
-			const double left = (head_step > 0.0 ? end - position : position) / std::fabs(head_step);
-			if (left < 0.0) {
-				return false;
+		} else {
+			// Full while the playhead is inside, down to 0 as it gets to the end
+			// it moves towards. No faster than that: a speed changed on a
+			// sounding note can put it outside all at once.
+			const float slew = (float)(1.0 / (END_SECONDS * sample_rate));
+			float target = 1.0f;
+			if (head_step != 0.0) {
+				const double left = (head_step > 0.0 ? end - position : position) / std::fabs(head_step);
+				target = (float)CLAMP(left / (END_SECONDS * sample_rate), 0.0, 1.0);
+				if (left < 0.0 && (samples == 0 || exit_level <= slew)) {
+					return false;
+				}
 			}
-			const double length = END_SECONDS * sample_rate;
-			if (left < length) {
-				leaving = (float)(left / length);
+			if (samples == 0) {
+				exit_level = target;
+			} else {
+				exit_level = target < exit_level ? MAX(target, exit_level - slew) : MIN(target, exit_level + slew);
 			}
+			leaving = exit_level;
 		}
-	} else if (head_step < 0.0) {
-		while (position < loop_low()) {
-			position += loop_period();
-		}
+	} else if (head_step < 0.0 && position < loop_low()) {
+		position += std::ceil((loop_low() - position) / loop_period()) * loop_period();
 	}
 
 	while (next_grain <= 0.0) {

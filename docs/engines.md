@@ -338,15 +338,16 @@ Any game value can drive them the same way: `set_parameter("speed", health)` for
 
 How grains behave:
 
-- **Lined up.** With `spray` and `pitch_spray` at 0, each new grain is moved by up to 6 ms to where its wave goes on as the one before does, so a tone or a voice keeps its pitch and level at any speed. Any spray turns this off: grains then land where chance puts them, which blurs tones (the point of a cloud) and their level varies more.
+- **Lined up.** With `spray` and `pitch_spray` at 0, each new grain is moved by up to 13 ms (never more than half its length) to where its wave goes on as the one before does, so a tone or a voice keeps its pitch. Both sides of a stereo file count. How low a tone this reaches depends on `grain_size` (measured with a sine at `speed` 0.5, within 1 dB): from 40 Hz with grains of 0.02 s or longer, from 90 Hz at 0.01 s, from 160 Hz at 0.005 s. Below that it cancels and can nearly vanish, so use long grains for low material. Any spray turns lining up off: grains then land where chance puts them, which blurs tones (the point of a cloud) and their level varies more.
 - **Level.** At speed 1 with no spray the output is the recording itself. Grains that differ add up in power, and are corrected for it, so `overlap` does not change the loudness by more than about 1.5 dB.
-- **Ends.** Without a loop a note ends when the playhead leaves the file, so speed 0.5 lasts twice as long and speed 2 half as long. Frozen it goes on until released. A modulated `speed` waits at the ends instead of ending the note. In a loop it never ends.
+- **Ends.** Without a loop a note ends when the playhead leaves the file (with a fade of 3 ms, also when a change of `speed` puts it outside all at once), so speed 0.5 lasts twice as long and speed 2 half as long. Frozen it goes on until released. A modulated `speed` waits at the ends instead of ending the note. In a loop it never ends.
 - **Backwards.** With a negative `speed` the grains themselves still run forwards, and `start` counts from the end. `reverse` mirrors the file, grains included.
-- **One-shot.** `one_shot` ignores note-off only while the playhead is sure to reach an end: with `speed` 0 or a modulated speed, note-off counts.
+- **One-shot.** `one_shot` ignores note-off only while the playhead is sure to reach an end: with `speed` 0 or a modulated speed, note-off counts. A note whose note-off was ignored and whose `speed` is then set to 0 fades out. A speed source with a `mod_amount` of 0 is no modulation.
+- **Short files.** Without a loop a grain is no longer than half of what the file lasts at the note's pitch.
 - **Per grain.** `grain_size`, `overlap`, `position` and the three random settings are read as a grain starts; a sounding grain finishes as it began, but follows the note's pitch, so glides are smooth.
 - **Voices.** A mono file makes stereo voices only if `grain_spread` is above 0 or modulated when the voices are made. To move it from 0 later, set a small value such as 0.01 to begin with.
 - **Repeats.** A `seed` note control repeats a note sample for sample. Offline renders of the same sound are the same every time.
-- **Cost.** About 3.5 times a plain sample voice at `overlap` 4, and 6 times at 8, lined up; 2.5 and 4 times with spray (debug build, 16 voices).
+- **Cost.** More `overlap` and shorter `grain_size` cost more, and so does lining up, most with short grains. 16 voices of a mono file at `speed` 0.5, as a share of real time on average over blocks of 512 frames (debug build, one 4-core machine): a plain voice about 2 %; lined up at `overlap` 4, 6 to 7 %; at `overlap` 8, 9 % with the default grains and 12 to 17 % with grains of 0.005 s, where single blocks reached 50 % on a busy machine. With spray and default grains, about 9 % at `overlap` 8. A stereo file costs about the same.
 
 ### An instrument from a sound effect
 

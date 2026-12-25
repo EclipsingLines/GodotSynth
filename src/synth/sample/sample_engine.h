@@ -124,6 +124,11 @@ private:
 	bool wide = false;
 	double head_step = 0.0, head_step_change = 0.0; // Of the playhead, frames a sample.
 	bool head_waits = false; // A modulated speed has run into an end of the file.
+	float exit_level = 1.0f; // Falls to 0 once the playhead has left the file.
+	// A one_shot whose note-off has been ignored and that then stopped moving:
+	// it is faded out. Samples left and in all, 0 while not.
+	int stop_left = 0, stop_length = 0;
+	bool note_off_ignored = false;
 	// The level correction for grains that are not copies of each other.
 	float spread_gain = 1.0f, spread_gain_step = 0.0f;
 	int gain_counter = 0;
@@ -137,6 +142,8 @@ private:
 
 	static void build_window();
 	bool speed_is_modulated() const;
+	// The speed where no modulation moves it.
+	float fixed_speed() const;
 	// Whether the playhead is sure to get to an end of the file.
 	bool plays_once() const;
 	void start_grains(uint32_t p_seed);
@@ -145,8 +152,11 @@ private:
 	// In samples, for a grain that reads p_pace frames a sample.
 	double grain_length(double p_pace) const;
 	void spawn_grain(int p_age, bool p_at_playhead);
-	// The place near p_place whose wave goes on as the last grain's does.
-	double line_up(double p_place, bool &r_alike) const;
+	// The place near p_place whose wave goes on as the last grain's does, from
+	// 0 to p_highest. p_length: the grain's, in samples.
+	double line_up(double p_place, double p_length, double p_highest, bool &r_alike) const;
+	// The frame of the file heard as the p_frame-th.
+	int64_t file_frame(int64_t p_frame) const;
 	float window(const Grain &p_grain) const;
 	float grain_read(const float *p_data, double p_position) const;
 	float coherence_gain() const;

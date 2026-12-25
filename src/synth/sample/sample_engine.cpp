@@ -183,7 +183,7 @@ float SynthSampleEngine::read_parameter(SampleParam p_index, const Ref<SynthNote
 }
 
 const Ref<SynthNoteContext> &SynthSampleEngine::seen_by_parameters(const Ref<SynthNoteContext> &p_context) {
-	if (!plays_once()) {
+	if (!plays_once() && stop_left == 0) {
 		return p_context;
 	}
 	held->follow_held(*p_context.ptr());
@@ -204,6 +204,8 @@ void SynthSampleEngine::start_note(SynthNoteContext *p_context) {
 	was_note_on = false;
 	fresh = true;
 	sounding = true;
+	stop_left = stop_length = 0;
+	note_off_ignored = false;
 
 	// Nothing here is random, but random modulation sources are: a "seed"
 	// control repeats them, whatever voice plays the note.
@@ -386,7 +388,13 @@ void SynthSampleEngine::render_sides(float *left, float *right, int frames, cons
 	// A one-shot goes on after its note-off, for as long as the file is.
 	const bool once = plays_once();
 	if (settings.one_shot) {
-		ctx->rings_on = once && sounding && !ending.is_ended() && settings.data;
+		// The note-off that was ignored counts now. The envelope may be long
+		// past its release, so the engine fades by itself.
+		if (!once && note_off_ignored && stop_left == 0) {
+			stop_left = stop_length = MAX((int)(NoteEnding::FADE_SECONDS * sample_rate), 1);
+		}
+		note_off_ignored = once && sounding && !ctx->get_is_note_on();
+		ctx->rings_on = (once || stop_left > 0) && sounding && !ending.is_ended() && settings.data;
 		if (ctx->rings_on) {
 			ctx->set_has_active_tail(true);
 		}
@@ -431,11 +439,20 @@ void SynthSampleEngine::render_sides(float *left, float *right, int frames, cons
 			}
 			counter--;
 			if (!ending.is_ended()) {
-				const float gain = ending.next_gain(once ? held.ptr() : ctx);
+				float gain = ending.next_gain(once || stop_left > 0 ? held.ptr() : ctx);
+				bool over = false;
+				if (stop_left > 0) {
+					gain *= (float)stop_left / (float)stop_length;
+					over = --stop_left == 0;
+				}
 				if (!ending.is_ended() && next_frame(l, r)) {
 					l *= gain;
 					r *= gain;
 					samples++;
+					if (over) {
+						ending.set_ended();
+						ctx->end_note();
+					}
 				} else {
 					// The end of the file, or of the note-off fade.
 					l = r = 0.0f;
@@ -483,7 +500,10 @@ void SynthSampleEngine::fade_out_note() {
 			break;
 		}
 		samples++;
-		const float weight = 0.5f + 0.5f * std::cos(PI_F * (float)i / (float)length);
+		float weight = 0.5f + 0.5f * std::cos(PI_F * (float)i / (float)length);
+		if (stop_length > 0) {
+			weight *= (float)MAX(stop_left - i, 0) / (float)stop_length;
+		}
 		const int at = (fade_start + i) % FADE_CAPACITY;
 		fade_left[at] += l * weight;
 		fade_right[at] += r * weight;

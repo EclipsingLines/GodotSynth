@@ -324,7 +324,7 @@ static func _recorded_seconds(config: SynthConfiguration) -> float:
 	if sampled.granular:
 		# A frozen or modulated playhead has no length of its own.
 		var modulation := sampled.speed_modulation
-		if sampled.speed == 0.0 or modulation != null and modulation.source != null:
+		if sampled.speed == 0.0 or modulation != null and modulation.source != null and modulation.mod_amount != 0.0:
 			return 0.0
 		speed = clampf(absf(sampled.speed), 0.01, 4.0)
 	return sampled.sample.get_length() * (1.0 - clampf(sampled.start, 0.0, 1.0)) / speed

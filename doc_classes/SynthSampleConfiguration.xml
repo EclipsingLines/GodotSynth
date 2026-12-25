@@ -51,7 +51,7 @@
 			Effects of each voice.
 		</member>
 		<member name="grain_size" type="float" setter="set_base_value" getter="get_base_value" default="0.08">
-			How long a grain is, 0.005 to 1 seconds. No longer than a file that does not loop lasts at the note's pitch. Read when a grain starts.
+			How long a grain is, 0.005 to 1 seconds. No longer than half of what a file that does not loop lasts at the note's pitch. Short grains cost more, and cannot line up low tones (see [member spray]). Read when a grain starts.
 		</member>
 		<member name="grain_size_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
 			The [ModulatedParameter] of [member grain_size].
@@ -112,13 +112,13 @@
 			The recording.
 		</member>
 		<member name="speed" type="float" setter="set_base_value" getter="get_base_value" default="1.0">
-			How fast the playhead moves through the file, -4 to 4: 1 as recorded, 0 frozen, negative backwards. It does not change the pitch. With a negative speed a note's [member start] counts from the end. Without a loop the note ends when the playhead leaves the file; a modulated speed waits there instead.
+			How fast the playhead moves through the file, -4 to 4: 1 as recorded, 0 frozen, negative backwards. It does not change the pitch. With a negative speed a note's [member start] counts from the end. Without a loop the note ends when the playhead leaves the file; a modulated speed (a source with a [code]mod_amount[/code] other than 0) waits there instead.
 		</member>
 		<member name="speed_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
 			The [ModulatedParameter] of [member speed].
 		</member>
 		<member name="spray" type="float" setter="set_base_value" getter="get_base_value" default="0.0">
-			Random offset of each grain from the playhead, up to this many seconds either way (0 to 1). At 0 each grain is lined up with the one before, so that tones keep their pitch; above 0 they scatter, and tonal sounds blur.
+			Random offset of each grain from the playhead, up to this many seconds either way (0 to 1). At 0 each grain is lined up with the one before, so that tones keep their pitch: from 40 Hz with a [member grain_size] of 0.02 or more, from 90 Hz at 0.01, from 160 Hz at 0.005. Above 0 they scatter, and tonal sounds blur.
 		</member>
 		<member name="spray_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
 			The [ModulatedParameter] of [member spray].

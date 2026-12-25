@@ -289,6 +289,13 @@ func test_stereo() -> void:
 	var block := voice.process_block(20000, 0.0)
 	check("spread moved on a mono voice changes nothing", absf(db(rms(block, 4000), 12000.0 / SCALE / sqrt(2.0))) < 0.5,
 			"%.2f dB" % db(rms(block, 4000), 12000.0 / SCALE / sqrt(2.0)))
+	var power := 0.0
+	for v in wide:
+		power += v.x * v.x + v.y * v.y
+	var middle := 0.0
+	for v in stereo(make(wav(values), {"speed": 0.0, "start": 0.2, "grain_size": 0.02}), 2.0):
+		middle += v.x * v.x + v.y * v.y
+	check("the pan is of equal power", absf(db(sqrt(power), sqrt(middle))) < 0.8, "%.2f dB" % db(sqrt(power), sqrt(middle)))
 	var two := stereo(make(wav(values, 44100, sine(44100, 1000.0, 6000.0))), 0.3)
 	var ok := true
 	for i in 10000:
@@ -439,6 +446,183 @@ func test_saving_and_addon() -> void:
 	var out := render(layered, 1.2)
 	check("as a layer", absi(last_heard(out) - 44100) < 200 and rms(out, 0, 30000) > 0.1, str(last_heard(out)))
 
+# A tone with p_hertz on the given sides.
+func tone_file(hertz: float, rate := 44100.0, harmonics := 1, seconds := 2.0, right_only := false) -> AudioStreamWAV:
+	var values := PackedInt32Array()
+	values.resize(int(seconds * rate))
+	for i in values.size():
+		var v := 0.0
+		for h in range(1, harmonics + 1):
+			v += sin(TAU * hertz * h * i / rate + h * h - 1) / h
+		values[i] = roundi(8000.0 * v)
+	if right_only:
+		var silent := PackedInt32Array()
+		silent.resize(values.size())
+		return wav(silent, int(rate), values)
+	return wav(values, int(rate))
+
+# Milliseconds to mix 16 voices for a second, the best of a few runs.
+func cost(stream: AudioStreamWAV, values: Dictionary) -> float:
+	var best := INF
+	for run in 3:
+		var sound := make(stream, values)
+		sound.loop_mode = SynthSampleConfiguration.LOOP_FORWARD
+		var mixer := SynthOfflineMixer.new()
+		mixer.init(int(SR))
+		var track := mixer.add_track(sound, 16)
+		for i in 16:
+			mixer.schedule_note(track, 48 + i, 0.5, 0, 88200)
+		var began := Time.get_ticks_usec()
+		mixer.render(22050)
+		best = minf(best, (Time.get_ticks_usec() - began) / 500.0)
+	return best
+
+# Lining up may not cost many times what the grains themselves do.
+func test_cost() -> void:
+	for material: Array in [["a tone", wav(sine(44100, 440.0))], ["noise", wav(noise(44100))]]:
+		for size: float in [0.005, 0.02, 0.08]:
+			var values := {"speed": 0.5, "overlap": 8.0, "grain_size": size}
+			var lined := cost(material[1], values)
+			values["spray"] = 0.01
+			var scattered := cost(material[1], values)
+			check("lining up %s in grains of %s s costs within reason" % [material[0], size], lined < 3.0 * scattered,
+					"%.0f ms/s against %.0f ms/s with spray" % [lined, scattered])
+
+# Level in windows of 50 ms against a level, lowest and highest, in dB.
+func span(s: PackedFloat32Array, from: int, to: int, reference: float) -> Array[float]:
+	var lowest := INF
+	var highest := -INF
+	for at in range(from, to - 2204, 2205):
+		var level := db(rms(s, at, at + 2205), reference)
+		lowest = minf(lowest, level)
+		highest = maxf(highest, level)
+	return [lowest, highest]
+
+func test_inside_the_file() -> void:
+	var stream := wav(sine(44100, 440.0))
+	var reference := 12000.0 / SCALE / sqrt(2.0)
+	for size: float in [0.005, 0.01, 0.02, 0.08]:
+		var out := render(make(stream, {"speed": 0.0, "start": 1.0, "grain_size": size}), 1.0)
+		var found := span(out, 4410, 44100, reference)
+		check("frozen at the end with grains of %s s" % size, found[0] > -1.5 and found[1] < 1.5, "%.1f to %.1f dB" % found)
+	var slow := render(make(stream, {"speed": 0.25, "start": 0.9, "grain_size": 0.005}), 0.5)
+	var tail := db(rms(slow, 17640 - 1100, 17640 - 200), reference)
+	check("a slowed note is heard to its end", tail > -3.0, "%.1f dB" % tail)
+	for frames: int in [100, 200, 400]:
+		var out := render(make(wav(sine(frames, 44100.0 / 50.0)), {"speed": 0.0}), 0.5)
+		var plain := rms(render(make(wav(sine(frames, 44100.0 / 50.0)), {"granular": false, "loop_mode": SynthSampleConfiguration.LOOP_FORWARD}), 0.5), 4410)
+		check("a file of %d frames frozen stays" % frames, db(rms(out, 11025), plain) > -6.0, "%.1f dB" % db(rms(out, 11025), plain))
+
+# The largest step of a note whose speed is set at a frame.
+func changed(values: Dictionary, speed: float, at: int, length: int, off: int, envelope := false) -> PackedFloat32Array:
+	var sound := make(wav(sine(44100, 440.0)), values)
+	if envelope:
+		sound.amplitude_modulation.source = ADSR.new()
+	var mixer := SynthOfflineMixer.new()
+	mixer.init(int(SR))
+	var track := mixer.add_track(sound, 1)
+	mixer.schedule_note(track, 60.0, 1.0, 0, off)
+	mixer.schedule_parameter(track, "speed", speed, at)
+	var out := PackedFloat32Array()
+	for v: Vector2 in mixer.render(length):
+		out.append(v.x)
+	return out
+
+func test_uneven_end() -> void:
+	# A file that stops in the middle of a wave: grains that reach it fade.
+	var values := PackedInt32Array()
+	values.resize(22050)
+	for i in values.size():
+		values[i] = roundi(12000.0 * cos(TAU * 440.0 * (i - values.size() + 1) / SR))
+	# Frozen at the end, then pitched up: sounding grains read on past the file.
+	var mixer := SynthOfflineMixer.new()
+	mixer.init(int(SR))
+	var track := mixer.add_track(make(wav(values), {"speed": 0.0, "start": 1.0, "grain_size": 0.1}), 1)
+	mixer.schedule_note(track, 60.0, 1.0, 0, 30000)
+	mixer.schedule_parameter(track, "pitch", 12.0, 11025)
+	var out := PackedFloat32Array()
+	for v: Vector2 in mixer.render(22050):
+		out.append(v.x)
+	check("no click where grains meet an end that is not zero", largest_step(out) < 2.0 * 12000.0 / SCALE * TAU * 880.0 / SR,
+			"%.2f times the sine's an octave up" % (largest_step(out) / (12000.0 / SCALE * TAU * 880.0 / SR)))
+
+func test_speed_changes() -> void:
+	for case: Array in [["from frozen at the start to backwards", {"speed": 0.0}, -0.5],
+			["from frozen at the end to forwards", {"speed": 0.0, "start": 1.0}, 1.0]]:
+		var out := changed(case[1], case[2], 11025, 22050, 22050)
+		check("no click " + case[0], steps(out) < 2.0 and peak(out.slice(0, 11000)) > 0.2, "%.2f times the sine's" % steps(out))
+		check("and the note ends " + case[0], last_heard(out) < 11025 + 500, str(last_heard(out)))
+	for envelope: bool in [false, true]:
+		var at := int(6.0 * SR)
+		var out := changed({"one_shot": true, "speed": 0.05}, 0.0, at, at + 22050, 4410, envelope)
+		check("no click when a one_shot released long ago is frozen%s" % (", with an envelope" if envelope else ""),
+				steps(out) < 2.0 and rms(out, at - 4410, at) > 0.1, "%.2f times the sine's" % steps(out))
+		check("and it ends%s" % (", with an envelope" if envelope else ""), last_heard(out) < at + 2205, str(last_heard(out) - at))
+
+func test_low_and_sides() -> void:
+	for hertz: float in [40.0, 55.0, 70.0, 82.0]:
+		var stream := tone_file(hertz)
+		var plain := render(make(stream, {"granular": false}), 1.8)
+		var out := render(make(stream, {"speed": 0.5}), 1.8)
+		var kept := db(tone(out, hertz, 8820, 66150), tone(plain, hertz, 8820, 66150))
+		check("a %d Hz tone at speed 0.5" % hertz, absf(kept) < 1.0, "%.1f dB of its own frequency" % kept)
+		var frozen := render(make(stream, {"speed": 0.0, "start": 0.2}), 1.5)
+		var found := span(frozen, 8820, 66150, rms(plain, 4410, 70560))
+		check("a %d Hz tone frozen" % hertz, found[0] > -1.0 and found[1] < 1.0, "%.1f to %.1f dB" % found)
+	# Short grains, one after another: no drift from rounding to whole frames.
+	for hertz: float in [220.0, 440.0]:
+		var stream := tone_file(hertz)
+		var short := render(make(stream, {"speed": 0.5, "grain_size": 0.01}), 1.8)
+		var kept := db(tone(short, hertz, 8820, 66150), tone(render(make(stream, {"granular": false}), 1.8), hertz, 8820, 66150))
+		check("the pitch of %d Hz stays exact in short grains" % hertz, absf(kept) < 0.5, "%.1f dB" % kept)
+	var deep := tone_file(55.0, 44100.0, 8)
+	var out := render(make(deep, {"speed": 0.5}), 1.8)
+	var kept := db(tone(out, 55.0, 8820, 66150), tone(render(make(deep, {"granular": false}), 1.8), 55.0, 8820, 66150))
+	check("a 55 Hz tone with harmonics keeps its fundamental", absf(kept) < 1.0, "%.1f dB" % kept)
+	var sided := tone_file(180.0, 44100.0, 1, 2.0, true)
+	var both := stereo(make(sided, {"speed": 0.5}), 1.8)
+	var right := PackedFloat32Array()
+	for v in both:
+		right.append(v.y)
+	var found := span(right, 4410, 66150, 8000.0 / SCALE / sqrt(2.0))
+	check("a tone only on the right side", found[0] > -1.0 and found[1] < 1.0, "%.1f to %.1f dB" % found)
+	for case: Array in [[2000.0, 8000.0], [5512.0, 22050.0], [5000.0, 44100.0], [11025.0, 44100.0]]:
+		var stream := tone_file(case[0], case[1])
+		var high := render(make(stream, {"speed": 0.5}), 1.8)
+		var level := db(rms(high, 4410, 66150), rms(render(make(stream, {"granular": false}), 1.8), 4410, 66150))
+		check("a %d Hz tone in a %d Hz file" % case, absf(level) < 1.5, "%.1f dB" % level)
+
+func test_unheld() -> void:
+	var stream := wav(sine(44100, 440.0))
+	var sound := make(stream, {"one_shot": true})
+	sound.amplitude_modulation.source = ADSR.new()
+	sound.amplitude_modulation.source.release = 0.05
+	var lfo := LFO.new()
+	lfo.rate = 0.5
+	sound.speed_modulation.source = lfo
+	sound.speed_modulation.mod_amount = 0.5
+	var out := render(sound, 4.0, 60.0, 0.3)
+	check("a one_shot with a modulated speed obeys note-off", last_heard(out) > 11025 and last_heard(out) < 22050, str(last_heard(out)))
+	sound.speed_modulation.mod_amount = 0.0
+	out = render(sound, 2.0, 60.0, 0.3)
+	check("a speed source with no amount is no modulation", absi(last_heard(out) - 44100) < 300, str(last_heard(out)))
+	var full := PackedInt32Array()
+	full.resize(44100)
+	for i in 44100:
+		full[i] = roundi(12000.0 * cos(TAU * 440.0 * i / SR))
+	for case: Array in [["position", {"position": 0.5}], ["spray", {"spray": 0.05}]]:
+		var begun := render(make(wav(full), case[1]), 0.1)
+		check("a note with %s fades in from its first sample" % case[0],
+				absf(begun[0]) < 0.005 and largest_step(begun) < 0.05 and peak(begun) > 0.2, "%.4f, step %.4f" % [begun[0], largest_step(begun)])
+	# 300 Hz in the first half, 1000 Hz in the loop that is the second.
+	var values := sine(22050, 300.0)
+	values.append_array(sine(22050, 1000.0))
+	for start: float in [0.0, 1.0]:
+		var looped := render(make(wav(values), {"loop_mode": SynthSampleConfiguration.LOOP_FORWARD, "loop_begin": 22050,
+				"speed": -1.0, "start": start}), 2.0)
+		check("backwards it stays in a loop that begins inside the file, start %s" % start,
+				absf(strongest(looped, 66150) - 1000.0) <= 30.0, "%.0f Hz" % strongest(looped, 66150))
+
 func _initialize() -> void:
 	test_coherent()
 	test_time_and_pitch()
@@ -451,5 +635,11 @@ func _initialize() -> void:
 	test_repeats()
 	test_extremes()
 	test_saving_and_addon()
+	test_inside_the_file()
+	test_uneven_end()
+	test_speed_changes()
+	test_low_and_sides()
+	test_unheld()
+	test_cost()
 	print("test_granular: %d failed" % failures.size())
 	quit(0 if failures.is_empty() else 1)
