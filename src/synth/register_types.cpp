@@ -104,6 +104,8 @@
 #include "layers/synth_layered_configuration.h"
 #include "layers/synth_layered_engine.h"
 
+#include "analysis/synth_analyzer.h"
+
 // Include wave helper
 #include "core/synth_stats.h"
 #include "core/wave_helper.h"
@@ -293,6 +295,10 @@ void register_drum_classes() {
 	GDREGISTER_CLASS(SynthCymbalPreset);
 }
 
+void register_analysis_classes() {
+	GDREGISTER_CLASS(SynthAnalyzer);
+}
+
 void register_sequencer() {
 	GDREGISTER_CLASS(BPMManager);
 	GDREGISTER_CLASS(BPMEvent);
@@ -325,6 +331,8 @@ void initialize_gdextension_types(ModuleInitializationLevel p_level) {
 		GDREGISTER_CLASS(SynthLayer);
 		GDREGISTER_CLASS(SynthLayeredConfiguration);
 		GDREGISTER_CLASS(SynthLayeredEngine);
+
+		register_analysis_classes();
 
 		register_sequencer();
 	}

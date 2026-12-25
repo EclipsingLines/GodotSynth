@@ -15,6 +15,8 @@ const Thumbnail := preload("../thumbnails/sound_thumbnail.gd")
 
 # Held notes, toggles or the sound itself changed: strips redraw.
 signal state_changed
+# Something may have been edited: the Look views compare for themselves.
+signal marked
 
 const RESTART_DELAY := 0.3
 const POLYPHONY := 16
@@ -27,6 +29,10 @@ var velocity := 0.8
 var loop_enabled := false
 var midi_enabled := false
 var last_note := 60
+# What the Look views remember across inspector rebuilds.
+var view_memory := {}
+# Seconds another version of the sound still plays, see play_other().
+var _other_left := 0.0
 # The last note of a sound that suggests none of its own.
 var _own_note := last_note
 
@@ -64,6 +70,7 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	set_midi_enabled(false)
 	clear()
+	view_memory.clear()
 
 
 func get_configuration() -> SynthConfiguration:
@@ -207,6 +214,20 @@ func play_once(note: int, note_velocity: float) -> void:
 	state_changed.emit()
 
 
+# Plays one note of another version of the sound, without making it the sound of
+# the strips: the next note, edit or Stop goes back to that.
+func play_other(config: SynthConfiguration, note: int, note_velocity: float, hold: float,
+		seconds: float) -> void:
+	stop_all()
+	if not is_inside_tree() or config == null or config.create_engine() == null:
+		return
+	_player.configuration = config
+	_player.restart_stream()
+	var frame := _player.get_mixed_frames()
+	_player.schedule_note(note, note_velocity, frame, frame + int(hold * AudioServer.get_mix_rate()))
+	_other_left = seconds
+
+
 func set_loop_enabled(enabled: bool) -> void:
 	if loop_enabled == enabled:
 		return
@@ -257,6 +278,7 @@ func is_restart_pending() -> bool:
 # Something may have been edited. The next frame finds out what.
 func mark_dirty() -> void:
 	_dirty = _config != null
+	marked.emit()
 
 
 # How long a one-shot holds its note and how long a loop waits after it, in
@@ -314,6 +336,8 @@ func _loop_period() -> float:
 func _load() -> bool:
 	if _loaded:
 		return true
+	# The player may hold another version: assigning below takes it back.
+	_other_left = 0.0
 	if not is_inside_tree() or not can_play():
 		return false
 	_player.configuration = _config
@@ -323,9 +347,10 @@ func _load() -> bool:
 
 
 func _cut() -> void:
-	if _loaded:
+	if _loaded or _other_left > 0.0:
 		_player.stop()
 		_loaded = false
+		_other_left = 0.0
 
 
 func _process(delta: float) -> void:
@@ -334,6 +359,10 @@ func _process(delta: float) -> void:
 		apply_changes()
 	if _restart.advance(delta):
 		_restart_notes()
+	if _other_left > 0.0:
+		_other_left -= delta
+		if _other_left <= 0.0:
+			_player.stop()
 	var changed := false
 	for note: int in _once.keys():
 		_once[note] -= delta

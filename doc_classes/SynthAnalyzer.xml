@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthAnalyzer" inherits="RefCounted" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Spectrum, spectrogram and peak frequency of a block of samples.
+	</brief_description>
+	<description>
+		Static functions that show what is in a sound, such as one made with [SynthOfflineRenderer]. The inspector's [b]Look[/b] section uses them. They allocate, so call them from the main thread or a worker thread, not from audio code. Levels are in dB, where a full-scale sine reads 0; silence reads -140. NaN and infinite samples count as 0.
+		A bar display of a rendered note:
+		[codeblock]
+		var config: SynthConfiguration = load("res://addons/godot_synth/presets/synth/bass.tres")
+		var samples := SynthOfflineRenderer.render_note(config, 48.0, 0.8, 0.5)
+		# 1 column (the middle of the note) of 16 bars, lowest first.
+		var bars := SynthAnalyzer.get_spectrogram(samples, 44100.0, 1, 16)
+		for level in bars:
+		    print("#".repeat(int(maxf(level + 60.0, 0.0) / 3.0)))
+		[/codeblock]
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="create_trace_note" qualifiers="static">
+			<return type="SynthNoteContext" />
+			<param index="0" name="config" type="SynthConfiguration" />
+			<description>
+				Returns a [SynthNoteContext] to read the modulation of [param config] with [method ModulatedParameter.get_value], as an offline render would: macros are at their defaults and random sources draw the same values (not those of the second and later layers of a layered sound). It changes [param config] (its macro sources are connected to the defaults), so pass a copy made with [code]duplicate_deep(Resource.DEEP_DUPLICATE_ALL)[/code]. Returns [code]null[/code] without a sound. Call it on the main thread.
+			</description>
+		</method>
+		<method name="get_peak_frequency" qualifiers="static">
+			<return type="float" />
+			<param index="0" name="samples" type="PackedFloat32Array" />
+			<param index="1" name="sample_rate" type="float" />
+			<description>
+				The frequency in Hz of the strongest peak, between the bins of the transform. A constant offset is ignored. The transform covers [code]n[/code] samples, the largest power of two that is not above the length (from 64 to 32768), and finds frequencies from about [code]4 * sample_rate / n[/code] up: at 44100 Hz, about 350 Hz for 1000 samples, 45 Hz for 4096. Lower ones read wrong. For a steady tone above that, with 2048 samples or more, the result is within a fraction of a hertz; with several it is the loudest, which need not be the pitch of a note. Returns 0 for silence. At most 32768 samples are transformed at once; longer input is averaged.
+			</description>
+		</method>
+		<method name="get_spectrogram" qualifiers="static">
+			<return type="PackedFloat32Array" />
+			<param index="0" name="samples" type="PackedFloat32Array" />
+			<param index="1" name="sample_rate" type="float" />
+			<param index="2" name="columns" type="int" />
+			<param index="3" name="rows" type="int" />
+			<param index="4" name="min_hz" type="float" default="30.0" />
+			<param index="5" name="max_hz" type="float" default="16000.0" />
+			<param index="6" name="fft_size" type="int" default="2048" />
+			<description>
+				Returns [code]columns * rows[/code] levels in dB: the level of row [code]r[/code] in column [code]c[/code] is at [code]r * columns + c[/code]. Columns are evenly spaced in time over the input. Rows are evenly spaced in pitch (logarithmic frequency) from [param min_hz], row 0, to [param max_hz]. A row that covers several bins takes the loudest; a row between two bins is interpolated; a row above half of [param sample_rate] is silent.
+				[param columns] is at most 4096, [param rows] at most 1024, their product at most 1048576, and [param columns] times [param fft_size] at most 16777216. A mistake gives an error and an empty array.
+			</description>
+		</method>
+		<method name="get_spectrum" qualifiers="static">
+			<return type="PackedFloat32Array" />
+			<param index="0" name="samples" type="PackedFloat32Array" />
+			<param index="1" name="fft_size" type="int" default="4096" />
+			<description>
+				Returns [code]fft_size / 2 + 1[/code] levels in dB; bin [code]k[/code] is at [code]k * sample_rate / fft_size[/code] Hz. The input is cut into frames of [param fft_size] samples that overlap by half, each with a Hann window, and their power is averaged, so a long quiet tail lowers the levels. A shorter input is windowed over its own length and padded with zeros, which keeps the level right. A tone between two bins reads up to 1.5 dB low.
+				[param fft_size] is rounded up to a power of two from 64 to 65536; 0 or less is an error and gives an empty array.
+			</description>
+		</method>
+	</methods>
+</class>

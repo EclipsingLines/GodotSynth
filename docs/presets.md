@@ -39,6 +39,32 @@ Selecting a file in the FileSystem dock works too: the inspector's play strip st
 
 To use a sound without the synth at run time, [bake it to WAV files](sound-effects.html#bake-to-files): **Bake to WAV...** is at the top of the inspector.
 
+## See what a sound does
+
+Open **Look** under the play strip of any `SynthConfiguration` in the inspector. It shows one note of the sound, the note and velocity you last played, and draws it again shortly after each edit. While it is closed, nothing is rendered.
+
+- **Wave**: the loudness over the note's life, release included.
+- **Spectrum**: which frequencies are there. A dull sound stops early on the right; a rumble shows on the left.
+- **Spectrogram**: the same over time, low at the bottom. A filter sweep is a shape that moves.
+- **Movement**: the values of the settings that have a modulation source, as they are read while the note plays. Master chain settings do not follow the note: that chain always reads note 60 at full velocity, held. A flat line is a setting that does not move. **Show** chooses which to draw.
+
+**Hold** is how long the key is down in the picture. The dashed line marks where it is let go. Point at the picture to read the time, frequency or level there.
+
+The orange picture behind is the sound before your last edit. Press **Keep** to compare with the version you see now instead, however much you change after it, and **Hear kept** to hear it. **Play** and **Once** always play the sound as it is.
+
+The picture includes the effects and the master chain. A macro is at its default. A source that follows the sound's level (`SynthLevelModSource`) has no curve, nor does a random source in the second or a later layer, nor a layer the note does not reach. A long note or a heavy patch is cut after a few seconds.
+
+In code, [SynthAnalyzer](https://github.com/EclipsingLines/GodotSynth/blob/main/doc_classes/SynthAnalyzer.xml) reads samples the same way. A bar display of a rendered note:
+
+```gdscript
+var config: SynthConfiguration = load("res://addons/godot_synth/presets/synth/bass.tres")
+var samples := SynthOfflineRenderer.render_note(config, 48.0, 0.8, 0.5)
+# 1 column (the middle of the note) of 16 bars, lowest first.
+var bars := SynthAnalyzer.get_spectrogram(samples, 44100.0, 1, 16)
+for level in bars:
+	print("#".repeat(int(maxf(level + 60.0, 0.0) / 3.0)))
+```
+
 ## Make your own copy
 
 The quickest way is **Make a copy...** in the Sounds dock. A file is shared by everything that uses it. Change a preset in the inspector and save, or just save the scene, and the file inside `addons/` changes: every player that uses it sounds different, and updating the addon overwrites your work. So copy it first. By hand:
