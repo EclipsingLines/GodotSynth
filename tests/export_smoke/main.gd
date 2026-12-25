@@ -12,7 +12,7 @@ const RATE := 44100.0
 const BY_PATH := "res://smoke/by_path.cue"
 const WATCHDOG_SEC := 60.0
 const CLASSES: Array[String] = ["AudioSynthPlayer", "SynthNoteContext", "SynthOfflineRenderer",
-		"VASynthConfiguration", "ResonatorSynthConfiguration", "SynthDrumConfiguration", "ModulatedParameter", "ADSR", "LFO",
+		"VASynthConfiguration", "ResonatorSynthConfiguration", "SynthDrumConfiguration", "SynthSampleConfiguration", "ModulatedParameter", "ADSR", "LFO",
 		"EffectChain", "LowPassFilter", "DelayEffect", "Chorus", "ClipDistortion", "Reverb"]
 ## Fewer ready presets than this means the class list is wrong, not that all of them work.
 const MIN_PRESETS := 20

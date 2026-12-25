@@ -296,6 +296,12 @@ public:
 	}
 	// The "seed" control a note was sent with, 0 for none. Set by the engine.
 	uint32_t note_seed = 0;
+	// The engine plays on after the release, however long: the release limit
+	// does not apply. Set by the engine (a sample's one-shot).
+	bool rings_on = false;
+	// Audio thread: as p_note, but never released. What a one-shot's parameters
+	// read.
+	void follow_held(const SynthNoteContext &p_note);
 	// The id random values come from when it is not this note's own: a legato
 	// note goes on with those of the note it took over from.
 	int64_t value_id = 0;

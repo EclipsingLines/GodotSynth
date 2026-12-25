@@ -166,7 +166,7 @@ Pink and brown are about 3 to 4 dB quieter than `Noise` by RMS, and their peaks 
 
 ## Layered Sounds
 
-`SynthLayeredConfiguration` is one instrument made of up to four sounds: a kick from a sine body and a noise click, strings with a sub under them, a bell over a plucked string. Each `SynthLayer` holds a virtual analog or resonator sound and says which notes it plays. Use it like any other sound: on an `AudioSynthPlayer`, in the inspector's play strip, in a cue catalog, a `SynthBake`.
+`SynthLayeredConfiguration` is one instrument made of up to four sounds: a kick from a sine body and a noise click, strings with a sub under them, a bell over a plucked string. Each `SynthLayer` holds a virtual analog, resonator, formant, drum or sample sound and says which notes it plays. Use it like any other sound: on an `AudioSynthPlayer`, in the inspector's play strip, in a cue catalog, a `SynthBake`.
 
 This script is a split keyboard with a layer that only hard hits add:
 
@@ -226,6 +226,95 @@ func _ready() -> void:
 - **Cues.** A catalog `config` entry may be a layered sound. Name the targets yourself (`"target": "layer0.fx0.cutoff"`): the envelope controls that a plain patch gets on its own (`attack`, `release`, ...) are not added.
 
 The preset files `drums/click_kick`, `synth/sub_pad` and `struck/bell_string` are layered sounds.
+
+## Sample Engine
+
+`SynthSampleConfiguration` plays a recording as an instrument: a voice, an instrument note, a machine loop, a hit. The note sets the pitch, and it has everything other sounds have: envelope, modulation, voice effects, mono and legato with glide, layers, cues, baking.
+
+Put a WAV file in the project, create a `SynthSampleConfiguration`, drag the file from the FileSystem dock onto `sample`, and use the configuration on an `AudioSynthPlayer`.
+
+| Setting | Meaning |
+|---|---|
+| `sample` | An `AudioStreamWAV`: 8 or 16 bit, IMA ADPCM or QOA, mono or stereo. A stereo file gives a stereo voice. |
+| `root_note` | The MIDI note at which the file plays at its own speed. Default 60. |
+| `loop_mode` | From File (the loop saved with the file), Off, Forward or Ping-Pong. |
+| `loop_begin`, `loop_end` | In frames, unless From File. `loop_end` 0 is the end of the file. |
+| `reverse` | Plays the file backwards. |
+| `one_shot` | Note-offs are ignored: the file plays to its end, once, without its loop. |
+
+| Parameter | Range | Meaning |
+|---|---|---|
+| `pitch` | semitones | Added to the note. |
+| `amplitude` | 0..1 | The envelope: a new sound has an `ADSR` on `amplitude_modulation` with a very short attack, full sustain and a short release. |
+| `start` | 0..1 | Where in the file a note begins. Read when the note starts, so velocity or a random source can vary it. |
+
+As with the other engines, parameters can be changed by name while notes sound. The settings in the first table take effect when the configuration is assigned to the player again.
+
+### Behaviour
+
+- A note ends, and frees its voice, at the end of the file, unless it loops. Voice effects ring out.
+- A file that does not end at zero is faded out over its last millisecond, and over no more than its last quarter. A note that starts inside the file fades in over a millisecond.
+- A loop is as long as Godot's own for the same file, `loop_end - loop_begin` frames. After frame `loop_end` comes frame `loop_begin + 1`.
+- With `one_shot` the envelope never releases, so a long release cannot cut the recording. An envelope with no sustain still ends the note when it has decayed.
+- `stop_all_notes()` releases notes, so it does not stop a `one_shot`. The player's `stop()` cuts everything it plays, a recording of minutes included.
+- In mono, releasing the second of two held notes goes back to the first. With `one_shot` that starts the recording again, as on the drums.
+- `seed` on a note repeats what random modulation sources draw.
+- The data of a sample is read once. After writing new `data` into the same `AudioStreamWAV`, assign `sample` again (or call `emit_changed()` on the stream). A new `mix_rate` or new loop points count from the next time the configuration is assigned to the player.
+
+### Limits
+
+- Pitched up, the recording is not band limited: a bright file aliases on high notes. Record high, or use a key range for each register.
+- One recording per configuration. For several along the keyboard, or by velocity, use one configuration each in a [layered sound](#layered-sounds) (up to four).
+- There is no granular playback or time stretching, and Ogg and MP3 files are not read.
+
+### An instrument from a sound effect
+
+This needs no file: it renders a ready-made sound effect to a WAV in memory and plays it on five notes.
+
+```gdscript
+extends Node
+
+var player := AudioSynthPlayer.new()
+
+func _ready() -> void:
+	var recipe: SynthSfxRecipe = load("res://addons/godot_synth/sfx/recipes/coin.tres")
+	var sound := SynthSampleConfiguration.new()
+	sound.sample = SynthSfxRecipe.to_wav(recipe.render(), false)
+	sound.one_shot = true
+	player.configuration = sound
+	add_child(player)
+	for note: int in [48, 55, 60, 64, 67]:
+		player.get_context().note_on_deferred(note, 0.8)
+		await get_tree().create_timer(0.4).timeout
+```
+
+### A recording from the FileSystem dock
+
+Replace the path with one of your own files. Space plays it, one octave around `root_note`.
+
+```gdscript
+extends Node
+
+@export var recording: AudioStreamWAV = preload("res://voice.wav")
+
+var player := AudioSynthPlayer.new()
+
+func _ready() -> void:
+	var sound := SynthSampleConfiguration.new()
+	sound.sample = recording
+	sound.root_note = 60
+	player.configuration = sound
+	add_child(player)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_accept"):
+		var note := player.get_context()
+		note.note_on_deferred(randi_range(54, 66), 1.0)
+		await get_tree().create_timer(1.0).timeout
+		note.note_off_deferred()
+```
+
+To use it in a cue, save the configuration and name the file in [your project's catalog](cue-language.html#project-catalog). The sound gets the controls `attack`, `decay`, `sustain`, `release` and `detune` (and `glide` if it is mono or legato, or always glides).
 
 ## Drum Engine
 
