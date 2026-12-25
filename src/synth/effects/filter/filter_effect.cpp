@@ -24,6 +24,10 @@ void FilterEffect::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "cutoff_parameter", PROPERTY_HINT_RESOURCE_TYPE, "ModulatedParameter"),
 			"set_cutoff_parameter", "get_cutoff_parameter");
 
+	ClassDB::bind_method(D_METHOD("set_key_tracking", "amount"), &FilterEffect::set_key_tracking);
+	ClassDB::bind_method(D_METHOD("get_key_tracking"), &FilterEffect::get_key_tracking);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "key_tracking", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_key_tracking", "get_key_tracking");
+
 	// Resonance
 	ClassDB::bind_method(D_METHOD("set_resonance_base_value", "value"), &FilterEffect::set_resonance_base_value);
 	ClassDB::bind_method(D_METHOD("get_resonance_base_value"), &FilterEffect::get_resonance_base_value);
@@ -69,6 +73,10 @@ FilterEffect::FilterEffect() :
 
 FilterEffect::~FilterEffect() {
 	// Clean up resources
+}
+
+void FilterEffect::set_key_tracking(float p_amount) {
+	key_tracking = p_amount > 0.0f ? MIN(p_amount, 1.0f) : 0.0f; // NaN: 0
 }
 
 void FilterEffect::reset() {

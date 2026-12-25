@@ -112,6 +112,22 @@ func reset() -> void:
 	_steps.clear()
 	forget_mix()
 
+## Goes on with another cue, whose players' clock is [param shift] frames ahead of the one
+## followed so far: the estimate of the heard frame carries over, the count of beats and the
+## position start anew. [param windows] are the notes already scheduled for it.
+func hand_over(shift: int, windows: Array[Dictionary]) -> void:
+	if _anchor_mixed >= 0:
+		_anchor_mixed += shift
+	if _seen_mixed >= 0:
+		_seen_mixed += shift
+	_at_frame += float(shift)
+	_cycle = -INF
+	_windows = windows.duplicate()
+	_next_note = 0
+	_next_beat = 0
+	_bar_sent = false
+	_done_frame = -1
+
 ## Asks for the mix times anew at the next reading: after a pause the old ones say nothing.
 func forget_mix() -> void:
 	_anchor_mixed = -1
@@ -340,6 +356,7 @@ func _note_of(catalog: CueCatalog, entry: Dictionary) -> Dictionary:
 ## nothing more of the old run is then emitted.
 func dispatch(player: CuePlayer) -> void:
 	var run := player._run
+	var deck := player._deck
 	var transport := player.transport
 	if _cycle < 0.0:
 		return
@@ -363,7 +380,9 @@ func dispatch(player: CuePlayer) -> void:
 
 		# At the same position: the switch, then the bar, the beat and the notes.
 		var at := minf(switch_at, minf(beat_at, note_at))
-		if at >= scheduled_to or not _is_heard(transport, at, heard):
+		# From the boundary of a waiting change on, the other cue counts.
+		var limit := player._next_at - _EPS if player._next != null else INF
+		if at >= scheduled_to or at >= limit or not _is_heard(transport, at, heard):
 			break
 		# What nobody listens for is over up to here: a handler that connects now gets the rest.
 		var before := transport.cycle_to_frame(at) - 1
@@ -393,7 +412,7 @@ func dispatch(player: CuePlayer) -> void:
 				var note := _note_of(player.conductor.scheduler.catalog, entry)
 				if not note.is_empty():
 					player.note_played.emit(note["instrument"], note["note"], note["velocity"])
-		if not is_instance_valid(player) or player._run != run:
+		if not is_instance_valid(player) or player._run != run or player._deck != deck:
 			return
 	if not player.beat.has_connections() and not player.bar.has_connections():
 		_skip_beats(transport, beats, heard)

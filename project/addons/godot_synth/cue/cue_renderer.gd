@@ -15,6 +15,7 @@ const LibScript = preload("res://addons/godot_synth/cue/cue_lib.gd")
 const CatalogScript = preload("res://addons/godot_synth/cue/cue_catalog.gd")
 const ScanScript = preload("res://addons/godot_synth/cue/cue_scan.gd")
 const OfflineSinkScript = preload("res://addons/godot_synth/cue/cue_offline_sink.gd")
+const MidiExportScript = preload("res://addons/godot_synth/cue/cue_midi_export.gd")
 const RecordingSinkScript = preload("res://addons/godot_synth/cue/cue_recording_sink.gd")
 const ConductorScript = preload("res://addons/godot_synth/cue/cue_conductor.gd")
 const FanoutScript = preload("res://addons/godot_synth/cue/cue_fanout_sink.gd")
@@ -195,6 +196,8 @@ static func validate_scenario(scenario: Dictionary, compiled: Dictionary) -> Dic
 ##   log: Array                the conductor log (get_log())
 ##   sections: Array           [{state, start_cycle, end_cycle, start_frame, end_frame}]; for a cue
 ##                             with intros or outros also divided at them, each with "part"
+##   tempo_map: Array          [{start_frame, start_cycle, cps}] as SynthTransport.get_segments()
+##   beats: int                beats in a cycle (one bar); 0 on failure
 static func render(source: String, scenario: Dictionary, catalog: CueCatalog) -> Dictionary:
 	var parsed: Dictionary = ParserScript.parse(source)
 	if not bool(parsed.get("ok", false)):
@@ -321,6 +324,7 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog) ->
 	var frames: PackedVector2Array = mixer.render(total_frames)
 	var log: Array[Dictionary] = conductor.get_log()
 	var sections: Array = _build_sections(compiled, log, duration, total_frames, transport)
+	var tempo_map: Array[Dictionary] = transport.get_segments()
 	transport.free()
 
 	return {
@@ -333,6 +337,8 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog) ->
 		"events": recording.events,
 		"log": log,
 		"sections": sections,
+		"tempo_map": tempo_map,
+		"beats": int(beats),
 	}
 
 # The frame by which the notes are over whose release or ringing decay the cue has lengthened, so
@@ -400,11 +406,12 @@ static func run(args: PackedStringArray) -> Dictionary:
 	var out_path := ""
 	var scenario_path := ""
 	var analysis_path := ""
+	var midi_path := ""
 	var catalog_path := ""
 	var i := 0
 	while i < args.size():
 		var arg := String(args[i])
-		if arg == "--scenario" or arg == "--out" or arg == "--analysis" or arg == "--catalog":
+		if arg == "--scenario" or arg == "--out" or arg == "--analysis" or arg == "--catalog" or arg == "--midi":
 			if i + 1 >= args.size() or String(args[i + 1]).begins_with("--"):
 				return _usage_error()
 			match arg:
@@ -416,6 +423,8 @@ static func run(args: PackedStringArray) -> Dictionary:
 					analysis_path = String(args[i + 1])
 				"--catalog":
 					catalog_path = String(args[i + 1])
+				"--midi":
+					midi_path = String(args[i + 1])
 			i += 2
 		elif arg.begins_with("--"):
 			return _usage_error()
@@ -424,7 +433,7 @@ static func run(args: PackedStringArray) -> Dictionary:
 				return _usage_error()
 			cue_path = arg
 			i += 1
-	if cue_path.is_empty() or out_path.is_empty():
+	if cue_path.is_empty() or (out_path.is_empty() and midi_path.is_empty()):
 		return _usage_error()
 
 	if not FileAccess.file_exists(cue_path):
@@ -476,9 +485,13 @@ static func run(args: PackedStringArray) -> Dictionary:
 
 	var sample_rate: int = int(result["sample_rate"])
 	var frames: PackedVector2Array = result["frames"]
-	var save_error: int = save_wav(frames, sample_rate, out_path)
-	if save_error != OK:
+	if not out_path.is_empty() and save_wav(frames, sample_rate, out_path) != OK:
 		return _cli_error("cannot write " + out_path)
+	var midi: Dictionary = {}
+	if not midi_path.is_empty():
+		midi = MidiExportScript.build(result, catalog, cue_path.get_file().get_basename())
+		if midi["file"].save(midi_path) != OK:
+			return _cli_error("cannot write " + midi_path)
 	if not analysis_path.is_empty():
 		var roles: Dictionary = {}
 		if not catalog_path.is_empty():
@@ -505,8 +518,15 @@ static func run(args: PackedStringArray) -> Dictionary:
 		"seconds": float(frame_count) / float(sample_rate),
 		"diagnostics": result["diagnostics"],
 	}
+	if out_path.is_empty():
+		output.erase("out")
 	if not analysis_path.is_empty():
 		output["analysis"] = analysis_path
+	if not midi_path.is_empty():
+		output["midi"] = midi_path
+		output["midi_notes"] = midi["notes"]
+		if midi["skipped"] > 0:
+			output["midi_skipped"] = midi["skipped"]
 	var lines: Array[String] = [JSON.stringify(output, "", false)]
 	return {"lines": lines, "exit_code": 0, "error": ""}
 
@@ -553,6 +573,8 @@ static func _failure(diagnostics: Array) -> Dictionary:
 		"events": [],
 		"log": [],
 		"sections": [],
+		"tempo_map": [],
+		"beats": 0,
 	}
 
 static func _diag(message: String) -> Dictionary:
@@ -588,7 +610,7 @@ static func _usage_error() -> Dictionary:
 	return {
 		"lines": [],
 		"exit_code": 2,
-		"error": "usage: cue_render <cue-file> --out <wav> [--scenario <json>] [--analysis <json>] [--catalog <instruments.json>]",
+		"error": "usage: cue_render <cue-file> [--out <wav>] [--midi <mid>] [--scenario <json>] [--analysis <json>] [--catalog <instruments.json>] (at least one of --out and --midi)",
 	}
 
 static func _cli_error(message: String) -> Dictionary:

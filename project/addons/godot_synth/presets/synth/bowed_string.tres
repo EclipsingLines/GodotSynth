@@ -1,0 +1,103 @@
+[gd_resource type="VASynthConfiguration" format=3 uid="uid://bra1cr68btux3"]
+
+[sub_resource type="ADSR" id="ADSR_teusa"]
+attack = 0.15
+decay = 0.2
+sustain_level = 0.8
+release = 0.25
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_d3d84"]
+mod_amount = 1.0
+mod_max = 0.12
+source = SubResource("ADSR_teusa")
+mod_type = 2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_eh2au"]
+base_value = 2000.0
+mod_min = 20.0
+mod_max = 20000.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_5qbhy"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_pbcn5"]
+
+[sub_resource type="LowPassFilter" id="LowPassFilter_hnijh"]
+cutoff_base_value = 2000.0
+cutoff_parameter = SubResource("ModulatedParameter_eh2au")
+key_tracking = 1.0
+resonance_parameter = SubResource("ModulatedParameter_pbcn5")
+gain_parameter = SubResource("ModulatedParameter_5qbhy")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_m04jp"]
+base_value = 0.45
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_u640b"]
+base_value = 0.8
+mod_min = 0.05
+mod_max = 20.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_kgh4e"]
+mod_min = -100.0
+mod_max = 100.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_52plp"]
+base_value = 0.9
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_8snqk"]
+base_value = 0.12
+mod_max = 0.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_wshaj"]
+mod_min = -24.0
+mod_max = 24.0
+
+[sub_resource type="SynthStringResonator" id="SynthStringResonator_r5j6p"]
+decay = 0.8
+decay_parameter = SubResource("ModulatedParameter_u640b")
+damping = 0.45
+damping_parameter = SubResource("ModulatedParameter_m04jp")
+transpose_parameter = SubResource("ModulatedParameter_wshaj")
+fine_parameter = SubResource("ModulatedParameter_kgh4e")
+position = 0.12
+position_parameter = SubResource("ModulatedParameter_8snqk")
+mix = 0.9
+mix_parameter = SubResource("ModulatedParameter_52plp")
+
+[sub_resource type="EffectChain" id="EffectChain_eb3vd"]
+effects = Array[SynthAudioEffect]([SubResource("LowPassFilter_hnijh"), SubResource("SynthStringResonator_r5j6p")])
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_y7hck"]
+base_value = 0.5
+
+[sub_resource type="LFO" id="LFO_h0351"]
+rate = 5.2
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_lbptl"]
+mod_amount = 0.12
+mod_min = -48.0
+mod_max = 48.0
+source = SubResource("LFO_h0351")
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_qhono"]
+base_value = 0.5
+
+[resource]
+bottom_waveform = 3
+middle_waveform = 3
+top_waveform = 3
+waveform_modulation = SubResource("ModulatedParameter_y7hck")
+amplitude_modulation = SubResource("ModulatedParameter_d3d84")
+pitch_modulation = SubResource("ModulatedParameter_lbptl")
+pulse_width_modulation = SubResource("ModulatedParameter_qhono")
+effect_chain = SubResource("EffectChain_eb3vd")
+headroom_db = 16.9
+parameters = {
+"amplitude": SubResource("ModulatedParameter_d3d84"),
+"pitch": SubResource("ModulatedParameter_lbptl"),
+"pulse_width": SubResource("ModulatedParameter_qhono"),
+"waveform": SubResource("ModulatedParameter_y7hck")
+}
+metadata/synth_note = 60
+metadata/synth_tags = PackedStringArray("synth", "string", "bowed", "sustained")

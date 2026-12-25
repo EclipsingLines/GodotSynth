@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthStringResonator" inherits="SynthAudioEffect" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		A string tuned to the note: the input excites it, and it rings.
+	</brief_description>
+	<description>
+		A Karplus-Strong string in an effect chain: a delay line one period of the note long, fed back. A short burst from the oscillator becomes a pluck or a mallet, a held tone a bowed one, in tune with the note played.
+		It is for a sound's own [code]effect_chain[/code], where each voice has a string. It follows the pitch that voice sounds: glide, pitch modulation, [member AudioSynthPlayer.pitch_scale] and the centre of a unison. In a master chain there is no note, and it is a fixed resonator at note 60 moved by [member transpose].
+		A new note on the voice is a new string; what the old one still played fades out over 4 ms. A legato note keeps the string and moves it. Releasing a note does not damp the string: it rings for [member decay], and the voice lives until it has faded.
+		The input passes unchanged while the string is quieter than 0.7 and fades out towards 1.4, so a held input at the resonance cannot run away; on high notes with a long decay it can reach a few dB over full scale. The pitch is held between 20 Hz and an eighth of the sample rate.
+		Parameter names: [code]decay[/code], [code]damping[/code], [code]transpose[/code], [code]fine[/code], [code]position[/code], [code]mix[/code].
+		Property changes affect copies of the effect made afterwards. While notes play, use [method AudioSynthPlayer.set_parameter] with [code]fx&lt;i&gt;.&lt;name&gt;[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="damping" type="float" setter="set_damping_base_value" getter="get_damping_base_value" default="0.3">
+			How fast the treble dies in the string, 0..1. Default 0.3. At 0 every harmonic rings about as long as the fundamental; higher values darken the ring from the top down (a low-pass in the loop, down to 500 Hz at 1). The fundamental keeps its [member decay] and stays in tune; on very high notes the damping is limited for that.
+		</member>
+		<member name="damping_parameter" type="ModulatedParameter" setter="set_damping_parameter" getter="get_damping_parameter">
+			The [ModulatedParameter] behind [member damping] (name [code]damping[/code]), with its modulation source and clamp range 0..1.
+		</member>
+		<member name="decay" type="float" setter="set_decay_base_value" getter="get_decay_base_value" default="2.0">
+			Seconds for the fundamental to fall by 60 dB, 0.05..20. Default 2. The loop gain follows from it and the pitch, so low and high notes ring equally long.
+		</member>
+		<member name="decay_parameter" type="ModulatedParameter" setter="set_decay_parameter" getter="get_decay_parameter">
+			The [ModulatedParameter] behind [member decay] (name [code]decay[/code]), with its modulation source and clamp range 0.05..20.
+		</member>
+		<member name="fine" type="float" setter="set_fine_base_value" getter="get_fine_base_value" default="0.0">
+			Cents added to the pitch of the string, -100..100. Default 0.
+		</member>
+		<member name="fine_parameter" type="ModulatedParameter" setter="set_fine_parameter" getter="get_fine_parameter">
+			The [ModulatedParameter] behind [member fine] (name [code]fine[/code]), with its modulation source and clamp range -100..100.
+		</member>
+		<member name="mix" type="float" setter="set_mix_base_value" getter="get_mix_base_value" default="1.0">
+			0 is the input alone, 1 the string alone. Default 1.
+		</member>
+		<member name="mix_parameter" type="ModulatedParameter" setter="set_mix_parameter" getter="get_mix_parameter">
+			The [ModulatedParameter] behind [member mix] (name [code]mix[/code]), with its modulation source and clamp range 0..1.
+		</member>
+		<member name="position" type="float" setter="set_position_base_value" getter="get_position_base_value" default="0.0">
+			Where the string is picked, 0..0.5 of its length: a second tap that takes out harmonics (at 0.25 every fourth, at 0.5 every even one). Default 0, which is off; it fades in up to 0.05.
+		</member>
+		<member name="position_parameter" type="ModulatedParameter" setter="set_position_parameter" getter="get_position_parameter">
+			The [ModulatedParameter] behind [member position] (name [code]position[/code]), with its modulation source and clamp range 0..0.5.
+		</member>
+		<member name="transpose" type="float" setter="set_transpose_base_value" getter="get_transpose_base_value" default="0.0">
+			Semitones added to the pitch of the string, -24..24. Default 0.
+		</member>
+		<member name="transpose_parameter" type="ModulatedParameter" setter="set_transpose_parameter" getter="get_transpose_parameter">
+			The [ModulatedParameter] behind [member transpose] (name [code]transpose[/code]), with its modulation source and clamp range -24..24.
+		</member>
+	</members>
+</class>
