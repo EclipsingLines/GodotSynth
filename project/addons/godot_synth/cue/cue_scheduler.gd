@@ -92,15 +92,15 @@ static func wound(c: float, wind: Vector2) -> float:
 
 ## A stutter: from the cycle [param at] to [param until] the source plays the notes that start in
 ## [at, at + slice) over and over, each no longer than to the end of its slice, and nothing else of
-## that span. The slice is asked of the pattern anew for each window, with the params as they are
-## now, so that every repeat is the same. A stutter that runs on there ends at [param at].
+## that span. The slice is asked of the pattern once, as the windows reach it, and kept: with the
+## params as they are when the first window reaches [param at], so that every repeat is the same.
+## A stutter that runs on there ends at [param at].
 func stutter_source(id: String, at: float, slice: float, until: float) -> void:
 	end_stutter(id, at)
 	for src in _sources:
 		if src["id"] == id:
 			var all: Array = src.get("stutters", [])
-			all.append({"at": at, "slice": slice, "until": until,
-					"params": (controls.get("params", {}) as Dictionary).duplicate()})
+			all.append({"at": at, "slice": slice, "until": until})
 			src["stutters"] = all
 			return
 
@@ -189,6 +189,38 @@ func _collect_plain(entries: Array[Dictionary], si: int, src: Dictionary, from_c
 			entry["off"] = wound(on + (hap.whole.end.to_float() - hap.whole.begin.to_float()) * legato, wind)
 		entries.append(entry)
 
+# Keeps what the stutters that have begun by [param to_c] hold of their slices up to there.
+func _keep_slices(to_c: float) -> void:
+	for src in _sources:
+		for stutter: Dictionary in src.get("stutters", []):
+			var at: float = stutter["at"]
+			if to_c <= at + EPS:
+				continue
+			if not stutter.has("params"):
+				# It begins now: what it repeats is the slice as the params are now.
+				stutter["params"] = (controls.get("params", {}) as Dictionary).duplicate()
+				stutter["haps"] = []
+				stutter["done"] = maxf(at, float(src["start"]))
+			var upto := minf(to_c, minf(at + float(stutter["slice"]), float(src["end"])))
+			if upto > float(stutter["done"]):
+				(stutter["haps"] as Array).append_array(_slice_haps(src, stutter["done"], upto, stutter["params"]))
+				stutter["done"] = upto
+
+# The notes of a source that start in [from_c, to_c), asked with [param params].
+func _slice_haps(src: Dictionary, from_c: float, to_c: float, params: Variant) -> Array:
+	var t0: float = src["t0"]
+	var begin := CueFrac.from_float(from_c - t0)
+	var stop := CueFrac.from_float(to_c - t0)
+	if not begin.lt(stop):
+		return []
+	controls["t0"] = t0
+	controls["count"] = src.get("count", [])
+	var live: Variant = controls.get("params")
+	controls["params"] = params
+	var haps: Array = (src["pattern"] as CuePattern).onsets_in(begin, stop, controls)
+	controls["params"] = live
+	return haps
+
 # The repeats of a stutter that start in [from_c, to_c).
 func _collect_repeats(entries: Array[Dictionary], si: int, src: Dictionary, stutter: Dictionary, from_c: float, to_c: float) -> void:
 	var at: float = stutter["at"]
@@ -197,23 +229,14 @@ func _collect_repeats(entries: Array[Dictionary], si: int, src: Dictionary, stut
 	var hi := minf(to_c, float(stutter["until"]))
 	if hi <= lo:
 		return
-	# What of the source the slice holds. The repeats go on where the source has ended: an intro
-	# that is stuttered into the body.
-	var b := maxf(at, float(src["start"]))
-	var e := minf(at + slice, float(src["end"]))
-	if e <= b:
-		return
 	var t0: float = src["t0"]
-	var begin := CueFrac.from_float(b - t0)
-	var stop := CueFrac.from_float(e - t0)
-	if not begin.lt(stop):
-		return
-	controls["t0"] = t0
-	controls["count"] = src.get("count", [])
-	var live: Variant = controls.get("params")
-	controls["params"] = stutter["params"]
-	var haps: Array = (src["pattern"] as CuePattern).onsets_in(begin, stop, controls)
-	controls["params"] = live
+	# What process_window() has kept of the slice. The repeats go on where the source has ended:
+	# an intro that is stuttered into the body. A look ahead asks for the rest, and keeps nothing.
+	var haps: Array = stutter.get("haps", [])
+	var have: float = stutter.get("done", maxf(at, float(src["start"])))
+	var need := minf(minf(hi, at + slice), float(src["end"]))
+	if need > have:
+		haps = haps + _slice_haps(src, have, need, stutter.get("params", controls.get("params")))
 	var muted_from: float = audible_until.get(src["group"], INF)
 	var k := maxi(0, floori((lo - at) / slice) - 1)
 	while at + k * slice < hi - EPS:
@@ -270,6 +293,7 @@ func hold_over(group: String, pattern: CuePattern, t0: float, since: float, at: 
 func process_window(from_c: float, to_c: float) -> void:
 	if to_c <= from_c:
 		return
+	_keep_slices(to_c)
 	var entries := collect(from_c, to_c)
 	var all := entries
 	if not _held.is_empty():
@@ -317,10 +341,15 @@ func process_window(from_c: float, to_c: float) -> void:
 	if on_window.is_valid():
 		on_window.call(all, to_c)
 
-	# Sources past their end can never produce another onset.
+	# Stutters that are over are dropped. Sources past their end can then never produce another
+	# onset, but for one that is still being repeated.
 	for i in range(_sources.size() - 1, -1, -1):
-		var stutters: Array = _sources[i].get("stutters", [])
-		if float(_sources[i]["end"]) <= to_c and (stutters.is_empty() or float(stutters.back()["until"]) <= to_c):
+		var src: Dictionary = _sources[i]
+		if src.has("stutters"):
+			src["stutters"] = (src["stutters"] as Array).filter(func(s: Dictionary) -> bool: return float(s["until"]) > to_c)
+			if (src["stutters"] as Array).is_empty():
+				src.erase("stutters")
+		if float(src["end"]) <= to_c and not src.has("stutters"):
 			_sources.remove_at(i)
 
 ## The MIDI note (not yet rounded) of a hap value that plays [param instrument].

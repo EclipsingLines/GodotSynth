@@ -452,8 +452,9 @@ func hit() -> void:
 
 - **`stutter(bars, into)`** repeats the whole cue from the next beat that is not yet scheduled, so up to `lookahead` seconds and a beat after the call. For `bars` bars it plays the first `into`th of that span `into` times, then goes on where it would have been by then. `bars` is 1 unless given, above 0 and at most 4. `into` is 2 to 64, or 0 (the default) for slices of an eighth of a bar.
 - **What repeats** is what [`stutter` on a transition](cue-language.html#stutter) repeats, of every state and fill that is playing. Stingers and `play_quantized()` sounds are not.
-- **During it** a switch brings the new state in as ever, and `change_cue()` the new cue. A second call replaces what is left of the first. `stop()` and `tape_stop()` end it.
-- It returns `false` before `play()`, during a tape stop or a transition's `stop`, and for other values.
+- **`game()` values** are those of the moment the stutter begins, when its first beat is scheduled: a `set_param()` in the same frame as the call counts, whichever comes first.
+- **During it** a switch brings the new state in as ever, and `change_cue()` the new cue. So does an outro: a stutter that reaches the outro of a state that is being left ends there. A second call replaces what is left of the first. `stop()` and `tape_stop()` end it.
+- It returns `false` before `play()`, during a tape stop or a transition's `stop`, when a waiting `change_cue()` takes over on or before its first beat, and for other values.
 - `note_played` and `get_upcoming_notes()` tell the repeats as they sound. A saved position does not keep it.
 - **Offline**, a scenario event `{"at": 3.5, "stutter": 0.5, "into": 4}` does the same in `tools/cue_render.gd`.
 

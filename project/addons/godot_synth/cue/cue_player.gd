@@ -1188,9 +1188,12 @@ func tape_stop(seconds: float = 1.0) -> bool:
 ## Stingers and [method play_quantized] sounds are not repeated.
 ##
 ## [param bars] is above 0 and at most 4, [param into] 0 or 2 to 64. Returns false, and changes
-## nothing, for other values, before [method play] and while the music winds down to a stop.
-## Music that a switch or [method change_cue] brings in during it plays as ever; a second call
-## replaces what is left of the first. See also "stutter" on a cue's transition.
+## nothing, for other values, before [method play], while the music winds down to a stop, and
+## when a [method change_cue] that waits takes over on or before the beat it would begin on.
+## Music that a switch or a change of cue brings in during it plays as ever, so does the outro of
+## a state that is left; a second call replaces what is left of the first. What is repeated has
+## the game() values of the moment the stutter begins, those set after the call included. See
+## also "stutter" on a cue's transition.
 func stutter(bars: float = 1.0, into: int = 0) -> bool:
 	if not _loaded or not _playing or conductor == null or not is_instance_valid(transport):
 		push_warning("CuePlayer: stutter before play")
@@ -1202,10 +1205,13 @@ func stutter(bars: float = 1.0, into: int = 0) -> bool:
 		push_warning("CuePlayer: stutter() takes bars above 0 and at most 4, and into 0 or 2 to 64, not %s and %d" % [bars, into])
 		return false
 	_pump()   # the first window, where none has been made yet
-	if not conductor.stutter(bars, into, maxf(_deck.made_to, _deck.from_cycle)):
+	var from := maxf(_deck.made_to, _deck.from_cycle)
+	if _next != null and conductor.next_beat(from) >= _next_at - CueConductor.ON_BEAT:
+		return false   # the cue that waits is there first: nothing would be repeated
+	if not conductor.stutter(bars, into, from):
 		return false
+	# Nothing more is scheduled now: params set later in this frame still count for the stutter.
 	_upcoming_void = true
-	_pump()
 	return true
 
 # For tape_stop(): a cue that waits for its boundary is not wanted any more, unless it is heard.

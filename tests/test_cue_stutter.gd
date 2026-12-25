@@ -46,6 +46,10 @@ func _initialize() -> void:
 	test_late_and_changes_of_mind()
 	test_around_the_switch()
 	test_same_values()
+	test_values_of_the_beat()
+	test_queries()
+	test_begun_is_finished()
+	test_ends_under_the_call()
 	test_game_call()
 	test_game_call_and_the_rest()
 	test_renderer()
@@ -355,6 +359,125 @@ func test_same_values() -> void:
 			return e["type"] == "duck_gain_ramp" and e["gain"] < 1.0 and e["frame"] >= c2f(1.0) - 2 and e["frame"] < c2f(2.0) - 2)
 	check("duck dips on the repeated hits", dips.size() >= 4, str(dips.size()))
 
+const DANGER := "tempo 120\nparam danger 0..1 = 0\nstate a:\n  note(\"60*16\").s(\"lead\").gain(game(\"danger\").range(0.25, 1))\n"
+
+# The velocities of the notes that start in [from, to).
+func velocities(events: Array, from: float, to: float) -> Array:
+	var out: Array = events.filter(func(e: Dictionary) -> bool:
+			return e["type"] == "note" and e["on_frame"] >= c2f(from) - 1 and e["on_frame"] < c2f(to) - 1) \
+			.map(func(e: Dictionary) -> float: return snappedf(e["velocity"], 0.001))
+	return out
+
+func all_are(values: Array, count: int, value: float) -> bool:
+	return values.size() == count and values.all(func(v: float) -> bool: return is_equal_approx(v, value))
+
+# game() is that of the moment the stutter begins, whatever the order of the calls before it.
+func test_values_of_the_beat() -> void:
+	var made := make(DANGER)
+	var c: ConductorScript = made[0]
+	run(c, 0.09375, 0.03125)
+	c.stutter(1.0, 8)
+	# A look ahead must not fix them.
+	c.scheduler.collect(c.get_scheduled_to(), 2.0)
+	c.set_param("danger", 1.0)
+	run(c, 0.5)
+	c.set_param("danger", 0.0)
+	run(c, 2.0)
+	var got := velocities(made[1].events, 0.25, 1.25)
+	check("a param set after the call and before the beat counts, one set later waits", all_are(got, 16, 0.8)
+			and all_are(velocities(made[1].events, 1.25, 2.0), 12, 0.2), str(got))
+
+# The slice is asked of the pattern once, however many windows the repeats span.
+func test_queries() -> void:
+	var source := "tempo 120\nstate a:\n  note(\"[40,47]*32\").s(\"bass\").gain(rand.segment(16))\n  note(\"[50,57]*32\").s(\"lead\").gain(rand.segment(16))\n"
+	CuePattern.count_work = true
+	var work: Array = []
+	for call: Array in [[], [4.0, 2], [2.0, 2], [1.0, 8]]:
+		var made := make(source)
+		run(made[0], 0.25, 1.0 / 128.0)
+		if not call.is_empty():
+			made[0].stutter(call[0], call[1])
+		var before := CuePattern.work_done
+		run(made[0], 4.25, 1.0 / 128.0)
+		work.append(CuePattern.work_done - before)
+	CuePattern.count_work = false
+	check("a stutter asks the pattern for no more than the plain cue does", work[1] <= work[0] and work[2] <= work[0]
+			and work[3] <= work[0] and work[1] > 0, str(work))
+	# Looked ahead at from the middle of the slice: the answer is what then sounds, and changes nothing.
+	var made := make(source)
+	run(made[0], 0.25)
+	made[0].stutter(2.0, 2)
+	run(made[0], 0.75)
+	var key := func(e: Dictionary) -> String: return "%.5f %s %s" % [e["on"], (e["hap"] as CueHap).value["note"], e.get("off", -1.0)]
+	var first: Array = made[0].scheduler.collect(0.75, 2.25).map(key)
+	var again: Array = made[0].scheduler.collect(0.75, 2.25).map(key)
+	var sent: int = made[1].events.size()
+	run(made[0], 2.25)
+	var sounded: Array = made[1].events.slice(sent).filter(func(e: Dictionary) -> bool: return e["type"] == "note")
+	check("a look ahead from inside the slice tells what will sound", first == again and first.size() == sounded.size()
+			and first.size() > 100, "%d %d" % [first.size(), sounded.size()])
+	var often := make(CUE)
+	var kept := 0
+	for i in 768:
+		often[0].stutter(1.0, 8)
+		run(often[0], (i + 1) / 16.0)
+		for src: Dictionary in often[0].scheduler.get_sources():
+			kept = maxi(kept, (src.get("stutters", []) as Array).size())
+	check("stutters that are over are dropped", kept > 0 and kept <= 4, str(kept))
+
+func requests(c: ConductorScript) -> Array:
+	return c.get_log().filter(func(e: Dictionary) -> bool: return e["type"] == "request") \
+			.map(func(e: Dictionary) -> String: return "%s%s%s" % [e["to"], " cancelled" if e["cancelled"] else "", " rule" if e.has("when_line") else ""])
+
+func switches(c: ConductorScript) -> Array:
+	return c.get_log().filter(func(e: Dictionary) -> bool: return e["type"] == "switch") \
+			.map(func(e: Dictionary) -> String: return "%s>%s@%s" % [e["from"], e["to"], e["cycle"]])
+
+func test_begun_is_finished() -> void:
+	var made := make(CUE)
+	run(made[0], 0.25)
+	made[0].set_state("b")
+	run(made[0], 0.625)
+	made[0].set_state("a")
+	run(made[0], 2.0)
+	check("set_state() does not cancel a stutter that has begun", requests(made[0]) == ["b", "a"] and switches(made[0]) == ["a>a@1.0"],
+			"%s %s" % [requests(made[0]), switches(made[0])])
+	made = make(CUE.replace("transition a -> b", "when p > 0.5: a -> c\ntransition a -> b"))
+	run(made[0], 0.25)
+	made[0].set_state("b")
+	run(made[0], 0.625)
+	made[0].set_param("p", 1.0)
+	run(made[0], 2.0)
+	check("a \"when\" rule waits for a stutter that has begun", requests(made[0]) == ["b"] and switches(made[0]) == ["a>b@1.0"],
+			"%s %s" % [requests(made[0]), switches(made[0])])
+
+func test_ends_under_the_call() -> void:
+	var faded := make(CUE.replace("transition a -> c on bar", "transition a -> c on bar fade 1 fill note(\"80 81 82 83 84 85 86 87\").s(\"lead\")"))
+	run(faded[0], 0.25)
+	faded[0].set_state("c")
+	run(faded[0], 1.125)
+	faded[0].stutter(1.5, 8)
+	run(faded[0], 3.0)
+	var old := notes(faded[1], "a", 1.25, 3.0)
+	var fill := notes(faded[1], "transitions", 1.25, 3.0)
+	check("a fading state and a fill are not repeated past their end", not old.is_empty() and old.back()[0] < 128.0
+			and not fill.is_empty() and fill.back()[0] < 128.0, "%s %s" % [old.back() if old else [], fill.back() if fill else []])
+	var intro := make("tempo 120\nstate a:\n  s(\"hat\")\nstate b:\n  intro 1:\n    note(\"60 61 62 63\").s(\"lead\")\n  note(\"70*4\").s(\"lead\")\ntransition a -> b on bar\n")
+	run(intro[0], 0.25)
+	intro[0].set_state("b")
+	run(intro[0], 1.5)
+	intro[0].stutter(1.0, 4)
+	run(intro[0], 3.0)
+	var got := notes(intro[1], "b", 1.5, 2.75)
+	check("an intro goes on being repeated into its body", got == row(96, 16, [62, 62, 62, 62, 70]), str(got))
+	var outro := make("tempo 120\nstate a:\n  note(\"40 41 42 43\").s(\"bass\")\n  outro 1:\n    note(\"50 51 52 53\").s(\"bass\")\nstate b:\n  s(\"hat\")\ntransition a -> b on bar\n")
+	run(outro[0], 0.25)
+	outro[0].set_state("b")
+	outro[0].stutter(2.0, 8)
+	run(outro[0], 3.0)
+	got = notes(outro[1], "a", 0.25, 2.0)
+	check("a game call ends where the outro begins", got == row(16, 16, [41, 41, 41, 50, 51, 52, 53]), str(got))
+
 # --- the game's call ------------------------------------------------------------------------
 
 func test_game_call() -> void:
@@ -506,12 +629,16 @@ func run_to(cp: PlayerScript, frame: int) -> void:
 		clock = mini(frame, clock + 512)
 		cp._process(0.0)
 
+# load_source() on the test's clock.
+func load_into(cp: PlayerScript, source: String) -> void:
+	cp.load_source(source)
+	cp.transport.frame_source = func() -> int: return clock
+
 func check_player(at: Node) -> void:
 	var cp := PlayerScript.new()
 	at.add_child(cp)
 	cp.set_process(false)
-	cp.load_source(CUE)
-	cp.transport.frame_source = func() -> int: return clock
+	load_into(cp, CUE)
 	cp._music.mix_times_source = func() -> Vector2: return Vector2.ZERO
 	cp._music.ticks_source = func() -> int: return 1_000_000 + roundi(clock * 1000000.0 / cp.transport.sample_rate)
 	check("player: refused before play", not cp.stutter())
@@ -566,6 +693,46 @@ func check_player(at: Node) -> void:
 	check("player: a saved session has the call and renders it", said.size() == 1 and said[0]["stutter"] == 0.5 and said[0]["into"] == 4
 			and replay["ok"] and replayed.slice(4, 12) == [44, 45, 44, 45, 44, 45, 44, 45], "%s %s %s" % [said, replayed, replay.get("diagnostics")])
 	cp.stop()
+	# game() set in the frame of the call: the saved session renders what was played.
+	load_into(cp, DANGER)
+	clock = 0
+	cp.play()
+	recorder = RecorderScript.new()
+	var live := SinkScript.new()
+	var both := FanoutScript.new([cp.conductor.sink, live] as Array[CueSink])
+	cp.conductor.sink = both
+	cp.conductor.scheduler.sink = both
+	run_to(cp, cp.transport.origin_frame + roundi(0.2 * cp.transport.sample_rate))
+	recorder.update(cp)
+	cp.stutter(1.0, 8)
+	cp.set_param("danger", 1.0)
+	run_to(cp, cp.transport.origin_frame + 5 * cp.transport.sample_rate)
+	recorder.update(cp)
+	session = recorder.session(cp)
+	replay = render(DANGER, session.get("scenario", {}))
+	var step := cp.transport.sample_rate * 2.0 / 16.0
+	var by_note := func(events: Array) -> Array:
+		return events.filter(func(e: Dictionary) -> bool: return e["type"] == "note" and e["on_frame"] < 2 * FRAMES - 10) \
+				.map(func(e: Dictionary) -> Array: return [roundi(e["on_frame"] / step), snappedf(e["velocity"], 0.001)])
+	var was: Array = by_note.call(live.events)
+	var is_now: Array = by_note.call(replay.get("events", []))
+	check("player: game() set with the call is heard in the stutter, and in the saved session", was.size() == 32 and was == is_now
+			and was.slice(4, 20).all(func(n: Array) -> bool: return is_equal_approx(n[1], 0.8)), "%s | %s" % [was, is_now])
+	cp.stop()
+	# A change of cue that is there first: nothing would be repeated.
+	load_into(cp, CUE)
+	clock = 0
+	cp.play()
+	var other := CueFile.new()
+	other.source = CUE.replace("note(\"40", "note(\"30")
+	run_to(cp, cp.transport.origin_frame + 2000)
+	cp.change_cue(other)
+	check("player: taken before a waiting change of cue", cp.stutter(0.5, 4))
+	while cp.conductor.get_scheduled_to() <= 0.75:
+		run_to(cp, clock + 512)
+	check("player: refused where the change is there first", not cp.stutter(0.5, 4), str(cp.conductor.get_scheduled_to()))
+	cp.stop()
+	load_into(cp, CUE)
 	# A transition's stutter is not foretold as the plain notes.
 	clock = 0
 	cp.play()
@@ -573,7 +740,17 @@ func check_player(at: Node) -> void:
 	cp.set_state("b")
 	var answer: Dictionary = cp.get_upcoming_notes("bass", 2.0)
 	check("player: upcoming stops where a transition's stutter begins", is_equal_approx(answer["until_cycle"], 0.5), str(answer["until_cycle"]))
+	cp._process(0.0)
+	recorder = RecorderScript.new()
+	recorder.update(cp)
+	var told: int = voided[0]
+	check("player: the transition's stutter has not been scheduled yet", cp.conductor.get_scheduled_to() < 0.5, str(cp.conductor.get_scheduled_to()))
 	run_to(cp, cp.transport.origin_frame + roundi(1.1 * cp.transport.sample_rate))
+	recorder.update(cp)
+	check("player: its start voids the upcoming notes", voided[0] > told and cp.conductor.get_scheduled_to() < 1.0,
+			"%d %d %s" % [told, voided[0], cp.conductor.get_scheduled_to()])
+	check("player: the saved session leaves a transition's stutter to the cue", (recorder.session(cp)["scenario"]["events"] as Array) \
+			.all(func(e: Dictionary) -> bool: return not e.has("stutter")), str(recorder.session(cp)))
 	answer = cp.get_upcoming_notes("bass", 2.0)
 	var next: Array = answer["notes"].map(func(n: Dictionary) -> int: return n["note"])
 	check("player: and tells the repeats once it runs", answer["until_cycle"] == 1.0 and next.size() >= 4

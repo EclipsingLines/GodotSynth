@@ -782,6 +782,10 @@ func _start_stutter(at: float) -> void:
 	_record({"type": "stutter", "cycle": start, "state": _current, "bars": slice * count,
 			"into": count, "until": end})
 
+## The first beat at or after [param at], where a stutter() asked for there begins.
+func next_beat(at: float) -> float:
+	return ceilf(at * beats_per_bar - 1.0e-6) / beats_per_bar
+
 ## Repeats a slice of all that plays, as CuePlayer.stutter() does: from the next beat that is at or
 ## after [param from] and not yet scheduled, for [param bars] bars, the first [param into]th of that
 ## span over and over (0: slices of an eighth of a bar). Then the music goes on where it would have
@@ -794,8 +798,7 @@ func stutter(bars: float = 1.0, into: int = 0, from: float = 0.0) -> bool:
 	if not (bars > 0.0 and bars <= MAX_STUTTER_BARS) or (into != 0 and (into < 2 or into > MAX_STUTTER_INTO)):
 		return false
 	var count := default_into(bars) if into == 0 else into
-	var at := maxf(from, _scheduled_to)
-	var beat := ceilf(at * beats_per_bar - 1.0e-6) / beats_per_bar
+	var beat := next_beat(maxf(from, _scheduled_to))
 	var until := beat + bars
 	for src: Dictionary in scheduler.get_sources():
 		if src["group"] == "stingers":
