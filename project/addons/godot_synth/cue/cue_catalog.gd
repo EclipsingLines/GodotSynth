@@ -391,8 +391,8 @@ func _controls(name: String) -> Dictionary:
 			_add_patch_controls(name, loaded as SynthConfiguration)
 	return _inst[name]["controls"]
 
-# What an envelope, a resonator or a formant sound offers, for the controls the entry does not map itself. The
-# patch may have changed on disk, so earlier additions are made anew.
+# What an envelope, a resonator, a formant or a sample sound offers, for the controls the entry does not
+# map itself. The patch may have changed on disk, so earlier additions are made anew.
 func _add_patch_controls(name: String, cfg: SynthConfiguration) -> void:
 	_completed[name] = true
 	var controls: Dictionary = _inst[name]["controls"]
@@ -415,14 +415,18 @@ func _add_patch_controls(name: String, cfg: SynthConfiguration) -> void:
 		found["release"] = ["release.note", 0.005, 2.0]
 	if cfg is SynthFormantConfiguration:
 		found["vowel"] = ["vowel", 0.0, 4.0]
+	if cfg is SynthSampleConfiguration:
+		# In cents, as the built-in instruments have it.
+		found["detune"] = ["pitch", -100.0, 100.0, -1.0, 1.0]
 	# A voice that can slide: mono and legato, or one that always glides.
-	if (cfg is VASynthConfiguration or cfg is SynthFormantConfiguration) and (cfg.voice_mode != SynthConfiguration.VOICE_POLY or cfg.glide_mode == SynthConfiguration.GLIDE_ALWAYS):
+	if (cfg is VASynthConfiguration or cfg is SynthFormantConfiguration or cfg is SynthSampleConfiguration) and (cfg.voice_mode != SynthConfiguration.VOICE_POLY or cfg.glide_mode == SynthConfiguration.GLIDE_ALWAYS):
 		found["glide"] = ["glide", 0.0, 2.0]
 	for control: String in found:
 		if not controls.has(control):
 			var spec: Array = found[control]
 			controls[control] = {"target": spec[0], "lo": spec[1], "hi": spec[2], "curve": "linear",
-					"out_lo": spec[1], "out_hi": spec[2], "added": true}
+					"out_lo": spec[3] if spec.size() > 3 else spec[1],
+					"out_hi": spec[4] if spec.size() > 4 else spec[2], "added": true}
 
 # Asked anew for every configuration: the patch on disk may have changed since the last one.
 func _find_dead_controls(name: String, cfg: SynthConfiguration) -> void:

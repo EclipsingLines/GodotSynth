@@ -49,11 +49,24 @@ func _add_project_catalog() -> void:
 		_collect(path, selected)
 	for path: String in needed:
 		if not selected.has(path):
-			add_file(path, FileAccess.get_file_as_bytes(path), false)
+			_add(path)
 	if selected.has(catalog_path):
 		_rewrite_path = catalog_path
 	else:
 		add_file(catalog_path, _with_res_paths(catalog_path), false)
+
+# An imported file (a patch's recording) is loaded from what the import made of it.
+func _add(path: String) -> void:
+	for file: String in _packed_files(path):
+		add_file(file, FileAccess.get_file_as_bytes(file), false)
+
+static func _packed_files(path: String) -> PackedStringArray:
+	var import := ConfigFile.new()
+	if not FileAccess.file_exists(path + ".import") or import.load(path + ".import") != OK:
+		return PackedStringArray([path])
+	var out := PackedStringArray([path + ".import"])
+	out.append_array(PackedStringArray(import.get_value("deps", "dest_files", [])))
+	return out
 
 # One warning for each instrument whose patch is not there to export.
 static func _missing_patches(catalog: CueCatalog) -> PackedStringArray:

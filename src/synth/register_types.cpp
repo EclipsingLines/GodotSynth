@@ -96,6 +96,8 @@
 #include "drum/drum_synth_preset.h"
 
 // Include formant synth classes
+#include "sample/sample_engine.h"
+#include "sample/sample_synth_configuration.h"
 #include "formant/formant_engine.h"
 #include "formant/formant_synth_configuration.h"
 #include "formant/formant_synth_preset.h"
@@ -280,6 +282,11 @@ void register_formant_classes() {
 	GDREGISTER_CLASS(SynthCritterChirpPreset);
 }
 
+void register_sample_classes() {
+	GDREGISTER_CLASS(SynthSampleEngine);
+	GDREGISTER_CLASS(SynthSampleConfiguration);
+}
+
 void register_drum_classes() {
 	GDREGISTER_CLASS(SynthDrumEngine);
 	GDREGISTER_CLASS(SynthDrumConfigurationPrototype);
@@ -329,6 +336,7 @@ void initialize_gdextension_types(ModuleInitializationLevel p_level) {
 
 		register_drum_classes();
 		register_formant_classes();
+		register_sample_classes();
 
 		GDREGISTER_CLASS(SynthLayer);
 		GDREGISTER_CLASS(SynthLayeredConfiguration);

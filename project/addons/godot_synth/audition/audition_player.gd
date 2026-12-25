@@ -294,6 +294,11 @@ static func gate_times(config: SynthConfiguration) -> Vector2:
 		if longest != Vector2.ZERO:
 			return longest
 	var envelope := _envelope(config)
+	var recorded := _recorded_seconds(config)
+	# A recording is heard whole, unless its envelope ends it first.
+	if recorded > 0.0 and (envelope == null or envelope.sustain_level > 0.0):
+		var release := 0.4 if envelope == null else clampf(envelope.release + 0.1, 0.2, 1.5)
+		return Vector2(clampf(recorded + 0.05, 0.25, MAX_GATE), release)
 	if envelope != null:
 		# 4 s is enough to hear a sound, unless its attack alone takes longer.
 		var longest := clampf(envelope.attack + 0.25, 4.0, MAX_GATE)
@@ -303,6 +308,19 @@ static func gate_times(config: SynthConfiguration) -> Vector2:
 	if drawn > 0.0:
 		return Vector2(clampf(drawn + 0.1, 0.25, MAX_GATE), 0.4)
 	return Vector2(0.6, 0.4)
+
+
+# How long a sample sound that does not loop plays at its root note, or 0.
+static func _recorded_seconds(config: SynthConfiguration) -> float:
+	var sampled := config as SynthSampleConfiguration
+	if sampled == null or sampled.sample == null:
+		return 0.0
+	var loops := sampled.loop_mode > SynthSampleConfiguration.LOOP_OFF \
+			or sampled.loop_mode == SynthSampleConfiguration.LOOP_FROM_FILE \
+			and sampled.sample.loop_mode != AudioStreamWAV.LOOP_DISABLED
+	if loops and not sampled.one_shot:
+		return 0.0
+	return sampled.sample.get_length() * (1.0 - clampf(sampled.start, 0.0, 1.0))
 
 
 # How long one pass of a drawn or stepped amplitude takes, or 0.

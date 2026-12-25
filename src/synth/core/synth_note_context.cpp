@@ -323,7 +323,7 @@ void SynthNoteContext::update_time(double p_absolute_time) {
 		double time_since_note_off = absolute_time - note_off_time;
 
 		// Force transition to RELEASED if it's been too long
-		if (time_since_note_off > RELEASE_LIMIT_SECONDS) {
+		if (time_since_note_off > RELEASE_LIMIT_SECONDS && !rings_on) {
 			_is_fully_released = true;
 			set_note_state(NOTE_STATE_RELEASED);
 		}
@@ -391,6 +391,24 @@ void SynthNoteContext::follow(const SynthNoteContext &p_note, float p_semitones)
 	} else if (!p_note.is_note_active && is_note_active) {
 		start_release(p_note.note_off_time);
 	}
+}
+
+void SynthNoteContext::follow_held(const SynthNoteContext &p_note) {
+	absolute_time = p_note.absolute_time;
+	note_on_time = p_note.note_on_time;
+	note_time = p_note.note_time;
+	beat_clock = p_note.beat_clock;
+	note_on_beat = p_note.note_on_beat;
+	level_map = p_note.level_map;
+	note = p_note.note;
+	velocity = p_note.velocity;
+	articulation = p_note.articulation;
+	started_silent = p_note.started_silent;
+	voice_id = p_note.voice_id;
+	value_id = p_note.value_id;
+	note_seed = p_note.note_seed;
+	is_note_active = true;
+	note_state = NOTE_STATE_ACTIVE;
 }
 
 void SynthNoteContext::finish_now() {
@@ -503,6 +521,7 @@ bool SynthNoteContext::get_has_active_tail() const {
 }
 
 void SynthNoteContext::reset() {
+	rings_on = false;
 	absolute_time = 0.0;
 	note_on_time = 0.0;
 	note_time = 0.0;

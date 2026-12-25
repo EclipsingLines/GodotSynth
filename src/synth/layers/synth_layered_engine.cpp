@@ -125,6 +125,7 @@ void SynthLayeredEngine::render_chunk(float *left, float *right, int frames, con
 	const float smoothing = (float)(1.0 - std::exp(-seconds_per_sample / GAIN_SECONDS));
 	bool sounding = false;
 	bool open = false; // A layer's note is not over yet
+	bool rings_on = false; // A layer plays on after the release
 	double ended_at = start;
 	for (Part &part : parts) {
 		if (part.engine.is_null() || !part.voice->is_active()) {
@@ -162,6 +163,7 @@ void SynthLayeredEngine::render_chunk(float *left, float *right, int frames, con
 		part.gain = gain == gain ? gain : 0.0f;
 
 		sounding = sounding || part.voice->is_active();
+		rings_on = rings_on || (part.voice->is_active() && note->rings_on && note->get_note_state() < SynthNoteContext::NOTE_STATE_RELEASED);
 		if (note->get_note_state() < SynthNoteContext::NOTE_STATE_RELEASED) {
 			open = true;
 		} else {
@@ -170,6 +172,7 @@ void SynthLayeredEngine::render_chunk(float *left, float *right, int frames, con
 	}
 
 	ctx->set_has_active_tail(sounding || has_effects());
+	ctx->rings_on = rings_on;
 	// For the effects on the sum of the layers.
 	ctx->set_sounding_note(ctx->get_note() + pitch_offset + (param_pitch != nullptr ? param_pitch->get_base_value() : 0.0f) + glide_offset);
 	EffectChain *chain = effect_chain.is_valid() ? effect_chain.ptr() : nullptr;
