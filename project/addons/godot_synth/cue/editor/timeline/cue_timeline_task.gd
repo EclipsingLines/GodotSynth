@@ -75,7 +75,7 @@ class Export:
 			summary = ReportScript.build(result, roles, cue_name)["summary"]
 
 
-## The preview again with its stems, one file per instrument.
+## The preview again with its stems, one file per instrument, and its mix.
 class Stems:
 	extends Job
 	const RendererScript = preload("res://addons/godot_synth/cue/cue_renderer.gd")
@@ -95,7 +95,9 @@ class Stems:
 		if not result["ok"]:
 			saved = {"error": "; ".join((result["diagnostics"] as Array).map(func(d: Dictionary) -> String: return d["message"]))}
 			return
-		saved = RendererScript.save_stems(result["stems"], result["sample_rate"], dir, prefix, false, is_cancelled)
+		# With the mix of this render: another render of the cue has other noise, so the stems
+		# add up to this file only.
+		saved = RendererScript.save_stems(result["stems"], result["sample_rate"], dir, prefix, false, is_cancelled, result["frames"])
 
 
 class Loop:

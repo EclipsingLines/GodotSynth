@@ -24,6 +24,7 @@ void SynthOfflineMixer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("schedule_tempo", "bpm", "frame", "beat"), &SynthOfflineMixer::schedule_tempo);
 	ClassDB::bind_method(D_METHOD("render", "frames"), &SynthOfflineMixer::render);
 	ClassDB::bind_method(D_METHOD("render_stems", "frames"), &SynthOfflineMixer::render_stems);
+	ClassDB::bind_method(D_METHOD("get_echo_gap"), &SynthOfflineMixer::get_echo_gap);
 	ClassDB::bind_method(D_METHOD("get_mixed_frames"), &SynthOfflineMixer::get_mixed_frames);
 	ClassDB::bind_method(D_METHOD("get_track_count"), &SynthOfflineMixer::get_track_count);
 	ClassDB::bind_method(D_METHOD("get_late_event_count"), &SynthOfflineMixer::get_late_event_count);
@@ -372,6 +373,24 @@ TypedArray<PackedVector2Array> SynthOfflineMixer::render_stems(int p_frames) {
 		stems.push_back(output);
 	}
 	return stems;
+}
+
+double SynthOfflineMixer::get_echo_gap() const {
+	float longest = 0.0f;
+	for (const Track &track : tracks) {
+		float voices = 0.0f;
+		for (int i = 0; i < track.pool->get_voice_count(); i++) {
+			const Ref<AudioStreamGeneratorEngine> engine = track.pool->get_voice(i)->get_engine();
+			bool muting = false;
+			float gap = engine->get_echo_sum(muting);
+			if (muting) {
+				gap = MAX(gap, engine->get_tail_length());
+			}
+			voices = MAX(voices, gap);
+		}
+		longest = MAX(longest, voices + track.playback->get_master_echo_gap());
+	}
+	return longest;
 }
 
 int64_t SynthOfflineMixer::get_mixed_frames() const {

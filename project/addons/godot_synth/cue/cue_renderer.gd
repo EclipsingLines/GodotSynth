@@ -13,8 +13,10 @@ const MIX_PIECE: int = 1 << 14
 const MAX_STEM_FRAMES: int = 1 << 26
 ## Longest tail a loop renders while waiting for the sound to die, in seconds.
 const MAX_LOOP_TAIL_SEC := 30.0
-## How long the sound has to stay below QUIET before a loop's tail counts as over, in seconds.
+## How long the sound has to stay below QUIET before a loop's tail counts as over, in seconds, at
+## least. Where the effects can leave a longer gap between echoes, ECHO_MARGIN_SEC more than that.
 const QUIET_SEC := 2.0
+const ECHO_MARGIN_SEC := 1.0
 ## Below half a 16-bit step.
 const QUIET := 0.5 / 32767.0
 ## The longest repeat of a cue's notes that render_loop() looks for, in bars.
@@ -615,6 +617,7 @@ static func render_loop(source: String, options: Dictionary, catalog: CueCatalog
 		"repeat_bars": repeat["repeat_bars"],
 		"tail_frames": looped["tail_frames"],
 		"tail_cut": looped["tail_cut"],
+		"peak": _peak(looped["frames"]),
 	}
 	if want_stems:
 		out["stems"] = looped["stems"]
@@ -622,7 +625,7 @@ static func render_loop(source: String, options: Dictionary, catalog: CueCatalog
 
 static func _loop_failure(diagnostics: Array) -> Dictionary:
 	return {"ok": false, "diagnostics": diagnostics, "sample_rate": 0, "frames": PackedVector2Array(), "state": "",
-			"bars": 0, "exact_frames": 0.0, "repeats": false, "repeat_bars": 0, "tail_frames": 0, "tail_cut": false}
+			"bars": 0, "exact_frames": 0.0, "repeats": false, "repeat_bars": 0, "tail_frames": 0, "tail_cut": false, "peak": 0.0}
 
 static func _start_loop(conductor: CueConductor, state: String, params: Dictionary) -> void:
 	conductor.start(state)
@@ -642,9 +645,14 @@ static func _mix_loop(mixer: SynthOfflineMixer, length: int, notes_end: int, sam
 	var last_loud := 0
 	var limit := mini(MAX_FRAMES, length + roundi(MAX_LOOP_TAIL_SEC * sample_rate))
 	var quiet := roundi(QUIET_SEC * sample_rate)
+	var over := false
 	while mixer.get_track_count() > 0 and done < limit and not (cancelled.is_valid() and cancelled.call()):
 		if done >= maxi(notes_end, last_loud) + quiet:
-			break
+			# Asked here, where the sounds have their tempo and the cue's settings.
+			quiet = maxi(quiet, roundi((mixer.get_echo_gap() + ECHO_MARGIN_SEC) * sample_rate))
+			if done >= maxi(notes_end, last_loud) + quiet:
+				over = true
+				break
 		var count := mini(MIX_PIECE, limit - done)
 		var parts: Array[PackedVector2Array] = []
 		if instruments.is_empty():
@@ -668,8 +676,11 @@ static func _mix_loop(mixer: SynthOfflineMixer, length: int, notes_end: int, sam
 			if not instruments.is_empty():
 				stems[instruments[track]] = stem
 		done += count
+	if not over and done >= limit:
+		quiet = maxi(quiet, roundi((mixer.get_echo_gap() + ECHO_MARGIN_SEC) * sample_rate)) if mixer.get_track_count() > 0 else quiet
+		over = done >= maxi(notes_end, last_loud) + quiet
 	return {"frames": frames, "stems": stems, "tail_frames": maxi(0, done - length),
-			"tail_cut": done >= limit and last_loud > done - sample_rate / 2}
+			"tail_cut": not over and done >= limit and last_loud > done - quiet}
 
 # Whether the notes come round again after `bars` bars. Only the notes are compared: an LFO or the
 # noise of a sound is not seen. {repeats, repeat_bars}
@@ -698,12 +709,39 @@ static func _repeat_of(compiled: Dictionary, catalog: CueCatalog, scan: Dictiona
 		var bar := (on + 8) / UNIT
 		if bar >= 0 and bar < horizon:
 			of_bar[bar].append([String(event["track"]), roundi((on - bar * UNIT) / 16.0), float(event["note"]),
-					float(event["velocity"]), roundi((int(event["off_frame"]) - on) / 16.0), var_to_str(event["controls"])])
+					float(event["velocity"]), roundi((int(event["off_frame"]) - on) / 16.0),
+					# To sort notes that differ in their controls only; compared as numbers below.
+					_rounded(event["controls"]), event["controls"]])
 	for notes: Array in of_bar:
 		notes.sort()
 	if _repeats_after(of_bar, bars):
 		return {"repeats": true, "repeat_bars": _smallest_repeat(of_bar)}
 	return {"repeats": false, "repeat_bars": _smallest_repeat(of_bar)}
+
+static func _rounded(controls: Dictionary) -> String:
+	var keys: Array = controls.keys()
+	keys.sort()
+	var parts := PackedStringArray()
+	for key: Variant in keys:
+		var value: Variant = controls[key]
+		parts.append("%s=%s" % [key, snappedf(value, 0.001) if value is float else value])
+	return ",".join(parts)
+
+# A signal gives a value that differs in its last bits from one cycle to the next.
+static func _same_controls(a: Dictionary, b: Dictionary) -> bool:
+	if a.size() != b.size():
+		return false
+	for key: Variant in a:
+		if not b.has(key):
+			return false
+		var x: Variant = a[key]
+		var y: Variant = b[key]
+		if (x is float or x is int) and (y is float or y is int):
+			if absf(float(x) - float(y)) > 1.0e-6:
+				return false
+		elif x != y:
+			return false
+	return true
 
 static func _smallest_repeat(of_bar: Array[Array]) -> int:
 	for period: int in range(1, MAX_REPEAT_BARS + 1):
@@ -720,7 +758,7 @@ static func _repeats_after(of_bar: Array[Array], period: int) -> bool:
 		for i: int in a.size():
 			var x: Array = a[i]
 			var y: Array = b[i]
-			if x[0] != y[0] or x[5] != y[5] or absi(x[1] - y[1]) > 1 or absi(x[4] - y[4]) > 1 \
+			if x[0] != y[0] or not _same_controls(x[6], y[6]) or absi(x[1] - y[1]) > 1 or absi(x[4] - y[4]) > 1 \
 					or not is_equal_approx(x[2], y[2]) or not is_equal_approx(x[3], y[3]):
 				return false
 	return true
@@ -797,8 +835,9 @@ static func to_loop_wav(frames: PackedVector2Array, sample_rate: int) -> AudioSt
 	return wav
 
 ## Writes to_loop_wav() with a "smpl" chunk that carries the loop, which Godot's WAV import reads
-## ("Detect From WAV"). Returns the Error.
+## ("Detect From WAV"). The file is wav_path([param path]). Returns the Error.
 static func save_loop_wav(frames: PackedVector2Array, sample_rate: int, path: String) -> int:
+	path = wav_path(path)
 	var error := to_loop_wav(frames, sample_rate).save_to_wav(path)
 	if error != OK:
 		return error
@@ -819,25 +858,44 @@ static func save_loop_wav(frames: PackedVector2Array, sample_rate: int, path: St
 	file.close()
 	return error
 
+static func _peak(frames: PackedVector2Array) -> float:
+	var peak := 0.0
+	for value: Vector2 in frames:
+		peak = maxf(peak, maxf(absf(value.x), absf(value.y)))
+	return peak
+
+## The file that [method AudioStreamWAV.save_to_wav] writes for [param path]: it adds ".wav".
+static func wav_path(path: String) -> String:
+	return path if path.to_lower().ends_with(".wav") else path + ".wav"
+
 ## Writes each stem of [param stems] as <prefix>_<instrument>.wav in [param dir], which is made if
 ## it is not there; with [param loop] as save_loop_wav() does. A stem that is silent is left out.
-## Returns {files: Array[String], silent: Array[String], clipped: {path: peak above full scale},
-## error: String}.
-static func save_stems(stems: Dictionary, sample_rate: int, dir: String, prefix: String, loop: bool = false, cancelled := Callable()) -> Dictionary:
-	var out := {"files": [] as Array[String], "silent": [] as Array[String], "clipped": {}, "error": ""}
+## [param mix], when given, is written first as <prefix>_mix.wav; a stem never takes that name.
+## Returns {files: Array[String] (the stems), mix: String, silent: Array[String],
+## clipped: {path: peak above full scale}, error: String}.
+static func save_stems(stems: Dictionary, sample_rate: int, dir: String, prefix: String, loop: bool = false, cancelled := Callable(), mix := PackedVector2Array()) -> Dictionary:
+	var out := {"files": [] as Array[String], "mix": "", "silent": [] as Array[String], "clipped": {}, "error": ""}
 	if DirAccess.make_dir_recursive_absolute(dir) != OK:
 		out["error"] = "cannot make " + dir
 		return out
 	var names: Array = stems.keys()
 	names.sort()
 	var taken: Dictionary = {}
+	if not mix.is_empty():
+		var mix_name := (prefix + "_mix").validate_filename()
+		taken[mix_name.to_lower()] = true
+		var mix_path := dir.path_join(mix_name + ".wav")
+		if save_wav(mix, sample_rate, mix_path) != OK:
+			out["error"] = "cannot write " + mix_path
+			return out
+		out["mix"] = mix_path
+		if _peak(mix) > 1.0:
+			out["clipped"][mix_path] = snappedf(_peak(mix), 0.001)
 	for instrument: String in names:
 		if cancelled.is_valid() and cancelled.call():
 			break
 		var frames: PackedVector2Array = stems[instrument]
-		var peak := 0.0
-		for value: Vector2 in frames:
-			peak = maxf(peak, maxf(absf(value.x), absf(value.y)))
+		var peak := _peak(frames)
 		if peak < QUIET:
 			out["silent"].append(instrument)
 			continue
@@ -863,14 +921,16 @@ static func save_stems(stems: Dictionary, sample_rate: int, dir: String, prefix:
 static func loop_notes(result: Dictionary) -> Array[String]:
 	var notes: Array[String] = []
 	if not result["repeats"]:
-		var again := "They do within %d bars at no length" % MAX_REPEAT_BARS
+		var again := "No length up to %d bars repeats" % MAX_REPEAT_BARS
 		if result["repeat_bars"] > 0:
 			again = "They repeat every %d bars: loop a multiple of that" % result["repeat_bars"]
 		notes.append("The notes do not repeat after %d bars, so the loop differs from the cue. %s." % [result["bars"], again])
-	if not is_equal_approx(result["exact_frames"], roundf(result["exact_frames"])):
+	if absf(result["exact_frames"] - roundf(result["exact_frames"])) > 0.001:   # not is_equal_approx: it is relative
 		notes.append("%d bars are %.3f frames, rounded to %d." % [result["bars"], result["exact_frames"], (result["frames"] as PackedVector2Array).size()])
 	if result["tail_cut"]:
-		notes.append("The sound had not died %d s after the last bar; the rest is cut off." % int(MAX_LOOP_TAIL_SEC))
+		notes.append("The sound had not died %d s after the last bar; the rest is cut off." % roundi(float(result["tail_frames"]) / result["sample_rate"]))
+	if result["peak"] > 1.0:
+		notes.append("The loop reaches %.3f of full scale, so its WAV is clipped. Turn instruments down." % result["peak"])
 	return notes
 
 ## Full CLI logic without touching the engine. args = user args after "--".
@@ -906,6 +966,8 @@ static func run(args: PackedStringArray) -> Dictionary:
 				"--stems":
 					stems_dir = String(args[i + 1])
 				"--loop":
+					if String(args[i + 1]).is_empty():
+						return _usage_error()
 					loop_state = String(args[i + 1])
 				"--bars":
 					bars_text = String(args[i + 1])
@@ -1044,6 +1106,8 @@ static func _run_loop(source: String, options: Dictionary, catalog: CueCatalog, 
 		return {"lines": bad_lines, "exit_code": 1, "error": ""}
 	var sample_rate: int = result["sample_rate"]
 	var frames: PackedVector2Array = result["frames"]
+	if not out_path.is_empty():
+		out_path = wav_path(out_path)
 	if not out_path.is_empty() and save_loop_wav(frames, sample_rate, out_path) != OK:
 		return _cli_error("cannot write " + out_path)
 	var output := {

@@ -72,6 +72,8 @@ public:
 	// One array per track, in add_track order: what render() would have summed.
 	TypedArray<PackedVector2Array> render_stems(int p_frames);
 	int64_t get_mixed_frames() const;
+	// The longest silence the effects can leave before an echo, in seconds.
+	double get_echo_gap() const;
 	int get_track_count() const;
 	int64_t get_late_event_count() const; // sum over the tracks' playbacks
 	int64_t get_stolen_note_count() const; // sum over the tracks

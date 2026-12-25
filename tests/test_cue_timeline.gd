@@ -537,9 +537,39 @@ func test_panel() -> void:
 	if not stem_files.is_empty():
 		var stem := AudioStreamWAV.load_from_file(DIR + "/stems/" + stem_files[0])
 		check("a stem is as long as the preview", stem.data.size() == expected.size(), str(stem.data.size()))
+	var mix_path := ""
+	for file: String in stem_files:
+		if file.ends_with("_mix.wav"):
+			mix_path = DIR + "/stems/" + file
+	check("Export stems writes their mix beside them", mix_path != "", str(stem_files))
+	if mix_path != "":
+		var mixed := AudioStreamWAV.load_from_file(mix_path).data
+		var sums := PackedInt32Array()
+		sums.resize(mixed.size() / 2)
+		for file: String in stem_files:
+			if not file.ends_with("_mix.wav"):
+				var data := AudioStreamWAV.load_from_file(DIR + "/stems/" + file).data
+				for i: int in sums.size():
+					sums[i] += data.decode_s16(i * 2)
+		var worst := 0
+		for i: int in sums.size():
+			worst = maxi(worst, absi(sums[i] - mixed.decode_s16(i * 2)))
+		check("the stems add up to that mix", worst <= stem_files.size(), str(worst))
 	timeline._ask_loop()
 	check("the loop dialog offers the states", timeline.loop_state_box.item_count > 0)
 	timeline.loop_dialog.hide()
+	timeline.loop_bars_box.value = 3
+	for child: Node in timeline.loop_params_box.get_children():
+		if child is SpinBox:
+			(child as SpinBox).value = 0.9
+	timeline._on_loop_file(DIR + "/chosen")
+	var asked: Dictionary = timeline._export._running.options
+	check("the loop dialog's state, bars and params reach the render",
+			asked == {"state": "calm", "bars": 3, "params": {"danger": 0.9}}, str(asked))
+	await rendered()
+	await frames(2)
+	var chosen := AudioStreamWAV.load_from_file(DIR + "/chosen.wav")
+	check("and its bars set the length", chosen != null and chosen.loop_end == 3 * 88200, str(0 if chosen == null else chosen.loop_end))
 	timeline.export_loop(DIR + "/loop", timeline.loop_state_box.get_item_text(0), 2)
 	await rendered()
 	await frames(2)

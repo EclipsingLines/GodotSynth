@@ -69,6 +69,10 @@ func _initialize() -> void:
 	_test_repeats(catalog)
 	_test_wav(catalog)
 	_test_cli()
+	_test_echoes()
+	_test_controls(catalog)
+	_test_rules_and_lengths(catalog)
+	_test_paths(catalog)
 	if failures > 0:
 		print("FAIL ", failures, " checks")
 		quit(1)
@@ -253,3 +257,89 @@ func _test_cli() -> void:
 	check("loop and loop stems have one length", lengths == [88200, 88200, 88200, 88200], str(lengths))
 	var unknown: Dictionary = RendererScript.run(PackedStringArray([cue_path, "--loop", "nope", "--out", out]))
 	check("--loop of an unknown state fails", unknown["exit_code"] == 1, str(unknown))
+
+# Echoes further apart than the least a loop waits for quiet, at the cue's tempo.
+func _test_echoes() -> void:
+	const HIT := "res://test_stems_loops_hit.tres"
+	for where: String in ["effect_chain", "master_effect_chain"]:
+		var drum := SynthDrumConfiguration.new()
+		drum.decay = 0.2
+		drum.amplitude = 0.2
+		drum.snap = 0.0
+		var echo := DelayEffect.new()
+		echo.delay_beats = 4.0   # 4 s at 60 BPM, 2 s at the 120 a sound starts with
+		echo.get_parameter("feedback").base_value = 0.2
+		echo.get_parameter("mix").base_value = 0.5
+		var effects := EffectChain.new()
+		effects.add_effect(echo)
+		drum.set(where, effects)
+		ResourceSaver.save(drum, HIT)
+		var drums: CueCatalog = CatalogScript.from_dict({"version": 1, "instruments": {"hit": {"config": HIT}}})
+		var cue := "tempo 60\nstate a:\n  s(\"hit\")\n"
+		var looped: Dictionary = RendererScript.render_loop(cue, {"bars": 1, "sample_rate": 8000}, drums)
+		var long: Dictionary = RendererScript.render(cue, {"duration_cycles": 16, "sample_rate": 8000, "tail_sec": 0.0}, drums)
+		if not (looped["ok"] and long["ok"]):
+			check("echo cue renders, " + where, false, str(looped["diagnostics"]))
+			continue
+		var frames: PackedVector2Array = looped["frames"]
+		var off := apart(frames, long["frames"], frames.size() * 15)
+		check("late echoes are in the loop, " + where, off < peak(long["frames"]) * 0.02 and not looped["tail_cut"],
+				"%f of %f" % [off, peak(long["frames"])])
+	# An echo that is still loud when the longest tail ends.
+	var endless := SynthDrumConfiguration.new()
+	var long_echo := DelayEffect.new()
+	long_echo.get_parameter("delay_time").base_value = 2.0
+	long_echo.get_parameter("feedback").base_value = 0.95
+	var chain := EffectChain.new()
+	chain.add_effect(long_echo)
+	endless.effect_chain = chain
+	ResourceSaver.save(endless, HIT)
+	var ringing: CueCatalog = CatalogScript.from_dict({"version": 1, "instruments": {"hit": {"config": HIT}}})
+	var cut: Dictionary = RendererScript.render_loop("tempo 120\nstate a:\n  s(\"hit\")\n", {"bars": 1, "sample_rate": 8000}, ringing)
+	check("a cut tail is told", cut["ok"] and cut["tail_cut"] and " ".join(RendererScript.loop_notes(cut)).contains("had not died 30 s"),
+			str([cut.get("tail_cut"), cut.get("tail_frames"), cut["diagnostics"]]))
+	DirAccess.remove_absolute(HIT)
+
+func _test_controls(catalog: CueCatalog) -> void:
+	# [pattern, bars, repeats, repeat_bars]
+	for row: Array in [
+			["s(\"hat*8\").pan(sine)", 1, true, 1],
+			["note(\"60*4\").s(\"bass\").lpf(sine.range(200,2000).slow(4))", 4, true, 4],
+			["note(\"60*4\").s(\"bass\").lpf(sine.range(200,2000).slow(2))", 1, false, 2],
+			["s(\"hat*8\").gain(sine.slow(2))", 1, false, 2]]:
+		var got: Dictionary = RendererScript.render_loop("state a:\n  %s\n" % row[0], {"bars": row[1], "sample_rate": 8000}, catalog)
+		check("repeats %s" % row[0], got["ok"] and got["repeats"] == row[2] and got["repeat_bars"] == row[3],
+				str([got.get("repeats"), got.get("repeat_bars"), got["diagnostics"]]))
+
+func _test_rules_and_lengths(catalog: CueCatalog) -> void:
+	var ruled := "param heat 0..1 = 1\nstate a:\n  s(\"kick*4\")\nstate b:\n  s(\"hat*8\")\nwhen heat > 0.5: a -> b\n"
+	var got: Dictionary = RendererScript.render_loop(ruled, {"bars": 4, "sample_rate": 8000, "stems": true}, catalog)
+	check("no rule switches a loop", got["ok"] and peak((got["stems"] as Dictionary)["hat"]) == 0.0, str(got["diagnostics"]))
+	var odd: Dictionary = RendererScript.render_loop("tempo 97\nstate a:\n  s(\"kick\")\n", {"bars": 1, "sample_rate": 8000}, catalog)
+	check("a rounded length is told", odd["ok"] and " ".join(RendererScript.loop_notes(odd)).contains("rounded to 19794"),
+			str(RendererScript.loop_notes(odd) if odd["ok"] else odd["diagnostics"]))
+	var huge: Dictionary = RendererScript.render_loop("tempo 20\nstate a:\n  s(\"kick\")\n", {"bars": 100, "sample_rate": 192000}, catalog)
+	check("a loop too long is refused", not huge["ok"] and str(huge["diagnostics"]).contains("loop too long"), str(huge["diagnostics"]))
+	var loud := {"repeats": true, "exact_frames": 1.0, "tail_cut": false, "peak": 1.25}
+	check("clipping of a loop is told", " ".join(RendererScript.loop_notes(loud)).contains("1.250"), "")
+
+func _test_paths(catalog: CueCatalog) -> void:
+	var tone := PackedVector2Array([Vector2(0.5, 0.5), Vector2(-0.5, -0.5)])
+	var bare := DIR.path_join("bare")
+	var victim := FileAccess.open(bare, FileAccess.WRITE)
+	victim.store_string("not a wav, and not to be touched")
+	victim.close()
+	check("loop path without .wav", RendererScript.save_loop_wav(tone, SR, bare) == OK)
+	check("the loop goes where save_to_wav writes", AudioStreamWAV.load_from_file(bare + ".wav").loop_end == 2)
+	check("no other file is touched", FileAccess.get_file_as_string(bare) == "not a wav, and not to be touched")
+	var run: Dictionary = RendererScript.run(PackedStringArray([DIR.path_join("song.cue"), "--loop", "fight", "--bars", "1",
+			"--out", DIR.path_join("noext")]))
+	var said: Variant = JSON.parse_string(run["lines"][0]) if run["exit_code"] == 0 else {}
+	check("--loop --out without .wav", said is Dictionary and String(said.get("out", "")).ends_with("noext.wav")
+			and FileAccess.file_exists(DIR.path_join("noext.wav")), str(run))
+	var empty: Dictionary = RendererScript.run(PackedStringArray([DIR.path_join("song.cue"), "--loop", "", "--out", bare]))
+	check("an empty --loop is a usage error", empty["exit_code"] == 2, str(empty))
+	var saved: Dictionary = RendererScript.save_stems({"mix": tone}, SR, DIR.path_join("mixed"), "cue", false, Callable(), tone)
+	var files: Array = (saved["files"] as Array).map(func(file: String) -> String: return file.get_file())
+	check("a stem never takes the mix's name", String(saved["mix"]).get_file() == "cue_mix.wav" and files == ["cue_mix_2.wav"],
+			str([saved["mix"], files]))

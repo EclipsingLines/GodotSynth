@@ -106,13 +106,19 @@ godot --headless --path project -s ../tools/cue_render.gd -- res://addons/godot_
 
 ### Stems: one file per instrument
 
-**Export stems...** in the timeline (or `--stems <folder>` on the command line) writes the preview as one WAV per instrument, `<cue>_<instrument>.wav`, to mix in a DAW. All files have the same length and start together. An instrument that plays in several states has one file.
+**Export stems...** in the timeline (or `--stems <folder>` on the command line) writes one WAV per instrument, `<cue>_<instrument>.wav`, to mix in a DAW. All files have the same length and start together. An instrument that plays in several states has one file.
+
+Stems add up to the mix **of the same render**. Noise and other free-running parts of a sound differ from one render to the next, so compare them with the right file:
+
+- **Export stems...** renders the preview's text and events again and writes that render's mix beside the stems, as `<cue>_mix.wav`. The stems do not add up to the WAV that **Export WAV...** writes.
+- On the command line, give `--out` together with `--stems`.
 
 ```
 godot --headless --path project -s ../tools/cue_render.gd -- res://addons/godot_synth/cue/demo/forest_demo.cue --stems res://forest_stems
 ```
 
-- Each stem holds its instrument's effects, level, fades and ducking, so the stems added up are the mix. The files are 16-bit, so the sum differs from the mix file by rounding.
+- Each stem holds its instrument's effects, level, fades and ducking. The files are 16-bit, so the sum differs from the mix file by rounding.
+- Files of the same name are replaced without asking. Files of an earlier export under other names stay in the folder.
 - A file is clipped on its own. A stem above full scale is listed with its peak under `clipped`; turn that instrument down and export again.
 - An instrument that never sounds gets no file and is listed under `silent`. Silent markers have no sound and no stem.
 
@@ -145,7 +151,7 @@ Where a platform is too slow to synthesize live, export a state as a loop: **Exp
 godot --headless --path project -s ../tools/cue_render.gd -- res://addons/godot_synth/cue/demo/forest_demo.cue --loop explore --bars 8 --out res://forest_explore.wav
 ```
 
-The loop is `--bars` bars (default 4) of the state's body, without intro, outro or `when` rules. `--param danger=0.8` sets a param, which also decides the layers. What still rings after the last bar (releases, delays, reverb) is added onto the start, so the end leads into the beginning. With `--stems` you get one loop per instrument, `<cue>_<state>_<instrument>.wav`, all of one length.
+A path without `.wav` gets it added. The loop is `--bars` bars (default 4) of the state's body, without intro, outro or `when` rules. `--param danger=0.8` sets a param, which also decides the layers. What still rings after the last bar (releases, delays, reverb) is added onto the start, so the end leads into the beginning. With `--stems` you get one loop per instrument, `<cue>_<state>_<instrument>.wav`, all of one length.
 
 The file carries its loop (a `smpl` chunk), and Godot's importer reads it with **Loop Mode: Detect From WAV**, the default. Play it like any stream:
 
@@ -161,7 +167,8 @@ music.play()
 - The result line says `repeats: false` when the notes of the next pass differ (a `<a b c>` longer than the loop, `degradeBy`, a slow signal), and `repeat_bars` gives the shortest length that does repeat, up to 64 bars. Only the notes are checked: a free-running LFO or noise inside a sound is not.
 - Effects add up exactly. A compressor, ducking, the soft clip and voice stealing do not, so with them the start of the loop is close to a later pass of the music, but not the same.
 - If the tempo gives the bars no whole number of frames, the length is rounded to the nearest frame once, and the output says so.
-- A sound that has not died 30 s after the last bar is cut off there, and the output says so.
+- The tail is rendered until the sound has been quiet for longer than the longest gap the delays can leave. A sound that has not died 30 s after the last bar is cut off there, and the output says so.
+- A folded loop can be louder than the cue. If it goes over full scale, the output says so.
 
 ## 2. Change state
 

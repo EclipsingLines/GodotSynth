@@ -117,7 +117,7 @@ func _init(cue_panel: PanelScript, audition: AuditionScript = null) -> void:
 			"Copy the length and events as the JSON that tools/cue_render.gd takes with --scenario.")
 	export_button = _button(bar, "Export WAV...", _ask_export, "Write the preview to a WAV file and measure its loudness.")
 	stems_button = _button(bar, "Export stems...", _ask_stems,
-			"Write the preview as one WAV per instrument, all of one length, into a folder.")
+			"Render the preview's text and events again, as one WAV per instrument and their mix, into a folder.")
 	loop_button = _button(bar, "Export loop...", _ask_loop,
 			"Write one state as a WAV that loops without a gap, its tail folded onto its start.")
 	volume_slider = HSlider.new()
@@ -388,7 +388,8 @@ func export_wav(path: String) -> void:
 	_refresh()
 
 
-## Writes the preview as stems, <cue>_<instrument>.wav, into `dir`.
+## Renders what the preview shows again and writes its stems, <cue>_<instrument>.wav, and their
+## sum, <cue>_mix.wav, into `dir`.
 func export_stems(dir: String) -> void:
 	if _state == null or _state.wav == null or _exporting:
 		return
@@ -654,6 +655,10 @@ func _on_stems(done: TaskScript.Stems, state: State) -> void:
 		_note = "No stems: " + String(done.saved["error"])
 	else:
 		var lines := PackedStringArray(["%d stems written to %s" % [done.saved["files"].size(), done.dir]])
+		if done.saved["mix"] != "":
+			var mix_peak: float = done.saved["clipped"].get(done.saved["mix"], 0.0)
+			lines.append("Their sum is " + String(done.saved["mix"]).get_file()
+					+ ("" if mix_peak == 0.0 else ": CLIPPED, peak %.2f of full scale" % mix_peak))
 		for path: String in done.saved["files"]:
 			var peak: float = done.saved["clipped"].get(path, 0.0)
 			lines.append(path.get_file() + ("" if peak == 0.0 else ": CLIPPED, peak %.2f of full scale" % peak))
