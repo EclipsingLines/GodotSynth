@@ -479,6 +479,10 @@ func _weighted() -> String:
 		var tail: String = _pick(["", " sync", " skip outro", " sync skip outro"])
 		if _chance(0.15):
 			tail += "%sstop%s%s" % [_derive("sp1"), _derive("sp1"), _pick(["0.5", "1", "2"])]
+		elif _chance(0.15):
+			tail += "%sstutter%s%s" % [_derive("sp1"), _derive("sp1"), _pick(["0.5", "1", "2"])]
+			if _chance(0.5):
+				tail += "%sinto%s%s" % [_derive("sp1"), _derive("sp1"), _pick(["2", "8", "64"])]
 		out += "transition %s%s->%s%s on %s%s%s%s\n" % [_pick(states + ["*"]), _derive("sp"), _derive("sp"),
 			_pick(states), _derive("quant"), "" if "stop" in tail else " fade %d" % _rng.randi_range(0, 2), glide, tail]
 	for i: int in range(_rng.randi_range(1, 2) if params and _chance(0.3) else 0):
@@ -624,6 +628,8 @@ func _program() -> String:
 			line += " skip outro"
 		if _chance(0.15) and not " fade " in line:
 			line += " stop " + _pick(["0.25", "0.5", "1", "4"])
+		if _chance(0.15) and not " stop " in line:
+			line += " stutter " + _pick(["0.25", "0.5", "1", "4"]) + _pick(["", " into 2", " into 8", " into 64"])
 		if _chance(0.4):
 			line += " fill " + _pattern(1)
 		lines.append(line)

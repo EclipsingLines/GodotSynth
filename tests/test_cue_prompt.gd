@@ -92,7 +92,7 @@ func _initialize() -> void:
 
 	# 3. provider-neutral
 	var system_md := FileAccess.get_file_as_string(pack_dir.path_join("system.md"))
-	check("system.md is substantial", system_md.length() > 1500 and system_md.length() < 14000, str(system_md.length()))
+	check("system.md is substantial", system_md.length() > 1500 and system_md.length() < 14500, str(system_md.length()))
 	check("system.md has no vendor or tool-call words", denied_word(system_md) == "", denied_word(system_md))
 	for word in ["tempo", "seed", "let", "param", "state", "transition", "stinger", "bind", "mini-notation", "## "]:
 		check("system.md mentions: " + word, system_md.to_lower().contains(word))

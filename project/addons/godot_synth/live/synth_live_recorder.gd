@@ -130,6 +130,11 @@ func session(player: CuePlayer) -> Dictionary:
 		if t != window:
 			window = t
 			in_window.clear()
+		if event["k"] == "stutter":
+			# On its own beat, not the window's: the call says where it began.
+			out.append({"at": cycle - at, "stutter": event["bars"], "into": event["into"]})
+			last = maxf(last, cycle - at)
+			continue
 		var made := {"at": t, String(event["k"]): String(event["n"])}
 		if event["k"] == "set_param":
 			made["value"] = event["v"]
@@ -235,6 +240,10 @@ func _read(entry: Dictionary) -> void:
 				events.append({"c": cycle, "k": "set_state", "n": to})
 		"stinger":
 			events.append({"c": float(entry.get("requested", cycle)), "k": "stinger", "n": entry["name"]})
+		"stutter":
+			# A transition's stutter is in the cue and happens again by itself.
+			if entry.get("game", false):
+				events.append({"c": cycle, "k": "stutter", "n": "", "bars": entry["bars"], "into": entry["into"]})
 		"param":
 			_read_param(cycle, entry["name"], float(entry["value"]))
 		"switch":

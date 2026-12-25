@@ -361,6 +361,9 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 				})
 				if node.has("stop"):
 					transitions.back()["stop"] = _num(node["stop"], 0.0)
+				if node.has("stutter"):
+					transitions.back()["stutter"] = _num(node["stutter"], 0.0)
+					transitions.back()["into"] = int(_num(node.get("into"), 0.0))
 			"rule":
 				rules.append({
 					"param": String(node["param"]),

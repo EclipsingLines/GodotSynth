@@ -15,6 +15,8 @@ const SECTION_HELP: Dictionary = {
 	"intro": ["intro bars:", "Played once when the state is entered, before its lines and layers. Its lines are indented by four spaces. A synced entry skips it.", "intro 2:"],
 	"outro": ["outro bars:", "Played when the state is left, before the next one comes in. Its lines are indented by four spaces.", "outro 1:"],
 	"stop": ["stop bars", "Winds the state that is left down, as a tape that is switched off, over this many bars before the switch. More than 0, at most 4.", "transition fight -> menu on bar stop 0.5"],
+	"stutter": ["stutter bars", "The beat repeat before a drop: over this many bars before the switch the state that is left hangs on one slice and repeats it. More than 0, at most 4.", "transition calm -> fight on bar stutter 1 into 8"],
+	"into": ["into n", "How many times a stutter plays its slice: the first n-th of its bars, 2 to 64. Without it, slices of an eighth of a bar.", "transition calm -> fight on bar stutter 2 into 8"],
 	"skip": ["skip outro", "Leaves a state without playing its outro.", "transition fight -> menu on beat skip outro"],
 }
 
@@ -252,6 +254,8 @@ func help(source: TextEdit, line: int, column: int) -> String:
 		return section_help("skip")
 	if first == "transition" and word == "stop" and not declared["states"].has(word):
 		return section_help("stop")
+	if first == "transition" and word in ["stutter", "into"] and not declared["states"].has(word):
+		return section_help(word)
 	if CueReference.KEYWORDS.has(word) and (index == 0 and first == word or clause and index > 0 and word != first
 			and not CueReference.KEYWORDS[word]["statement"]):
 		return keyword_help(word)
