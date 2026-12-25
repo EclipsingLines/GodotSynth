@@ -359,6 +359,9 @@ public:
 	 */
 	static void keep_remaining_alive();
 
+	// Whether any playback still exists.
+	static bool has_remaining();
+
 	void set_generator(const Ref<AudioStreamGenerator> &p_generator);
 	void set_sample_rate(float p_sample_rate);
 

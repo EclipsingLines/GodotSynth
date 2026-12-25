@@ -78,6 +78,11 @@ void SynthAudioStreamPlayback::keep_remaining_alive() {
 	live_playbacks.clear();
 }
 
+bool SynthAudioStreamPlayback::has_remaining() {
+	std::lock_guard<std::mutex> lock(live_playbacks_mutex);
+	return !live_playbacks.empty();
+}
+
 void SynthAudioStreamPlayback::Totals::add_counters(const SynthAudioStreamPlayback &p_playback) {
 	stolen_notes += p_playback.get_stolen_note_count();
 	late_events += p_playback.get_late_event_count();

@@ -1,9 +1,13 @@
 #pragma once
 #include "register_types.h"
 #include <gdextension_interface.h>
+#include <godot_cpp/classes/audio_server.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/core/defs.hpp>
 #include <godot_cpp/godot.hpp>
+#include <algorithm>
+#include <chrono>
+#include <thread>
 
 // Include core classes
 #include "core/audio_stream_generator_engine.h"
@@ -350,9 +354,41 @@ void initialize_gdextension_types(ModuleInitializationLevel p_level) {
 	}
 }
 
+namespace {
+// The players are gone by now, but the audio thread runs on: it mixes a playback that sounded at
+// quit once more, to fade it out, and then leaves it alone. The classes of the extension must not
+// go away before that, so this waits for one whole mix.
+void wait_for_last_mix() {
+	AudioServer *server = AudioServer::get_singleton();
+	if (server == nullptr || !(SynthAudioStreamPlayback::has_remaining() || SynthDriverPlayback::has_remaining())) {
+		return;
+	}
+	using Clock = std::chrono::steady_clock;
+	const Clock::time_point start = Clock::now();
+	const auto elapsed = [&]() { return std::chrono::duration<double>(Clock::now() - start).count(); };
+	const auto last_mix = [&]() { return elapsed() - server->get_time_since_last_mix(); };
+	// A driver can ask for less than the AudioServer mixes at a time (512 frames).
+	const double least = 2.0 * 512.0 / std::max(server->get_mix_rate(), 8000.0f);
+	// A driver that has stopped must not keep the game from closing.
+	const double most = 0.3;
+	double seen = last_mix();
+	int mixes = 0;
+	// When the second mix starts, the first is over.
+	while ((mixes < 2 || elapsed() < least) && elapsed() < most) {
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		const double latest = last_mix();
+		if (latest > seen + 0.0005) {
+			mixes++;
+			seen = latest;
+		}
+	}
+}
+} // namespace
+
 void uninitialize_gdextension_types(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
 		SynthLive::detach();
+		wait_for_last_mix();
 		SynthDriverPlayback::keep_remaining_alive();
 		SynthAudioStreamPlayback::keep_remaining_alive();
 	}
