@@ -355,6 +355,9 @@ public:
 	int64_t get_non_finite_sample_count() const;
 	float get_sample_rate() const;
 	bool is_master_chain_bypassed() const;
+	// The master chain's EffectChain::get_echo_gap(). Offline only: the chain
+	// belongs to the mixing thread.
+	float get_master_echo_gap() const { return master_bus.get_echo_gap(); }
 
 	// Main thread: soft clip and headroom (see SynthConfiguration). Takes
 	// effect at the next mixed chunk.
