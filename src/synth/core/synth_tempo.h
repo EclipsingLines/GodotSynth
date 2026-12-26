@@ -30,6 +30,9 @@ struct SynthBeatClock {
 	double time = 0.0;
 	int64_t frame = 0;
 	double rate = 44100.0;
+	// Of a mix, which counts `frame` from its start and ends a block on every
+	// SynthNoteContext::STREAM_STEP-th one. Not so for a block from a script.
+	bool stream = false;
 
 	double beat_at(double p_time) const {
 		const int64_t frames = frame + (int64_t)std::llround((p_time - time) * rate) - tempo.anchor_frame;

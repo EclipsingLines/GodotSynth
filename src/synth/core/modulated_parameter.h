@@ -26,6 +26,7 @@ private:
 	Ref<ModulationSource> mod_source;
 	ModulationType mod_type = MODULATION_ADDITIVE;
 	bool invert_mod = false;
+	uint32_t changes = 0; // See get_changes()
 
 protected:
 	static void _bind_methods();
@@ -65,6 +66,11 @@ public:
 	float get_held_value() const;
 	// Audio thread: the source without taking a reference.
 	const ModulationSource *get_mod_source_ptr() const { return mod_source.ptr(); }
+
+	// Audio thread: counts the changes a SynthTarget has made to the base value,
+	// the amount or a field of the source.
+	uint32_t get_changes() const { return changes; }
+	void count_change() { changes++; }
 
 	// The numbers themselves, for SynthTarget.
 	SynthNoteValue *base_slot() { return &base_value; }

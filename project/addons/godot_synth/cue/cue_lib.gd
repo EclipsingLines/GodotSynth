@@ -98,7 +98,7 @@ const FUNCTIONS: Dictionary = {
 	"transpose": {"kind": "method", "min_args": 1, "max_args": 1, "arg_kinds": ["numeric"],
 		"help": "Moves the notes by semitones.", "example": "note(\"c4 e4\").transpose(12)"},
 	"chord": {"kind": "method", "min_args": 0, "max_args": 1, "arg_kinds": ["string"],
-		"help": "Reads the numbers as notes of the chord playing, or of a progression given here: 0 root, 1 third, 2 fifth, 3 the root an octave up. Needs a key.", "example": "n(\"0 1 2 3\").chord(\"<0 3 4>\")"},
+		"help": "Reads the numbers as notes of the chord playing, or of a progression given here: 0 root, 1 third, 2 fifth, 3 the root an octave up (the seventh in a chord such as 4:dom7). Needs a key.", "example": "n(\"0 1 2 3\").chord(\"<0 3 4>\")"},
 	"voiced": {"kind": "method", "min_args": 0, "max_args": 1, "arg_kinds": ["string"],
 		"help": "Like chord(), with the chord's notes kept in the octave from the key's root up, so that changes move by small steps. Needs a key.", "example": "n(\"[0,1,2]\").voiced(\"<0 5 3 4>\")"},
 	"add": {"kind": "method", "min_args": 1, "max_args": 1, "arg_kinds": ["numeric"],
@@ -235,7 +235,7 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 				tuning_errors.append({"code": "E_TUNING", "message": built["error"],
 						"line": int(item.get("line", 0)), "col": int(item.get("col", 0))})
 
-	var chords: Dictionary = {}   # state -> the pattern of its chords' degrees
+	var chords: Dictionary = {}   # state -> the pattern of its chords, each [degree, colour]
 	var chord_sites := CHORD_SITES
 	var shared_chords: CuePattern = null
 	if file_chords != null:
@@ -442,7 +442,7 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 
 # Chords take random sites of their own, so that adding them changes nothing else.
 static func _chords(node: Dictionary, seed_value: int, site: int, sources: bool) -> CuePattern:
-	return CueMiniCompiler.compile(node["expr"].get("mini", {}), _numeric_atom, seed_value, site,
+	return CueMiniCompiler.compile(node["expr"].get("mini", {}), _chord_atom, seed_value, site,
 			_text_at(node["expr"], sources))
 
 # Where the text of a string node starts, after its quote; zero where sources are not asked for.
@@ -639,7 +639,7 @@ static func _eval_arg(name: String, node: Variant, kind: String, ctx: Dictionary
 	if name == "scale":
 		return _scale_arg(node, ctx)
 	if CHORD_METHODS.has(name):
-		return _string_pattern(node, ctx, _numeric_atom)
+		return _string_pattern(node, ctx, _chord_atom)
 	if kind == "numeric":
 		return _numeric_arg(node, ctx)
 	if kind == "pattern":
@@ -758,6 +758,14 @@ static func _numeric_atom(a: Dictionary) -> Variant:
 	if not text.is_valid_float():
 		return null
 	return text.to_float()
+
+# A chord such as "4" or "4:dom7" as [degree, colour], read once when the cue is compiled.
+static func _chord_atom(a: Dictionary) -> Variant:
+	var text := String(a.get("text", ""))
+	var colour := String(a.get("suffix", ""))
+	if not text.is_valid_float() or not CueTheory.CHORD_COLOURS.has(colour):
+		return null
+	return [floori(text.to_float()), colour]
 
 static func _bool_atom(a: Dictionary) -> Variant:
 	var text := String(a.get("text", ""))
@@ -1148,22 +1156,30 @@ static func _scale_apply(recv: CuePattern, scale_pat: CuePattern) -> CuePattern:
 		d["note"] = midi
 		return d)
 
-## The MIDI note number [param index] of the chord on [param degree] of a parsed scale: 0 the root,
-## 1 the third, 2 the fifth, 3 the root an octave up, -1 the fifth an octave down. "voiced" counts
-## the chord's notes from the key's root up instead, so 0 is the lowest and not always the root.
-static func chord_note(degree: int, index: int, scale: Dictionary, voiced: bool) -> int:
-	var step := posmod(index, 3)
-	var octave := (index - step) / 3
-	if not voiced:
-		return CueTheory.degree_to_midi(degree + 2 * step + scale.steps.size() * octave, scale)
-	var root: int = scale.root_midi
-	var notes: Array[int] = []
-	for i in 3:
-		notes.append(root + posmod(CueTheory.degree_to_midi(degree + 2 * i, scale) - root, 12))
-	notes.sort()
-	return notes[step] + 12 * octave
+## The MIDI note number [param index] of the chord of a colour (CueTheory.CHORD_COLOURS) on
+## [param degree] of a parsed scale. 0 is the root and the numbers count up the chord's notes: in a
+## triad 1 is the third, 2 the fifth, 3 the root an octave up and -1 the fifth an octave down; a
+## chord of four notes has its fourth at 3. Past the last note the chord starts again above it, an
+## octave up, or two where it is wider than an octave ("9"), so a higher number is a higher note.
+## "voiced" folds the notes into the octave from the key's root up, so 0 is the lowest and not
+## always the root.
+static func chord_note(degree: int, index: int, scale: Dictionary, voiced: bool, colour: String = "") -> int:
+	var notes := CueTheory.chord_tones(degree, colour, scale)
+	if voiced:
+		var root: int = scale.root_midi
+		var folded: Array[int] = []
+		for note: int in notes:
+			var within := root + posmod(note - root, 12)
+			if not folded.has(within):
+				folded.append(within)
+		folded.sort()
+		notes = folded
+	var step := posmod(index, notes.size())
+	var repeat := (index - step) / notes.size()
+	var octaves := (notes[-1] - notes[0]) / 12 + 1
+	return notes[step] + 12 * octaves * repeat
 
-# chord() and voiced(). `progression` holds degrees of `key`: the argument, or the chords and key of
+# chord() and voiced(). `progression` holds chords of `key`: the argument, or the chords and key of
 # the state the line belongs to, whatever plays at the time looked up. It counts as the pattern does,
 # which for a state's lines, layers and intro is how its chords count; an outro and a fill start
 # later, and have the state's count in controls["count"] (see CueScheduler). A stinger asks the
@@ -1184,6 +1200,7 @@ static func _chord_apply(recv: CuePattern, progression: CuePattern, key: String,
 			if h.whole != null:
 				t = h.whole.begin
 			var degree := 0
+			var colour := ""
 			var scale := own_scale
 			var source: Variant = h.from
 			if from == ChordsOf.PLAYING and controls.has("chord"):
@@ -1192,17 +1209,20 @@ static func _chord_apply(recv: CuePattern, progression: CuePattern, key: String,
 					continue
 				degree = found[0]
 				scale = found[1]
+				colour = found[2]
 			else:
 				if from == ChordsOf.STATE and not (controls.get("count", []) as Array).is_empty():
 					t = t.add(CueFrac.from_float(_count_shift(controls, t.to_float())))
 				var hits: Array[CueHap] = progression.query.call(CuePattern.make_state(CueSpan.new(t, t), controls))
 				if hits.is_empty() or not bool(scale.get("ok", false)):
 					continue
-				degree = floori(float(hits[0].value))
+				var chord: Array = hits[0].value
+				degree = chord[0]
+				colour = chord[1]
 				if hits[0].from != null:
 					source = CueHap.join_from(source, hits[0].from)
 			var d: Dictionary = (h.value as Dictionary).duplicate()
-			d["note"] = chord_note(degree, floori(float(d["n"])), scale, voiced)
+			d["note"] = chord_note(degree, floori(float(d["n"])), scale, voiced, colour)
 			d.erase("n")
 			out.append(CueHap.new(h.whole, h.part, d, source))
 		return out

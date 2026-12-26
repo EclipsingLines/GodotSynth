@@ -536,7 +536,7 @@ func test_player_live() -> void:
 		player.crossfade_master_effects(cave if i % 2 == 0 else null)
 	check("changes while paused do not fill the queue", player.get_master_effects() == null)
 	player.stream_paused = false
-	check("scheduled on the player", player.schedule_master_effects(cave, player.get_mixed_frames() + 4096, 1000)
+	check("scheduled on the player", player.schedule_master_effects(cave, player.get_mixed_frames() + RATE * 2, 1000)
 			and player.get_master_effects() == cave)
 	check("until its frame the parameters are those of the chain in use", not player.has_parameter("master.fx0.delay_time"))
 	player.crossfade_master_effects(chain_of([gain(0.5)]))

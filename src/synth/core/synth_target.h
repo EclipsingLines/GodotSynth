@@ -51,6 +51,7 @@ struct SynthTarget {
 
 	// A note's own control.
 	void set_for_note(float p_value) const {
+		count(clamp(p_value) != value->value);
 		set_one(value, mark, p_value);
 		if (twin != nullptr) {
 			set_one(twin, twin_mark, p_value);
@@ -65,6 +66,7 @@ struct SynthTarget {
 	}
 	// A change for all voices, or a step of a ramp.
 	void write_shared(float p_value) const {
+		count(clamp(p_value) != value->shared);
 		value->write_shared(clamp(p_value));
 		if (mark != nullptr) {
 			mark->write_shared(1.0f);
@@ -79,6 +81,7 @@ struct SynthTarget {
 	// A change for all voices takes over from a note's own value. The
 	// write_shared() that follows turns the mark on for every note.
 	void drop_note() const {
+		count(value->value != value->shared);
 		value->end_note();
 		if (twin != nullptr) {
 			twin->end_note();
@@ -86,6 +89,12 @@ struct SynthTarget {
 	}
 
 private:
+	// Only a new value counts: an event that changes nothing is not to be heard.
+	void count(bool p_changed) const {
+		if (p_changed && parameter.is_valid()) {
+			parameter->count_change();
+		}
+	}
 	void set_one(SynthNoteValue *p_value, SynthNoteValue *p_mark, float p_to) const {
 		if (note_scoped) {
 			p_value->set_note(clamp(p_to));

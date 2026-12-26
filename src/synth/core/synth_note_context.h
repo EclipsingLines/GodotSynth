@@ -364,6 +364,17 @@ public:
 	// Audio thread, before a block: the tempo of the stream. Across a change the
 	// beats passed since note_on() go on from where they are.
 	void set_beat_clock(const SynthBeatClock &p_clock);
+	// What a mix decides once per block, it decides on every STREAM_STEP-th frame
+	// of the stream, where it ends a block whatever it was asked for: so the
+	// sound is the same in any block sizes.
+	static const int STREAM_STEP = 512;
+	// Audio thread: false for a note that no mix has given its clock.
+	bool is_on_stream() const { return beat_clock.stream; }
+	// Audio thread: the frame of the stream at the current time, never negative.
+	int64_t get_stream_frame() const {
+		const int64_t frame = beat_clock.frame + (int64_t)std::llround((absolute_time - beat_clock.time) * beat_clock.rate);
+		return frame > 0 ? frame : 0;
+	}
 	/** @brief Position of the music in beats at the current time. */
 	double get_beat_position() const { return beat_clock.beat_at(absolute_time); }
 	double get_beats_since_note_on() const {

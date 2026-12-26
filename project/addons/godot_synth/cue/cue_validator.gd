@@ -585,10 +585,13 @@ class _Run:
 				_check_chord(mini.get("item"), string_node)
 			"atom":
 				var text := String(mini.get("text", ""))
-				if not text.is_valid_int() or String(mini.get("suffix", "")) != "" \
-						or absi(CueMini.to_int_clamped(text)) > MAX_NUMBER:
+				var colour := String(mini.get("suffix", ""))
+				if not text.is_valid_int() or absi(CueMini.to_int_clamped(text)) > MAX_NUMBER:
 					_err("E_CHORD", "a chord is written as a degree of the key, a whole number, not '%s'" % text,
 						_node_line(string_node), col)
+				elif not CueTheory.CHORD_COLOURS.has(colour):
+					_err("E_CHORD", "unknown chord colour '%s': the colours are %s" % [colour,
+						", ".join(CueTheory.chord_colour_names())], _node_line(string_node), col)
 
 	func _check_rules(items: Array) -> void:
 		var seen: Array[Dictionary] = []   # the rules above that are sound

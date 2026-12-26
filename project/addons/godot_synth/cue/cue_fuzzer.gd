@@ -734,8 +734,13 @@ func _scale_arg() -> String:
 
 func _chords() -> String:
 	if _chance(0.04):
-		return _pick(["0,4", "1.5", "c", "0*999999999", "[0 0 0 0]*300", "0:1"])
-	return _pick(["0", "<0 5 3 4>", "0 4", "[0 3] <4 -1>", "<0 ~ 4>", "0*2 3", "<0 1>/2", "0?", "0|4"])
+		return _pick(["0,4", "1.5", "c", "0*999999999", "[0 0 0 0]*300", "0:1", "4:dom9", "1.5:7", "0:7:9", "~:7"])
+	var plain: String = _pick(["0", "<0 5 3 4>", "0 4", "[0 3] <4 -1>", "<0 ~ 4>", "0*2 3", "<0 1>/2", "0?", "0|4"])
+	if _chance(0.6):
+		return plain
+	var colours := CueTheory.chord_colour_names()
+	return _pick(["0:%s", "<0 5:%s>", "-1:%s 4", "[0:%s 3] 4", "0:%s*2", "0:%s?", "0|4:%s", "<0:%s!2 4@2>"]) \
+			% colours[_rng.randi_range(0, colours.size() - 1)]
 
 
 func _instrument() -> String:

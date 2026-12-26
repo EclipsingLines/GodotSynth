@@ -22,7 +22,7 @@ A state contains lines of exactly two spaces and then an expression, all playing
 | `seed` | `seed 42` | Seed for every random choice. At most one per file. |
 | `let` | `let name = expr` | A reusable pattern or transform. Lets are read in file order, so declare before use. |
 | `key` | `key D:minor` | The key, without quotes, once per file. A state may have its own, indented two spaces directly under its header. `.scale()` with no argument then uses it, and so do the game's sound effects. |
-| `chords` | `chords "<0 5 3 4>"` | Chords for `.chord()` and sound effects, as degrees of the key, one per event. Needs a key. A state may have its own, directly under its header after its `key`. |
+| `chords` | `chords "<0 5 3 4>"` | Chords for `.chord()` and sound effects, as degrees of the key, one per event, each with an optional colour after a colon (`4:dom7`). Needs a key. A state may have its own, directly under its header after its `key`. |
 | `param` | `param name lo..hi = default` or `param name = default` | A numeric game parameter. The range defaults to `0..1`, and the default must be inside the range. |
 | `state` | `state name [hold B] [tempo BPM]:` then lines | A named section. Each line is exactly two spaces and an expression. The state plays the stack of its lines. |
 | `layer` | `layer name when param > number [margin M] [fade F]:` then lines | Inside a state, after two spaces; the lines of the layer start with four spaces. Heard only while the condition holds. `<` works too. |
@@ -185,7 +185,7 @@ Time functions change when events happen: `fast slow early late ply rev palindro
 Structure functions reshape rhythm: `struct mask euclid euclidRot`.
 Random functions are seeded: `degrade degradeBy sometimesBy sometimes often rarely almostNever almostAlways someCyclesBy someCycles`.
 Higher-order functions apply a transform: `every superimpose off`.
-Pitch functions map notes: `scale chord voiced transpose add`. `n("0 1 2 3").chord()` plays notes of the current chord (0 root, 2 fifth, 3 octave); `.voiced()` is smoother.
+Pitch functions map notes: `scale chord voiced transpose add`. `n("0 1 2 3").chord()` plays notes of the current chord (0 root, 2 fifth, 3 octave); `.voiced()` is smoother. Chord colours: from the key `7 9 6 sus2 sus4 5`, fixed shapes `maj min dim aug dom7 maj7 min7`, as in `chords "<0:7 5:maj7 3:sus2 4:dom7>"`; in a four-note chord `3` is the fourth note, not the octave.
 Controls set note values and instrument parameters: `gain velocity legato lpf hpf lpq detune`. `detune` is in cents. When some notes of an instrument set it, set it on the others too (`detune(0)`).
 
 A chain link always has parentheses: `.rev()`, `.gain(0.7)`, `.fast(2)`. A transform goes only where a function expects one, for example `every(4, fast(2))`, `sometimesBy(0.3, rev())` or `off(0.25, add(7))`. Never write an arrow function. A method called on its own returns a transform; a constructor called on its own returns a pattern.

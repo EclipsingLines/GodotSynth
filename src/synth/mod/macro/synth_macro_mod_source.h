@@ -30,6 +30,8 @@ public:
 	// Main thread, before the audio thread can see this source.
 	void bind(const std::shared_ptr<SynthMacroBlock> &p_block);
 
+	// Something outside the note moves it (see ModulationSource).
+	virtual bool needs_running_reads() const override { return true; }
 	virtual float get_value(const Ref<SynthNoteContext> &context) const override;
 	virtual bool get_held_value(float &r_value) const override;
 	virtual Ref<ModulationSource> duplicate() const override;

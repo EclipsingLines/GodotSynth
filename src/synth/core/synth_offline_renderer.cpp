@@ -92,6 +92,7 @@ PackedVector2Array SynthOfflineRenderer::render_note_stereo(const Ref<SynthConfi
 	int64_t done = 0;
 	while (done < total) {
 		int frames = (int)MIN((int64_t)p_block_size - done % p_block_size, total - done);
+		frames = (int)MIN((int64_t)frames, SynthNoteContext::STREAM_STEP - done % SynthNoteContext::STREAM_STEP);
 		// A flush can be at a note-off inside a block.
 		if (next_flush < master_flushes.size() && master_flushes[next_flush] > done) {
 			frames = (int)MIN((int64_t)frames, master_flushes[next_flush] - done);
@@ -195,6 +196,7 @@ PackedFloat32Array render_voice(const Ref<SynthConfiguration> &p_config, float p
 	while (written < total) {
 		// Blocks of p_block_size, split at the note-off like the mixer's.
 		int frames = (int)MIN((int64_t)p_block_size - written % p_block_size, total - written);
+		frames = (int)MIN((int64_t)frames, SynthNoteContext::STREAM_STEP - written % SynthNoteContext::STREAM_STEP);
 		if (release_frame > written) {
 			frames = (int)MIN((int64_t)frames, release_frame - written);
 		}

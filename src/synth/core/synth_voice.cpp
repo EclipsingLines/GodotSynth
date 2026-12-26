@@ -283,6 +283,7 @@ void SynthVoice::follow_tail(float *out, float *right, int frames) {
 		if (right != nullptr) {
 			std::memset(right + frames - after, 0, sizeof(float) * after);
 		}
+		run_on();
 		leave();
 		return;
 	}
@@ -306,6 +307,34 @@ void SynthVoice::follow_tail(float *out, float *right, int frames) {
 			leave();
 		}
 	}
+}
+
+// The effects of a voice that is about to go run on to the next STREAM_STEP-th
+// frame of the stream, unheard: the next note that takes the voice finds them
+// there, in whatever blocks the last one ended. Up to 511 samples of its effects
+// for each voice that leaves, also inside a short block; a block that ends on
+// that frame pays nothing.
+void SynthVoice::run_on() {
+	EffectChain *chain = engine->get_effect_chain_ptr();
+	if (chain == nullptr) {
+		return;
+	}
+	const int64_t step = SynthNoteContext::STREAM_STEP;
+	const int frames = (int)((step - context->get_stream_frame() % step) % step);
+	const double start = context->get_absolute_time();
+	const double seconds_per_sample = 1.0 / (double)engine->get_sample_rate();
+	const bool stereo = engine->is_stereo();
+	for (int i = 0; i < frames; i++) {
+		context->update_time(start + i * seconds_per_sample);
+		float left = 0.0f;
+		float right = 0.0f;
+		if (stereo) {
+			chain->process_stereo(left, right, context);
+		} else {
+			chain->process_sample(left, context);
+		}
+	}
+	context->set_absolute_time(start);
 }
 
 void SynthVoice::leave() {
