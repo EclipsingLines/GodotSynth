@@ -6,6 +6,8 @@ extends SceneTree
 const RendererScript = preload("res://addons/godot_synth/cue/cue_renderer.gd")
 const PlayerScript = preload("res://addons/godot_synth/cue/cue_player.gd")
 const HighlighterScript = preload("res://addons/godot_synth/cue/editor/cue_highlighter.gd")
+const MixCheckScript = preload("res://addons/godot_synth/cue/cue_mix_check.gd")
+const ContextScript = preload("res://addons/godot_synth/cue/editor/cue_context.gd")
 const GbnfScript = preload("res://addons/godot_synth/cue/cue_gbnf.gd")
 const ExportScript = "res://addons/godot_synth/cue/cue_export_plugin.gd"
 
@@ -50,6 +52,9 @@ func _initialize() -> void:
 	test_offline_pitch()
 	test_beats()
 	test_drums()
+	test_keyboard_tracking()
+	test_completion()
+	test_loop_and_mix_check()
 	test_cue_language()
 	test_cue_render()
 	test_export_scan()
@@ -222,11 +227,20 @@ func test_scala() -> void:
 			and absf(good.cents[3] - cents_between(1.5, 1.0)) < 1e-9, "" if good == null else str(good.cents))
 	var windows := SynthTuning.from_scala("desc\r\n 2\r\n3/2\r\n2\r\n")
 	check("scala: CRLF and a whole-number ratio", windows != null and windows.period_cents == 1200.0 and windows.cents.size() == 2)
-	for bad: Array in [["empty", ""], ["no count", "d\n"], ["few", "d\n3\n100.0\n2/1\n"], ["many", "d\n1\n100.0\n2/1\n"],
+	for bad: Array in [["empty", ""], ["no count", "d\n"], ["few", "d\n3\n100.0\n2/1\n"],
 			["negative", "d\n2\n-3/2\n2\n"], ["zero", "d\n2\n0/1\n2\n"], ["zero denominator", "d\n2\n1/0\n2\n"],
 			["word", "d\n2\nfifth\n2\n"], ["nan", "d\n2\nnan.\n2\n"], ["huge count", "d\n100000000\n2\n"],
-			["zero period", "d\n1\n0.0\n"]]:
+			["zero period", "d\n1\n0.0\n"], ["negative count", "d\n-1\n"]]:
 		check("scala refuses: " + bad[0], SynthTuning.from_scala(bad[1]) == null)
+	var none := SynthTuning.from_scala("d\n0\n")
+	check("scala: a count of 0 is equal temperament", none != null and none.cents.is_empty() and none.tune(64.5) == 64.5)
+	var after := SynthTuning.from_scala("d\n1\n2/1\nnot a pitch\n3/2\n")
+	check("scala: text after the scale is ignored", after != null and after.cents.size() == 1 and after.period_cents == 1200.0)
+	var pinned := SynthTuning.new()
+	pinned.reference_note = 69
+	pinned.reference_hertz = 432.0
+	check("an empty table keeps the reference", absf(hertz(pinned.tune(69)) - 432.0) < 0.001
+			and absf(hertz(pinned.tune(57)) - 216.0) < 0.001)
 
 # --- offline pitch --------------------------------------------------------------------------
 
@@ -274,6 +288,10 @@ func test_drums() -> void:
 	layer.configuration = drum
 	var drums := SynthLayeredConfiguration.new()
 	drums.layers = [layer] as Array[SynthLayer]
+	var piece := SynthDrumKitPiece.new()
+	piece.configuration = drum
+	piece.key = 62
+	kit.pieces = [piece] as Array[SynthDrumKitPiece]
 	for entry: Array in [["kit", kit], ["layers of drums", drums]]:
 		check("untuned: " + entry[0], untuned_on_player(entry[1]))
 	var mixed_layer := SynthLayer.new()
@@ -286,6 +304,48 @@ func test_drums() -> void:
 func untuned_on_player(config: SynthConfiguration) -> bool:
 	var tuning := SynthTuning.equal(5)
 	return mixed(tuning, [62], config) == mixed(null, [62], config)
+
+func test_keyboard_tracking() -> void:
+	var tracking := KeyboardTrackingModSource.new()
+	tracking.note_range = 127.0
+	var context := SynthNoteContext.new()
+	var value := func(note: float) -> float:
+		context.note = note
+		return tracking.get_value(context)
+	var same := true
+	for key: int in range(0, 128):
+		# Whole keys: the formula as it was, with the note cut to a whole number.
+		same = same and absf(value.call(float(key)) - (0.5 + clampf((int(float(key)) - 60) / 127.0, -1.0, 1.0) * 0.5)) < 1e-6
+	check("keyboard tracking: whole keys as before", same)
+	check("keyboard tracking: the fraction counts", absf(value.call(63.863) - (0.5 + 3.863 / 254.0)) < 1e-6, str(value.call(63.863)))
+
+func test_completion() -> void:
+	var edit := CodeEdit.new()
+	edit.text = "tuning "
+	var at: Dictionary = ContextScript.new().analyze(edit, 0, 7)
+	check("completion offers the tunings", at["place"] == "word" and Array(at["words"]) == Array(CueTuning.NAMES), str(at))
+	edit.free()
+
+func loudness_of(source: String) -> float:
+	var result: Dictionary = MixCheckScript.run(source, catalog, {"sample_rate": RATE, "bars": 1, "max_bars": 1, "cost": false})
+	if not result["ok"] or (result["states"] as Array).is_empty():
+		check("the mix check runs", false, str(result["diagnostics"]))
+		return 0.0
+	return result["states"][0]["lufs"]
+
+func test_loop_and_mix_check() -> void:
+	var tuned := "tuning just C\n" + BODY
+	for source: Array in [[BODY, 64.0, "cue loop without tuning"], [tuned, just_e(), "cue loop with tuning just"]]:
+		var looped: Dictionary = RendererScript.render_loop(source[0], {"bars": 1, "sample_rate": RATE, "stems": true}, catalog)
+		if not looped["ok"]:
+			check(source[2], false, str(looped["diagnostics"]))
+			continue
+		check_pitch(source[2], looped["frames"], source[1], 0.3, 1.9)
+		check_pitch(source[2] + ", stem", looped["stems"]["sine"], source[1], 0.3, 1.9)
+	# One step to the octave puts key 64 four octaves up, where the K weighting hears it louder.
+	var plain := loudness_of(BODY)
+	var high := loudness_of("tuning equal 1\n" + BODY)
+	check("the mix check hears the tuning", high - plain > 1.5, "%.2f and %.2f LUFS" % [plain, high])
 
 # --- the player -----------------------------------------------------------------------------
 
@@ -300,7 +360,45 @@ func played(send: Callable) -> Array:
 	AudioServer.unlock()
 	return [frames, note]
 
+# On a live player, where the note of a drum must reach the synth as it was sent.
+func test_live_drums(drum_sounds: Dictionary) -> void:
+	for sound: String in drum_sounds:
+		player.configuration = drum_sounds[sound]
+		player.tuning = SynthTuning.equal(5)
+		var out := played(func(_p: SynthAudioStreamPlayback) -> SynthNoteContext:
+			return player.schedule_note(62, 0.8, 0, -1))
+		check("live player, untuned: " + sound, out[1] == 62.0, str(out[1]))
+		var queued := played(func(p: SynthAudioStreamPlayback) -> SynthNoteContext:
+			return p.queue_note(drum_sounds[sound], 62, 0.8))
+		check("queue_note, untuned: " + sound, queued[1] == 62.0, str(queued[1]))
+	player.tuning = null
+	player.configuration = sine
+
+# A context of queue_note() has no player: note_on() on it is tuned all the same.
+func test_queued_context() -> void:
+	player.tuning = SynthTuning.just()
+	for method: String in ["note_on", "note_on_deferred"]:
+		var out := played(func(p: SynthAudioStreamPlayback) -> SynthNoteContext:
+			var context := p.queue_note(player.configuration, 60, 0.8)
+			p.render_offline(64)
+			context.call(method, 64, 0.8)
+			return context)
+		check("queue_note context: " + method, absf(float(out[1]) - just_e()) < 0.0001, str(out[1]))
+	player.tuning = null
+
 func test_player_paths() -> void:
+	var drum := SynthDrumConfiguration.new()
+	var piece := SynthDrumKitPiece.new()
+	piece.configuration = drum
+	piece.key = 62
+	var kit := SynthDrumKitConfiguration.new()
+	kit.pieces = [piece] as Array[SynthDrumKitPiece]
+	var layer := SynthLayer.new()
+	layer.configuration = drum
+	var layers := SynthLayeredConfiguration.new()
+	layers.layers = [layer] as Array[SynthLayer]
+	test_live_drums({"drum": drum, "kit": kit, "layers of drums": layers})
+	test_queued_context()
 	var config := player.configuration
 	var paths := {
 		"schedule_note": func(_p: SynthAudioStreamPlayback) -> SynthNoteContext:
@@ -407,8 +505,18 @@ func test_cue_player() -> void:
 	check("live: drums untuned", cue_player.players["a/drum"].tuning == null)
 	cue_player.tuning_amount = 0.5
 	check("tuning_amount", absf(note_of_deck(cue_player) - (64.0 + (just_e() - 64.0) * 0.5)) < 0.0001, str(note_of_deck(cue_player)))
-	cue_player.tuning_amount = 1.0
 	var override := SynthTuning.equal(19)
+	cue_player.tuning = override
+	check("a new tuning takes the amount",
+			absf(note_of_deck(cue_player) - (64.0 + (SynthTuning.equal(19).tune(64) - 64.0) * 0.5)) < 0.0001, str(note_of_deck(cue_player)))
+	cue_player.load_source(source)
+	check("a loaded cue takes the amount",
+			absf(note_of_deck(cue_player) - (64.0 + (SynthTuning.equal(19).tune(64) - 64.0) * 0.5)) < 0.0001, str(note_of_deck(cue_player)))
+	cue_player.tuning = null
+	cue_player.load_source(source)
+	check("a loaded cue's own tuning takes the amount",
+			absf(note_of_deck(cue_player) - (64.0 + (just_e() - 64.0) * 0.5)) < 0.0001, str(note_of_deck(cue_player)))
+	cue_player.tuning_amount = 1.0
 	cue_player.tuning = override
 	check("override", is_equal_approx(note_of_deck(cue_player), override.tune(64)))
 	override.amount = 0.0
@@ -440,6 +548,28 @@ func test_cue_player() -> void:
 	cue_player.load_source(source)
 	cue_player.reload_source(source.replace("tuning just C", "tuning equal 19"))
 	check("reload takes the new tuning", is_equal_approx(note_of_deck(cue_player), SynthTuning.equal(19).tune(64)), str(note_of_deck(cue_player)))
+	cue_player.queue_free()
+	test_no_cue()
+
+# play_quantized() with no cue loaded follows the tuning as it changes.
+func test_no_cue() -> void:
+	var cue_player: CuePlayer = PlayerScript.new()
+	cue_player.catalog = catalog
+	root.add_child(cue_player)
+	var sounds_at := func() -> float:
+		cue_player.play_quantized("sine", 64, "now")
+		var tuning := note_of_one_shot(cue_player, "sine")
+		return 64.0 if tuning == null else tuning.tune(64)
+	cue_player.tuning = SynthTuning.just()
+	check("no cue: the tuning", absf(sounds_at.call() - just_e()) < 0.0001)
+	cue_player.tuning = SynthTuning.equal(19)
+	var other: float = sounds_at.call()
+	check("no cue: another tuning", is_equal_approx(other, SynthTuning.equal(19).tune(64)), str(other))
+	cue_player.tuning_amount = 0.0
+	check("no cue: the amount", note_of_one_shot(cue_player, "sine").tune(64) == 64.0 and sounds_at.call() == 64.0)
+	cue_player.tuning_amount = 1.0
+	cue_player.tuning = null
+	check("no cue: tuning removed", sounds_at.call() == 64.0 and note_of_one_shot(cue_player, "sine") == null)
 	cue_player.queue_free()
 
 func note_of_one_shot(cue_player: CuePlayer, instrument: String) -> SynthTuning:

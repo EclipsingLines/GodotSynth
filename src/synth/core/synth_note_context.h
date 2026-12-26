@@ -2,9 +2,12 @@
 #include "synth_tempo.h"
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <godot_cpp/classes/resource.hpp>
 
 namespace godot {
+
+struct SynthTuningSlot;
 
 /**
  * @brief Manages the state and timing information for a synthesizer note.
@@ -42,6 +45,7 @@ public:
 private:
 	int64_t voice_id = 0; ///< Unique identifier for the voice playing this note
 	uint64_t player_id = 0; ///< ObjectID of the AudioSynthPlayer that created this context (0 if none)
+	std::shared_ptr<SynthTuningSlot> tuning_slot; ///< Of a queue_note() context, which has no player
 	double absolute_time = 0.0; ///< Current absolute time in seconds
 	double note_time = 0.0; ///< Time in seconds since note_on was called
 	float note = 60.0; ///< MIDI note number (0-127)
@@ -365,6 +369,7 @@ public:
 	 * @brief Sets the ObjectID of the player that owns this context. Internal.
 	 */
 	void set_player_id(uint64_t p_player_id) { player_id = p_player_id; }
+	void set_tuning_slot(const std::shared_ptr<SynthTuningSlot> &p_slot) { tuning_slot = p_slot; }
 
 	/**
 	 * @brief Releases a note at the specified time.

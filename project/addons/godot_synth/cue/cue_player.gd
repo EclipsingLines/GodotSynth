@@ -156,7 +156,7 @@ signal tape_stopped
 		if not is_finite(value):
 			return
 		tuning_amount = clampf(value, 0.0, 1.0)
-		for deck: CueDeck in _decks():
+		for deck: CueDeck in _tuned_decks():
 			if deck.tuned != null:
 				deck.tuned.amount = _tuning_source(deck).amount * tuning_amount
 ## How late the player's inputs reach the game, in milliseconds: the controller's and the screen's
@@ -916,8 +916,14 @@ func _tune_deck(deck: CueDeck) -> void:
 func _tuning_of(deck: CueDeck, instrument: String) -> SynthTuning:
 	return null if catalog != null and catalog.role(instrument) == CueTuning.UNTUNED_ROLE else deck.tuned
 
+# Every deck, and the current one also with no cue loaded: play_quantized() plays by it.
+func _tuned_decks() -> Array[CueDeck]:
+	var out := _other_decks()
+	out.append(_deck)
+	return out
+
 func _retune() -> void:
-	for deck: CueDeck in _decks():
+	for deck: CueDeck in _tuned_decks():
 		_tune_deck(deck)
 
 # The catalog set on the node, else the default one, loaded once.

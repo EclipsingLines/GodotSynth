@@ -24,7 +24,7 @@
 			<return type="SynthTuning" />
 			<param index="0" name="text" type="String" />
 			<description>
-				The tuning of the text of a Scala [code].scl[/code] file, with root key 60. Returns null with a warning that names the line for a broken one. Keyboard maps ([code].kbm[/code]) are not read.
+				The tuning of the text of a Scala [code].scl[/code] file, with root key 60. Returns null with a warning that names the line for a broken one. Lines after the last pitch are ignored, and a file of 0 notes has an empty table. Keyboard maps ([code].kbm[/code]) are not read.
 			</description>
 		</method>
 		<method name="just" qualifiers="static">
@@ -52,7 +52,7 @@
 			<return type="float" />
 			<param index="0" name="note" type="float" />
 			<description>
-				The MIDI note, fraction included, at which [param note] sounds. A fraction of a key is interpolated between its neighbours. An empty table returns [param note]. The result is finite for any input; a sender keeps tuned notes from turning negative.
+				The MIDI note, fraction included, at which [param note] sounds. A fraction of a key is interpolated between its neighbours. An empty table is equal temperament (with [member reference_note] set, at that reference). The result is finite for any input; a sender keeps tuned notes from turning negative.
 			</description>
 		</method>
 		<method name="werckmeister" qualifiers="static">
@@ -68,7 +68,7 @@
 			How far the notes are from equal temperament (0) towards the tuning (1), linear in cents. Cheap to change.
 		</member>
 		<member name="cents" type="PackedFloat64Array" setter="set_cents" getter="get_cents" default="PackedFloat64Array()">
-			The pitch of each step of a period in cents above the root, in step order; the first is step 0, normally 0. At most 1024, all finite. Empty: equal temperament.
+			The pitch of each step of a period in cents above the root, in step order; the first is step 0, normally 0. At most 1024, all finite. Empty: equal temperament, at [member reference_hertz] if [member reference_note] is set.
 		</member>
 		<member name="period_cents" type="float" setter="set_period_cents" getter="get_period_cents" default="1200.0">
 			The size of the period after which the table repeats. 1200 is an octave.

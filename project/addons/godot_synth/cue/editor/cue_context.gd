@@ -295,6 +295,10 @@ func _read_place(source: TextEdit, line: int, column: int) -> Dictionary:
 			"duck":
 				_duck(out, tokens)
 				return out
+			"tuning":
+				if tokens.size() == 1 and string.is_empty():
+					_words(out, CueTuning.NAMES)
+				return out
 			"state":
 				if tokens.size() == 2:
 					_words(out, ["hold", "tempo"])

@@ -22,7 +22,7 @@ func _ready() -> void:
 		player.schedule_note(key, 0.5, now, now + rate * 2)
 ```
 
-A tuning is applied once, when a note is sent: a MIDI key goes in, a fractional MIDI note comes out. It costs nothing while the note sounds. A note that already sounds keeps its pitch, new notes get the new tuning, and glide goes from one tuned pitch to the next. It applies to `schedule_note()`, `play_note_on_context()`, a context's `note_on()` and `note_on_deferred()`, and the playback's `queue_note()`. The `note` of a context is the pitch that sounds; setting it (a bend) is not tuned.
+A tuning is applied once, when a note is sent: a MIDI key goes in, a fractional MIDI note comes out. It costs nothing while the note sounds. A note that already sounds keeps its pitch, new notes get the new tuning, and glide goes from one tuned pitch to the next. It applies to `schedule_note()`, `play_note_on_context()`, a context's `note_on()` and `note_on_deferred()`, and the playback's `queue_note()`. The `note` of a context is the pitch that sounds; setting it (a bend) is not tuned. Pass the key to `note_on()`, not `context.note`, which would tune it twice.
 
 ## The tunings
 
@@ -46,7 +46,7 @@ slendro.cents = PackedFloat64Array([0, 231, 474, 717, 955])
 
 ## Scala files
 
-`SynthTuning.from_scala()` reads the text of a `.scl` file, such as those of the Scala archive. It returns null, with a warning that names the line, for a broken one. Keyboard maps (`.kbm`) are not read: the root is key 60 unless you set `root_note`.
+`SynthTuning.from_scala()` reads the text of a `.scl` file, such as those of the Scala archive. It returns null, with a warning that names the line, for a broken one. Lines after the last pitch are ignored, and a file of 0 notes is equal temperament. Keyboard maps (`.kbm`) are not read: the root is key 60 unless you set `root_note`.
 
 ```gdscript
 var tuning := SynthTuning.from_scala(FileAccess.get_file_as_string("res://tunings/my.scl"))
@@ -91,9 +91,9 @@ func _process(_delta: float) -> void:
 
 ## What is not tuned
 
-- Drum sounds and drum kits (`SynthDrumConfiguration`, `SynthDrumKitConfiguration`, layered sounds that hold a kit or only drums): their note picks the drum.
+- Drum sounds and drum kits (`SynthDrumConfiguration`, `SynthDrumKitConfiguration`, layered sounds of drums only): their note picks the drum.
 - The intervals the chord engine builds on a note, a layer's `transpose`, unison and oscillator offsets: they are added to the tuned note in equal-tempered semitones.
-- Key ranges of layers are judged on the note that sounds. A 12-step tuning from this page never moves a key across a range; a tuning with another number of steps does.
+- Key ranges of layers are judged on the note that sounds. The named 12-step tunings (just, Pythagorean, meantone, Werckmeister) with no reference pitch set never move a key across a range. Other tables (such as `sour` above), other step counts and a reference pitch can: check your splits.
 
 ## Offline
 

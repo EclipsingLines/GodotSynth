@@ -139,6 +139,9 @@ float SynthTuning::get_amount() const {
 
 double SynthTuning::key_pitch(int64_t p_key) const {
 	const int64_t size = (int64_t)cents.size();
+	if (size == 0) {
+		return (double)p_key; // Equal temperament
+	}
 	const int64_t step = p_key - root_note;
 	int64_t periods = step / size;
 	if (step % size < 0) {
@@ -152,7 +155,7 @@ double SynthTuning::tune(double p_note) const {
 	if (!Math::is_finite(p_note)) {
 		return root_note;
 	}
-	if (cents.empty() || amount <= 0.0f) {
+	if ((cents.empty() && reference_note < 0) || amount <= 0.0f) {
 		return p_note;
 	}
 	const double note = CLAMP(p_note, -MAX_NOTE, MAX_NOTE);
@@ -310,24 +313,31 @@ Ref<SynthTuning> SynthTuning::from_scala(const String &p_text) {
 		}
 		const String word = line.get_slice(" ", 0);
 		if (header == 1) {
-			if (!word.is_valid_int() || word.to_int() < 1 || word.to_int() > MAX_STEPS) {
-				SCALA_FAIL(i + 1, "expected the number of notes, 1 to 1024, not '" + word + "'");
+			if (!word.is_valid_int() || word.to_int() < 0 || word.to_int() > MAX_STEPS) {
+				SCALA_FAIL(i + 1, "expected the number of notes, 0 to 1024, not '" + word + "'");
 			}
 			count = (int)word.to_int();
 			header++;
+			if (count == 0) {
+				break;
+			}
 			continue;
-		}
-		if ((int)values.size() == count) {
-			SCALA_FAIL(i + 1, "more pitches than the " + String::num_int64(count) + " the file announces");
 		}
 		double value = 0.0;
 		if (!scala_pitch(word, value)) {
 			SCALA_FAIL(i + 1, "'" + word + "' is not a pitch: cents have a point (701.955), ratios are positive (3/2, 2)");
 		}
 		values.push_back(value);
+		if ((int)values.size() == count) {
+			break; // What follows the scale is ignored, as the format says
+		}
 	}
 	if (header < 2 || (int)values.size() != count) {
 		SCALA_FAIL(lines.size(), "the file announces " + String::num_int64(count) + " pitches and has " + String::num_int64((int64_t)values.size()));
+	}
+	if (count == 0) {
+		// Only 1/1 and no interval to repeat by: equal temperament.
+		return make(values, 1200.0, "C");
 	}
 	const double period = values.back();
 	if (!(period > 0.0)) {

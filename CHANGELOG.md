@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Tunings: `SynthTuning` (just, Pythagorean, meantone, Werckmeister III, any number of equal steps, your own tables, Scala `.scl` files) on `AudioSynthPlayer.tuning`, a `tuning just C` statement in cues, and `CuePlayer.tuning` with `tuning_amount` to drift from the game. Drums are not tuned. `schedule_note()` now takes a fractional note; before, the fraction was cut off (also for `SynthSfxOutput` recipes, which now sound live as they render). See [Tunings](docs/tuning.md) (`tests/test_tuning.gd`).
+- Tunings: `SynthTuning` (just, Pythagorean, meantone, Werckmeister III, any number of equal steps, your own tables, Scala `.scl` files) on `AudioSynthPlayer.tuning`, a `tuning just C` statement in cues, and `CuePlayer.tuning` with `tuning_amount` to drift from the game. Drums are not tuned. See [Tunings](docs/tuning.md) (`tests/test_tuning.gd`).
 - A load limit for weak devices: `SynthStats.set_load_limit(0.6)` makes the synths fade out voices, those missed least first, before rendering takes too long and the sound crackles, and take them back when there is room. Off by default. `AudioSynthPlayer.load_shedding = false` exempts a player; new statistics `shed_notes`, `voice_limit` and `limited_playbacks`. See [Set a limit](docs/performance.md#set-a-limit).
 - Timed switches in cues: `after 8: calm -> variation | bridge@2` leaves a state by itself once it has played that many bars, so music develops with no game code. The switch is the pair's `transition`, a `stop` or `stutter` is complete before it, weighted alternatives follow the cue's seed, and a saved position keeps both. See [Timed switches](docs/cue-language.md#timed-switches-after) (`tests/test_cue_after.gd`).
 - A **Modulation** section in the inspector of every sound: each modulated parameter as one row with its source, amount, type and invert switch, **Add modulation** with settings you can hear, copy a source by menu or drag and drop, and every change one undo step.
@@ -109,6 +109,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `AudioSynthPlayer.schedule_note()` takes a fractional note; before, the fraction was cut off.
+- `KeyboardTrackingModSource` uses the note with its fraction instead of cutting it off, so that it follows a tuning. Whole keys give the same value as before; fractional notes now track between the keys.
 - `SynthTransport` now sets `tempo` on its players, at the start and at each tempo change, with `beats_per_cycle` (4) beats to a cycle. Only LFOs and delays in beats can hear it; `beats_per_cycle = 0` turns it off.
 - `pitch_scale` on `AudioSynthPlayer` (including a `CuePlayer`'s players) now changes the pitch of the voices; before, it was ignored.
 - A cue with `bind x.gain <- p`, which loaded but did nothing, now changes that instrument's volume.

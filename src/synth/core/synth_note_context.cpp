@@ -1,5 +1,6 @@
 #include "synth_note_context.h"
 #include "audio_synth_player.h"
+#include "synth_tuning.h"
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/core/object.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -204,14 +205,19 @@ void SynthNoteContext::start_again(float p_note, float p_velocity) {
 
 void SynthNoteContext::note_on_key(float p_note, float p_velocity) {
 	const AudioSynthPlayer *player = player_id == 0 ? nullptr : Object::cast_to<AudioSynthPlayer>(ObjectDB::get_instance(player_id));
-	note_on(player == nullptr ? p_note : player->tuned_note(p_note), p_velocity);
+	if (player != nullptr) {
+		p_note = player->tuned_note(p_note);
+	} else if (tuning_slot) {
+		p_note = tuning_slot->apply(p_note);
+	}
+	note_on(p_note, p_velocity);
 }
 
 void SynthNoteContext::note_on_deferred(float p_note, float p_velocity) {
 	AudioSynthPlayer *player = Object::cast_to<AudioSynthPlayer>(ObjectDB::get_instance(player_id));
 	if (player == nullptr) {
 		// Not owned by a player: nothing to queue on, apply immediately.
-		note_on(p_note, p_velocity);
+		note_on_key(p_note, p_velocity);
 		return;
 	}
 	player->play_note_on_context(Ref<SynthNoteContext>(this), p_note, p_velocity);

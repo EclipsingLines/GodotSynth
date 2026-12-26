@@ -265,6 +265,9 @@ Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note(const Ref<SynthConfig
 	context.instantiate();
 	context->set_voice_id(next_voice_id++);
 	p_note = tuned_note(p_config, p_note);
+	if (p_config->uses_tuning()) {
+		context->set_tuning_slot(tuning_slot);
+	}
 
 	SynthNoteEvent events[2];
 	events[0].type = SynthNoteEvent::START_VOICE;
@@ -308,6 +311,9 @@ Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note_at(const Ref<SynthCon
 	context.instantiate();
 	context->set_voice_id(next_voice_id++);
 	p_note = tuned_note(p_config, p_note);
+	if (p_config->uses_tuning()) {
+		context->set_tuning_slot(tuning_slot);
+	}
 
 	SynthNoteEvent events[3];
 	events[0].type = SynthNoteEvent::START_VOICE;
