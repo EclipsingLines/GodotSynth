@@ -430,7 +430,8 @@ func test_silence() -> void:
 
 # The voice has just ended: whether there is a fade must not depend on the blocks.
 func test_blocks_after_a_gap() -> void:
-	for start: int in [3230, 3350, 3600, 4100]:
+	# The note is over at 3221: these lie on both sides of where it stops counting.
+	for start: int in [3230, 3350, 3600, 4100, 5200, 5300, 5700, 6500]:
 		var outs: Array[PackedVector2Array] = []
 		for block: int in [64, 512, 1000]:
 			var plan := func(m: SynthOfflineMixer) -> void:
@@ -439,6 +440,63 @@ func test_blocks_after_a_gap() -> void:
 			outs.append(render(null, plan, 12000, 3000, block))
 		var d := maxf(difference(outs[0], outs[1], 0, 12000), difference(outs[0], outs[2], 0, 12000))
 		check("a change at %d, after a gap, sounds the same in any block size" % start, d == 0.0, "differs by %f" % d)
+
+# A note whose amplitude a square LFO switches off and on. Ends at no frame.
+func gated(rate: float, phase := 0.0) -> VASynthConfiguration:
+	var config := patch()
+	var lfo := LFO.new()
+	lfo.wave_type = 1 # Square
+	lfo.rate = rate
+	lfo.phase_offset = phase
+	config.amplitude_modulation.source = lfo
+	return config
+
+func render_config(config: VASynthConfiguration, plan: Callable, frames: int, controls := {}) -> PackedVector2Array:
+	var mixer := SynthOfflineMixer.new()
+	mixer.init(RATE)
+	mixer.add_track(config, 4)
+	mixer.schedule_note(0, 69, 1.0, 0, -1, controls)
+	plan.call(mixer)
+	return mixer.render(frames)
+
+func total(s: PackedVector2Array, from: int, upto: int) -> float:
+	var sum := 0.0
+	for i in range(from, upto):
+		sum += absf(s[i].x) + absf(s[i].y)
+	return sum
+
+# A fade asked for in a gap of a held note is still a fade.
+func test_gated_note() -> void:
+	for rate: float in [2.0, 8.0]:
+		var config := gated(rate)
+		var frames := RATE * 2
+		var kept := render_config(config, nothing, frames)
+		var lowest := 1.0
+		for moment in 9:
+			var at := RATE / 2 + moment * RATE / 16
+			var out := render_config(config, to(chain_of([gain(0.0)]), at, RATE * 2), frames)
+			lowest = minf(lowest, total(out, at, at + RATE / 2) / total(kept, at, at + RATE / 2))
+		check("a fade fades at any moment of a note gated at %d Hz" % int(rate), lowest > 0.6, "lowest level %f" % lowest)
+	# Silent from the start: the chain asked for is there with the first sound.
+	var late := gated(2.0, 0.5)
+	var reference := render_config(late, nothing, RATE)
+	var first := 0
+	while first < RATE - 1 and reference[first] == Vector2.ZERO:
+		first += 1
+	var out := render_config(late, to(chain_of([gain(0.0)]), 1000, RATE * 2), RATE)
+	check("before the first sound a change is made at once", first > 1000 and peak(out, 0, RATE) == 0.0,
+			"first sound at %d, peak %f" % [first, peak(out, 0, RATE)])
+
+# Nothing in the middle: the voices are only on the sides.
+func test_panned_only() -> void:
+	var pan := {"pan": -0.7}
+	var kept := render_config(patch(), nothing, 12000, pan)
+	var out := render_config(patch(), to(chain_of([gain(0.0)]), 3000, 8000), 12000, pan)
+	var worst := 0.0
+	for i in 12000:
+		var left := 1.0 - clampf((i - 3000) / 8000.0, 0.0, 1.0)
+		worst = maxf(worst, maxf(absf(out[i].x - kept[i].x * left), absf(out[i].y - kept[i].y * left)))
+	check("voices that are only panned fade too", worst < 1e-6 and peak(kept, 3000, 12000) > 0.05, "off by %f" % worst)
 
 # --- The player -------------------------------------------------------------------
 
@@ -539,6 +597,20 @@ func test_player_waiting() -> void:
 	player.set_parameter("master.fx0.output_gain", 0.3)
 	check("restarted before the frame, set_parameter goes to the chain that plays", is_equal_approx(stored(cave), 0.3), str(stored(cave)))
 
+	# play() in the same frame: the value is for the new playback and its chain.
+	stored_reset(own, cave)
+	player.configuration = patch(own)
+	player.restart_stream()
+	await level()
+	player.schedule_master_effects(cave, player.get_mixed_frames() + RATE * 30)
+	player.play()
+	player.set_parameter("master.fx0.output_gain", 0.3)
+	player.schedule_note(69, 1.0, 0, -1)
+	var replayed := await level()
+	check("set_parameter right after play() reaches the new playback's chain",
+			is_equal_approx(stored(cave), 0.3) and is_equal_approx(stored(own), 1.0) and absf(replayed / full - 0.3) < 0.02,
+			"%f, %f, %f" % [stored(cave), stored(own), replayed / full])
+
 	# A change without a frame cancels the ones still scheduled.
 	stored_reset(own, cave)
 	player.configuration = patch(own)
@@ -582,6 +654,8 @@ func _initialize() -> void:
 	test_tempo_of_outgoing()
 	test_silence()
 	test_blocks_after_a_gap()
+	test_gated_note()
+	test_panned_only()
 
 func _process(delta: float) -> bool:
 	if player == null:

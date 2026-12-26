@@ -357,7 +357,9 @@ bool AudioSynthPlayer::send_master_chain(const Ref<EffectChain> &p_chain, int64_
 }
 
 bool AudioSynthPlayer::has_live_playback() const {
-	return playback.is_valid() && !playback->is_abandoned() && (is_playing() || get_stream_paused());
+	// stream_synth(): after play() in this frame the old one does not count. The
+	// new one's chain is then copied from what set_parameter() stores here.
+	return playback.is_valid() && !playback->is_abandoned() && (is_playing() || get_stream_paused()) && stream_synth() == playback.ptr();
 }
 
 // Not get_master_effects() while a scheduled change waits.

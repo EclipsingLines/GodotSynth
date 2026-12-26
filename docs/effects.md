@@ -81,7 +81,7 @@ To change on an exact frame, on a beat for instance, use `schedule_master_effect
 **How a change sounds.**
 
 - A change that asks for no time, assigning another configuration included, fades over 8 ms, so that it cannot click.
-- While nothing sounds (no voice and no tail of one), a change is made at once.
+- A change is made at once before the first note, and once the last voice has been gone for a moment (about 50 ms) and its tail is over. A voice that plays counts even while it is silent, in a gap of a gated note or between echoes, and the change fades.
 - The outgoing chain gets no new input once the fade is over, and rings out for its tail, at most 12 seconds. An echo that would take longer fades out over the last 2 seconds of that. One at a feedback of 1.0 or above (only with a raised `mod_max`) never dies away and reports a tail of just 10 delay times, after which it has been faded out: 0.5 s at a delay of 0.05 s, 2 s at 0.2 s.
 - Two chains can ring out at a time. A third change fades the oldest out over 5 ms first.
 - `master.fx<i>.<param>` names the new chain from the moment the change takes effect; the outgoing one keeps the values it had. Macros and tempo go on moving both.

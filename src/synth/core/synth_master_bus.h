@@ -19,10 +19,11 @@ namespace godot {
  * chain, the ones on their way out, and the dry signal where there is no
  * chain) takes a share of the voice mix, the shares moving linearly and adding
  * up to 1, and their outputs are added. A chain on its way out then rings on
- * with silent input. The fades and ring-outs are counted in frames, and so is
- * whether anything has sounded lately, which decides between a fade and a change
- * at once. (How far into silence a tail without any change is followed still
- * depends on the block size, inaudibly.) No chain is ever released here: the Refs stay until a later change
+ * with silent input. The fades and ring-outs are counted in frames. A change is
+ * made at once only before the first sound, and after the last voice has been
+ * gone for longer than GRACE_FRAMES and the tail: a voice in the mix counts
+ * however silent it is just now. (How far into silence a tail without any change
+ * is followed still depends on the block size, inaudibly.) No chain is ever released here: the Refs stay until a later change
  * hands them back through change_chain().
  */
 class SynthMasterBus {
@@ -80,9 +81,14 @@ private:
 	float waiting_tail = 0.0f;
 	int64_t waiting_fade = 0;
 	bool ran = false; // `chain` has processed a frame
-	// Frames since the voice mix last had a sample that was not silent.
+	// Frames since the voice mix last had a sample that was not silent, NEVER
+	// before the first one.
 	static constexpr int64_t NEVER = INT64_MAX / 2;
 	int64_t quiet_frames = NEVER;
+	bool voices_last = false; // The last block had a voice in the mix
+	// Longer than a block of the mix, so that the frame a voice left in does not
+	// show: the block it left at depends on how the mix is cut.
+	static constexpr int64_t GRACE_FRAMES = 4 * SEGMENT;
 	float rate = 44100.0f;
 	float scratch_left[1 + OUTGOING][SEGMENT];
 	float scratch_right[1 + OUTGOING][SEGMENT];

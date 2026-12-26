@@ -86,9 +86,14 @@ void SynthMasterBus::finish_change() {
 	fade_total = 0;
 }
 
-// Something sounds, or echoes of it may be on their way.
+// Something sounds or may be about to again. When in doubt, it does: a fade
+// from silence harms nothing.
 bool SynthMasterBus::is_live() const {
-	return is_changing() || quiet_frames <= MAX(get_tail_frames(), to_frames(SWITCH_SECONDS, rate));
+	if (is_changing()) {
+		return true;
+	}
+	// Before the first sound a chain has to be there from the first sample.
+	return quiet_frames != NEVER && (voices_last || quiet_frames <= MAX(get_tail_frames(), GRACE_FRAMES));
 }
 
 void SynthMasterBus::count_quiet(const float *p_mono, const float *p_side_left, const float *p_side_right, int p_frames) {
@@ -273,11 +278,13 @@ void SynthMasterBus::silence() {
 	flush();
 	tail_frames_left = 0;
 	quiet_frames = NEVER;
+	voices_last = false;
 }
 
 void SynthMasterBus::idle(int p_frames) {
 	screen = Screen();
 	quiet_frames = MIN(quiet_frames + p_frames, NEVER);
+	voices_last = false;
 }
 
 int SynthMasterBus::copy_dry(const float *p_mono, float *r_left, float *r_right, int p_frames, const float *p_side_left, const float *p_side_right) const {
@@ -333,6 +340,7 @@ int SynthMasterBus::screen_block(Screen &r_screen, EffectChain *p_chain, float *
 int SynthMasterBus::process(const float *p_mono, float *r_left, float *r_right, int p_frames, double p_start_time, double p_seconds_per_frame, bool p_voices_playing,
 		const float *p_side_left, const float *p_side_right) {
 	count_quiet(p_mono, p_side_left, p_side_right, p_frames);
+	voices_last = p_voices_playing;
 	if (is_changing()) {
 		return process_changing(p_mono, r_left, r_right, p_frames, p_start_time, p_seconds_per_frame, p_voices_playing, p_side_left, p_side_right);
 	}
