@@ -5,8 +5,9 @@ extends Control
 ## where its characters are. It redraws only while something glows, and never touches the text.
 ##
 ## The places of the notes are those of the text as it was loaded (load_text()). Edited lines are
-## followed: a line that was moved by lines added or removed above it still lights up, a line that
-## no longer reads as it did does not.
+## followed: a line that was moved by lines added or removed above it still lights up. A line that
+## no longer reads as it did does not, nor one that an edit leaves in doubt (moved by Alt+Up or Down,
+## or one of two lines that read alike where one was added or removed): dark rather than wrong.
 
 const UnderlineScript = preload("res://addons/godot_synth/cue/editor/cue_underlines.gd")
 
@@ -26,6 +27,7 @@ var _edit: CodeEdit
 var _underlines: UnderlineScript
 var _loaded := PackedStringArray()   # the lines of the text that plays, empty while none does
 var _origin := PackedInt32Array()    # per line of the CodeEdit: its line in _loaded, or -1
+var _texts := PackedStringArray()      # the lines of the CodeEdit before the next edit
 var _lines: Dictionary = {}          # the other way round, filled as asked
 # Vector3i(line in _loaded, column, length), all from 0 -> {start: ms, until: ms}
 var _glows: Dictionary = {}
@@ -57,6 +59,7 @@ func load_text() -> void:
 	for line: int in _loaded.size():
 		_loaded[line] = _edit.get_line(line)
 		_origin[line] = line
+	_texts = _loaded.duplicate()
 	_lines.clear()
 	clear()
 
@@ -65,6 +68,7 @@ func load_text() -> void:
 func forget() -> void:
 	_loaded.clear()
 	_origin.clear()
+	_texts.clear()
 	_lines.clear()
 	clear()
 
@@ -206,33 +210,80 @@ func _line_of(loaded: int) -> int:
 
 
 # Lines were added (to > from) or removed (to < from), or one line changed. Keeps _origin, the
-# loaded line each line of the CodeEdit is: of the lines that were split or joined, the one that
-# still reads as before keeps its number.
+# loaded line each line of the CodeEdit is. The signal does not say where in a line the edit was,
+# so where two lines could be the loaded one, neither is.
 func _on_lines_edited(from: int, to: int) -> void:
-	if _loaded.is_empty() or from == to:
-		redraw_if_lit()
+	if _loaded.is_empty():
 		return
 	_lines.clear()
 	var first := mini(from, to)
 	var count := _edit.get_line_count()
-	if _origin.size() + (to - from) != count or first >= _origin.size():
+	if _origin.size() + (to - from) != count or maxi(from, first) >= _origin.size():
 		_origin.resize(count)   # not followed: nothing is known any more
 		_origin.fill(-1)
-	elif to > from:
+		_texts.resize(count)
+		for line: int in count:
+			_texts[line] = _edit.get_line(line)
+	elif from == to:
+		# Alt+Up and Down move no line: they empty each one and write another into it.
 		var origin := _origin[first]
-		for i: int in to - from:
-			_origin.insert(first + 1, -1)
-		if origin >= 0 and _edit.get_line(first) != _loaded[origin] and _edit.get_line(to) == _loaded[origin]:
+		_texts[first] = _edit.get_line(first)
+		if origin >= 0 and _texts[first].is_empty() and not _loaded[origin].is_empty():
 			_origin[first] = -1
-			_origin[to] = origin
+	elif to > from:
+		_lines_added(first, to)
 	else:
-		var joined := -1
-		for line: int in [from, first]:   # of two that read alike, the later one stays
-			var origin := _origin[line]
-			if joined < 0 and origin >= 0 and _edit.get_line(first) == _loaded[origin]:
-				joined = origin
-		# Text typed back into the line brings the light back.
-		_origin[first] = joined if joined >= 0 else _origin[first]
-		for i: int in from - to:
-			_origin.remove_at(first + 1)
+		_lines_removed(first, from)
 	redraw_if_lit()
+
+
+# The line `first` became the lines `first` to `last`.
+func _lines_added(first: int, last: int) -> void:
+	var origin := _origin[first]
+	var before := _texts[first]
+	for i: int in last - first:
+		_origin.insert(first + 1, -1)
+		_texts.insert(first + 1, "")
+	for line: int in range(first, last + 1):
+		_texts[line] = _edit.get_line(line)
+	if origin < 0:
+		return
+	var text := _loaded[origin]
+	var head := _texts[first]
+	var tail := _texts[last]
+	var at := first
+	if head == text or tail == text:
+		# One end still reads as the line did. Not where the other could be it too: a copy
+		# pasted above or below, or a line that was changed by the paste.
+		at = -1
+		if before == text and head == text and not tail.ends_with(text):
+			at = first
+		elif before == text and tail == text and not head.begins_with(text):
+			at = last
+	elif tail.ends_with(text) and not head.begins_with(text):
+		at = last
+	_origin[first] = -1
+	if at >= 0:
+		_origin[at] = origin
+
+
+# The lines `first` to `last` became the line `first`: its start and the end of `last`.
+func _lines_removed(first: int, last: int) -> void:
+	var head := _origin[first]
+	var tail := _origin[last]
+	var head_was := _texts[first]
+	var tail_was := _texts[last]
+	for i: int in last - first:
+		_origin.remove_at(first + 1)
+		_texts.remove_at(first + 1)
+	var text := _edit.get_line(first)
+	_texts[first] = text
+	var joined := head
+	if text == head_was:
+		if text == tail_was:
+			joined = -1   # either of the two
+	elif text == tail_was:
+		joined = tail
+	elif tail >= 0 and _loaded[tail] == text:
+		joined = -1 if head >= 0 and _loaded[head] == text else tail
+	_origin[first] = joined

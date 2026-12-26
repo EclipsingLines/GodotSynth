@@ -1547,7 +1547,6 @@ func _grid_steps(quant: String) -> int:
 		_one_shots.warn_once("'%s' is not a quant: use \"now\", \"beat\", \"bar\" or \"beat/N\"" % quant)
 	return steps
 
-## Names of the states of the loaded cue.
 # For the Cue dock: the notes heard since the last call, with the words they come from, as
 # CueMusicClock.take_heard(). Needs _trace_sources.
 func _heard_sources() -> Array[Dictionary]:
@@ -1556,6 +1555,7 @@ func _heard_sources() -> Array[Dictionary]:
 	_heard()
 	return _music.take_heard(transport, conductor.scheduler.catalog)
 
+## Names of the states of the loaded cue.
 func get_state_names() -> PackedStringArray:
 	var out := PackedStringArray()
 	if conductor == null:

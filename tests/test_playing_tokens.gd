@@ -40,6 +40,8 @@ func _run() -> void:
 	await test_heard_timing()
 	await test_editor_lights()
 	await test_overlay()
+	await test_edits()
+	await test_random_edits()
 	await test_dock()
 	await test_timeline()
 	for file: String in DirAccess.get_files_at(DIR):
@@ -296,10 +298,41 @@ func test_heard_timing() -> void:
 	check("a stopped player hears nothing", cp._heard_sources().is_empty())
 	cp.free()
 
+	# Not read, so that whatever was kept is still there.
 	var quiet := _player(source, false)
-	_run_to(quiet, RATE)
-	check("without tracing nothing is kept", quiet._music._unheard.is_empty() and not quiet._music.keep_heard)
+	clock = quiet.transport.origin_frame + RATE / 2
+	quiet._process(0.0)
+	var sourced := 0
+	var scheduled := 0
+	for window: Dictionary in quiet._music._windows:
+		for entry: Dictionary in window["entries"]:
+			scheduled += 1
+			sourced += int((entry["hap"] as CueHap).from != null)
+	check("without tracing nothing is kept", scheduled > 0 and quiet._music._unheard.is_empty()
+			and not quiet._music.keep_heard, "%d windows, %d notes" % [quiet._music._unheard.size(), scheduled])
+	check("without tracing a game's notes have no source", sourced == 0, "%d of %d" % [sourced, scheduled])
 	quiet.free()
+
+	# Another seed compiles the cue anew, and a change of cue hands the notes over.
+	var reseeded := _player(source, true)
+	reseeded.stop()
+	reseeded._use_seed(reseeded._deck.seed + 7)
+	clock = 0
+	reseeded.transport.start(0.0)
+	reseeded.conductor.start("")
+	reseeded.conductor.scheduler.on_window = reseeded._music.add_window
+	reseeded._music.reset()
+	reseeded._playing = true
+	check("after another seed the words are still known", not _run_to(reseeded, RATE).is_empty())
+	reseeded.free()
+	var music := CueMusicClock.new()
+	var windows: Array[Dictionary] = [{"to": 1.0, "entries": [] as Array[Dictionary]}]
+	music.keep_heard = true
+	music.hand_over(0, windows)
+	check("hand_over() takes the waiting notes along", music._unheard.size() == 1)
+	music.keep_heard = false
+	music.hand_over(0, windows)
+	check("hand_over() keeps none without tracing", music._unheard.is_empty())
 
 	# A stutter repeats the notes, and their words with them.
 	var stuttered := _player("tempo 240\nstate a:\n  s(\"kick ~ snare ~\")\n", true)
@@ -409,7 +442,9 @@ func test_editor_lights() -> void:
 	# The switch.
 	audition.lights_box.button_pressed = false
 	var off := code.playing.lit().is_empty()
-	for i: int in 60:
+	# Longer than a bar, which is a second.
+	var until := Time.get_ticks_msec() + 1600
+	while Time.get_ticks_msec() < until:
 		await _frames(1)
 		off = off and code.playing.lit().is_empty()
 	check("switched off, nothing lights up", off and player.is_active())
@@ -429,7 +464,8 @@ func test_editor_lights() -> void:
 		clean = clean and elsewhere.playing.lit().is_empty()
 	check("nothing lights in another file", clean)
 
-	await _until(func() -> bool: return not code.playing.lit().is_empty())
+	code.playing.light([{"from": PackedInt32Array([3, 6, 3]), "seconds": 100.0}])
+	check("a long note glows before stop", not code.playing.lit().is_empty())
 	audition.stop()
 	check("stop puts every light out at once", code.playing.lit().is_empty() and code.playing.rects().is_empty())
 	panel.shutdown()
@@ -499,11 +535,203 @@ func test_overlay() -> void:
 	at = lights.lit().map(func(w: Dictionary) -> int: return w["line"])
 	check("removing the line brings it back", at == [0, 1], str(at))
 	code.remove_line_at(0)
-	at = lights.lit().map(func(w: Dictionary) -> int: return w["line"])
-	check("the light of a removed line goes, not to its twin", at == [0] and lights.lit()[0]["column"] == 9,
-			str(lights.lit()))
+	check("of two lines alike where one is removed, neither lights", lights.lit().is_empty(), str(lights.lit()))
+
+	# A folded line has no box.
+	code.line_folding = true
+	code.text = "s(\"hat\")\nif x:\n\ts(\"kick\")\ns(\"snare\")"
+	lights.load_text()
+	await _frames(3)
+	lights.light([note.call(3, 5, 4), note.call(4, 4, 5)])
+	check("both words have a box", lights.rects().size() == 2, str(lights.rects()))
+	code.fold_line(1)
+	await _frames(3)
+	check("a folded line has none", code.is_line_folded(1) and lights.rects().size() == 1, str(lights.rects()))
 	code.queue_free()
 	await _frames(2)
+
+
+const TWINS := "tempo 240\nstate calm:\n  s(\"kick snare\")\nstate fight:\n  s(\"kick snare\")\n  s(\"hat\")\n"
+
+
+func _editor_with(text: String) -> CodeEditScript:
+	var code := CodeEditScript.new(CueCatalog.load_default())
+	code.size = Vector2(500, 400)
+	code.indent_use_spaces = true
+	code.indent_size = 2
+	code.indent_automatic = true
+	root.add_child(code)
+	code.text = text
+	code.clear_undo_history()
+	code.playing.load_text()
+	return code
+
+
+# The lines (from 0) on which the words of `loaded` lines (from 1) light up.
+func _lines_lit(code: CodeEditScript, loaded: Array) -> Array:
+	code.playing.clear()
+	code.playing.light(loaded.map(func(line: int) -> Dictionary:
+		return {"from": PackedInt32Array([line, 6, 4]), "seconds": 1.0}))
+	return code.playing.lit().map(func(w: Dictionary) -> int: return w["line"])
+
+
+func test_edits() -> void:
+	# State fight moved above calm, which still plays.
+	var code := _editor_with(TWINS)
+	code.select(3, 0, 5, code.get_line(5).length())
+	code.move_lines_up()
+	code.move_lines_up()
+	check("Alt+Up moved the state", code.get_line(1) == "state fight:", code.text)
+	var lit := _lines_lit(code, [3])
+	check("after Alt+Up no word of calm lights in fight", lit.is_empty() or lit == [5], str(lit))
+	code.queue_free()
+
+	# The calm line and fight's header deleted and brought back.
+	code = _editor_with(TWINS)
+	code.select(2, 0, 4, 0)
+	code.delete_selection()
+	code.undo()
+	check("undo brought the text back", code.text == TWINS, code.text)
+	lit = _lines_lit(code, [5])
+	check("after delete and undo no word of fight lights in calm", lit.is_empty() or lit == [4], str(lit))
+	code.queue_free()
+
+	# Ordinary edits leave the lights on.
+	code = _editor_with(TWINS)
+	code.set_caret_line(0)
+	code.set_caret_column(code.get_line(0).length())
+	code.insert_text_at_caret(" 4/4")
+	code.set_caret_column(0)
+	code.insert_text_at_caret("// new\n")
+	code.set_caret_line(3)
+	code.set_caret_column(code.get_line(3).length())
+	code.insert_text_at_caret("\n  s(\"bass\")")
+	lit = _lines_lit(code, [3, 5, 6])
+	check("typing and new lines keep the lights, on lines alike too", lit == [3, 6, 7], str(lit))
+	code.undo()
+	code.undo()
+	lit = _lines_lit(code, [3, 5, 6])
+	check("and so does their undo", lit.size() == 3, str(lit))
+	code.queue_free()
+	await process_frame
+
+
+# Random edits, with the truth kept beside them: per line of the editor, which loaded lines it may
+# be. A light elsewhere is a failure; a dark line is not.
+func test_random_edits() -> void:
+	var source := TWINS + "state more:\n  s(\"hat\")\n  s(\"bass pad\")\n\n  s(\"lead\")\n"
+	var loaded := source.split("\n")
+	var words: Array = []   # the loaded lines (from 1) that have a word
+	for i: int in loaded.size():
+		if loaded[i].begins_with("  s("):
+			words.append(i + 1)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261226
+	var wrong := PackedStringArray()
+	var looked := 0
+	var right := 0
+	var code := _editor_with(source)
+	for run: int in 1500:
+		code.text = source
+		code.clear_undo_history()
+		code.playing.load_text()
+		var truth: Array = []
+		for i: int in loaded.size():
+			truth.append([i])
+		var history: Array = []
+		var did := PackedStringArray()
+		for step: int in rng.randi_range(1, 4):
+			var kind := rng.randi_range(0, 6)
+			if kind == 6:
+				if history.is_empty():
+					continue
+				code.undo()
+				truth = history.pop_back()
+				did.append("undo")
+			else:
+				var before := truth.duplicate(true)
+				var version := code.get_version()
+				var edit := _random_edit(code, rng, kind, truth)
+				if edit.is_empty() or code.get_version() == version:
+					truth = before
+					continue   # nothing to undo
+				history.append(before)
+				did.append(edit)
+			if truth.size() != code.get_line_count():
+				wrong.append("the test lost track: " + " ".join(did))
+				break
+			for word: int in words:
+				looked += 1
+				for line: int in _lines_lit(code, [word]):
+					if word - 1 in truth[line]:
+						right += 1
+					else:
+						wrong.append("%d: loaded line %d on line %d after %s" % [run, word, line + 1, " ".join(did)])
+	check("after random edits no word lights on a wrong line", wrong.is_empty(),
+			"%d of %d: %s" % [wrong.size(), looked, "; ".join(wrong.slice(0, 5))])
+	check("after random edits most words still light", right > looked / 3, "%d of %d" % [right, looked])
+	code.queue_free()
+	await process_frame
+
+
+# One edit of the kind, and what it does to `truth`.
+func _random_edit(code: CodeEditScript, rng: RandomNumberGenerator, kind: int, truth: Array) -> String:
+	var line := rng.randi_range(0, code.get_line_count() - 1)
+	var length := code.get_line(line).length()
+	code.deselect()
+	match kind:
+		0, 1:   # Alt+Up, Alt+Down
+			var other := line + (-1 if kind == 0 else 1)
+			if other < 0 or other >= code.get_line_count():
+				return ""
+			code.set_caret_line(line)
+			if kind == 0:
+				code.move_lines_up()
+			else:
+				code.move_lines_down()
+			var kept: Array = truth[line]
+			truth[line] = truth[other]
+			truth[other] = kept
+			return "move%s(%d)" % ["up" if kind == 0 else "down", line + 1]
+		2:   # a copy of a line pasted above or below one
+			var copy := code.get_line(rng.randi_range(0, code.get_line_count() - 1))
+			if rng.randf() < 0.5:
+				code.insert_text(copy + "\n", line, 0)
+				truth.insert(line, [])
+				return "paste_above(%d)" % (line + 1)
+			code.insert_text("\n" + copy, line, length)
+			truth.insert(line + 1, [])
+			return "paste_below(%d)" % (line + 1)
+		3:   # Enter, anywhere
+			var column: int = [0, length, rng.randi_range(0, length)][rng.randi_range(0, 2)]
+			var was: Array = truth[line]
+			code.set_caret_line(line)
+			code.set_caret_column(column)
+			code.insert_text("\n", line, column)
+			truth[line] = was if column > 0 else []
+			truth.insert(line + 1, was if column < length else [])
+			return "enter(%d,%d)" % [line + 1, column]
+		4:   # a selection deleted: to a line's start, to its end, or anywhere
+			var last := mini(line + rng.randi_range(1, 3), code.get_line_count() - 1)
+			if last == line:
+				return ""
+			var end := code.get_line(last).length()
+			var how := rng.randi_range(0, 2)
+			var a: int = [0, length, rng.randi_range(0, length)][how]
+			var b: int = [0, end, rng.randi_range(0, end)][how]
+			var may: Array = []
+			if a > 0:
+				may.append_array(truth[line])
+			if b < end:
+				may.append_array(truth[last])
+			code.remove_text(line, a, last, b)
+			for i: int in last - line:
+				truth.remove_at(line + 1)
+			truth[line] = may
+			return "delete(%d,%d-%d,%d)" % [line + 1, a, last + 1, b]
+		_:   # typing
+			code.insert_text("x", line, rng.randi_range(0, length))
+			return "type(%d)" % (line + 1)
 
 
 func test_dock() -> void:
