@@ -74,16 +74,17 @@ static func make_state(span: CueSpan, controls: Dictionary) -> Dictionary:
 
 # Constructors.
 
-static func pure(v: Variant) -> CuePattern:
+## [param from] is where the value is written, see CueHap.from.
+static func pure(v: Variant, from: Variant = null) -> CuePattern:
 	var q := func(state: Dictionary) -> Array[CueHap]:
 		var out: Array[CueHap] = []
 		var span: CueSpan = state["span"]
 		if span.is_one_cycle():
 			var c := span.begin.cycle()
-			out.append(CueHap.new(CueSpan.new(CueFrac.new(c), CueFrac.new(c + 1)), span, v))
+			out.append(CueHap.new(CueSpan.new(CueFrac.new(c), CueFrac.new(c + 1)), span, v, from))
 			return out
 		for sub in span.span_cycles():
-			out.append(CueHap.new(CueSpan.new(sub.begin.sam(), sub.begin.next_sam()), sub, v))
+			out.append(CueHap.new(CueSpan.new(sub.begin.sam(), sub.begin.next_sam()), sub, v, from))
 		return out
 	var pattern := CuePattern.new(q)
 	pattern.is_constant = true
@@ -180,7 +181,7 @@ static func cached(p: CuePattern) -> CuePattern:
 			# A caller owns the values it gets, as it does without the cache.
 			if typeof(v) == TYPE_DICTIONARY:
 				v = (v as Dictionary).duplicate()
-			out.append(CueHap.new(h.whole, CueSpan.new(from, to), v))
+			out.append(CueHap.new(h.whole, CueSpan.new(from, to), v, h.from))
 		# The kept parts have the old length.
 		if resized:
 			part_of.clear()
@@ -227,7 +228,7 @@ static func seq(pats: Array[CuePattern]) -> CuePattern:
 					if whole.end.num != pe.num or whole.end.den != pe.den:
 						we = CueFrac.new(whole.end.num + shift * whole.end.den, whole.end.den * n)
 					whole = CueSpan.new(wb, we)
-				out.append(CueHap.new(whole, part, h.value))
+				out.append(CueHap.new(whole, part, h.value, h.from))
 		return out
 	var out_pattern := _keeping(CuePattern.new(q), pats)
 	out_pattern.grid = _times(out_pattern.grid, n)
@@ -410,7 +411,8 @@ static func patternify_inner(arg: CuePattern, fn: Callable) -> CuePattern:
 			for hi: CueHap in inner.query.call(make_state(ho.part, state["controls"])):
 				var p = hi.part.intersection(ho.part)
 				if p != null:
-					out.append(CueHap.make(hi.whole, p, hi.value))
+					# The factor's own words only where nothing else says where the event is from.
+					out.append(CueHap.make(hi.whole, p, hi.value, ho.from if hi.from == null else hi.from))
 		return out
 	return CuePattern.new(q)
 
@@ -425,7 +427,7 @@ static func _app_left_whole(left: CuePattern, right: CuePattern, fn: Callable) -
 			for hr: CueHap in right_query.call(make_state(hl.whole_or_part(), state["controls"])):
 				var part = hl.part.intersection(hr.part)
 				if part != null:
-					out.append(CueHap.make(hl.whole, part, fn.call(hl.value, hr.value)))
+					out.append(CueHap.make(hl.whole, part, fn.call(hl.value, hr.value), CueHap.join_from(hl.from, hr.from)))
 		return out
 	var out_pattern := CuePattern.new(q)
 	out_pattern.time_only = left.time_only and right.time_only
@@ -440,7 +442,7 @@ func fmap(f: Callable) -> CuePattern:
 	var q := func(state: Dictionary) -> Array[CueHap]:
 		var out: Array[CueHap] = []
 		for h: CueHap in inner.call(state):
-			out.append(CueHap.new(h.whole, h.part, f.call(h.value)))
+			out.append(CueHap.new(h.whole, h.part, f.call(h.value), h.from))
 		return out
 	return _keeping(CuePattern.new(q), [self])
 
@@ -537,7 +539,7 @@ func fast_gap(factor: CueFrac) -> CuePattern:
 				if whole.end.num != e.num or whole.end.den != e.den:
 					we = new_part.end.add(whole.end.sub(e).mul(shrink))
 				new_whole = CueSpan.new(wb, we)
-			out.append(CueHap.new(new_whole, new_part, hap.value))
+			out.append(CueHap.new(new_whole, new_part, hap.value, hap.from))
 		return out
 	var pattern := _keeping(CuePattern.new(q).split_queries(), [self])
 	pattern.grid = _times(grid, _times(factor.num, factor.den))
@@ -568,7 +570,7 @@ func fast(k: CueFrac) -> CuePattern:
 				if whole.end.num != h.part.end.num or whole.end.den != h.part.end.den:
 					e = whole.end.mul(shrink)
 				whole = CueSpan.new(b, e)
-			out.append(CueHap.new(whole, part, h.value))
+			out.append(CueHap.new(whole, part, h.value, h.from))
 		return out
 	var pattern := _keeping(CuePattern.new(q), [self])
 	pattern.grid = _times(grid, _times(k.num, k.den))
@@ -606,7 +608,7 @@ static func _shifted_haps(haps: Array[CueHap], by: CueFrac) -> Array[CueHap]:
 			if whole.end.num != h.part.end.num or whole.end.den != h.part.end.den:
 				e = whole.end.add(by)
 			whole = CueSpan.new(b, e)
-		out.append(CueHap.new(whole, part, h.value))
+		out.append(CueHap.new(whole, part, h.value, h.from))
 	return out
 
 func late(c: CueFrac) -> CuePattern:
@@ -627,7 +629,7 @@ func rev() -> CuePattern:
 			var whole := h.whole
 			if whole != null:
 				whole = CueSpan.new(pivot.sub(whole.end), pivot.sub(whole.begin))
-			out.append(CueHap.new(whole, CueSpan.new(pivot.sub(h.part.end), pivot.sub(h.part.begin)), h.value))
+			out.append(CueHap.new(whole, CueSpan.new(pivot.sub(h.part.end), pivot.sub(h.part.begin)), h.value, h.from))
 		return out
 	return _keeping(CuePattern.new(q).split_queries(), [self])
 
@@ -644,7 +646,7 @@ func mask(bools: CuePattern) -> CuePattern:
 				if truthy(b.value):
 					var p = h.part.intersection(b.part)
 					if p != null:
-						out.append(CueHap.make(h.whole, p, h.value))
+						out.append(CueHap.make(h.whole, p, h.value, h.from))
 		return out
 	return _keeping(CuePattern.new(q), [self, bools])
 
@@ -680,6 +682,7 @@ func app_left(arg: CuePattern, fn: Callable) -> CuePattern:
 		var out: Array[CueHap] = []
 		for h: CueHap in inner.call(state):
 			var v: Variant
+			var from: Variant = h.from
 			# A number, a sound name or a scale is the same at every instant:
 			# querying it would build a span, a state and a hap for each event.
 			if constant_arg:
@@ -692,9 +695,11 @@ func app_left(arg: CuePattern, fn: Callable) -> CuePattern:
 				if hits.is_empty():
 					continue
 				v = fn.call(h.value, hits[0].value)
+				if hits[0].from != null:
+					from = CueHap.join_from(from, hits[0].from)
 			if typeof(v) == TYPE_NIL:
 				continue
-			out.append(CueHap.new(h.whole, h.part, v))
+			out.append(CueHap.new(h.whole, h.part, v, from))
 		return out
 	var pattern := CuePattern.new(q)
 	pattern.time_only = time_only and arg.time_only
@@ -717,7 +722,7 @@ func ply(k: int) -> CuePattern:
 				var w := CueSpan.make(h.whole.begin.add(d.mul(CueFrac.make(i))), h.whole.begin.add(d.mul(CueFrac.make(i + 1))))
 				var p = w.intersection(h.part)
 				if p != null:
-					out.append(CueHap.make(w, p, h.value))
+					out.append(CueHap.make(w, p, h.value, h.from))
 		return out
 	var pattern := _keeping(CuePattern.new(q), [self])
 	pattern.grid = _times(grid, k)

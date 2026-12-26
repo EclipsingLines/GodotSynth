@@ -255,6 +255,7 @@ var _told_by_stop: bool = false          # upcoming_notes_changed went out since
 var _clock_player: AudioSynthPlayer:     # only for a cue with no sounding instrument
 	get:
 		return _deck.clock_player
+var _trace_sources: bool = false         # set before loading, by the Cue dock: see _heard_sources()
 var _emitters: Dictionary = {}           # instrument -> the node it is heard from
 var _unmetered: Dictionary = {}          # unknown names get_level() has warned about
 
@@ -785,7 +786,7 @@ func _build(source: String) -> CueDeck:
 			diagnostics = validated
 			return null
 	_feed()
-	var compiled: Dictionary = CueLib.compile(parsed["ast"], seed_override if override_seed else 0, override_seed)
+	var compiled: Dictionary = CueLib.compile(parsed["ast"], seed_override if override_seed else 0, override_seed, _trace_sources)
 	if not (compiled["errors"] as Array).is_empty():
 		var errs: Array[Dictionary] = []
 		for e: Variant in compiled["errors"]:
@@ -1082,6 +1083,7 @@ func _start(from: Dictionary, fade_sec: float = 0.0) -> bool:
 	_late_gone = 0
 	_run += 1
 	_music.reset()
+	_music.keep_heard = _trace_sources
 	_music.start_latency()
 	var seed_value: Variant = from.get("seed")
 	_use_seed(_deck.seed if seed_value == null else int(seed_value))
@@ -1256,7 +1258,7 @@ func _take_tempo_and_key(from: Dictionary) -> void:
 func _use_seed(seed_value: int) -> void:
 	if int(conductor.compiled["seed"]) == seed_value:
 		return
-	var compiled := CueLib.compile(CueParser.parse(_deck.source)["ast"], seed_value, true)
+	var compiled := CueLib.compile(CueParser.parse(_deck.source)["ast"], seed_value, true, _trace_sources)
 	var bpm := conductor.file_bpm
 	_deck.conductor = _make_conductor(_deck, compiled)
 	conductor.file_bpm = bpm
@@ -1546,6 +1548,14 @@ func _grid_steps(quant: String) -> int:
 	return steps
 
 ## Names of the states of the loaded cue.
+# For the Cue dock: the notes heard since the last call, with the words they come from, as
+# CueMusicClock.take_heard(). Needs _trace_sources.
+func _heard_sources() -> Array[Dictionary]:
+	if not _playing or not is_instance_valid(transport) or conductor == null:
+		return []
+	_heard()
+	return _music.take_heard(transport, conductor.scheduler.catalog)
+
 func get_state_names() -> PackedStringArray:
 	var out := PackedStringArray()
 	if conductor == null:

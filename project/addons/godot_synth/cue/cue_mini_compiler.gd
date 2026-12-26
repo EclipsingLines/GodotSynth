@@ -7,8 +7,10 @@ extends RefCounted
 ## string compiles to the same pattern offline and live.
 
 ## Compiles the AST root, drawing randomness from seed and the string's site.
-static func compile(mini_ast: Dictionary, atom_fn: Callable, seed: int, site: int) -> CuePattern:
-	var ctx := {"atom_fn": atom_fn, "seed": seed, "site": site, "n": 0}
+## With [param at], the line and column (both from 1) of the string's first character in the cue's
+## text, every event says which atom it comes from (CueHap.from).
+static func compile(mini_ast: Dictionary, atom_fn: Callable, seed: int, site: int, at: Vector2i = Vector2i.ZERO) -> CuePattern:
+	var ctx := {"atom_fn": atom_fn, "seed": seed, "site": site, "n": 0, "at": at}
 	if mini_ast.is_empty():
 		return CuePattern.silence()
 	return _node(mini_ast, ctx)
@@ -105,7 +107,12 @@ static func _atom(node: Dictionary, ctx: Dictionary) -> CuePattern:
 	var v: Variant = fn.call({"text": node.get("text", ""), "suffix": node.get("suffix", "")})
 	if typeof(v) == TYPE_NIL:
 		return CuePattern.silence()
-	return CuePattern.pure(v)
+	var at: Vector2i = ctx["at"]
+	if at.x <= 0:
+		return CuePattern.pure(v)
+	var suffix := String(node.get("suffix", ""))
+	var length := String(node.get("text", "")).length() + (0 if suffix.is_empty() else suffix.length() + 1)
+	return CuePattern.pure(v, PackedInt32Array([at.x, at.y + int(node.get("col", 0)), length]))
 
 # The entries of a step list: [weight, builder] in order. Builders (not compiled
 # patterns) are kept so `!` and a bare `!` can recompile a step with fresh

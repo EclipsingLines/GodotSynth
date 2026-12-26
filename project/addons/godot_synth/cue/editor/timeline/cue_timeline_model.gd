@@ -56,6 +56,11 @@ static func build(result: Dictionary, instruments: Dictionary) -> Dictionary:
 	var duration := float(result.get("duration_cycles", 0.0))
 	var length := duration
 
+	# Where in the text each note comes from, by frame, track and pitch.
+	var sources: Dictionary = {}
+	for found: Dictionary in result.get("sources", []):
+		sources[[int(found["frame"]), String(found["track"]), float(found["pitch"])]] = found["from"]
+
 	var lanes: Dictionary = {}
 	for name: String in instruments:
 		lanes[name] = _lane(name, instruments[name])
@@ -76,6 +81,9 @@ static func build(result: Dictionary, instruments: Dictionary) -> Dictionary:
 			"group": group,
 			"muted": type == "muted_note",
 		}
+		var source: Variant = sources.get([int(event["on_frame"]), track, float(event["note"])])
+		if source != null:
+			note["from"] = source
 		length = maxf(length, float(note["end"]))
 		(lanes[name]["notes"] as Array).append(note)
 
