@@ -113,10 +113,16 @@
 				Number of ramps that found 64 already running and so jumped to their value. Starts at 0 with each new stream playback.
 			</description>
 		</method>
+		<method name="get_shed_note_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Number of voices faded out, and with [constant STEAL_DROP_NEW] notes not played, because of the load limit (see [method SynthStats.set_load_limit]). They are not counted in [method get_stolen_note_count]. Starts at 0 with each new stream playback.
+			</description>
+		</method>
 		<method name="get_stats" qualifiers="const">
 			<return type="Dictionary" />
 			<description>
-				What this player costs and what went wrong, in one dictionary: [code]dsp_load[/code], [code]dsp_load_peak[/code], [code]voices[/code], [code]polyphony[/code], [code]stolen_notes[/code], [code]late_events[/code], [code]clipped_samples[/code], [code]non_finite_samples[/code], [code]ramp_overflows[/code] and [code]pending_events[/code]. Each is what the getter of the same name returns. The counters are those of the current stream playback. Asking creates no voice or stream. See [SynthStats] for all synths together.
+				What this player costs and what went wrong, in one dictionary: [code]dsp_load[/code], [code]dsp_load_peak[/code], [code]voices[/code], [code]polyphony[/code], [code]stolen_notes[/code], [code]shed_notes[/code], [code]voice_limit[/code] (the most voices the load limit allows just now; 0 while it does not act), [code]late_events[/code], [code]clipped_samples[/code], [code]non_finite_samples[/code], [code]ramp_overflows[/code] and [code]pending_events[/code]. Each is what the getter of the same name returns. The counters are those of the current stream playback. Asking creates no voice or stream. See [SynthStats] for all synths together.
 			</description>
 		</method>
 		<method name="get_stolen_note_count" qualifiers="const">
@@ -288,6 +294,9 @@
 			An [AudioStreamPlayer2D] or [AudioStreamPlayer3D] to be heard through, so that the sound comes from a place in the world. Empty (default): the player's own output, not positional.
 			The synth puts its stream on that node and plays it; a stream the node had is given back, not playing, when the synth leaves it. Notes, scheduling, parameters, effects and the frame clock of [method get_mixed_frames] stay with the player and do not depend on the host: a host that is out of range, paused or out of the tree is only silent. While a host is set the player is never heard without position, so with a missing or freed host it is silent.
 			The host's [code]bus[/code], volume, distance settings, area overrides and process mode apply, and the player's [code]volume_db[/code] on top; the player's [code]bus[/code] is not used. The host's [code]pitch_scale[/code] and Doppler tracking change the pitch of the voices, not their envelopes, LFOs or effects. The sound reaches the host mixed to mono. Several players can share one host (up to 16). Stop and pause the player, not the host.
+		</member>
+		<member name="load_shedding" type="bool" setter="set_load_shedding" getter="is_load_shedding" default="true">
+			Whether this player gives up voices when the synths are over the load limit (see [method SynthStats.set_load_limit]). Set it to [code]false[/code] for what must never drop out, such as the lead voice of the music or the sound of the player's own weapon: the other synths then carry the whole reduction, and this one still counts in the load. Without a load limit it does nothing.
 		</member>
 		<member name="meter_enabled" type="bool" setter="set_meter_enabled" getter="is_meter_enabled" default="false">
 			Measures the level of the output for [method get_level], [method get_peak] and [method get_band_level]. Off by default. The sound is the same either way. It is measured in windows of 512 frames: about 12 ms at 44.1 kHz, 5 ms at 96 kHz, 23 ms at 22.05 kHz.

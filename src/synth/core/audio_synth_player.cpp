@@ -33,6 +33,7 @@ void AudioSynthPlayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_stats"), &AudioSynthPlayer::get_stats);
 	ClassDB::bind_method(D_METHOD("get_late_event_count"), &AudioSynthPlayer::get_late_event_count);
 	ClassDB::bind_method(D_METHOD("get_stolen_note_count"), &AudioSynthPlayer::get_stolen_note_count);
+	ClassDB::bind_method(D_METHOD("get_shed_note_count"), &AudioSynthPlayer::get_shed_note_count);
 	ClassDB::bind_method(D_METHOD("get_clipped_sample_count"), &AudioSynthPlayer::get_clipped_sample_count);
 	ClassDB::bind_method(D_METHOD("get_non_finite_sample_count"), &AudioSynthPlayer::get_non_finite_sample_count);
 	ClassDB::bind_method(D_METHOD("is_master_chain_bypassed"), &AudioSynthPlayer::is_master_chain_bypassed);
@@ -74,6 +75,10 @@ void AudioSynthPlayer::_bind_methods() {
 	BIND_ENUM_CONSTANT(STEAL_QUIETEST);
 	BIND_ENUM_CONSTANT(STEAL_OLDEST);
 	BIND_ENUM_CONSTANT(STEAL_DROP_NEW);
+
+	ClassDB::bind_method(D_METHOD("set_load_shedding", "enabled"), &AudioSynthPlayer::set_load_shedding);
+	ClassDB::bind_method(D_METHOD("is_load_shedding"), &AudioSynthPlayer::is_load_shedding);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "load_shedding"), "set_load_shedding", "is_load_shedding");
 
 	ClassDB::bind_method(D_METHOD("set_meter_enabled", "enabled"), &AudioSynthPlayer::set_meter_enabled);
 	ClassDB::bind_method(D_METHOD("is_meter_enabled"), &AudioSynthPlayer::is_meter_enabled);
@@ -261,6 +266,7 @@ void AudioSynthPlayer::acquire_playback() {
 		if (playback.is_valid()) {
 			playback->set_macro_block(macro_block);
 			playback->set_level_tap(level_tap);
+			playback->set_load_shedding(load_shedding);
 			sync_meter();
 			// A new playback starts without a master chain or output settings.
 			sync_master_chain();
@@ -567,6 +573,9 @@ Dictionary AudioSynthPlayer::get_stats() const {
 	stats["voices"] = get_active_voice_count();
 	stats["polyphony"] = polyphony;
 	stats["stolen_notes"] = get_stolen_note_count();
+	stats["shed_notes"] = get_shed_note_count();
+	// 0 also while it is stopped or paused.
+	stats["voice_limit"] = playback.is_valid() && is_playing() && !get_stream_paused() ? playback->get_voice_limit() : 0;
 	stats["late_events"] = get_late_event_count();
 	stats["clipped_samples"] = get_clipped_sample_count();
 	stats["non_finite_samples"] = get_non_finite_sample_count();
@@ -581,6 +590,17 @@ int64_t AudioSynthPlayer::get_late_event_count() const {
 
 int64_t AudioSynthPlayer::get_stolen_note_count() const {
 	return playback.is_valid() ? playback->get_stolen_note_count() : 0;
+}
+
+int64_t AudioSynthPlayer::get_shed_note_count() const {
+	return playback.is_valid() ? playback->get_shed_note_count() : 0;
+}
+
+void AudioSynthPlayer::set_load_shedding(bool p_enabled) {
+	load_shedding = p_enabled;
+	if (playback.is_valid()) {
+		playback->set_load_shedding(p_enabled);
+	}
 }
 
 int64_t AudioSynthPlayer::get_clipped_sample_count() const {

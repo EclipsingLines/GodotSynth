@@ -5,10 +5,15 @@ namespace godot {
 
 namespace {
 std::atomic<uint64_t> next_pool_id{ 1 };
+std::atomic<uint64_t> starts{ 0 };
 } // namespace
 
 SynthVoicePool::SynthVoicePool() :
 		id(next_pool_id.fetch_add(1)) {}
+
+uint64_t SynthVoicePool::next_order() {
+	return starts.fetch_add(1, std::memory_order_relaxed) + 1;
+}
 
 std::shared_ptr<SynthParameterSet> SynthVoicePool::parameter_set(const String &p_name) {
 	const std::lock_guard<std::mutex> lock(sets_mutex);
@@ -78,16 +83,32 @@ const SynthTarget *SynthVoicePool::get_note_parameter(int p_slot, const SynthNot
 	return nullptr;
 }
 
-const Ref<SynthVoice> *SynthVoicePool::choose(bool &r_stolen) {
+const Ref<SynthVoice> *SynthVoicePool::choose(bool &r_stolen, bool p_full, bool &r_limited) {
 	r_stolen = false;
+	r_limited = false;
 	const int count = (int)voices.size();
 
+	// Under a limit only the sounding voices can be taken, a bit for each of the
+	// pool's 32 at most. Read once: note_on() on the main thread changes the answer.
+	uint64_t sounding = 0;
+	// A synth keeps one voice: a pool with none sounding takes a free one.
+	if (p_full) {
+		int active = 0;
+		for (int i = 0; i < count && i < 64; i++) {
+			const bool is_active = voices[i]->is_active();
+			active += is_active ? 1 : 0;
+			sounding |= is_active && !voices[i]->is_waiting() ? uint64_t(1) << i : 0;
+		}
+		p_full = sounding != 0;
+		r_limited = p_full && active < count;
+	}
+
 	// A free voice. Going round keeps a voice out of use for as long as possible.
-	for (int n = 0; n < count; n++) {
+	for (int n = 0; n < count && !p_full; n++) {
 		const int i = (next_voice + n) % count;
 		if (!voices[i]->is_active()) {
 			next_voice = (i + 1) % count;
-			voices[i]->set_order(++started);
+			voices[i]->set_order(next_order());
 			return &voices[i];
 		}
 	}
@@ -100,6 +121,9 @@ const Ref<SynthVoice> *SynthVoicePool::choose(bool &r_stolen) {
 	int oldest = -1;
 	for (int i = 0; i < count; i++) {
 		const SynthVoice *voice = voices[i].ptr();
+		if (p_full && !(sounding >> i & 1)) {
+			continue;
+		}
 		const int32_t rung = voice->get_rung_frames();
 		if (rung >= 0) {
 			if (ringing < 0 || rung > voices[ringing]->get_rung_frames() || (rung == voices[ringing]->get_rung_frames() && voice->get_order() < voices[ringing]->get_order())) {
@@ -128,7 +152,10 @@ const Ref<SynthVoice> *SynthVoicePool::choose(bool &r_stolen) {
 		chosen = current == STEAL_OLDEST ? oldest : (released >= 0 ? released : held);
 		r_stolen = true;
 	}
-	voices[chosen]->set_order(++started);
+	if (chosen < 0) {
+		return nullptr; // Not reachable, and never an index that was not found
+	}
+	voices[chosen]->set_order(next_order());
 	return &voices[chosen];
 }
 

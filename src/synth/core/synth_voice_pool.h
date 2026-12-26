@@ -88,7 +88,6 @@ private:
 	std::atomic<int> policy{ STEAL_QUIETEST };
 	// Audio thread.
 	int next_voice = 0; // Where the search for a free voice goes on
-	uint64_t started = 0; // Counts the notes started
 
 	// Per control name, the parameter of each voice. An entry is written once, on
 	// the main thread, before the first event that uses it is queued, and never
@@ -112,6 +111,9 @@ protected:
 public:
 	SynthVoicePool();
 	uint64_t get_id() const { return id; }
+	// The next number in the order of starts (SynthVoice::get_order()), one count
+	// for all pools.
+	static uint64_t next_order();
 
 	// Main thread: the parameter p_name of every voice, or null when no voice has it.
 	std::shared_ptr<SynthParameterSet> parameter_set(const String &p_name);
@@ -150,8 +152,9 @@ public:
 
 	// Audio thread: the voice for a note that starts now, null to drop the note.
 	// r_stolen says that the voice still plays a note, which is cut off. Looks at
-	// each voice once and allocates nothing.
-	const Ref<SynthVoice> *choose(bool &r_stolen);
+	// each voice once and allocates nothing. p_full: the load limit allows no more
+	// voices, so one that sounds is taken. r_limited: a free one was left for that.
+	const Ref<SynthVoice> *choose(bool &r_stolen, bool p_full, bool &r_limited);
 };
 
 } // namespace godot

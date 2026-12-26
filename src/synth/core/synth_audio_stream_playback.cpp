@@ -30,6 +30,8 @@ void SynthAudioStreamPlayback::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_mixed_frames"), &SynthAudioStreamPlayback::get_mixed_frames);
 	ClassDB::bind_method(D_METHOD("get_late_event_count"), &SynthAudioStreamPlayback::get_late_event_count);
 	ClassDB::bind_method(D_METHOD("get_stolen_note_count"), &SynthAudioStreamPlayback::get_stolen_note_count);
+	ClassDB::bind_method(D_METHOD("get_shed_note_count"), &SynthAudioStreamPlayback::get_shed_note_count);
+	ClassDB::bind_method(D_METHOD("get_voice_limit"), &SynthAudioStreamPlayback::get_voice_limit);
 	ClassDB::bind_method(D_METHOD("get_ramp_overflow_count"), &SynthAudioStreamPlayback::get_ramp_overflow_count);
 	ClassDB::bind_method(D_METHOD("get_pending_event_count"), &SynthAudioStreamPlayback::get_pending_event_count);
 	ClassDB::bind_method(D_METHOD("get_clipped_sample_count"), &SynthAudioStreamPlayback::get_clipped_sample_count);
@@ -54,12 +56,13 @@ void SynthAudioStreamPlayback::_bind_methods() {
 }
 
 SynthAudioStreamPlayback::SynthAudioStreamPlayback() :
-		serial(next_serial.fetch_add(1)) {
+		load_slot(SynthLoadLimit::claim_slot()), serial(next_serial.fetch_add(1)) {
 	std::lock_guard<std::mutex> lock(live_playbacks_mutex);
 	live_playbacks.push_back(this);
 }
 
 SynthAudioStreamPlayback::~SynthAudioStreamPlayback() {
+	SynthLoadLimit::release_slot(load_slot);
 	std::lock_guard<std::mutex> lock(live_playbacks_mutex);
 	if (load_meter.has_rendered()) {
 		freed_totals.add_counters(*this);
@@ -86,6 +89,7 @@ bool SynthAudioStreamPlayback::has_remaining() {
 
 void SynthAudioStreamPlayback::Totals::add_counters(const SynthAudioStreamPlayback &p_playback) {
 	stolen_notes += p_playback.get_stolen_note_count();
+	shed_notes += p_playback.get_shed_note_count();
 	late_events += p_playback.get_late_event_count();
 	clipped_samples += p_playback.get_clipped_sample_count();
 	non_finite_samples += p_playback.get_non_finite_sample_count();
@@ -109,6 +113,7 @@ SynthAudioStreamPlayback::Totals SynthAudioStreamPlayback::get_totals() {
 			totals.dsp_load_peak += playback->load_meter.get_peak(now);
 			totals.voices += playback->voices_published.load(std::memory_order_relaxed);
 			totals.pending_events += playback->get_pending_event_count();
+			totals.limited_playbacks += playback->get_voice_limit() > 0 ? 1 : 0;
 		}
 	}
 	return totals;
@@ -676,6 +681,7 @@ void SynthAudioStreamPlayback::silence(uint32_t p_serial) {
 	}
 	master_bus.silence();
 	sounded_until = 0;
+	shed_pos = shed_length = 0;
 }
 
 void SynthAudioStreamPlayback::clear_event(SynthNoteEvent &p_event) {
@@ -843,14 +849,19 @@ void SynthAudioStreamPlayback::start_note(const SynthNoteEvent &p_event) {
 		return;
 	}
 	bool stolen = false;
-	const Ref<SynthVoice> *voice = p_event.pool->choose(stolen);
+	bool limited = false;
+	pool_size = p_event.pool->get_voice_count();
+	// Under a load limit a note takes a voice as if the polyphony were the ceiling.
+	const bool full = limited_at != 0 && count_limited_voices() >= load_limiter.get_ceiling();
+	const Ref<SynthVoice> *voice = p_event.pool->choose(stolen, full, limited);
+	std::atomic<int64_t> &lost = limited ? shed_notes : stolen_notes;
 	if (voice == nullptr) {
 		p_event.context->drop();
-		stolen_notes.fetch_add(1, std::memory_order_relaxed);
+		lost.fetch_add(1, std::memory_order_relaxed);
 		return;
 	}
 	if (stolen) {
-		stolen_notes.fetch_add(1, std::memory_order_relaxed);
+		lost.fetch_add(1, std::memory_order_relaxed);
 	}
 	parameter_ramps.note_started(p_event.pool->get_id(), (int)(voice - &p_event.pool->get_voice(0)));
 	start_voice(*voice, p_event.context);
@@ -1034,6 +1045,14 @@ void SynthAudioStreamPlayback::render(AudioFrame *p_buffer, float p_rate_scale, 
 	const bool timed = !offline.load(std::memory_order_relaxed);
 	const int64_t begin_nsec = timed ? SynthLoadMeter::now_nsec() : 0;
 
+	// Offline renders are never limited.
+	const float limit = timed ? SynthLoadLimit::get() : 0.0f;
+	if (limit > 0.0f) {
+		begin_limit(limit);
+	} else if (limited_at != 0) {
+		end_limit();
+	}
+
 	const int64_t block_start = mixed_frames.load(std::memory_order_relaxed);
 	process_events(block_start);
 	if (block_start == 0 && hosted.load(std::memory_order_acquire)) {
@@ -1148,8 +1167,167 @@ void SynthAudioStreamPlayback::render(AudioFrame *p_buffer, float p_rate_scale, 
 		follow(p_buffer, p_frames);
 	}
 	if (timed) {
-		load_meter.add(begin_nsec, SynthLoadMeter::now_nsec(), (double)p_frames / (double)sample_rate);
+		const int64_t end_nsec = SynthLoadMeter::now_nsec();
+		const double seconds = (double)p_frames / (double)sample_rate;
+		load_meter.add(begin_nsec, end_nsec, seconds);
+		if (limit > 0.0f && seconds > 0.0) {
+			follow_limit(limit, end_nsec, (double)(end_nsec - begin_nsec) * 1e-9 / seconds, seconds);
+		}
 	}
+}
+
+int SynthAudioStreamPlayback::get_voice_limit() const {
+	return SynthLoadLimit::get() > 0.0f ? voice_limit_published.load(std::memory_order_relaxed) : 0;
+}
+
+// Audio thread, before a block: fades out the voices over the ceiling, those a
+// steal would take first. Before the block's notes, so every voice has been heard.
+void SynthAudioStreamPlayback::begin_limit(float p_limit) {
+	// Back after a pause: nothing of the old load says anything.
+	if (limited_at != 0 && SynthLoadMeter::now_nsec() - limited_at > SynthLoadMeter::STALE_NSEC) {
+		end_limit();
+	}
+	if (limited_at == 0) {
+		return;
+	}
+	// A voice that waited for its note_on() and has had it now counts as the
+	// newest: it goes to the end, so that an older note is shed before it.
+	int count = active_voice_count;
+	for (int i = 0; i < count;) {
+		SynthVoice *voice = active_voices[i].ptr();
+		if (voice->is_waiting()) {
+			voice->waited = true;
+			i++;
+		} else if (voice->waited) {
+			voice->waited = false;
+			voice->set_order(SynthVoicePool::next_order()); // For choose() too
+			const Ref<SynthVoice> moved = active_voices[i];
+			remove_active_voice_at(i);
+			active_voices[active_voice_count++] = moved;
+			voices_published.store(active_voice_count, std::memory_order_relaxed);
+			count--;
+		} else {
+			i++;
+		}
+	}
+	const int ceiling = load_limiter.get_ceiling();
+	while (count_limited_voices() > ceiling && load_shedding.load(std::memory_order_relaxed)) {
+		int chosen = -1;
+		int chosen_rank = 3;
+		float chosen_key = 0.0f;
+		for (int i = 0; i < active_voice_count; i++) {
+			const SynthVoice *voice = active_voices[i].ptr();
+			if (voice->is_waiting()) {
+				continue; // It costs next to nothing, and its note would be lost.
+			}
+			const int32_t rung = voice->get_rung_frames();
+			// Ringing out (the longest first), released (the quietest), held (the oldest).
+			const int rank = rung >= 0 ? 0 : (voice->is_released() ? 1 : 2);
+			const float key = rank == 0 ? -(float)rung : (rank == 1 ? voice->get_level() : 0.0f);
+			if (rank < chosen_rank || (rank == chosen_rank && key < chosen_key)) {
+				chosen = i;
+				chosen_rank = rank;
+				chosen_key = key;
+			}
+		}
+		// note_on() on the main thread can make a voice wait between the count and here.
+		if (chosen < 0) {
+			break;
+		}
+		shed_voice(chosen);
+	}
+}
+
+int SynthAudioStreamPlayback::count_limited_voices() const {
+	int count = 0;
+	for (int i = 0; i < active_voice_count; i++) {
+		count += active_voices[i]->is_waiting() ? 0 : 1;
+	}
+	return count;
+}
+
+void SynthAudioStreamPlayback::end_limit() {
+	limited_at = 0;
+	load_estimate.reset();
+	voice_limit_published.store(0, std::memory_order_relaxed);
+}
+
+void SynthAudioStreamPlayback::follow_limit(float p_limit, int64_t p_end_nsec, double p_block_load, double p_block_seconds) {
+	if (load_slot < 0) {
+		return;
+	}
+	if (limited_at == 0) {
+		load_limiter.reset(synth_load_phase(load_slot));
+	}
+	limited_at = p_end_nsec;
+	const bool exempt = !load_shedding.load(std::memory_order_relaxed);
+	const float load = (float)load_estimate.add(p_block_load, p_block_seconds, p_limit);
+	SynthLoadLimit::publish(load_slot, load, exempt, p_end_nsec);
+	const SynthLoadLimit::Sum sum = SynthLoadLimit::sum(p_end_nsec);
+	const int ceiling = load_limiter.update(sum.total, sum.exempt, p_limit, count_limited_voices(),
+			pool_size > 0 ? pool_size : MAX_ACTIVE_VOICES, exempt, p_block_seconds);
+	voice_limit_published.store(ceiling == SynthLoadLimiter::UNLIMITED ? 0 : ceiling, std::memory_order_relaxed);
+}
+
+// Audio thread. The voice is free at once and its note reads as finished, as a
+// stolen one does; what it would have played is rendered ahead and faded out.
+void SynthAudioStreamPlayback::shed_voice(int p_index) {
+	SynthVoice *voice = active_voices[p_index].ptr();
+	// A tail still to be heard moves to the front.
+	const int left_over = shed_length - shed_pos;
+	for (int i = 0; i < MIX_CHUNK; i++) {
+		const bool kept = i < left_over;
+		shed_mono[i] = kept ? shed_mono[shed_pos + i] : 0.0f;
+		shed_left[i] = kept ? shed_left[shed_pos + i] : 0.0f;
+		shed_right[i] = kept ? shed_right[shed_pos + i] : 0.0f;
+	}
+	const int length = CLAMP((int)(SHED_FADE_SECONDS * sample_rate), 1, MIX_CHUNK);
+	shed_pos = 0;
+	shed_length = MAX(left_over, length);
+
+	float *right = voice->is_stereo() ? voice_right : nullptr;
+	voice->render(voice_buffer, length, current_time.load(std::memory_order_relaxed), right);
+	bool flush = false;
+	const int non_finite = voice->screen(voice_buffer, length, flush, right);
+	if (non_finite > 0) {
+		non_finite_samples.fetch_add(non_finite, std::memory_order_relaxed);
+	}
+	if (flush) {
+		master_bus.flush();
+	}
+	for (int i = 0; i < length; i++) {
+		// A raised cosine: no corner at either end.
+		const float gain = 0.5f + 0.5f * std::cos((float)Math::PI * (float)(i + 1) / (float)length);
+		voice_buffer[i] *= gain;
+		if (right != nullptr) {
+			voice_right[i] *= gain;
+		}
+	}
+	SynthPan &pan = voice->get_pan();
+	const bool centred = pan.is_centred(sample_rate);
+	if (centred && right == nullptr) {
+		for (int i = 0; i < length; i++) {
+			shed_mono[i] += voice_buffer[i];
+		}
+	} else if (right == nullptr) {
+		pan.mix(voice_buffer, shed_left, shed_right, length);
+	} else if (centred) {
+		for (int i = 0; i < length; i++) {
+			shed_left[i] += voice_buffer[i];
+			shed_right[i] += right[i];
+		}
+	} else {
+		pan.mix_sides(voice_buffer, right, shed_left, shed_right, length);
+	}
+
+	const Ref<AudioStreamGeneratorEngine> engine = voice->get_engine();
+	if (engine.is_valid()) {
+		engine->reset_realtime(); // Or its echoes come back with the next note
+		engine->forget_output();
+	}
+	voice->reset();
+	remove_active_voice_at(p_index);
+	shed_notes.fetch_add(1, std::memory_order_relaxed);
 }
 
 void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames, int64_t p_position) {
@@ -1157,7 +1335,7 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames, int
 	if (tap != nullptr && tap->is_empty()) {
 		tap = nullptr;
 	}
-	if (active_voice_count == 0 && !master_bus.is_ringing()) {
+	if (active_voice_count == 0 && shed_pos >= shed_length && !master_bus.is_ringing()) {
 		master_bus.idle();
 		master_bypassed.store(false, std::memory_order_relaxed);
 		if (tap != nullptr) {
@@ -1186,7 +1364,7 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames, int
 	const float pitch_step = (float)(1.0 - std::exp(-p_frames / (PITCH_GLIDE_SECONDS * sample_rate)));
 
 	// Process each voice, removing the ones that are completely finished
-	const bool voices_playing = active_voice_count > 0;
+	const bool voices_playing = active_voice_count > 0 || shed_pos < shed_length;
 	int non_finite = 0;
 	bool flush_master = false;
 	bool panned = false;
@@ -1247,6 +1425,23 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames, int
 		}
 
 		remove_active_voice_at(i);
+	}
+
+	if (shed_pos < shed_length) {
+		const int count = MIN(p_frames, shed_length - shed_pos);
+		if (!panned) {
+			panned = true;
+			for (int j = 0; j < p_frames; j++) {
+				side_left[j] = 0.0f;
+				side_right[j] = 0.0f;
+			}
+		}
+		for (int j = 0; j < count; j++) {
+			mono_mix[j] += shed_mono[shed_pos + j];
+			side_left[j] += shed_left[shed_pos + j];
+			side_right[j] += shed_right[shed_pos + j];
+		}
+		shed_pos += count;
 	}
 
 	// A runaway voice has already fed the master effects: drop what they hold.

@@ -78,10 +78,22 @@
 				Internal: see [method AudioSynthPlayer.get_ramp_overflow_count].
 			</description>
 		</method>
+		<method name="get_shed_note_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Internal: see [method AudioSynthPlayer.get_shed_note_count].
+			</description>
+		</method>
 		<method name="get_stolen_note_count" qualifiers="const">
 			<return type="int" />
 			<description>
 				Internal: see [method AudioSynthPlayer.get_stolen_note_count].
+			</description>
+		</method>
+		<method name="get_voice_limit" qualifiers="const">
+			<return type="int" />
+			<description>
+				Internal: see [code]voice_limit[/code] in [method AudioSynthPlayer.get_stats].
 			</description>
 		</method>
 		<method name="is_master_chain_bypassed" qualifiers="const">

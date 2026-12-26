@@ -430,14 +430,15 @@ func test_monitors() -> void:
 	SynthMonitors.add()
 	OS.remove_logger(counter)
 	var names := Performance.get_custom_monitor_names().size()
-	check("monitors added twice are one set, without errors", counter.errors.is_empty() and names == 5,
+	check("monitors added twice are one set, without errors", counter.errors.is_empty() and names == 7,
 			"%d monitors, errors %s" % [names, counter.errors])
 	var synth := make_synth(make_config())
 	await wait(8)
 	hold(synth, 2)
 	await wait(32)
 	var ids: Array[StringName] = [SynthMonitors.DSP_LOAD, SynthMonitors.VOICES, SynthMonitors.STOLEN_NOTES,
-			SynthMonitors.LATE_EVENTS, SynthMonitors.CLIPPED_SAMPLES]
+			SynthMonitors.LATE_EVENTS, SynthMonitors.CLIPPED_SAMPLES,
+			SynthMonitors.SHED_NOTES, SynthMonitors.LIMITED_SYNTHS]
 	var missing := ids.filter(func(id: StringName) -> bool: return not Performance.has_custom_monitor(id))
 	check("monitors are added", missing.is_empty(), str(missing))
 	var voices: float = Performance.get_custom_monitor(SynthMonitors.VOICES)

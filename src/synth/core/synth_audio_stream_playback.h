@@ -4,6 +4,7 @@
 #include "../effects/effect_chain.h"
 #include "modulated_parameter.h"
 #include "synth_level_tap.h"
+#include "synth_load_limit.h"
 #include "synth_load_meter.h"
 #include "synth_macros.h"
 #include "synth_master_bus.h"
@@ -110,6 +111,8 @@ public:
 	static const int GAIN_STAGES = 4;
 	// A gain ramp that arrives late is shortened to end on time, but not below this.
 	static const int LATE_GAIN_RAMP_FRAMES = 256;
+	// The fade of a voice the load limit sheds: that of a stolen note.
+	static constexpr float SHED_FADE_SECONDS = 0.003f;
 	// The range a pitch scale ramp is clamped to.
 	static constexpr float PITCH_SCALE_MIN = 0.01f;
 	static constexpr float PITCH_SCALE_MAX = 4.0f;
@@ -130,6 +133,8 @@ public:
 		int64_t non_finite_samples = 0;
 		int64_t ramp_overflows = 0;
 		int64_t pending_events = 0;
+		int64_t shed_notes = 0;
+		int64_t limited_playbacks = 0;
 
 		void add_counters(const SynthAudioStreamPlayback &p_playback);
 	};
@@ -146,6 +151,30 @@ private:
 	std::atomic<int> voices_published{ 0 }; // Copy of active_voice_count for other threads
 
 	SynthLoadMeter load_meter;
+	// The load limit (synth_load_limit.h). Audio thread, but for the atomics and
+	// the slot, which is set when the playback is made.
+	const int load_slot;
+	std::atomic<bool> load_shedding{ true };
+	std::atomic<int> voice_limit_published{ 0 }; // 0: none
+	std::atomic<int64_t> shed_notes{ 0 };
+	SynthLoadEstimate load_estimate;
+	SynthLoadLimiter load_limiter;
+	int64_t limited_at = 0; // The end of the last block under a limit, 0: none
+	int pool_size = 0; // The polyphony of the pool that last chose a voice
+	// What still has to be heard of the voices shed, rendered ahead: those in the
+	// centre, and the sides of the others.
+	float shed_mono[MIX_CHUNK];
+	float shed_left[MIX_CHUNK];
+	float shed_right[MIX_CHUNK];
+	int shed_pos = 0;
+	int shed_length = 0;
+
+	void begin_limit(float p_limit);
+	void end_limit();
+	void follow_limit(float p_limit, int64_t p_end_nsec, double p_block_load, double p_block_seconds);
+	void shed_voice(int p_index);
+	// The voices the limit counts: all but those that wait for their note_on().
+	int count_limited_voices() const;
 	// Set by render_offline(): its blocks are not timed, so no load and no totals.
 	std::atomic<bool> offline{ false };
 	std::atomic<bool> retired{ false }; // See retire()
@@ -374,6 +403,12 @@ public:
 	int64_t get_ramp_overflow_count() const;
 	// Notes cut off, or with STEAL_DROP_NEW not played, because every voice was busy.
 	int64_t get_stolen_note_count() const;
+	// Voices cut off, or notes not played, because of the load limit.
+	int64_t get_shed_note_count() const { return shed_notes.load(std::memory_order_relaxed); }
+	// The most voices it may sound just now, 0 when the load limit does not act.
+	int get_voice_limit() const;
+	// False: this playback keeps its voices whatever the load limit says.
+	void set_load_shedding(bool p_enabled) { load_shedding.store(p_enabled, std::memory_order_relaxed); }
 	int get_pending_event_count() const;
 	int64_t get_clipped_sample_count() const;
 	// A bad voice sample counts once, a bad master sample once per channel
