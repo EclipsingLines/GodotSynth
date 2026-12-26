@@ -189,6 +189,7 @@ func _build() -> bool:
 		cue_audition_player.stop()
 	if cue_editor != null:
 		cue_editor.timeline.stop()
+		cue_editor.record.shutdown()
 	if instrument_rack != null:
 		instrument_rack.panel.stop()
 	if sound_browser != null:

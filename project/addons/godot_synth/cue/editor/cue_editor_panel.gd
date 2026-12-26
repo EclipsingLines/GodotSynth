@@ -410,6 +410,21 @@ func set_beside(text: String, view: Control) -> Button:
 	return button
 
 
+## Adds a toolbar toggle that shows `view` above the text, which stays usable.
+func set_strip(text: String, view: Control) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.toggle_mode = true
+	tabs.get_parent().add_child(button)
+	tabs.get_parent().move_child(button, tabs.get_index())
+	view.visible = false
+	add_child(view)
+	var text_area: Control = _split if _split != null else (_beside if _beside != null else _stack)
+	move_child(view, text_area.get_index())
+	button.toggled.connect(func(on: bool) -> void: view.visible = on)
+	return button
+
+
 ## Adds a toolbar toggle that shows `view` in place of the text and what is beside it.
 func set_alternate(text: String, view: Control) -> Button:
 	var button := _add_toggle(text)

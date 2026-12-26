@@ -35,9 +35,10 @@ func _exit_tree() -> void:
 
 ## Plays `source` from the start. With `keep`, from the same state and param values as what plays
 ## now, and if the new text cannot be loaded the old one goes on. Returns the diagnostics of the
-## load; it plays if none of them is an error (and the node is in the tree).
-func play(source: String, keep: bool = false) -> Array[Dictionary]:
-	var state := ""
+## load; it plays if none of them is an error (and the node is in the tree). Without [param keep],
+## [param from_state] is the state to start in ("": the first).
+func play(source: String, keep: bool = false, from_state: String = "") -> Array[Dictionary]:
+	var state := from_state
 	var pending := ""
 	var values: Dictionary = {}
 	if keep and is_active():
