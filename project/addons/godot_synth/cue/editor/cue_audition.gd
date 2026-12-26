@@ -73,6 +73,11 @@ func update() -> void:
 		_start(_playing, true)
 
 
+## The tab whose text plays, null while nothing does.
+func playing_entry() -> PanelScript.Entry:
+	return _playing
+
+
 func stop() -> void:
 	if is_instance_valid(player):
 		player.stop()

@@ -125,6 +125,14 @@ func get_position_cycles() -> float:
 	return position + seconds * get_tempo() / 60.0 / float(get_beats_per_bar())
 
 
+## Bars until the new state is heard, an outro before it included, -1 without a switch.
+func get_entry_bars() -> float:
+	var entry: float = live.get("entry", -1.0)
+	if get_pending_state().is_empty() or entry < 0.0:
+		return -1.0
+	return maxf(0.0, entry - get_position_cycles())
+
+
 ## Bars until the switch that waits is heard, -1 without one.
 func get_pending_bars() -> float:
 	var due: float = live.get("due", -1.0)
