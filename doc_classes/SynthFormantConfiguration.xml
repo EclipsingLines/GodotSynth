@@ -17,14 +17,14 @@
 			<return type="float" />
 			<param index="0" name="index" type="int" />
 			<description>
-				Returns the base value of a parameter. It backs the number properties. The index is 0 pitch, 1 amplitude, 2 vowel, 3 size, 4 tension, 5 breath, 6 growl, 7 vibrato.
+				Returns the base value of a parameter. It backs the number properties. The index is 0 pitch, 1 amplitude, 2 vowel, 3 size, 4 tension, 5 breath, 6 growl, 7 vibrato, 8 mouth, 9 nasal, 10 hiss, 11 hiss_tone.
 			</description>
 		</method>
 		<method name="get_modulation" qualifiers="const">
 			<return type="ModulatedParameter" />
 			<param index="0" name="index" type="int" />
 			<description>
-				Returns the [ModulatedParameter] of a parameter. It backs the [code]*_modulation[/code] properties. The index is 0 pitch, 1 amplitude, 2 vowel, 3 size, 4 tension, 5 breath, 6 growl, 7 vibrato.
+				Returns the [ModulatedParameter] of a parameter. It backs the [code]*_modulation[/code] properties. The index is 0 pitch, 1 amplitude, 2 vowel, 3 size, 4 tension, 5 breath, 6 growl, 7 vibrato, 8 mouth, 9 nasal, 10 hiss, 11 hiss_tone.
 			</description>
 		</method>
 		<method name="set_base_value">
@@ -32,7 +32,7 @@
 			<param index="0" name="index" type="int" />
 			<param index="1" name="value" type="float" />
 			<description>
-				Sets the base value of a parameter. The index is 0 pitch, 1 amplitude, 2 vowel, 3 size, 4 tension, 5 breath, 6 growl, 7 vibrato.
+				Sets the base value of a parameter. The index is 0 pitch, 1 amplitude, 2 vowel, 3 size, 4 tension, 5 breath, 6 growl, 7 vibrato, 8 mouth, 9 nasal, 10 hiss, 11 hiss_tone.
 			</description>
 		</method>
 		<method name="set_modulation">
@@ -40,7 +40,7 @@
 			<param index="0" name="index" type="int" />
 			<param index="1" name="param" type="ModulatedParameter" />
 			<description>
-				Sets the [ModulatedParameter] of a parameter; [code]null[/code] is ignored. The index is 0 pitch, 1 amplitude, 2 vowel, 3 size, 4 tension, 5 breath, 6 growl, 7 vibrato.
+				Sets the [ModulatedParameter] of a parameter; [code]null[/code] is ignored. The index is 0 pitch, 1 amplitude, 2 vowel, 3 size, 4 tension, 5 breath, 6 growl, 7 vibrato, 8 mouth, 9 nasal, 10 hiss, 11 hiss_tone.
 			</description>
 		</method>
 	</methods>
@@ -65,6 +65,30 @@
 		</member>
 		<member name="growl_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
 			The [ModulatedParameter] of [member growl].
+		</member>
+		<member name="hiss" type="float" setter="set_base_value" getter="get_base_value" default="0.0">
+			Noise made at the teeth, past the throat: "s", "sh", "f". 0 is none; at 1 an "s" or "sh" is as loud as [member breath] 1 ("f" about half as loud). The voice goes on under it unless [member amplitude] or [member mouth] says otherwise, so a "z" is both. It follows a jump in about 12 ms.
+		</member>
+		<member name="hiss_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] of [member hiss].
+		</member>
+		<member name="hiss_tone" type="float" setter="set_base_value" getter="get_base_value" default="0.5">
+			The colour of [member hiss]: 0 flat and dull ("f", "h"), 0.5 around 2.7 kHz ("sh"), 1 around 6.5 kHz ("s"), on an adult. A smaller [member size] raises it a little.
+		</member>
+		<member name="hiss_tone_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] of [member hiss_tone].
+		</member>
+		<member name="mouth" type="float" setter="set_base_value" getter="get_base_value" default="1.0">
+			How open the mouth is. 1 is the vowel as it is. Towards 0 the first formant falls to about 220 Hz (at size 1, never below the note), the upper ones go quiet, and closed lips leave a murmur 20 dB down: "b", "w". A jump is followed in about 12 ms.
+		</member>
+		<member name="mouth_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] of [member mouth].
+		</member>
+		<member name="nasal" type="float" setter="set_base_value" getter="get_base_value" default="0.0">
+			The nose. With [member mouth] closed it is a hum ("m", "n"): a strong resonance near 270 Hz with the upper formants damped and wide, 6 dB under the open vowel. On an open vowel it sounds nasal.
+		</member>
+		<member name="nasal_modulation" type="ModulatedParameter" setter="set_modulation" getter="get_modulation">
+			The [ModulatedParameter] of [member nasal].
 		</member>
 		<member name="pitch" type="float" setter="set_base_value" getter="get_base_value" default="0.0">
 			Semitones added to the note. It bends every singer alike.

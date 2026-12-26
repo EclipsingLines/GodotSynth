@@ -587,7 +587,8 @@ func test_envelopes() -> void:
 
 func test_bad_values() -> void:
 	var bad: Array[String] = []
-	var names := ["pitch", "amplitude", "vowel", "size", "tension", "breath", "growl", "vibrato"]
+	var names := ["pitch", "amplitude", "vowel", "size", "tension", "breath", "growl", "vibrato",
+			"mouth", "nasal", "hiss", "hiss_tone"]
 	for value: float in [NAN, INF, -INF, 1.0e30, -1.0e30]:
 		for name: String in names:
 			var mixer := SynthOfflineMixer.new()
@@ -595,11 +596,11 @@ func test_bad_values() -> void:
 			mixer.add_track(make({"breath": 0.2}), 1)
 			mixer.schedule_note(0, 50, 1.0, 0, -1)
 			mixer.schedule_parameter(0, name, value, 4410)
-			mixer.schedule_parameter(0, name, {"amplitude": 1.0, "size": 1.0}.get(name, 0.0), 13230)
+			mixer.schedule_parameter(0, name, {"amplitude": 1.0, "size": 1.0, "mouth": 1.0}.get(name, 0.0), 13230)
 			var out := left(mixer.render(33075))
 			# While it is broken a number is its default: only a broken level is silence.
 			var during := rms(out, 0.15, 0.29)
-			if not all_finite(out) or peak(out) >= 1.0 or rms(out, 0.5) < 0.02 or (name != "amplitude" and during < 0.02):
+			if not all_finite(out) or peak(out) >= 1.0 or rms(out, 0.5) < 0.02 or (not name in ["amplitude", "mouth"] and during < 0.02):
 				bad.append("%s %s: peak %.3f, after %.4f" % [name, value, peak(out), rms(out, 0.5)])
 	check("broken numbers give finite sound and the voice recovers", bad.is_empty(), str(bad))
 	var odd := true
@@ -720,6 +721,195 @@ func test_player_side() -> void:
 		DirAccess.remove_absolute(folder.path_join(file))
 	DirAccess.remove_absolute(folder)
 
+# Power per bin of a Hann window of 8192 samples from `from` (a plain radix 2 FFT).
+func spectrum(s: PackedFloat32Array, from := 8820) -> PackedFloat64Array:
+	var n := 8192
+	var re := PackedFloat64Array()
+	var im := PackedFloat64Array()
+	re.resize(n)
+	im.resize(n)
+	for i in n:
+		var j := 0
+		for bit in 13:
+			j |= ((i >> bit) & 1) << (12 - bit)
+		re[j] = s[from + i] * (0.5 - 0.5 * cos(TAU * i / n))
+	var size := 2
+	while size <= n:
+		var half := size / 2
+		for k in half:
+			var c := cos(-TAU * k / size)
+			var d := sin(-TAU * k / size)
+			for start in range(k, n, size):
+				var x := re[start + half] * c - im[start + half] * d
+				var y := re[start + half] * d + im[start + half] * c
+				re[start + half] = re[start] - x
+				im[start + half] = im[start] - y
+				re[start] += x
+				im[start] += y
+		size *= 2
+	var power := PackedFloat64Array()
+	power.resize(n / 2)
+	for i in n / 2:
+		power[i] = re[i] * re[i] + im[i] * im[i]
+	return power
+
+# The share of the power from `from` to `to` Hz in what is at or above `floor_hz`.
+func share(power: PackedFloat64Array, from: float, to: float, floor_hz := 0.0) -> float:
+	var inside := 0.0
+	var all := 0.0
+	for i in power.size():
+		var f := i * SR / 8192.0
+		if f >= floor_hz:
+			all += power[i]
+			if f >= from and f < to:
+				inside += power[i]
+	return inside / maxf(all, 1.0e-30)
+
+func test_mouth_defaults() -> void:
+	var values := {"breath": 0.4, "vibrato": 0.3, "growl": 0.5, "singers": 3}
+	var never := render(make(values), 50, 1.0)
+	var said := values.duplicate()
+	said.merge({"mouth": 1.0, "nasal": 0.0, "hiss": 0.0, "hiss_tone": 1.0})
+	check("an open mouth, no nose and no hiss change nothing", render(make(said), 50, 1.0) == never, "the same samples")
+	var sound := SynthFormantConfiguration.new()
+	check("their defaults", sound.mouth == 1.0 and sound.nasal == 0.0 and sound.hiss == 0.0 and sound.hiss_tone == 0.5,
+			"%s %s %s %s" % [sound.mouth, sound.nasal, sound.hiss, sound.hiss_tone])
+
+func test_closed_mouth() -> void:
+	var closed: Array[float] = []
+	var hum: Array[float] = []
+	for note: int in [33, 45, 52, 57, 64, 69, 76]:
+		for vowel in 5:
+			var open := rms(render(make({"vowel": vowel}), note, 0.6))
+			closed.append(db(rms(render(make({"vowel": vowel, "mouth": 0.0}), note, 0.6)) / open))
+			hum.append(db(rms(render(make({"vowel": vowel, "mouth": 0.0, "nasal": 1.0}), note, 0.6)) / open))
+	check("a closed mouth is at least 15 dB down, and still murmurs", closed.max() < -15.0 and closed.min() > -36.0,
+			"%.1f to %.1f dB" % [closed.min(), closed.max()])
+	check("a hum is quieter than a vowel and louder than closed lips", hum.max() < 0.0 and hum.min() > -20.0 and hum.min() > closed.min(),
+			"%.1f to %.1f dB" % [hum.min(), hum.max()])
+
+func test_nose() -> void:
+	for note: int in [45, 57]:
+		var power := spectrum(render(make({"mouth": 0.0, "nasal": 1.0}), note, 0.6))
+		var open := spectrum(render(make(), note, 0.6))
+		check("a hum's energy is below 500 Hz, note %d" % note, share(power, 0.0, 500.0) > 0.9 and share(open, 0.0, 500.0) < 0.7,
+				"%.3f, an open a %.3f" % [share(power, 0.0, 500.0), share(open, 0.0, 500.0)])
+	var nasalised := render(make({"nasal": 1.0}), 45, 0.6)
+	check("the nose changes an open vowel", nasalised != render(make(), 45, 0.6) and rms(nasalised) > 0.04, "rms %.3f" % rms(nasalised))
+
+func test_hiss() -> void:
+	var breathed := rms(render(make({"breath": 1.0}), 45, 1.2))
+	var heard := {}
+	var levels := {}
+	# No amplitude of the voice is left out: the hiss alone, by taking the murmur away.
+	var murmur := render(make({"mouth": 0.0}), 45, 1.2)
+	for entry: Array in [["f", 0.0], ["sh", 0.5], ["s", 1.0]]:
+		var out := render(make({"mouth": 0.0, "hiss": 1.0, "hiss_tone": entry[1]}), 45, 1.2)
+		for i in out.size():
+			out[i] -= murmur[i]
+		levels[entry[0]] = rms(out)
+		heard[entry[0]] = spectrum(out)
+	check("an s is above 3.5 kHz", share(heard.s, 3500.0, SR) > 0.9, "%.3f" % share(heard.s, 3500.0, SR))
+	check("a sh lies between", share(heard.sh, 1800.0, 3800.0) > 0.7, "%.3f from 1.8 to 3.8 kHz" % share(heard.sh, 1800.0, 3800.0))
+	var bands: Array[float] = []
+	for low: float in [500.0, 2500.0, 4500.0, 6500.0]:
+		bands.append(10.0 * log(share(heard.f, low, low + 2000.0)) / log(10.0))
+	check("an f is flat", bands.max() - bands.min() < 5.0, str(bands))
+	check("and quieter", db(levels.f / levels.s) < -4.0, "%.1f dB" % db(levels.f / levels.s))
+	check("a full s and sh are as loud as full breath", absf(db(levels.s / breathed)) < 2.0 and absf(db(levels.sh / breathed)) < 2.0,
+			"s %+.1f, sh %+.1f dB" % [db(levels.s / breathed), db(levels.sh / breathed)])
+	for rate: float in [22050.0, 96000.0]:
+		var out := render(make({"mouth": 0.0, "hiss": 1.0, "hiss_tone": 0.5}), 45, 1.0, 1.0, -1.0, rate)
+		var level := db(rms(out, 0.2, -1.0, rate) / breathed)
+		check("the hiss's level at %d Hz" % int(rate), absf(level) < 2.0, "%+.1f dB" % level)
+	var small := spectrum(render(make({"mouth": 0.0, "hiss": 1.0, "size": 0.5}), 45, 0.6))
+	var large := spectrum(render(make({"mouth": 0.0, "hiss": 1.0, "size": 2.0}), 45, 0.6))
+	check("a small head hisses higher", share(small, 3200.0, SR, 1000.0) > share(large, 3200.0, SR, 1000.0) + 0.15,
+			"%.3f and %.3f above 3.2 kHz" % [share(small, 3200.0, SR, 1000.0), share(large, 3200.0, SR, 1000.0)])
+	var voiced := spectrum(render(make({"hiss": 1.0, "hiss_tone": 1.0}), 45, 0.6))
+	check("a z is voice and hiss", share(voiced, 0.0, 1500.0) > 0.2 and share(voiced, 4000.0, SR) > 0.1,
+			"%.3f low, %.3f high" % [share(voiced, 0.0, 1500.0), share(voiced, 4000.0, SR)])
+
+# The largest sample after a two-pole high-pass at 8 kHz.
+func top_end(s: PackedFloat32Array, from: int, to: int) -> float:
+	var w := TAU * 8000.0 / SR
+	var alpha := sin(w) / sqrt(2.0)
+	var a0 := 1.0 + alpha
+	var b0 := (1.0 + cos(w)) / 2.0 / a0
+	var a1 := -2.0 * cos(w) / a0
+	var a2 := (1.0 - alpha) / a0
+	var x1 := 0.0
+	var x2 := 0.0
+	var y1 := 0.0
+	var y2 := 0.0
+	var largest := 0.0
+	for i in to:
+		var y := b0 * (s[i] - 2.0 * x1 + x2) - a1 * y1 - a2 * y2
+		x2 = x1
+		x1 = s[i]
+		y2 = y1
+		y1 = y
+		if i >= from:
+			largest = maxf(largest, absf(y))
+	return largest
+
+func test_mouth_moves() -> void:
+	var step := 0.0
+	var high := 0.0
+	var late: Array[String] = []
+	var at := int(0.3 * SR)
+	for note: int in [36, 45, 57, 69]:
+		for vowel in 5:
+			var open := render(make({"vowel": vowel}), note, 0.6)
+			var mixer := SynthOfflineMixer.new()
+			mixer.init(int(SR))
+			mixer.add_track(make({"vowel": vowel, "mouth": 0.0}), 1)
+			mixer.schedule_note(0, note, 1.0, 0, -1)
+			mixer.schedule_parameter(0, "mouth", 1.0, at)
+			var out := left(mixer.render(int(0.6 * SR)))
+			step = maxf(step, largest_step(out, at - 100, at + 2000) / largest_step(open, at))
+			high = maxf(high, top_end(out, at - 100, at + 2000) / top_end(open, at, at + 8000))
+			# A period or two from 15 ms on, against the same stretch once settled.
+			var period := int(SR / hertz(note))
+			var length := period * maxi(1, int(0.008 * SR) / period)
+			var soon := rms(out, (at + 660) / SR, (at + 660 + length) / SR)
+			var settled := rms(out, (at + 660 + length * 12) / SR, (at + 660 + length * 13) / SR)
+			if db(soon / settled) < -3.0:
+				late.append("%d/%d %.1f dB" % [note, vowel, db(soon / settled)])
+	check("lips open without a click", step < 1.3 and high < 1.5, "step %.2f, above 8 kHz %.2f times the open voice's" % [step, high])
+	check("and are open within 15 ms", late.is_empty(), str(late))
+
+	var sound := make({"breath": 0.3, "singers": 2})
+	for entry: Array in [["mouth", 11.0, -1.0], ["nasal", 7.0, 1.0], ["hiss", 9.0, 1.0], ["hiss_tone", 5.0, 0.5]]:
+		var lfo := LFO.new()
+		lfo.rate = entry[1]
+		var modulation: ModulatedParameter = sound.get(entry[0] + "_modulation")
+		modulation.source = lfo
+		modulation.mod_amount = entry[2]
+	var one := render(sound, 50, 1.0)
+	check("moving mouth, nose and hiss: block size", one == render(sound, 50, 1.0, 1.0, -1.0, SR, 37), "512 and 37")
+	check("and renders repeat", one == render(sound, 50, 1.0), "two renders")
+
+func test_mouth_extremes() -> void:
+	var bad: Array[String] = []
+	var loudest_peak := 0.0
+	for rate: float in [22050.0, 44100.0, 48000.0, 96000.0]:
+		for note: int in [24, 57, 96]:
+			for size: float in [0.4, 2.5]:
+				var sound := make({"size": size, "growl": 1.0, "singers": 6, "breath": 0.5, "mouth": 0.5, "nasal": 0.5, "hiss": 0.5})
+				for entry: Array in [["mouth", 97.0], ["nasal", 131.0], ["hiss", 53.0], ["hiss_tone", 71.0], ["vowel", 43.0]]:
+					var lfo := LFO.new()
+					lfo.rate = entry[1]
+					lfo.wave_type = 1
+					var modulation: ModulatedParameter = sound.get(entry[0] + "_modulation")
+					modulation.source = lfo
+					modulation.mod_amount = 4.0
+				var out := render(sound, note, 0.3, 1.0, -1.0, rate)
+				loudest_peak = maxf(loudest_peak, peak(out))
+				if not all_finite(out) or peak(out) >= 1.0:
+					bad.append("%d Hz note %d size %s: %.3f" % [int(rate), note, size, peak(out)])
+	check("fast jumps of everything stay finite and under 1", bad.is_empty(), "peak %.3f %s" % [loudest_peak, str(bad)])
+
 func _initialize() -> void:
 	test_pitch()
 	test_formants()
@@ -742,5 +932,11 @@ func _initialize() -> void:
 	test_presets()
 	test_cue()
 	test_player_side()
+	test_mouth_defaults()
+	test_closed_mouth()
+	test_nose()
+	test_hiss()
+	test_mouth_moves()
+	test_mouth_extremes()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
 	quit(0 if failures.is_empty() else 1)
