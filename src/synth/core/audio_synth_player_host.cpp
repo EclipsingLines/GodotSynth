@@ -26,6 +26,19 @@ Ref<SynthSpeakerStream> speaker_of(Node *p_host) {
 	const Ref<AudioStream> current = p_host->call("get_stream");
 	return Ref<SynthSpeakerStream>(Object::cast_to<SynthSpeakerStream>(current.ptr()));
 }
+
+// Not while the host has a synth's stream that is not p_speaker: that one needs
+// it to stream. And not over a value someone else has set meanwhile.
+void give_playback_type_back(Node *p_host, const Ref<SynthSpeakerStream> &p_speaker) {
+	const Ref<SynthSpeakerStream> current = speaker_of(p_host);
+	if (current.is_valid() && current != p_speaker) {
+		return;
+	}
+	if (p_speaker->previous_playback_type >= 0 && (int)p_host->call("get_playback_type") == AudioServer::PLAYBACK_TYPE_STREAM) {
+		p_host->call("set_playback_type", p_speaker->previous_playback_type);
+	}
+}
+
 } // namespace
 
 void AudioSynthPlayer::_bind_host_methods() {
@@ -209,6 +222,7 @@ void AudioSynthPlayer::update_host() {
 		server->lock();
 		speaker->detach(get_instance_id());
 		server->unlock();
+		give_playback_type_back(host, speaker);
 		speaker.unref();
 		return;
 	}
@@ -256,9 +270,14 @@ void AudioSynthPlayer::update_host() {
 void AudioSynthPlayer::attach_host(Node *p_host) {
 	Ref<SynthSpeakerStream> shared = speaker_of(p_host);
 	Ref<AudioStream> previous = p_host->call("get_stream");
+	int previous_type = p_host->call("get_playback_type");
 	if (shared.is_valid() && shared->host != (uint64_t)p_host->get_instance_id()) {
 		// Made for another node, and copied here by duplicate() or a saved scene.
 		previous = shared->previous;
+		// Unless it has been set to something else since.
+		if (previous_type == AudioServer::PLAYBACK_TYPE_STREAM && shared->previous_playback_type >= 0) {
+			previous_type = shared->previous_playback_type;
+		}
 		shared.unref();
 	}
 	const bool fresh = shared.is_null();
@@ -275,6 +294,8 @@ void AudioSynthPlayer::attach_host(Node *p_host) {
 		shared.instantiate();
 		shared->host = p_host->get_instance_id();
 		shared->previous = previous;
+		shared->previous_playback_type = previous_type;
+		p_host->call("set_playback_type", AudioServer::PLAYBACK_TYPE_STREAM);
 	}
 	sync_host();
 	AudioServer *server = AudioServer::get_singleton();
@@ -313,8 +334,11 @@ void AudioSynthPlayer::detach_host() {
 	const bool unused = speaker->is_unused();
 	server->unlock();
 	// The last synth to leave gives the host its own stream back, not playing.
-	if (unused && host != nullptr && speaker_of(host) == speaker) {
-		host->call("set_stream", speaker->previous);
+	if (unused && host != nullptr) {
+		if (speaker_of(host) == speaker) {
+			host->call("set_stream", speaker->previous);
+		}
+		give_playback_type_back(host, speaker);
 	}
 	speaker.unref();
 }

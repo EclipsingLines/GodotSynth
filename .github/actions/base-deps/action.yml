@@ -32,7 +32,8 @@ runs:
       if: inputs.platform == 'web'
       uses: mymindstorm/setup-emsdk@v14
       with:
-        version: 3.1.64
+        # Set at the top of the workflow.
+        version: ${{ env.EM_VERSION }}
         no-cache: true
 
     - name: Verify Emscripten setup

@@ -627,6 +627,110 @@ func test_duplicate() -> void:
 	car.free()
 	await wait()
 
+# A generated stream cannot be played as a sample, which is a web export's
+# default: with it Godot warns on every play(). The host streams only while it
+# has a synth's stream.
+func test_playback_type() -> void:
+	const STREAM := AudioServer.PLAYBACK_TYPE_STREAM
+	const SAMPLE := AudioServer.PLAYBACK_TYPE_SAMPLE
+	const DEFAULT := AudioServer.PLAYBACK_TYPE_DEFAULT
+	var car := typed_car(SAMPLE)
+	var speaker: AudioStreamPlayer2D = car.get_node(^"Speaker")
+	var synth: AudioSynthPlayer = car.get_node(^"Synth")
+	check("playback_type: the synth streams", synth.playback_type == STREAM, str(synth.playback_type))
+	root.add_child(car)
+	await wait()
+	check("playback_type: the host streams while it has the synth", speaker.playback_type == STREAM, str(speaker.playback_type))
+	var copy := car.duplicate() as Node2D
+	root.add_child(copy)
+	await wait()
+	var copy_speaker: AudioStreamPlayer2D = copy.get_node(^"Speaker")
+	check("playback_type: a duplicated host streams", copy_speaker.playback_type == STREAM, str(copy_speaker.playback_type))
+	copy.get_node(^"Synth").free()
+	check("playback_type: a duplicated host gets the original's", copy_speaker.playback_type == SAMPLE, str(copy_speaker.playback_type))
+	copy.free()
+	synth.free()
+	await wait()
+	check("playback_type: the host gets its own back", speaker.playback_type == SAMPLE, str(speaker.playback_type))
+	car.free()
+	await wait()
+
+	for freed_at_once: bool in [false, true]:
+		var label := "playback_type: a host given another stream gets its own back%s" % (", synth freed at once" if freed_at_once else "")
+		car = typed_car(SAMPLE)
+		speaker = car.get_node(^"Speaker")
+		synth = car.get_node(^"Synth")
+		root.add_child(car)
+		await wait()
+		speaker.stream = AudioStreamWAV.new()
+		if freed_at_once:
+			synth.free()
+		else:
+			await wait()
+		check(label, speaker.playback_type == SAMPLE, str(speaker.playback_type))
+		car.free()
+		await wait()
+
+	car = typed_car(SAMPLE)
+	speaker = car.get_node(^"Speaker")
+	root.add_child(car)
+	await wait()
+	speaker.playback_type = DEFAULT
+	car.get_node(^"Synth").free()
+	check("playback_type: a value set while the synth is attached is kept", speaker.playback_type == DEFAULT, str(speaker.playback_type))
+	car.free()
+	await wait()
+
+	for type: int in [DEFAULT, STREAM, SAMPLE]:
+		var host := await reload_packed(type, false)
+		check("playback_type: a scene packed with a synth attached keeps %d" % type, host.playback_type == type, str(host.playback_type))
+		host.get_parent().free()
+		await wait()
+	# Such a scene saved before the host was made to stream: no recorded value,
+	# and the host's own in the file.
+	var old_host := await reload_packed(SAMPLE, true)
+	check("playback_type: a scene saved before keeps the host's", old_host.playback_type == SAMPLE, str(old_host.playback_type))
+	old_host.get_parent().free()
+	await wait()
+
+# A node with a host of this playback_type and a synth on it, not yet in the tree.
+func typed_car(type: int) -> Node2D:
+	var car := Node2D.new()
+	var speaker := AudioStreamPlayer2D.new()
+	speaker.name = "Speaker"
+	speaker.playback_type = type as AudioServer.PlaybackType
+	var synth := AudioSynthPlayer.new()
+	synth.name = "Synth"
+	synth.host_path = ^"../Speaker"
+	car.add_child(speaker)
+	car.add_child(synth)
+	speaker.owner = car
+	synth.owner = car
+	return car
+
+# Packs a running typed_car, loads it, frees its synth and returns its host.
+func reload_packed(type: int, as_saved_before: bool) -> AudioStreamPlayer2D:
+	const PATH := "user://positional_type.tscn"
+	var car := typed_car(type)
+	root.add_child(car)
+	await wait()
+	var scene := PackedScene.new()
+	scene.pack(car)
+	ResourceSaver.save(scene, PATH)
+	car.free()
+	await wait()
+	if as_saved_before:
+		var text := FileAccess.get_file_as_string(PATH)
+		var old := text.replace("previous_playback_type = %d\n" % type, "").replace("\nplayback_type = 1\n", "\nplayback_type = %d\n" % type)
+		check("playback_type: the old scene is made", old != text and not old.contains("previous_playback_type"), old)
+		FileAccess.open(PATH, FileAccess.WRITE).store_string(old)
+	var copy := (ResourceLoader.load(PATH, "", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene).instantiate()
+	root.add_child(copy)
+	await wait()
+	copy.get_node(^"Synth").free()
+	DirAccess.remove_absolute(PATH)
+	return copy.get_node(^"Speaker")
+
 func test_packed_while_running() -> void:
 	var own_stream := AudioStreamWAV.new()
 	own_stream.mix_rate = 12345
@@ -749,6 +853,7 @@ func _run() -> void:
 	await test_glide_and_paused_swap()
 	await test_engine_rates()
 	await test_duplicate()
+	await test_playback_type()
 	await test_packed_while_running()
 	await test_places()
 	await test_no_leaks()

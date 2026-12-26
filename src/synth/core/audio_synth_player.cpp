@@ -110,6 +110,9 @@ AudioSynthPlayer::AudioSynthPlayer() :
 	stream.instantiate();
 	sample_rate = AudioServer::get_singleton()->get_mix_rate();
 	stream->set_mix_rate(sample_rate);
+	// A generated stream has no samples. On the web the project's default is to
+	// play samples, and Godot warns on every play() before it streams anyway.
+	set_playback_type(AudioServer::PLAYBACK_TYPE_STREAM);
 
 	// Connect to AudioServer signals to update bus options when they change
 	AudioServer::get_singleton()->connect("bus_layout_changed", Callable(this, "notify_property_list_changed"));

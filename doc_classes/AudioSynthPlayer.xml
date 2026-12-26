@@ -325,6 +325,7 @@
 		<member name="meter_release_ms" type="float" setter="set_meter_release_ms" getter="get_meter_release_ms" default="150.0">
 			How fast the levels fall: the time in which a level drops to about a third (e to the -1). 0 shows each window as it is. It runs on the audio clock, so how often the game reads makes no difference.
 		</member>
+		<member name="playback_type" type="int" setter="set_playback_type" getter="get_playback_type" overrides="AudioStreamPlayer" enum="AudioServer.PlaybackType" default="1" />
 		<member name="polyphony" type="int" setter="set_polyphony" getter="get_polyphony" default="8">
 			Number of voices, 1 to 32. Default 8. Assigning it rebuilds the voices without releasing held notes, so release them first. Notes already scheduled play on the voices built before.
 		</member>
