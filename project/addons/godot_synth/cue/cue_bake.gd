@@ -340,6 +340,7 @@ class Bake extends RefCounted:
 	var used_lets: Dictionary = {}   # names of the lets that the lines of markers use
 	var markers: Array[Dictionary] = []   # {text, instead, expr, line, group, loop, cycles, cut, kept}
 	var recorded: Dictionary = {}   # of the last part: {loop, cycles, cut}
+	var cut_states: Dictionary = {}   # states of which a loop, of the lines or a layer, was cut
 	var done: int = 0
 	var total: int = 1
 
@@ -516,6 +517,15 @@ class Bake extends RefCounted:
 	# choices are numbered by their place in the text, which the new cue changes, and a loop that was
 	# cut at its longest starts over where the line goes on. What does not compare is left out.
 	func _checked_markers(lines: PackedStringArray) -> PackedStringArray:
+		# Plain rules first, for what a comparison at the defaults and group by group cannot see.
+		for marker: Dictionary in markers:
+			var group: Array = marker["group"]
+			if group[0] in ["states", "layers"] and cut_states.has(group[1]):
+				marker["kept"] = false
+				_note("line %d: these markers are left out: a loop of \"%s\", in its lines or a layer, is cut shorter than it repeats and starts over" % [marker["line"], group[1]])
+			elif _reads_game(marker["expr"], {}):
+				marker["kept"] = false
+				_note("line %d: these markers are left out: they read game(), and the recording stays as the params were when it was baked" % marker["line"])
 		while true:
 			var cue := _assemble(lines)
 			var parsed: Dictionary = ParserScript.parse(CueBake._text(cue, CueBake._instruments(pieces, "res://")))
@@ -533,6 +543,21 @@ class Bake extends RefCounted:
 					marker["kept"] = false
 					_note("line %d: these markers are left out: in the baked cue they would not come as they do live, with the recording (random choices are numbered anew, or the loop was cut shorter than the line)" % marker["line"])
 		return lines
+
+	# Whether an expression reads game(), itself or through a let.
+	func _reads_game(node: Variant, seen: Dictionary) -> bool:
+		if node is Array:
+			return node.any(func(child: Variant) -> bool: return _reads_game(child, seen))
+		if not node is Dictionary:
+			return false
+		if node.get("name") == "game" and node.get("type") in ["call", "name"]:
+			return true
+		if node.get("type") == "name" and not seen.has(node.get("name")):
+			seen[node.get("name")] = true
+			for item: Dictionary in ast["items"]:
+				if item["type"] == "let" and item["name"] == node.get("name") and _reads_game(item["expr"], seen):
+					return true
+		return node.values().any(func(child: Variant) -> bool: return _reads_game(child, seen))
 
 	func _group_pattern(of: Dictionary, group: Array) -> CuePattern:
 		match group[0]:
@@ -700,7 +725,9 @@ class Bake extends RefCounted:
 						if _stutter_fits(rule):
 							stutter_kept = true
 						else:
-							text = RegEx.create_from_string("\\s+stutter\\s+[0-9.]+(\\s+into\\s+[0-9]+)?").sub(text, "")
+							var stutter := RegEx.create_from_string("\\s+stutter\\s+[0-9.]+(\\s+into\\s+[0-9]+)?")
+							text = stutter.sub(text, "")
+							bare = stutter.sub(bare, "")
 							_note("line %d: the stutter is left out, the switch is plain: a bar cut to fit both the beats and its slices would take more than %d notes" % [line, MAX_GRID])
 					if fill != null and markers != 2:
 						if markers == 1:
@@ -723,6 +750,12 @@ class Bake extends RefCounted:
 				if out[i].begins_with("transition ") and on_now.search(out[i]) != null:
 					out[i] = on_now.sub(out[i], "on beat")
 					_note("\"%s\": \"on now\" is \"on beat\" in the baked cue, so that its stutters are heard" % out[i].get_slice(" fill ", 0))
+			# A transition with a fill of markers is still to be put in its place.
+			for marker: Dictionary in markers:
+				if marker["group"][0] == "transitions" and on_now.search(marker["text"]) != null:
+					marker["text"] = on_now.sub(marker["text"], "on beat")
+					marker["instead"] = on_now.sub(marker["instead"], "on beat")
+					_note("\"%s\": \"on now\" is \"on beat\" in the baked cue, so that its stutters are heard" % marker["instead"])
 		_review()
 		return out
 
@@ -806,6 +839,8 @@ class Bake extends RefCounted:
 			var bars := int(repeat["repeat_bars"])
 			recorded = {"loop": true, "cycles": float(bars if bars >= 1 and bars <= max_bars else max_bars),
 					"cut": bars < 1 or bars > max_bars}
+			if recorded["cut"]:
+				cut_states[state] = true
 			if bars < 1 or bars > max_bars:
 				_note("line %d: the notes of \"%s\" do not repeat within %d bars (random choices, or a longer pattern): the loop is %d bars of it, over and over" % [line, label, max_bars, max_bars])
 				bars = max_bars

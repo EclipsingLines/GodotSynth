@@ -118,7 +118,7 @@ stinger ring len 0.25: s("pad").note("e5")
 const MARKERS := """tempo 120
 param p 0..1 = 1
 let pulse = s("marker*4")
-  .gain(game("p"))
+  .gain(0.6)
 state a:
   s("kick*2")
   pulse
@@ -222,6 +222,7 @@ func _run() -> void:
 	test_markers_and_text()
 	test_lists()
 	test_marker_checks()
+	test_marker_rules()
 	await test_player()
 	cleanup()
 	quit(1 if failures > 0 else 0)
@@ -619,6 +620,55 @@ state b:
 			return e["type"] == "note" and e["off_frame"] - e["on_frame"] > 26000), str(events))
 	var refused := BakeScript.bake_file(FOREST, "res://test_cue_bake_tmp/../x", CatalogScript.load_default())
 	check("bake_file() does not take \"..\"", not refused["ok"] and String(refused["error"]).contains(".."), str(refused.get("error")))
+
+
+func test_marker_rules() -> void:
+	var head := "tempo 240\nkey C:minor\nparam p 0..1 = 0\nlet r = n(\"<0 1 2 3 4 5 6 7 8 9 10 11>\").scale()\n"
+	var baked := bake(head + "state a:\n  r.s(\"lead\")\n  layer m when p < 0.5:\n    r.s(\"marker\")\n", "cutlead")
+	var notes := "\n".join(PackedStringArray(baked["result"]["notes"]))
+	check("markers in a layer beside a cut loop are left out and said", not baked["cue"].contains("\"marker\"")
+			and notes.contains("line 8: these markers are left out: a loop of \"a\""), baked["cue"] + notes)
+	baked = bake(head + "state a:\n  s(\"marker*2\")\n  layer m when p < 0.5:\n    r.s(\"lead\")\n", "cutlayer")
+	notes = "\n".join(PackedStringArray(baked["result"]["notes"]))
+	check("markers beside a layer with a cut loop are left out and said", not baked["cue"].contains("\"marker*2\"")
+			and notes.contains("line 6: these markers are left out: a loop of"), baked["cue"] + notes)
+	baked = bake("""param p 0..1 = 0
+let h = s("marker*4").degradeBy(game("p"))
+state a:
+  s("kick*4")
+  s("marker*8").degradeBy(game("p"))
+state b:
+  s("kick")
+  h
+""", "gamed")
+	notes = "\n".join(PackedStringArray(baked["result"]["notes"]))
+	check("markers that read game() are left out and said, also through a let", not baked["cue"].contains("s(\"marker")
+			and notes.contains("line 5: these markers are left out: they read game()") and notes.contains("line 8: these markers are left out: they read game()"), baked["cue"] + notes)
+	var random := """tempo 120 7/8
+param p 0..1 = 0
+state a:
+  s("kick*7")
+  layer m when p < 0.5:
+    s("marker*8").degradeBy(0.5)
+state b:
+  s("kick")
+transition a -> b on bar stutter 1 fill s("marker*8").degradeBy(0.5)
+transition b -> a on now fill s("marker*3")
+transition a -> a on bar stutter 0.5 into 7
+stinger x: s("marker*8").degradeBy(0.5)
+"""
+	baked = bake(random, "seven")
+	var cue: String = baked["cue"]
+	check("a left-out stutter is out of a transition whose marker fill is left out too", cue.contains("transition a -> b on bar\n"), cue)
+	check("and \"on now\" is \"on beat\" in one with a marker fill", cue.contains("transition b -> a on beat fill s(\"marker*3\")"), cue)
+	check("random markers of a layer, a fill and a stinger are compared", not cue.contains("degradeBy") and cue.contains("stinger x: silence"), cue)
+	var sound := BakeScript.render("state a:\n  s(\"kick\")\n", CatalogScript.load_default(), {"name": "again"})
+	var written := BakeScript.write(sound, DIR)
+	var text := FileAccess.get_file_as_string(written["cue_path"])
+	var first: CueCatalog = CatalogScript.load_default().with_source(text)
+	check("a new bake's voices and slice length are taken over the old ones", first.with_source(text) == first
+			and first.with_source(text.replace("\"polyphony\":3", "\"polyphony\":6")).polyphony("again_a") == 6
+			and first.with_source(text.replace("\"slice_sec\":0.5", "\"slice_sec\":0.25")).slice_seconds("again_a") == 0.25, text.get_slice("\n", 1))
 
 
 func cleanup() -> void:
