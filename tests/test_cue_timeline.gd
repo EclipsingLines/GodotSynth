@@ -82,7 +82,7 @@ func _run() -> void:
 
 
 func cleanup() -> void:
-	for folder: String in [DIR + "/recovery", DIR]:
+	for folder: String in [DIR + "/recovery", DIR + "/baked", DIR]:
 		for file: String in DirAccess.get_files_at(folder) if DirAccess.dir_exists_absolute(folder) else PackedStringArray():
 			DirAccess.remove_absolute(folder.path_join(file))
 		DirAccess.remove_absolute(folder)
@@ -578,6 +578,20 @@ func test_panel() -> void:
 	var loop := AudioStreamWAV.load_from_file(DIR + "/loop.wav")
 	check("Export loop writes a looping WAV", loop != null and loop.loop_mode == AudioStreamWAV.LOOP_FORWARD
 			and loop.loop_end > 0 and timeline.summary_text.text.contains("as a loop"), timeline.status_label.text)
+
+	timeline.bake(DIR + "/baked")
+	check("Bake offers to cancel while it works", timeline.bake_button.text == "Cancel bake" and not timeline.bake_button.disabled)
+	await rendered()
+	await frames(2)
+	check("Bake writes the baked cue and lists what differs", FileAccess.file_exists(DIR + "/baked/a.cue")
+			and timeline.summary_text.text.contains("note_played") and timeline.bake_button.text == "Bake...",
+			timeline.status_label.text + " / " + timeline.summary_text.text)
+	timeline.bake(DIR + "/not_baked")
+	timeline.bake_button.pressed.emit()
+	await rendered()
+	await frames(2)
+	check("and a cancelled bake writes nothing", not DirAccess.dir_exists_absolute(DIR + "/not_baked")
+			and timeline.status_label.text.contains("cancelled"), timeline.status_label.text)
 
 	var other := open_cue("b", BAD)
 	await frames(2)

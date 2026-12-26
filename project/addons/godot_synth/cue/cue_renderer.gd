@@ -433,6 +433,7 @@ static func _load(source: String, catalog: CueCatalog, seed_value: Variant, sour
 	if not bool(parsed.get("ok", false)):
 		return {"ok": false, "diagnostics": parsed.get("diagnostics", [])}
 	var diagnostics: Array = []
+	catalog.add_embedded(source)
 	for diagnostic: Dictionary in ValidatorScript.validate(parsed["ast"], catalog.validator_catalog()):
 		diagnostics.append(diagnostic)
 	for diagnostic: Dictionary in diagnostics:

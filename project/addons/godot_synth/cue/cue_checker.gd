@@ -21,6 +21,10 @@ static func check_source(source: String, file: String, catalog: Dictionary) -> D
 	var diagnostics: Array[Dictionary] = []
 	if parsed.get("ok") == true:
 		var ast: Dictionary = parsed["ast"]
+		var baked := CatalogScript.embedded_in(source)
+		if baked != null:
+			catalog = catalog.duplicate()
+			catalog.merge(baked.validator_catalog(), true)
 		diagnostics = ValidatorScript.validate(ast, catalog)
 	else:
 		for diagnostic: Dictionary in parsed["diagnostics"]:

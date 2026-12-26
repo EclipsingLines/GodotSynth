@@ -29,6 +29,7 @@ func _export_begin(_features: PackedStringArray, _is_debug: bool, _path: String,
 	_cue_check.register_missed(EditorInterface.get_resource_filesystem())
 	_add_project_catalog()
 	_add_tuning_files()
+	_add_baked_sounds()
 
 # A cue names its tuning file by path only: a .scl is no resource, and the "selected" modes do not
 # follow the path of a .tres either.
@@ -48,6 +49,26 @@ func _add_tuning_files() -> void:
 		var scala := path.get_extension().to_lower() == "scl"
 		if (scala or selects) and not selected.has(path):
 			add_file(path, FileAccess.get_file_as_bytes(path), false)
+
+# A baked cue names its sounds in a line of its text, which the "selected" modes do not follow.
+func _add_baked_sounds() -> void:
+	var preset := get_export_preset()
+	if preset == null:
+		return
+	var mode := preset.get_export_filter()
+	if mode != EditorExportPreset.EXPORT_SELECTED_SCENES and mode != EditorExportPreset.EXPORT_SELECTED_RESOURCES:
+		return
+	var selected: Dictionary = {}
+	for path: String in preset.get_files_to_export():
+		_collect(path, selected)
+	var needed: Dictionary = {}
+	for cue: String in _cue_check.disk_cue_paths("res://"):
+		var catalog: CueCatalog = CatalogScript.embedded_in(FileAccess.get_file_as_string(cue))
+		if catalog != null:
+			for name: String in catalog.instrument_names():
+				_collect(catalog.config_path(name), needed)
+	for file: String in _additions(needed, selected):
+		add_file(file, FileAccess.get_file_as_bytes(file), false)
 
 # The files the "tuning" statements of the cues under `dir` name.
 static func _tuning_files(dir: String, out: Dictionary) -> void:

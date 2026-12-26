@@ -121,6 +121,29 @@ class Loop:
 			error = "cannot write " + path
 
 
+## Renders the parts of a baked cue; the files are written on the main thread.
+class Bake:
+	extends Job
+	const BakeScript = preload("res://addons/godot_synth/cue/cue_bake.gd")
+
+	var source: String
+	var options: Dictionary
+	var catalog: CueCatalog
+	var dir: String
+	var result: Dictionary = {}
+	## The user's Cancel. Unlike `cancelled`, the job still reports back.
+	var stopped: bool = false
+	var done: int = 0
+	var total: int = 0
+
+	func run() -> void:
+		result = BakeScript.render(source, catalog, options,
+				func() -> bool: return cancelled or stopped,
+				func(at: int, of: int) -> void:
+					done = at
+					total = of)
+
+
 var _running: Job
 var _waiting: Job
 var _task: int = -1

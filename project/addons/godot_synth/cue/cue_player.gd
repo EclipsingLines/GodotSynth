@@ -804,6 +804,7 @@ func _build(source: String) -> CueDeck:
 	if not bool(parsed["ok"]):
 		diagnostics.assign(parsed["diagnostics"])
 		return null
+	catalog.add_embedded(source)
 	var validated: Array[Dictionary] = CueValidator.validate(parsed["ast"], catalog.validator_catalog())
 	for d: Dictionary in validated:
 		if String(d["severity"]) == "error":
