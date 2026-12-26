@@ -40,6 +40,7 @@ func _run() -> void:
 	test_simulated_players()
 	test_offline()
 	await test_off_and_never()
+	await test_stolen_is_newest()
 	await test_order()
 	await test_ringing_first()
 	await test_new_notes()
@@ -317,6 +318,19 @@ func done(synths: Array[AudioSynthPlayer]) -> void:
 	for synth in synths:
 		synth.queue_free()
 	await wait(0.1)
+
+# A voice that is stolen while it sounds counts as the newest from then on.
+func test_stolen_is_newest() -> void:
+	var synth := make_synth(patch(), 2)
+	synth.steal_policy = AudioSynthPlayer.STEAL_OLDEST
+	await mixed(synth)
+	var notes := hold(synth, 2)
+	await mixed(synth)
+	notes.append_array(hold(synth, 1, 60))
+	await mixed(synth)
+	var went: Array[int] = await shed_all(synth, notes)
+	check("the voice of a stolen note is shed after the older note", went[1] > 0 and went[2] < 0, str(went))
+	await done([synth])
 
 func test_off_and_never() -> void:
 	var synth := make_synth(patch())

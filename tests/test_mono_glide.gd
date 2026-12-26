@@ -730,6 +730,75 @@ func test_held_notes() -> void:
 			a.is_note_finished() and not b.is_note_finished(), state(a) + state(b))
 	done(player)
 
+# The pitch of what a player sounds from now on.
+func heard(player: AudioSynthPlayer) -> float:
+	await skip(player, 0)
+	await collect(rate / 5)
+	return pitch(captured, captured.size() - rate / 10, captured.size())
+
+# What the mix moves along its lists when something before it goes.
+func test_lists_move() -> void:
+	var tick := rate / 20
+	# Three held notes: the first goes, the second moves down.
+	var player: AudioSynthPlayer = await live(patch(MONO))
+	var notes: Array[SynthNoteContext] = []
+	for midi: int in [45, 57, 64]:
+		var context := player.get_context()
+		context.note_on(midi, 1.0)
+		notes.append(context)
+		await until(player, player.get_mixed_frames() + tick)
+	notes[0].note_off_deferred()
+	await until(player, player.get_mixed_frames() + 2 * tick)
+	notes[2].note_off_deferred()
+	await until(player, player.get_mixed_frames() + 2 * tick)
+	var got: float = await heard(player)
+	check("a held note below a released one is gone back to", held(notes[1]) and absf(got - 57.0) < 0.1, "%s %f" % [state(notes[1]), got])
+	done(player)
+
+	# Two notes asked for: the second still waits when the first starts.
+	var sound := patch(POLY, 0.3)
+	sound.glide_mode = ALWAYS
+	player = await live(sound)
+	var a := player.get_context()
+	var b := player.get_context()
+	a.note_on(57.0, 1.0)
+	await until(player, player.get_mixed_frames() + 8 * tick)
+	a.note_off_deferred()
+	await until(player, player.get_mixed_frames() + 4 * tick)
+	await skip(player, 0)
+	b.note_on(69.0, 1.0)
+	await collect(rate / 5)
+	var lowest := 127.0
+	for p: Array in periods(captured, 0, captured.size()):
+		lowest = minf(lowest, p[1])
+	check("a note that waited behind another still glides", lowest < 63.0, str(lowest))
+	done(player)
+
+	# Two pools (the polyphony changed): the first has nothing left to look after.
+	player = await live(patch(MONO))
+	var old: Array[SynthNoteContext] = []
+	for midi: int in [45, 52]:
+		var context := player.get_context()
+		context.note_on(midi, 1.0)
+		old.append(context)
+		await until(player, player.get_mixed_frames() + tick)
+	player.polyphony = 3
+	notes = []
+	for midi: int in [57, 64]:
+		var context := player.get_context()
+		context.note_on(midi, 1.0)
+		notes.append(context)
+		await until(player, player.get_mixed_frames() + tick)
+	old[0].note_off_deferred()
+	await until(player, player.get_mixed_frames() + tick)
+	old[1].note_off_deferred()
+	await until(player, player.get_mixed_frames() + 4 * tick)
+	notes[1].note_off_deferred()
+	await until(player, player.get_mixed_frames() + 4 * tick)
+	got = await heard(player)
+	check("the second pool still goes back to its held note", held(notes[0]) and absf(got - 57.0) < 0.1, "%s %f" % [state(notes[0]), got])
+	done(player)
+
 # A second note_on() on the sounding context, then a note with a glide.
 func test_note_on_again() -> void:
 	var tick := rate / 20
@@ -863,6 +932,7 @@ func run() -> void:
 	await test_direct_note_off()
 	await test_taps()
 	await test_held_notes()
+	await test_lists_move()
 	await test_note_on_again()
 	await test_restart()
 	await test_live_glide_zero()

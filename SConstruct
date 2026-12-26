@@ -14,7 +14,10 @@ customs = ["custom.py"]
 customs = [os.path.abspath(path) for path in customs]
 
 opts = Variables(customs, ARGUMENTS)
+# For tools/rt_check.sh, which builds into a copy of the tree: never for a release.
+opts.Add(BoolVariable("rt_check", "Mark the audio thread's mix for tools/rt_check.sh (Linux test builds only)", False))
 opts.Update(localEnv)
+ARGUMENTS.pop("rt_check", None)  # Or godot-cpp's script warns about it
 
 Help(opts.GenerateHelpText(localEnv))
 
@@ -38,6 +41,19 @@ env = SConscript("godot-cpp/SConstruct", {"env": env, "customs": customs, "api_v
 # Add debug symbols and optimization settings
 if env["target"] == "template_debug":     # Debug symbols in binary
     env.Append(CPPDEFINES=["DEBUG_ENABLED"])
+
+if localEnv["rt_check"]:
+    if env["platform"] != "linux":
+        print_error("rt_check=yes is for Linux only.")
+        Exit(1)
+    # A clone, so that godot-cpp is built as without the option: below the lines
+    # that change the environment it shares. With line numbers
+    # and frame pointers for the report, and not stripped.
+    env = env.Clone()
+    env.Append(CPPDEFINES=["SYNTH_RT_CHECK"])
+    env.Append(CCFLAGS=["-g1", "-fno-omit-frame-pointer"])
+    env.Append(LIBS=["dl"])
+    env["LINKFLAGS"] = [flag for flag in env["LINKFLAGS"] if flag != "-s"]
 
 # Collect every .cpp under src/synth/, at any depth. SCons' Glob() treats "**"
 # like "*" (one directory level, not recursive), so walk the tree instead.

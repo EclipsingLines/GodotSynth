@@ -1,4 +1,5 @@
 #include "synth_offline_renderer.h"
+#include "rt_check.h"
 #include "audio_stream_generator_engine.h"
 #include "denormal_guard.h"
 #include "engine_factory.h"
@@ -108,8 +109,12 @@ PackedVector2Array SynthOfflineRenderer::render_note_stereo(const Ref<SynthConfi
 			}
 			bus.get_context_ptr()->level_map = { done, (double)done * seconds_per_sample, p_sample_rate };
 		}
-		const int bad = bus.process(side_left != nullptr ? silence.data() : src + done, left.data(), right.data(), frames, (double)done * seconds_per_sample, seconds_per_sample, true,
+		int bad = 0;
+		{
+			const ScopedRealtime realtime;
+			bad = bus.process(side_left != nullptr ? silence.data() : src + done, left.data(), right.data(), frames, (double)done * seconds_per_sample, seconds_per_sample, true,
 				side_left != nullptr ? side_left + done : nullptr, side_right != nullptr ? side_right + done : nullptr);
+		}
 		if (bad > 0) {
 			offline_non_finite_samples.fetch_add(bad, std::memory_order_relaxed);
 		}
@@ -199,8 +204,11 @@ PackedFloat32Array render_voice(const Ref<SynthConfiguration> &p_config, float p
 			context->note_off(context->get_absolute_time());
 		}
 
-		voice->follow_tempo(tempo, written, p_sample_rate);
-		voice->render(dst + written, frames, block_start, right != nullptr ? right + written : nullptr);
+		{
+			const ScopedRealtime realtime; // What a playback's mix runs for a voice
+			voice->follow_tempo(tempo, written, p_sample_rate);
+			voice->render(dst + written, frames, block_start, right != nullptr ? right + written : nullptr);
+		}
 		if (r_master_flushes) {
 			bool flush = false;
 			const int bad = voice->screen(dst + written, frames, flush, right != nullptr ? right + written : nullptr);

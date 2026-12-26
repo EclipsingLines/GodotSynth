@@ -15,6 +15,7 @@
 #include "audio_stream_generator_engine.h"
 #include "synth_audio_stream_playback.h"
 #include "synth_configuration.h"
+#include <utility>
 
 namespace godot {
 
@@ -34,7 +35,7 @@ void push_held(MonoState &r_mono, const Ref<SynthNoteContext> &p_context) {
 	if (r_mono.held_count == MonoState::HELD_NOTES) {
 		r_mono.held[0]->finish_now();
 		for (int i = 1; i < r_mono.held_count; i++) {
-			r_mono.held[i - 1] = r_mono.held[i];
+			std::swap(r_mono.held[i - 1], r_mono.held[i]);
 		}
 		r_mono.held_count--;
 	}
@@ -49,21 +50,21 @@ bool is_playing_last(const SynthVoicePool &p_pool) {
 // The pitch of the last note as heard now, a glide under way included.
 float heard_pitch(const SynthVoicePool &p_pool) {
 	const MonoState &mono = p_pool.mono;
-	const Ref<AudioStreamGeneratorEngine> engine = p_pool.get_voice(mono.voice)->get_engine();
+	const AudioStreamGeneratorEngine *engine = p_pool.get_voice(mono.voice)->get_engine_ptr();
 	if (!is_playing_last(p_pool)) {
 		return mono.last_note;
 	}
 	// The note from its context: note_on() on it again changes it.
-	return mono.sounding->get_note() + (engine.is_valid() ? engine->get_glide_offset() : 0.0f);
+	return mono.sounding->get_note() + (engine != nullptr ? engine->get_glide_offset() : 0.0f);
 }
 
 // The voice has p_context now: slides to its note from p_from, if it is to.
 void start_glide(SynthVoicePool &r_pool, int p_voice, const Ref<SynthNoteContext> &p_context, float p_from, bool p_overlapped) {
 	MonoState &mono = r_pool.mono;
 	const SynthVoice *voice = r_pool.get_voice(p_voice).ptr();
-	const Ref<AudioStreamGeneratorEngine> engine = voice->get_engine();
+	AudioStreamGeneratorEngine *engine = voice->get_engine_ptr();
 	const float note = p_context->get_note();
-	if (engine.is_valid() && engine->can_glide()) {
+	if (engine != nullptr && engine->can_glide()) {
 		const bool glides = mono.has_last && (p_overlapped || r_pool.get_glide_always());
 		engine->set_glide(glides ? p_from - note : 0.0f, voice->get_glide_time(r_pool.get_glide_time()));
 		p_context->set_glide_offset(engine->get_glide_offset());
@@ -97,7 +98,7 @@ void SynthAudioStreamPlayback::wait_for_note(const Ref<SynthVoicePool> &p_pool, 
 			mono.waiting[0].context->drop();
 		}
 		for (int i = 1; i < mono.waiting_count; i++) {
-			mono.waiting[i - 1] = mono.waiting[i];
+			std::swap(mono.waiting[i - 1], mono.waiting[i]);
 		}
 		mono.waiting_count--;
 	}
@@ -113,7 +114,7 @@ void SynthAudioStreamPlayback::update_mono() {
 		// A pool with nothing to wait for or go back to needs no looking after.
 		if (!tracked_pools[i]->mono.is_idle()) {
 			if (kept != i) {
-				tracked_pools[kept] = tracked_pools[i];
+				std::swap(tracked_pools[kept], tracked_pools[i]);
 			}
 			kept++;
 		}
@@ -146,7 +147,7 @@ void SynthAudioStreamPlayback::update_pool(const Ref<SynthVoicePool> &p_pool) {
 	for (int i = 0; i < mono.held_count; i++) {
 		if (mono.held[i]->get_is_note_on()) {
 			if (held != i) {
-				mono.held[held] = mono.held[i];
+				std::swap(mono.held[held], mono.held[i]);
 			}
 			held++;
 		} else {
@@ -161,11 +162,11 @@ void SynthAudioStreamPlayback::update_pool(const Ref<SynthVoicePool> &p_pool) {
 	// Notes that have started since.
 	int waiting = 0;
 	for (int i = 0; i < mono.waiting_count; i++) {
-		const Ref<SynthNoteContext> context = mono.waiting[i].context;
+		const Ref<SynthNoteContext> &context = mono.waiting[i].context;
 		const int voice = mono.waiting[i].voice;
 		if (context->is_note_ready()) {
 			if (waiting != i) {
-				mono.waiting[waiting] = mono.waiting[i];
+				std::swap(mono.waiting[waiting], mono.waiting[i]); // \p context moves too
 			}
 			waiting++;
 		} else if (voice >= 0) {
@@ -192,8 +193,8 @@ void SynthAudioStreamPlayback::update_pool(const Ref<SynthVoicePool> &p_pool) {
 
 	// The sounding note was released: back to the last one still held.
 	if (mono.held_count > 0 && is_playing_last(**p_pool) && !mono.sounding->get_is_note_on()) {
-		const Ref<SynthNoteContext> back = mono.held[--mono.held_count];
-		mono.held[mono.held_count].unref();
+		Ref<SynthNoteContext> back;
+		std::swap(back, mono.held[--mono.held_count]); // Moved, not counted
 		mono_return(p_pool, back);
 	}
 }
@@ -218,8 +219,8 @@ void SynthAudioStreamPlayback::mono_note(const Ref<SynthVoicePool> &p_pool, cons
 		return;
 	}
 	const float from = mono.has_last ? heard_pitch(**p_pool) : 0.0f;
-	const Ref<AudioStreamGeneratorEngine> engine = voice->get_engine();
-	const bool legato = holding && p_pool->get_voice_mode() == SynthConfiguration::VOICE_LEGATO && engine.is_valid() && engine->can_take_over();
+	const AudioStreamGeneratorEngine *engine = voice->get_engine_ptr();
+	const bool legato = holding && p_pool->get_voice_mode() == SynthConfiguration::VOICE_LEGATO && engine != nullptr && engine->can_take_over();
 	if (legato) {
 		p_context->continue_from(**previous);
 		// The loudness must not jump.
@@ -249,8 +250,8 @@ void SynthAudioStreamPlayback::mono_return(const Ref<SynthVoicePool> &p_pool, co
 	const Ref<SynthVoice> &voice = p_pool->get_voice(mono.voice);
 	const Ref<SynthNoteContext> previous = mono.sounding;
 	const float from = heard_pitch(**p_pool);
-	const Ref<AudioStreamGeneratorEngine> engine = voice->get_engine();
-	if (p_pool->get_voice_mode() == SynthConfiguration::VOICE_LEGATO && engine.is_valid() && engine->can_take_over()) {
+	const AudioStreamGeneratorEngine *engine = voice->get_engine_ptr();
+	if (p_pool->get_voice_mode() == SynthConfiguration::VOICE_LEGATO && engine != nullptr && engine->can_take_over()) {
 		p_context->continue_from(*previous.ptr());
 		p_context->set_velocity(previous->get_velocity());
 		voice->takeover(p_context);

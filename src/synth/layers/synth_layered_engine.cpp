@@ -93,7 +93,7 @@ void SynthLayeredEngine::choke(uint32_t p_groups) {
 		part.choke_left = choke_length;
 		// Before the piece's effects, where it has any, so that they ring out.
 		if (part.engine->has_effects()) {
-			part.engine->get_effect_chain()->fade_input_out(choke_length);
+			part.engine->get_effect_chain_ptr()->fade_input_out(choke_length);
 		}
 	}
 }

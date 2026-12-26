@@ -1,4 +1,5 @@
 #include "synth_speaker.h"
+#include "rt_check.h"
 #include <algorithm>
 #include <mutex>
 #include <vector>
@@ -132,6 +133,7 @@ SynthSpeakerPlayback::~SynthSpeakerPlayback() {
 // Nothing here may step: what was heard last (State::last) falls to silence over
 // a block whenever the blocks stop or change, and new ones fade in from silence.
 int SynthSpeakerPlayback::_mix(AudioFrame *p_buffer, float p_rate_scale, int p_frames) {
+	const ScopedRealtime realtime;
 	silence(p_buffer, p_frames);
 	if (stream.is_null() || retired.load()) {
 		return p_frames;
@@ -223,6 +225,7 @@ double SynthDriverPlayback::_get_playback_position() const {
 }
 
 int SynthDriverPlayback::_mix(AudioFrame *p_buffer, float p_rate_scale, int p_frames) {
+	const ScopedRealtime realtime;
 	if (source.is_null() || !source->render_as_driver(number, p_buffer, p_rate_scale, p_frames)) {
 		silence(p_buffer, p_frames);
 	}

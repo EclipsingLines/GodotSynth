@@ -5,6 +5,7 @@
 #include "engine_factory.h"
 #include "output_stage.h"
 #include "output_stage_report.h"
+#include "rt_check.h"
 #include "synth_configuration.h"
 #include <algorithm>
 #include <cmath>
@@ -12,6 +13,7 @@
 #include <godot_cpp/variant/packed_vector2_array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 #include <vector>
+#include <utility>
 
 namespace godot {
 
@@ -560,8 +562,8 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 			for (int i = 0; i < active_voice_count; i++) {
 				if (active_voices[i].is_valid()) {
 					// Not get_context(): that resets the context for a new note.
-					Ref<SynthNoteContext> voice_context = active_voices[i]->get_current_context();
-					if (voice_context.is_valid()) {
+					SynthNoteContext *voice_context = active_voices[i]->get_context_ptr();
+					if (voice_context != nullptr) {
 						voice_context->release_now(voice_context->get_absolute_time());
 					}
 				}
@@ -683,8 +685,8 @@ void SynthAudioStreamPlayback::silence(uint32_t p_serial) {
 	drop_tracked(); // Held and waiting mono notes
 	while (active_voice_count > 0) {
 		SynthVoice *voice = active_voices[active_voice_count - 1].ptr();
-		const Ref<AudioStreamGeneratorEngine> engine = voice->get_engine();
-		if (engine.is_valid()) {
+		AudioStreamGeneratorEngine *engine = voice->get_engine_ptr();
+		if (engine != nullptr) {
 			engine->reset_realtime(); // Its effects too
 			engine->forget_output(); // And what fades of a stolen note
 		}
@@ -804,14 +806,17 @@ void SynthAudioStreamPlayback::process_events(int64_t p_block_start) {
 		// Stable insertion: equal frames keep their push order.
 		int i = pending_count;
 		while (i > 0 && pending_events[i - 1].frame > frame) {
-			pending_events[i] = pending_events[i - 1];
 			i--;
 		}
-		pending_events[i] = event;
-		pending_events[i].frame = frame;
+		// The empty slot at the end takes the event and moves down to its place.
+		// std::swap moves the references: none is counted, so none takes a lock.
+		event.frame = frame;
+		std::swap(pending_events[pending_count], event);
+		for (int j = pending_count; j > i; j--) {
+			std::swap(pending_events[j], pending_events[j - 1]);
+		}
 		pending_count++;
 
-		clear_event(event);
 		read++;
 		event_read_index.store(read, std::memory_order_release);
 	}
@@ -832,11 +837,11 @@ void SynthAudioStreamPlayback::apply_pending_until(int64_t p_frame) {
 		apply_event(pending_events[i]);
 	}
 
-	for (int i = 0; i < pending_count - n; i++) {
-		pending_events[i] = pending_events[i + n];
-	}
-	for (int i = pending_count - n; i < pending_count; i++) {
+	for (int i = 0; i < n; i++) {
 		clear_event(pending_events[i]);
+	}
+	for (int i = 0; i < pending_count - n; i++) {
+		std::swap(pending_events[i], pending_events[i + n]);
 	}
 	pending_count -= n;
 	pending_count_published.store(pending_count, std::memory_order_release);
@@ -952,10 +957,10 @@ void SynthAudioStreamPlayback::start_voice(const Ref<SynthVoice> &p_voice, const
 			mixed_at = i;
 		}
 	}
-	if (mixed_at < 0 && p_voice->get_engine().is_valid()) {
+	if (mixed_at < 0 && p_voice->get_engine_ptr() != nullptr) {
 		// Its last sound ended some time ago, maybe in a playback that stop() or
 		// restart_stream() ended: there is nothing left to fade out.
-		p_voice->get_engine()->forget_output();
+		p_voice->get_engine_ptr()->forget_output();
 	}
 
 	p_voice->start(p_context, p_keep_previous);
@@ -963,13 +968,15 @@ void SynthAudioStreamPlayback::start_voice(const Ref<SynthVoice> &p_voice, const
 	if (mixed_at >= 0) {
 		// Never add it twice, or it would be processed twice per block. Moved to
 		// the end, it counts as the newest voice.
-		remove_active_voice_at(mixed_at);
+		move_voice_to_end(mixed_at);
+		voices_published.store(active_voice_count, std::memory_order_relaxed);
+		return;
 	}
 
 	if (active_voice_count >= MAX_ACTIVE_VOICES) {
 		// Out of mix slots (several pools at once): drop the oldest voice.
-		const Ref<SynthNoteContext> context = active_voices[0]->get_current_context();
-		if (context.is_valid()) {
+		SynthNoteContext *context = active_voices[0]->get_context_ptr();
+		if (context != nullptr) {
 			context->drop();
 		}
 		active_voices[0]->reset();
@@ -980,10 +987,14 @@ void SynthAudioStreamPlayback::start_voice(const Ref<SynthVoice> &p_voice, const
 	voices_published.store(active_voice_count, std::memory_order_relaxed);
 }
 
-void SynthAudioStreamPlayback::remove_active_voice_at(int p_index) {
+void SynthAudioStreamPlayback::move_voice_to_end(int p_index) {
 	for (int i = p_index; i < active_voice_count - 1; i++) {
-		active_voices[i] = active_voices[i + 1];
+		std::swap(active_voices[i], active_voices[i + 1]);
 	}
+}
+
+void SynthAudioStreamPlayback::remove_active_voice_at(int p_index) {
+	move_voice_to_end(p_index);
 	active_voice_count--;
 	active_voices[active_voice_count].unref();
 	voices_published.store(active_voice_count, std::memory_order_relaxed);
@@ -1052,6 +1063,7 @@ void SynthAudioStreamPlayback::follow(AudioFrame *p_buffer, int p_frames) {
 }
 
 void SynthAudioStreamPlayback::render(AudioFrame *p_buffer, float p_rate_scale, int p_frames) {
+	const ScopedRealtime realtime;
 	// The thread belongs to Godot: restored on every exit.
 	const ScopedDenormalGuard denormal_guard;
 	const bool timed = !offline.load(std::memory_order_relaxed);
@@ -1213,10 +1225,7 @@ void SynthAudioStreamPlayback::begin_limit(float p_limit) {
 		} else if (voice->waited) {
 			voice->waited = false;
 			voice->set_order(SynthVoicePool::next_order()); // For choose() too
-			const Ref<SynthVoice> moved = active_voices[i];
-			remove_active_voice_at(i);
-			active_voices[active_voice_count++] = moved;
-			voices_published.store(active_voice_count, std::memory_order_relaxed);
+			move_voice_to_end(i);
 			count--;
 		} else {
 			i++;
@@ -1332,8 +1341,8 @@ void SynthAudioStreamPlayback::shed_voice(int p_index) {
 		pan.mix_sides(voice_buffer, right, shed_left, shed_right, length);
 	}
 
-	const Ref<AudioStreamGeneratorEngine> engine = voice->get_engine();
-	if (engine.is_valid()) {
+	AudioStreamGeneratorEngine *engine = voice->get_engine_ptr();
+	if (engine != nullptr) {
 		engine->reset_realtime(); // Or its echoes come back with the next note
 		engine->forget_output();
 	}
