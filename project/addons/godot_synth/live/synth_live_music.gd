@@ -189,35 +189,13 @@ static func _live(player: CuePlayer, described: Dictionary) -> Dictionary:
 	var conductor := player.conductor
 	var out := {"playing": player.is_playing(), "paused": not player.can_process(),
 			"position": player.get_heard_cycle(), "tempo": player.get_tempo(),
-			"state": "", "section": "", "pending": "", "due": -1.0, "key": player.get_key()}
+			"state": "", "section": "", "pending": "", "due": -1.0, "entry": -1.0, "key": player.get_key()}
 	var values: Array = []
 	for param: Array in described["params"]:
 		values.append(player.get_param(param[0]))
 	out["values"] = values
-	if not player.is_playing():
-		return out
-	var heard: float = out["position"]
-	var span := conductor.heard_span(heard)
-	if span.is_empty():
-		out["state"] = player.get_state()
-		out["section"] = player.get_section()
-		out["pending"] = player.get_pending_state()
-		out["due"] = conductor.get_pending_cycle()
-		return out
-	var ahead := conductor.heard_switch(heard)
-	out["state"] = span["state"]
-	out["section"] = "body"
-	if ahead["outro"]:
-		out["section"] = "outro"
-	elif heard < float(span["origin"]) and float(span["intro_from"]) < float(span["origin"]):
-		out["section"] = "intro"
-	var pending := conductor.get_pending_state()
-	# A switch that is scheduled already, and not heard yet.
-	if pending.is_empty() and not span["last"]:
-		pending = conductor.get_state()
-	out["pending"] = pending
-	if not pending.is_empty():
-		out["due"] = ahead["due"]
+	if player.is_playing():
+		out.merge(player._heard_state(), true)
 	return out
 
 

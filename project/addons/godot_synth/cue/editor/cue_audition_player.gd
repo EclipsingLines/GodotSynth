@@ -114,6 +114,17 @@ func get_pending_state() -> String:
 	return player.get_pending_state() if is_active() else ""
 
 
+## What is heard now: {state, pending, bars}, bars being those until the waiting state is heard,
+## an outro before it included, -1 without one. {} while nothing plays.
+func get_heard() -> Dictionary:
+	if not is_active():
+		return {}
+	var heard := player._heard_state()
+	var entry: float = heard["entry"]
+	return {"state": heard["state"], "pending": heard["pending"],
+			"bars": -1.0 if entry < 0.0 else maxf(0.0, entry - player.get_heard_cycle())}
+
+
 func set_state(state: String) -> void:
 	if is_active():
 		player.set_state(state)

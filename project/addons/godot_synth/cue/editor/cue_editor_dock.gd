@@ -8,6 +8,7 @@ const AuditionScript = preload("res://addons/godot_synth/cue/editor/cue_audition
 const AuditionPlayerScript = preload("res://addons/godot_synth/cue/editor/cue_audition_player.gd")
 const TimelineScript = preload("res://addons/godot_synth/cue/editor/timeline/cue_timeline_panel.gd")
 const MixScript = preload("res://addons/godot_synth/cue/editor/cue_mix_panel.gd")
+const MapScript = preload("res://addons/godot_synth/cue/editor/map/cue_map_panel.gd")
 const GameScript = preload("res://addons/godot_synth/live/synth_live_music_view.gd")
 
 ## Where the playback volume is kept, in the editor's settings for this project.
@@ -28,6 +29,9 @@ var audition: AuditionScript
 var timeline: TimelineScript
 var timeline_button: Button
 var mix: MixScript
+## The cue's states and the ways between them, beside the text.
+var map: MapScript
+var map_button: Button
 ## What the music of the running game does. The plugin gives it the debugger link.
 var game: GameScript
 var game_button: Button
@@ -54,6 +58,9 @@ func _init(cue_check: RefCounted = null, audition_player: AuditionPlayerScript =
 	game = GameScript.new()
 	game_button = panel.set_alternate("Game", game)
 	game_button.tooltip_text = "See and steer the music of the game that runs, in place of the text."
+	map = MapScript.new(panel, audition, game)
+	map_button = panel.set_beside("Map", map)
+	map_button.tooltip_text = "Draw the cue's states and the ways between them, next to the text."
 	mix.line_requested.connect(func() -> void:
 		timeline_button.button_pressed = false
 		game_button.button_pressed = false)
@@ -95,6 +102,7 @@ func disconnect_editor() -> void:
 	fs.resources_reload.disconnect(_on_resources_reload)
 	EditorInterface.get_editor_settings().settings_changed.disconnect(_apply_editor_style)
 	_connected = false
+	map.shutdown()
 	mix.shutdown()
 	timeline.shutdown()
 	panel.shutdown()
