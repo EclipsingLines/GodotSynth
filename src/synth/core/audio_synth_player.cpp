@@ -62,6 +62,9 @@ void AudioSynthPlayer::_bind_methods() {
 
 	_bind_tempo_methods();
 
+	ClassDB::bind_method(D_METHOD("set_tuning", "tuning"), &AudioSynthPlayer::set_tuning);
+	ClassDB::bind_method(D_METHOD("get_tuning"), &AudioSynthPlayer::get_tuning);
+
 	// Add polyphony property
 	ClassDB::bind_method(D_METHOD("set_polyphony", "polyphony"), &AudioSynthPlayer::set_polyphony);
 	ClassDB::bind_method(D_METHOD("get_polyphony"), &AudioSynthPlayer::get_polyphony);
@@ -94,6 +97,7 @@ void AudioSynthPlayer::_bind_methods() {
 	BIND_ENUM_CONSTANT(BAND_HIGH);
 
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "configuration", PROPERTY_HINT_RESOURCE_TYPE, "SynthConfiguration"), "set_configuration", "get_configuration");
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "tuning", PROPERTY_HINT_RESOURCE_TYPE, "SynthTuning"), "set_tuning", "get_tuning");
 
 	_bind_host_methods();
 }
@@ -269,6 +273,7 @@ void AudioSynthPlayer::acquire_playback() {
 			playback->set_load_shedding(load_shedding);
 			sync_meter();
 			// A new playback starts without a master chain or output settings.
+			playback->set_tuning_slot(tuning_slot);
 			sync_master_chain();
 			sync_output_stage();
 			// Beat 0 is frame 0 of a new playback.
@@ -623,10 +628,17 @@ int AudioSynthPlayer::get_free_event_slots() const {
 	return playback.is_valid() ? playback->get_free_event_slots() : SynthAudioStreamPlayback::EVENT_QUEUE_SIZE - SynthAudioStreamPlayback::RELEASE_RESERVE;
 }
 
-Ref<SynthNoteContext> AudioSynthPlayer::schedule_note(int p_note, float p_velocity, int64_t p_on_frame, int64_t p_off_frame, const Dictionary &p_controls) {
+float AudioSynthPlayer::tuned_note(float p_note) const {
+	if (configuration.is_null() || !configuration->uses_tuning()) {
+		return p_note;
+	}
+	return tuning_slot->apply(p_note);
+}
+
+Ref<SynthNoteContext> AudioSynthPlayer::schedule_note(float p_note, float p_velocity, int64_t p_on_frame, int64_t p_off_frame, const Dictionary &p_controls) {
 	ERR_FAIL_COND_V_MSG(p_on_frame < 0, Ref<SynthNoteContext>(), "AudioSynthPlayer: on_frame must be >= 0.");
 	ERR_FAIL_COND_V_MSG(p_off_frame >= 0 && p_off_frame < p_on_frame, Ref<SynthNoteContext>(), "AudioSynthPlayer: off_frame must be >= on_frame, or -1 for no note-off.");
-	if (OutputStage::reject_non_finite(p_velocity, "velocity")) {
+	if (OutputStage::reject_non_finite(p_note, "note") || OutputStage::reject_non_finite(p_velocity, "velocity")) {
 		return Ref<SynthNoteContext>();
 	}
 
@@ -740,7 +752,7 @@ Ref<SynthNoteContext> AudioSynthPlayer::schedule_note(int p_note, float p_veloci
 	SynthNoteEvent on_event;
 	on_event.type = SynthNoteEvent::NOTE_ON;
 	on_event.context = context;
-	on_event.note = p_note;
+	on_event.note = tuned_note(p_note);
 	on_event.velocity = p_velocity;
 	on_event.frame = p_on_frame;
 	events.push_back(on_event);
@@ -958,7 +970,7 @@ void AudioSynthPlayer::play_note_on_context(const Ref<SynthNoteContext> &p_conte
 	if (OutputStage::reject_non_finite(p_note, "note") || OutputStage::reject_non_finite(p_velocity, "velocity")) {
 		return;
 	}
-	queue_context_event(p_context, SynthNoteEvent::NOTE_ON, p_note, p_velocity);
+	queue_context_event(p_context, SynthNoteEvent::NOTE_ON, tuned_note(p_note), p_velocity);
 }
 
 void AudioSynthPlayer::play_note_off_context(const Ref<SynthNoteContext> &p_context) {

@@ -4,6 +4,7 @@
 #include "modulated_parameter.h"
 #include "synth_audio_stream_playback.h"
 #include "synth_configuration.h"
+#include "synth_tuning.h"
 #include "synth_voice.h"
 #include <cstdint>
 #include <godot_cpp/classes/ref_counted.hpp>
@@ -35,6 +36,8 @@ private:
 		Ref<SynthVoicePool> pool;
 		std::vector<SynthNoteEvent> queue; // events not yet handed to the playback
 		std::shared_ptr<SynthMacroBlock> macros;
+		Ref<SynthTuning> tuning; // Null: equal temperament
+		bool uses_tuning = true; // False for a drum sound
 		int64_t next_voice_id = 1; // Per track, as every player counts its own
 		size_t queue_head = 0; // queue[0..queue_head) were already pushed
 	};
@@ -60,6 +63,8 @@ protected:
 public:
 	bool init(int p_sample_rate);
 	int add_track(const Ref<SynthConfiguration> &p_config, int p_polyphony = 16, int p_steal_policy = SynthVoicePool::STEAL_QUIETEST);
+	// The track's tuning for the notes scheduled from now on, as AudioSynthPlayer.tuning.
+	bool set_track_tuning(int p_track, const Ref<SynthTuning> &p_tuning);
 	bool schedule_note(int p_track, float p_note, float p_velocity, int64_t p_on_frame, int64_t p_off_frame, const Dictionary &p_controls = Dictionary());
 	bool schedule_parameter(int p_track, const String &p_name, float p_value, int64_t p_frame);
 	bool schedule_parameter_ramp(int p_track, const String &p_name, float p_value, int64_t p_frame, int64_t p_ramp_frames);

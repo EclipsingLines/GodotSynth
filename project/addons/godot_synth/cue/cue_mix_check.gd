@@ -636,6 +636,9 @@ class _Check:
 		if not mixer.init(sample_rate):
 			return null
 		mixer.add_track(config, catalog.polyphony(instrument))
+		var tuning: SynthTuning = compiled.get("tuning")
+		if tuning != null and catalog.role(instrument) != CueTuning.UNTUNED_ROLE:
+			mixer.set_track_tuning(0, tuning)
 		var sink := OfflineSinkScript.new(mixer)
 		sink.register_track(group, instrument, 0)
 		var beats := float(compiled["tempo"]["beats"])

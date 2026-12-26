@@ -13,6 +13,7 @@
 #include "synth_parameter_ramps.h"
 #include "synth_voice.h"
 #include "synth_voice_pool.h"
+#include "synth_tuning.h"
 #include <atomic>
 #include <godot_cpp/classes/audio_stream_generator.hpp>
 #include <godot_cpp/classes/audio_stream_playback.hpp>
@@ -141,6 +142,7 @@ public:
 	static Totals get_totals();
 
 private:
+	std::shared_ptr<SynthTuningSlot> tuning_slot;
 	Ref<AudioStreamGenerator> generator;
 
 	// Voices currently being mixed. Owned by the audio thread only: the main
@@ -451,6 +453,10 @@ public:
 	bool is_own_silent() const { return own_silent.load(); }
 	int get_block_frames() const { return block_frames; }
 	uint64_t get_block_serial() const { return block_serial; }
+
+	// The player's tuning, for queue_note() and queue_note_at(). Main thread.
+	void set_tuning_slot(const std::shared_ptr<SynthTuningSlot> &p_slot) { tuning_slot = p_slot; }
+	float tuned_note(const Ref<SynthConfiguration> &p_config, float p_note) const;
 
 	// Mixes p_frames on the calling thread. Only for a playback that is NOT registered with
 	// the AudioServer (one made with SynthAudioStreamPlayback.new()): it calls _mix directly.

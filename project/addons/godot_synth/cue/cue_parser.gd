@@ -94,7 +94,7 @@ class _Parser:
 		return program
 
 	func _parse_statement() -> Variant:
-		var keyword := _match_word(["tempo", "seed", "let", "param", "transition", "stinger", "bind", "state", "key", "chords", "when", "after", "duck"])
+		var keyword := _match_word(["tempo", "seed", "let", "param", "transition", "stinger", "bind", "state", "key", "chords", "when", "after", "duck", "tuning"])
 		if keyword == "":
 			# A layer header at column 0: the likeliest way to get here with these letters.
 			if not error.is_empty() and text.substr(pos, 6) == "layer ":
@@ -133,6 +133,8 @@ class _Parser:
 				return _parse_after(keyword_pos)
 			"duck":
 				return _parse_duck(keyword_pos)
+			"tuning":
+				return _parse_tuning(keyword_pos)
 		return null
 
 	# key ROOT:MODE, without quotes. Whether it names a scale is CueValidator's to say.
@@ -155,6 +157,46 @@ class _Parser:
 		if not error.is_empty():
 			return null
 		return _make_node("key", keyword_pos, {"text": value, "text_col": _col_at(start)})
+
+	# tuning NAME [STEPS] [ROOT], or tuning "path". What the words mean is CueValidator's to say.
+	func _parse_tuning(keyword_pos: int) -> Variant:
+		var start := pos
+		var extra := {"text_col": _col_at(start)}
+		if _peek() == "\"":
+			pos += 1
+			while pos < text.length() and _peek() != "\"" and _peek() != "\n":
+				pos += 1
+			if _peek() != "\"":
+				_fail(pos, "expected a closing quote")
+				return null
+			extra["path"] = text.substr(start + 1, pos - start - 1)
+			pos += 1
+		else:
+			if not _is_letter(_peek()):
+				_fail(pos, "expected a tuning, as in tuning just C or tuning \"res://slendro.tres\"")
+				return null
+			while _is_letter(_peek()):
+				pos += 1
+			extra["kind"] = text.substr(start, pos - start)
+			var after := pos
+			if _sp() > 0 and _is_digit(_peek()):
+				var digits := pos
+				while _is_digit(_peek()):
+					pos += 1
+				extra["steps"] = text.substr(digits, mini(pos - digits, 9)).to_int()
+				after = pos
+			pos = after
+			if _sp() > 0 and _is_letter(_peek()):
+				var root := pos
+				while _is_letter(_peek()) or _is_digit(_peek()) or _peek() == "#":
+					pos += 1
+				extra["root"] = text.substr(root, pos - root)
+				after = pos
+			pos = after
+		_end_of_line()
+		if not error.is_empty():
+			return null
+		return _make_node("tuning", keyword_pos, extra)
 
 	func _parse_chords(keyword_pos: int) -> Variant:
 		if _peek() != "\"":

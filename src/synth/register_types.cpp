@@ -22,6 +22,7 @@
 #include "core/synth_offline_mixer.h"
 #include "core/synth_offline_renderer.h"
 #include "core/synth_speaker.h"
+#include "core/synth_tuning.h"
 #include "core/synth_voice.h"
 #include "core/synth_voice_pool.h"
 #include "core/wave_helper_cache.h"
@@ -141,6 +142,7 @@ void register_core_classes() {
 	GDREGISTER_ABSTRACT_CLASS(ConfigurationPrototype);
 	GDREGISTER_ABSTRACT_CLASS(SynthPreset);
 	GDREGISTER_CLASS(SynthMacro);
+	GDREGISTER_CLASS(SynthTuning);
 	GDREGISTER_ABSTRACT_CLASS(SynthConfiguration);
 	GDREGISTER_CLASS(SynthAudioStream);
 	GDREGISTER_CLASS(SynthAudioStreamPlayback);

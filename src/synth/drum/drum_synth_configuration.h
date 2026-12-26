@@ -25,6 +25,7 @@ protected:
 	static void _bind_methods();
 
 public:
+	bool uses_tuning() const override { return false; }
 	SynthDrumConfiguration();
 	virtual ~SynthDrumConfiguration();
 
