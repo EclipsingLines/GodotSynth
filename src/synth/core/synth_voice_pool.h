@@ -128,15 +128,6 @@ public:
 	const Ref<SynthVoice> &get_voice(int p_index) const { return voices[p_index]; }
 
 	void set_steal_policy(int p_policy) { policy.store(p_policy, std::memory_order_relaxed); }
-	bool is_dropping_new() const { return policy.load(std::memory_order_relaxed) == STEAL_DROP_NEW; }
-	bool has_free_voice() const {
-		for (const Ref<SynthVoice> &voice : voices) {
-			if (!voice->is_active()) {
-				return true;
-			}
-		}
-		return false;
-	}
 
 	// The values of SynthConfiguration's voice_mode, glide_time and glide_mode.
 	void set_voice_settings(int p_mode, float p_glide_time, int p_glide_mode) {

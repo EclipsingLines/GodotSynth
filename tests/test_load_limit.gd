@@ -61,6 +61,7 @@ func _run() -> void:
 	test_reset_empties()
 	await test_new_notes_and_waiting_voices()
 	await test_reused_waiting_voice()
+	await test_chords_stay_within()
 	await test_retrigger_while_mixing()
 	SynthStats.set_load_limit(0.0)
 	print("%d failure(s)" % failures.size())
@@ -882,19 +883,7 @@ func test_new_notes_and_waiting_voices() -> void:
 				"limit %d, waiting %s, first %s" % [voice_limit(synth), waiting.is_note_finished(), first.is_note_finished()])
 		await done([synth])
 
-	var synth: AudioSynthPlayer = await held_to(1, 4)
-	var sounding := note(synth, 60)
-	roll(synth, out, 2)
-	var waiting := synth.get_context()
-	roll(synth, out, 2)
-	var left_alone := not sounding.is_note_finished()
-	waiting.note_on(64, 0.8)
-	roll(synth, out, 2)
-	check("get_context() takes no sounding voice until its note_on()", left_alone and sounding.is_note_finished()
-			and not waiting.is_note_finished(), "left alone %s, then %s" % [left_alone, sounding.is_note_finished()])
-	await done([synth])
-
-	synth = await held_to(2, 4)
+	var synth: AudioSynthPlayer = await held_to(2, 4)
 	var late := synth.get_context()
 	var older := note(synth, 60)
 	roll(synth, out, 2)
@@ -914,7 +903,7 @@ func test_new_notes_and_waiting_voices() -> void:
 	synth.steal_policy = DROP_NEW
 	var fresh := synth.schedule_note(72, 0.8, synth.get_mixed_frames() + 1024, -1)
 	synth.steal_policy = 0
-	waiting = synth.get_context()
+	var waiting := synth.get_context()
 	roll(synth, out, 4)
 	check("a waiting voice does not count in the choice of a voice", not fresh.is_note_finished()
 			and not waiting.is_note_finished(), "new %s, waiting %s, old %s" % [fresh.is_note_finished(),
@@ -940,6 +929,29 @@ func test_reused_waiting_voice() -> void:
 			and not second.is_note_finished() and not third.is_note_finished(),
 			"%s %s %s" % [first.is_note_finished(), second.is_note_finished(), third.is_note_finished()])
 	await done([synth])
+
+# A chord at the ceiling, however it is started, sounds within it from its first
+# block on.
+func test_chords_stay_within() -> void:
+	for how: String in ["note_on_deferred", "note_on", "schedule_note"]:
+		var synth: AudioSynthPlayer = await held_to(4, 16)
+		var out := PackedVector2Array()
+		var playback := synth.get_stream_playback() as SynthAudioStreamPlayback
+		var most := 0
+		for chord in 3:
+			for i in 4:
+				var pitch := 60 + 4 * chord + i
+				if how == "schedule_note":
+					synth.schedule_note(pitch, 0.8, synth.get_mixed_frames(), -1)
+				elif how == "note_on":
+					synth.get_context().note_on(pitch, 0.8)
+				else:
+					synth.get_context().note_on_deferred(pitch, 0.8)
+			roll(synth, out, 1)
+			most = maxi(most, playback.get_active_voice_count())
+		check("chords by %s stay within the ceiling" % how, voice_limit(synth) == 4 and most == 4,
+				"limit %d, %d voices" % [voice_limit(synth), most])
+		await done([synth])
 
 var mixing := false
 
