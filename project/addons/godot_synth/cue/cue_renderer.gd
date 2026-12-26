@@ -242,11 +242,13 @@ static func validate_scenario(scenario: Dictionary, compiled: Dictionary) -> Dic
 ## [param options]: {"stems": true} adds the result key "stems", {instrument: PackedVector2Array}: what
 ## each instrument adds to "frames" (its states and layers together), all of the same length. Their
 ## sum is "frames" up to float rounding. An instrument that never sounds is all zeros.
+## {"sources": true} adds the result key "sources", an Array of {frame, track, pitch, from}: where in
+## the text each note of "events" comes from (CueHap.from), for the notes that come from a string.
 static func render(source: String, scenario: Dictionary, catalog: CueCatalog, cancelled := Callable(), options := {}) -> Dictionary:
 	var seed_value: Variant = null
 	if scenario.get("from") is Dictionary:
 		seed_value = ResumeScript.seed_of(scenario["from"])
-	var loaded := _load(source, catalog, seed_value)
+	var loaded := _load(source, catalog, seed_value, options.get("sources", false))
 	var diagnostics: Array = loaded["diagnostics"]
 	if not loaded["ok"]:
 		return _failure(diagnostics)
@@ -306,6 +308,7 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog, ca
 	var conductor := ConductorScript.new(compiled, catalog, fanout, transport.cycle_to_frame, scan)
 	conductor.log_limit = 0   # the sections and the report need the whole log
 	conductor.file_bpm = file_bpm
+	var sources: Array[Dictionary] = []
 	var changes: bool = conductor.has_tempo_changes()
 	if changes:
 		conductor.set_cps_at = transport.set_cps_at
@@ -321,6 +324,8 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog, ca
 		conductor.start()
 	else:
 		conductor.start_at(from)
+	if options.get("sources", false):
+		conductor.scheduler.on_window = _keep_sources.bind(sources, catalog, transport.cycle_to_frame)   # start() made the scheduler
 
 	var n_windows: int = ceili(duration / WINDOW_CYCLES - 1e-9)
 	var next_event: int = 0
@@ -406,10 +411,24 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog, ca
 	}
 	if options.get("stems", false):
 		out["stems"] = stems
+	if options.get("sources", false):
+		out["sources"] = sources
 	return out
 
+# For CueScheduler.on_window: the notes of a window that say where they come from.
+static func _keep_sources(entries: Array[Dictionary], _to_c: float, into: Array[Dictionary], catalog: CueCatalog, cycle_to_frame: Callable) -> void:
+	for entry: Dictionary in entries:
+		var hap: CueHap = entry["hap"]
+		if hap.from == null or not hap.value is Dictionary:
+			continue
+		var instrument := String((hap.value as Dictionary).get("s", ""))
+		if instrument == "" or not catalog.has_instrument(instrument):
+			continue
+		into.append({"frame": int(cycle_to_frame.call(entry["on"])), "track": String(entry["src"]["group"]) + "/" + instrument,
+				"pitch": CueScheduler.pitch_of(catalog, instrument, hap.value), "from": hap.from})
+
 # Parses, validates and compiles. {ok, diagnostics, parsed, compiled}
-static func _load(source: String, catalog: CueCatalog, seed_value: Variant) -> Dictionary:
+static func _load(source: String, catalog: CueCatalog, seed_value: Variant, sources: bool = false) -> Dictionary:
 	var parsed: Dictionary = ParserScript.parse(source)
 	if not bool(parsed.get("ok", false)):
 		return {"ok": false, "diagnostics": parsed.get("diagnostics", [])}
@@ -419,7 +438,7 @@ static func _load(source: String, catalog: CueCatalog, seed_value: Variant) -> D
 	for diagnostic: Dictionary in diagnostics:
 		if String(diagnostic.get("severity", "")) == "error":
 			return {"ok": false, "diagnostics": diagnostics}
-	var compiled: Dictionary = LibScript.compile(parsed["ast"], 0 if seed_value == null else int(seed_value), seed_value != null)
+	var compiled: Dictionary = LibScript.compile(parsed["ast"], 0 if seed_value == null else int(seed_value), seed_value != null, sources)
 	var compile_errors: Array = compiled.get("errors", [])
 	if not compile_errors.is_empty():
 		for error: Dictionary in compile_errors:

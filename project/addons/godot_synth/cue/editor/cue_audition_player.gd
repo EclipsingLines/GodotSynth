@@ -53,6 +53,7 @@ func play(source: String, keep: bool = false) -> Array[Dictionary]:
 	var next := PlayerScript.new()
 	next.lookahead = LOOKAHEAD
 	next.volume_db = _volume_db
+	next._trace_sources = true
 	add_child(next)
 	var diagnostics := next.load_source(source)
 	if not next.is_loaded():
@@ -154,6 +155,11 @@ func get_beats_per_bar() -> int:
 
 func get_position_cycles() -> float:
 	return player.get_current_cycle() if is_active() else 0.0
+
+
+## The notes heard since the last call, for lighting up their words: see CueMusicClock.take_heard().
+func heard_sources() -> Array[Dictionary]:
+	return player._heard_sources() if is_active() else ([] as Array[Dictionary])
 
 
 func set_volume_db(db: float) -> void:

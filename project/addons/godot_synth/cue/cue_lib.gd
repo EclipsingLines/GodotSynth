@@ -198,7 +198,8 @@ const DUCK_TO := 0.4
 const DUCK_OVER := 0.25
 
 ## `seed` applies when the program has no seed line; with `force_seed` it wins over that line.
-static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false) -> Dictionary:
+## With `sources`, every event says where in the text it comes from (CueHap.from).
+static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false, sources: bool = false) -> Dictionary:
 	var items: Array = program_ast.get("items", [])
 	var seed_value := seed
 	for item: Variant in items:
@@ -239,19 +240,19 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 	var shared_chords: CuePattern = null
 	if file_chords != null:
 		chord_sites += 1
-		shared_chords = _chords(file_chords, seed_value, chord_sites)
+		shared_chords = _chords(file_chords, seed_value, chord_sites, sources)
 	for item: Variant in items:
 		if not (item is Dictionary) or String(item.get("type", "")) != "state":
 			continue
 		if (item as Dictionary).has("chords"):
 			chord_sites += 1
-			chords[String(item.get("name", ""))] = _chords(item["chords"], seed_value, chord_sites)
+			chords[String(item.get("name", ""))] = _chords(item["chords"], seed_value, chord_sites, sources)
 		elif shared_chords != null:
 			chords[String(item.get("name", ""))] = shared_chords
 
 	var ctx := {"seed": seed_value, "site_counter": 0, "lets": {}, "errors": [],
 			"key": file_key, "chords": shared_chords, "stinger": false,
-			"keyed": false, "chorded": false, "keyed_lets": {}}
+			"keyed": false, "chorded": false, "keyed_lets": {}, "sources": sources}
 	var lets: Dictionary = {}
 	var states: Dictionary = {}
 	var named: Dictionary = {}   # state -> Array of its named layers
@@ -440,8 +441,13 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 	}
 
 # Chords take random sites of their own, so that adding them changes nothing else.
-static func _chords(node: Dictionary, seed_value: int, site: int) -> CuePattern:
-	return CueMiniCompiler.compile(node["expr"].get("mini", {}), _numeric_atom, seed_value, site)
+static func _chords(node: Dictionary, seed_value: int, site: int, sources: bool) -> CuePattern:
+	return CueMiniCompiler.compile(node["expr"].get("mini", {}), _numeric_atom, seed_value, site,
+			_text_at(node["expr"], sources))
+
+# Where the text of a string node starts, after its quote; zero where sources are not asked for.
+static func _text_at(node: Dictionary, sources: bool) -> Vector2i:
+	return Vector2i(int(node.get("line", 0)), int(node.get("col", 0)) + 1) if sources else Vector2i.ZERO
 
 static func _layer_stack(lines: Array, ctx: Dictionary) -> CuePattern:
 	var patterns: Array[CuePattern] = []
@@ -493,7 +499,8 @@ static func _eval(node: Variant, ctx: Dictionary) -> Variant:
 			return CuePattern.pure(float(expr.get("value", 0.0)))
 		"string":
 			var site := _next_site(ctx)
-			return CueMiniCompiler.compile(expr.get("mini", {}), _default_atom, int(ctx["seed"]), site)
+			return CueMiniCompiler.compile(expr.get("mini", {}), _default_atom, int(ctx["seed"]), site,
+					_text_at(expr, ctx["sources"]))
 		"name":
 			return _eval_name(expr, ctx)
 		"call":
@@ -665,7 +672,7 @@ static func _string_pattern(node: Variant, ctx: Dictionary, atom_fn: Callable) -
 	if String(expr.get("type", "")) != "string":
 		return _eval_pattern(expr, ctx)
 	var site := _next_site(ctx)
-	return CueMiniCompiler.compile(expr.get("mini", {}), atom_fn, int(ctx["seed"]), site)
+	return CueMiniCompiler.compile(expr.get("mini", {}), atom_fn, int(ctx["seed"]), site, _text_at(expr, ctx["sources"]))
 
 static func _numeric_arg(node: Variant, ctx: Dictionary) -> Variant:
 	if node is Dictionary:
@@ -679,7 +686,8 @@ static func _numeric_arg(node: Variant, ctx: Dictionary) -> Variant:
 				_next_site(ctx)
 				return float(String(atom.get("text", "")))
 			var site := _next_site(ctx)
-			return CueMiniCompiler.compile(expr.get("mini", {}), _numeric_atom, int(ctx["seed"]), site)
+			return CueMiniCompiler.compile(expr.get("mini", {}), _numeric_atom, int(ctx["seed"]), site,
+					_text_at(expr, ctx["sources"]))
 	var value := _eval(node, ctx)
 	if value is CuePattern:
 		return value
@@ -1177,6 +1185,7 @@ static func _chord_apply(recv: CuePattern, progression: CuePattern, key: String,
 				t = h.whole.begin
 			var degree := 0
 			var scale := own_scale
+			var source: Variant = h.from
 			if from == ChordsOf.PLAYING and controls.has("chord"):
 				var found: Array = (controls["chord"] as Callable).call(float(controls["t0"]) + t.to_float())
 				if found.is_empty():
@@ -1190,10 +1199,12 @@ static func _chord_apply(recv: CuePattern, progression: CuePattern, key: String,
 				if hits.is_empty() or not bool(scale.get("ok", false)):
 					continue
 				degree = floori(float(hits[0].value))
+				if hits[0].from != null:
+					source = CueHap.join_from(source, hits[0].from)
 			var d: Dictionary = (h.value as Dictionary).duplicate()
 			d["note"] = chord_note(degree, floori(float(d["n"])), scale, voiced)
 			d.erase("n")
-			out.append(CueHap.new(h.whole, h.part, d))
+			out.append(CueHap.new(h.whole, h.part, d, source))
 		return out
 	var pattern := CuePattern.new(q)
 	pattern.time_only = pure and recv.time_only

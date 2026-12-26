@@ -40,7 +40,7 @@ class Render:
 	func run() -> void:
 		if cancelled:
 			return
-		result = RendererScript.render(source, scenario, catalog, is_cancelled)
+		result = RendererScript.render(source, scenario, catalog, is_cancelled, {"sources": true})
 		if cancelled or not result["ok"]:
 			return
 		model = ModelScript.build(result, instruments)

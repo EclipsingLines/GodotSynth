@@ -12,6 +12,8 @@ const GameScript = preload("res://addons/godot_synth/live/synth_live_music_view.
 
 ## Where the playback volume is kept, in the editor's settings for this project.
 const VOLUME_KEY: Array[String] = ["godot_synth", "cue_volume_db"]
+## And whether the words light up while it plays.
+const LIGHTS_KEY: Array[String] = ["godot_synth", "cue_light_notes"]
 
 const COLOR_SETTINGS: Dictionary = {
 	"text": "text_color", "symbol": "symbol_color", "keyword": "keyword_color",
@@ -47,6 +49,7 @@ func _init(cue_check: RefCounted = null, audition_player: AuditionPlayerScript =
 	timeline = TimelineScript.new(panel, audition)
 	timeline_button = panel.set_alternate("Timeline", timeline)
 	timeline_button.tooltip_text = "Show what the cue plays, hear it and export it, in place of the text."
+	timeline.text_requested.connect(func() -> void: timeline_button.button_pressed = false)
 	mix = MixScript.new(panel)
 	game = GameScript.new()
 	game_button = panel.set_alternate("Game", game)
@@ -75,6 +78,8 @@ func connect_editor() -> void:
 		audition.controls.set_volume_db(settings.get_project_metadata(VOLUME_KEY[0], VOLUME_KEY[1],
 				audition.controls.DEFAULT_VOLUME_DB))
 		audition.controls.volume_committed.connect(_on_volume_committed)
+		audition.set_lights(bool(settings.get_project_metadata(LIGHTS_KEY[0], LIGHTS_KEY[1], true)))
+		audition.lights_committed.connect(_on_lights_committed)
 
 
 ## Disconnects and stops the panel, keeping unsaved text for the next session.
@@ -104,6 +109,10 @@ func _notification(what: int) -> void:
 
 func _on_volume_committed(db: float) -> void:
 	EditorInterface.get_editor_settings().set_project_metadata(VOLUME_KEY[0], VOLUME_KEY[1], db)
+
+
+func _on_lights_committed(on: bool) -> void:
+	EditorInterface.get_editor_settings().set_project_metadata(LIGHTS_KEY[0], LIGHTS_KEY[1], on)
 
 
 func edit(path: String) -> void:

@@ -10,6 +10,8 @@ const ModelScript = preload("res://addons/godot_synth/cue/editor/timeline/cue_ti
 
 ## A click that was not a drag, at a time in cycles.
 signal seek_requested(cycle: float)
+## A double click on a note that says where in the text it comes from (CueHap.from).
+signal source_requested(from: PackedInt32Array)
 ## A click in the empty part of the marker row. `at` is snapped to a beat.
 signal add_requested(at: float, screen_position: Vector2)
 signal move_requested(index: int, at: float)
@@ -527,7 +529,8 @@ func _get_tooltip(at_position: Vector2) -> String:
 	return "%s  %s\nvelocity %.2f\nbar.beat %s\nlength %s beat%s%s" % [found["lane"]["name"],
 			ModelScript.note_name(note["pitch"]), note["velocity"], ModelScript.position_text(note["start"], beats),
 			String.num(long, 2), "" if is_equal_approx(long, 1.0) else "s",
-			"\nnot heard: its layer is off" if note["muted"] else ""]
+			"\nnot heard: its layer is off" if note["muted"] else ""] \
+			+ ("\nDouble-click to show it in the text." if note.has("from") else "")
 
 
 func zoom(factor: float, around_x: float) -> void:
@@ -596,6 +599,12 @@ func _on_button(button: InputEventMouseButton) -> void:
 		_dragging = false
 		_drag_marker = marker
 		_scroll_at_press = scroll
+		if marker < 0 and button.double_click:
+			var found := note_at(button.position)
+			if not found.is_empty() and found["note"].has("from"):
+				_pressing = false
+				source_requested.emit(found["note"]["from"])
+				return
 		if marker >= 0 and button.double_click:
 			_pressing = false
 			edit_requested.emit(marker, button.global_position)
