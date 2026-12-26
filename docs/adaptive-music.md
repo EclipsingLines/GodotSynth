@@ -685,7 +685,7 @@ state combat:
 transition * -> combat on bar
 ```
 
-`n("0")` is the root of the chord, `1` the third, `2` the fifth. The sound effects of [section 9](#9-sound-effects-in-key-and-on-the-beat) with `"snap": "chord"` land on the same chord. See [Playing the chords](cue-language.html#playing-the-chords) for the rules.
+`n("0")` is the root of the chord, `1` the third, `2` the fifth. A chord may have a [colour](cue-language.html#chord-colours), as in `chords "<0 5:maj7 3:sus2 4:dom7>"`: a chord of four notes then has its seventh or sixth at `3`. The sound effects of [section 9](#9-sound-effects-in-key-and-on-the-beat) with `"snap": "chord"` land on the same chord. See [Playing the chords](cue-language.html#playing-the-chords) for the rules.
 
 ## Ducking: music that pumps
 
@@ -1055,7 +1055,7 @@ An unknown option or a value of the wrong type is warned about once and plays no
 - **Key.** The key is the cue's (its `key` line, or that of the state playing), unless the game sets `CuePlayer.key`, which wins while it is not empty. `get_key()` tells which is in effect at the heard position. `snap_note(midi)` gives the nearest note of the key (halfway goes down), and `scale_note(degree, octave)` the note of a degree, also below 0 and above the octave. Without any key, `scale_note` returns -1, which is not a note, and nothing is moved.
 - **Snapping is on by default.** A cue with a `key` moves every `play_quantized` note into it, although the game set nothing: pass `"snap": false` for drums or a fixed pitch.
 - **The key and chord of the note's start.** A note waiting for the next bar gets that bar's chord, and the key of a state whose switch is scheduled by then. A state asked for after the call does not move a note already queued. `"chord"` falls back to the key where there is no chord, and to the note as written where there is no key.
-- **The chord.** `get_chord()` gives the MIDI notes of the chord heard now, root first, in the key's octave: empty while stopped or without one.
+- **The chord.** `get_chord()` gives the MIDI notes of the chord heard now, root first, in the key's octave (three, or two to five for a chord with a [colour](cue-language.html#chord-colours)): empty while stopped or without one.
 - **Not playing.** With the cue stopped or nothing loaded, `"now"` still plays (a menu blip on the title screen) and the grid words return `reason = "not_playing"`, unless `play_if_later` is set: then the sound plays at once and is not lost. While the node is paused nothing plays, not even `"now"`; set `keep_playing_when_paused` for a pause menu that should make sound.
 - **Many at once.** No more notes of an instrument can wait for their grid point than it has voices (`reason = "full"`, counted by `get_dropped_one_shot_count()`), and the same note asked for twice on the same frame plays once. Notes waiting for the grid do not keep a `"now"` note from playing.
 - **First frame.** A grid call in the frame of `play()` schedules the start of the cue right away, so that a long first frame cannot separate the sound from the music. What you call later in that same frame applies from after that start: `set_param` about a quarter of a second in, `set_state`, `stinger` and `set_tempo` at their next quant point or bar line. Call them before the first grid sound to have them from the first note.

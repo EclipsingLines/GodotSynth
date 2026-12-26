@@ -71,9 +71,16 @@ func _initialize() -> void:
 	test_switch_in_a_window()
 	test_resume()
 	test_render()
+	test_colours()
+	test_colour_numbers()
+	test_colour_errors()
+	test_colour_run()
+	test_colour_editor()
+	test_colour_docs()
 	var node := Node.new()
 	node.ready.connect(func() -> void:
 		test_upcoming(node)
+		test_colour_player(node)
 		finish())
 	root.add_child.call_deferred(node)
 
@@ -247,7 +254,7 @@ func own_chord(c: ConductorScript, state: String, cycle: float) -> Array:
 	if haps.is_empty():
 		return []
 	var scale := CueTheory.parse_scale(c.compiled["keys"][state])
-	return [0, 2, 4].map(func(step: int) -> int: return CueTheory.degree_to_midi(int(haps[0].value) + step, scale))
+	return [0, 2, 4].map(func(step: int) -> int: return CueTheory.degree_to_midi(int(haps[0].value[0]) + step, scale))
 
 # Every note of a run through intro, outro, sync, layers, a fill, stingers and a crossfade is the
 # chord's at the cycle it starts on.
@@ -486,3 +493,197 @@ func test_upcoming(at: Node) -> void:
 	check("upcoming notes have the chords to come", got.slice(0, 3) == [50, 58, 50] or got.slice(0, 2) == [58, 50], str(got))
 	cp.stop()
 	cp.free()
+
+# --- chord colours --------------------------------------------------------------------------
+
+# Degree 0 and 4 of D minor, then of C major, note by note.
+const COLOUR_NOTES: Dictionary = {
+	"": [[50, 53, 57], [57, 60, 64], [48, 52, 55], [55, 59, 62]],
+	"7": [[50, 53, 57, 60], [57, 60, 64, 67], [48, 52, 55, 59], [55, 59, 62, 65]],
+	"9": [[50, 53, 57, 60, 64], [57, 60, 64, 67, 70], [48, 52, 55, 59, 62], [55, 59, 62, 65, 69]],
+	"6": [[50, 53, 57, 58], [57, 60, 64, 65], [48, 52, 55, 57], [55, 59, 62, 64]],
+	"sus2": [[50, 52, 57], [57, 58, 64], [48, 50, 55], [55, 57, 62]],
+	"sus4": [[50, 55, 57], [57, 62, 64], [48, 53, 55], [55, 60, 62]],
+	"5": [[50, 57], [57, 64], [48, 55], [55, 62]],
+	"maj": [[50, 54, 57], [57, 61, 64], [48, 52, 55], [55, 59, 62]],
+	"min": [[50, 53, 57], [57, 60, 64], [48, 51, 55], [55, 58, 62]],
+	"dim": [[50, 53, 56], [57, 60, 63], [48, 51, 54], [55, 58, 61]],
+	"aug": [[50, 54, 58], [57, 61, 65], [48, 52, 56], [55, 59, 63]],
+	"dom7": [[50, 54, 57, 60], [57, 61, 64, 67], [48, 52, 55, 58], [55, 59, 62, 65]],
+	"maj7": [[50, 54, 57, 61], [57, 61, 64, 68], [48, 52, 55, 59], [55, 59, 62, 66]],
+	"min7": [[50, 53, 57, 60], [57, 60, 64, 67], [48, 51, 55, 58], [55, 58, 62, 65]],
+}
+
+# The notes of one state whose only line plays the numbers 0 to count - 1 of the chord.
+func spelled(chord: String, count: int, key: String = "D:minor", method: String = "chord") -> Array:
+	var numbers := " ".join(range(count).map(func(i: int) -> String: return str(i)))
+	return notes("key %s\nchords \"%s\"\nstate a:\n  n(\"[%s]\").%s().s(\"pad\")\n" % [key, chord,
+			numbers.replace(" ", ","), method])
+
+func test_colours() -> void:
+	var listed := CueTheory.CHORD_COLOURS.keys()
+	listed.sort()
+	var expected := COLOUR_NOTES.keys()
+	expected.sort()
+	check("every colour has its notes here", listed == expected, str(listed))
+	for colour: String in COLOUR_NOTES:
+		var written := "" if colour == "" else ":" + colour
+		var want: Array = COLOUR_NOTES[colour]
+		var got := []
+		for at: Array in [["0", "D:minor", 0], ["4", "D:minor", 1], ["0", "C:major", 2], ["4", "C:major", 3]]:
+			got.append(spelled(at[0] + written, (want[at[2]] as Array).size(), at[1]))
+		check("the notes of " + ("a plain chord" if colour == "" else colour), got == want, str(got))
+	check("a negative degree", spelled("-1:7", 4) == [48, 52, 55, 58], str(spelled("-1:7", 4)))
+	check("a chord given to chord()", notes(one("n(\"3\").chord(\"<4:dom7 0>\").s(\"lead\")")) == [67])
+	# C D E G A: a step past the fifth note is in the next octave.
+	check("colours in a key of five notes", spelled("0:6", 4, "C:majPent") == [48, 52, 57, 60]
+			and spelled("0:7", 4, "C:majPent") == [48, 52, 57, 62] and spelled("0:9", 5, "C:majPent") == [48, 52, 57, 62, 67]
+			and spelled("4:sus4", 3, "C:majPent") == [57, 64, 67],
+			str([spelled("0:6", 4, "C:majPent"), spelled("0:7", 4, "C:majPent"), spelled("4:sus4", 3, "C:majPent")]))
+	var pent := CueTheory.parse_scale("C:majPent")
+	check("a doubled root is a number of its own, and once when voiced",
+			CueLib.chord_note(0, 4, pent, false, "6") == 72 and CueLib.chord_note(0, 3, pent, true, "6") == 60)
+
+func test_colour_numbers() -> void:
+	var dm := CueTheory.parse_scale("D:minor")
+	var of := func(colour: String, indexes: Array) -> Array:
+		return indexes.map(func(i: int) -> int: return CueLib.chord_note(0, i, dm, false, colour))
+	check("the numbers of a chord of four", of.call("7", [-2, -1, 3, 4, 5]) == [45, 48, 60, 62, 65], str(of.call("7", [-2, -1, 3, 4, 5])))
+	check("a chord wider than an octave starts again two up", of.call("9", [-1, 4, 5]) == [40, 64, 74], str(of.call("9", [-1, 4, 5])))
+	check("a plain chord as before", of.call("", [-1, 3, 4]) == [45, 62, 65])
+	var wrong: Array = []
+	for key: String in ["D:minor", "C:majPent", "A:minPent", "E:blues", "C:chromatic"]:
+		var scale := CueTheory.parse_scale(key)
+		for colour: String in CueTheory.CHORD_COLOURS:
+			for degree: int in range(-8, 9):
+				for voiced: bool in [false, true]:
+					for i: int in range(-12, 12):
+						if CueLib.chord_note(degree, i + 1, scale, voiced, colour) <= CueLib.chord_note(degree, i, scale, voiced, colour):
+							wrong.append([key, colour, degree, voiced, i])
+	check("a higher number is a higher note, in every colour", wrong.is_empty(), str(wrong.slice(0, 5)))
+	check("voiced folds a ninth down", spelled("0:9", 5, "D:minor", "voiced") == [50, 52, 53, 57, 60]
+			and spelled("4:dom7", 4, "D:minor", "voiced") == [52, 55, 57, 61],
+			str([spelled("0:9", 5, "D:minor", "voiced"), spelled("4:dom7", 4, "D:minor", "voiced")]))
+
+func test_colour_errors() -> void:
+	var names := ", ".join(CueTheory.chord_colour_names())
+	expect(one("s(\"kick\")", "0 4:dom9"), "E_CHORD 2:11", "unknown chord colour 'dom9': the colours are " + names)
+	expect(one("n(\"0\").chord(\"4:Maj\").s(\"lead\")"), "E_CHORD 4:17", "unknown chord colour 'Maj'")
+	for bad: String in ["1.5:7", "c:7", "0:7,4", "~:7"]:
+		var found := errors_of(one("s(\"kick\")", bad))
+		check("still an error: " + bad, found.size() == 1, str(found))
+	var good := "<0:7 -1:7 5:maj7> [3:sus2!2 4:dom7@3] 0:5*2 1:6? 0:9|4:min 2:dim/2 3:aug(3,8) 0:sus4 6:maj 4:min7"
+	var source := one("n(\"0 1\").chord().s(\"lead\")", good)
+	check("colours with every modifier", errors_of(source).is_empty(), str(errors_of(source)))
+	var gbnf := GbnfScript.load_grammar(FileAccess.get_file_as_string("res://addons/godot_synth/cue/cue.gbnf"))
+	check("the grammar accepts them", gbnf.accepts(source), str(gbnf.error_position()))
+
+# Every place that plays chords, and get_chord()'s notes there.
+func test_colour_run() -> void:
+	var source := """tempo 240
+key D:minor
+chords "<0:7 4:dom7>"
+let riff = n("0 1 2 3").chord().s("arp")
+state a:
+  riff
+  n("3").chord().s("pad")
+state b:
+  key F:major
+  chords "<3:maj7 4:sus4>"
+  riff
+  n("3").chord().s("pad")
+  intro 1:
+    n("3").chord().s("lead")
+  outro 1:
+    n("3").chord().s("lead")
+state c:
+  key F:major
+  riff
+stinger sg: n("3").chord().s("lead")
+transition a -> b on bar fill n("3").chord().s("bass")
+transition b -> c on bar
+transition c -> a on bar fade 1
+"""
+	check("the run's cue is valid", errors_of(source).is_empty(), str(errors_of(source)))
+	var sink := SinkScript.new()
+	var c := conductor_of(source, sink)
+	c.start()
+	for step: Array in [[0.5, "sg"], [0.75, "b"], [2.5, "sg"], [4.5, "c"], [6.5, "a"], [7.5, ""]]:
+		run_to(c, step[0])
+		if step[1] == "sg":
+			c.stinger("sg")
+		elif step[1] != "":
+			c.set_state(step[1])
+	run_to(c, 9.0)
+	var wrong: Array = []
+	var reached := {}
+	for e: Dictionary in sink.of_type("note"):
+		var cycle: float = int(e["on_frame"]) / 1000.0
+		var track := String(e["track"])
+		var chord := c.chord_at(cycle)
+		# Fading out, c keeps its own chord.
+		if chord.is_empty() or track.begins_with("c/") and c.key_at(cycle) != "F:major":
+			continue
+		reached[track] = true
+		var tones := CueTheory.chord_tones(chord[0], chord[2], chord[1])
+		var ok: bool = int(e["note"]) in tones or int(e["note"]) == tones[0] + 12
+		if not track.ends_with("/arp"):
+			ok = int(e["note"]) == CueLib.chord_note(chord[0], 3, chord[1], false, chord[2])
+		if not ok:
+			wrong.append([track, cycle, e["note"], tones])
+	check("every note agrees with the chord at its cycle", wrong.is_empty(), str(wrong.slice(0, 8)))
+	var missing := ["a/arp", "a/pad", "b/arp", "b/pad", "b/lead", "c/arp", "stingers/lead", "transitions/bass"].filter(
+			func(track: String) -> bool: return not reached.has(track))
+	check("the run reached every part", missing.is_empty(), "%s of %s" % [missing, reached.keys()])
+	# One let, three states: A minor seventh, then F major's maj7 on Bb, then its file chords.
+	var first := func(track: String, from: float) -> Array:
+		return played(sink, track, from, from + 1.0).map(func(n: Array) -> int: return n[1])
+	check("a let shared by states with their own keys and colours", first.call("a/arp", 0.0) == [50, 53, 57, 60],
+			str(first.call("a/arp", 0.0)))
+	var states := compile(source)["states"] as Dictionary
+	var cycle_of := func(state: String, k: int) -> Array:
+		var found := events((states[state] as CuePattern).onsets_in(CueFrac.new(k), CueFrac.new(k + 1)))
+		return found.map(func(e: Array) -> int: return e[1])
+	check("state key and chords against the file's", cycle_of.call("b", 0) == [58, 69, 62, 65, 69]
+			and cycle_of.call("c", 0) == [53, 57, 60, 64], str([cycle_of.call("b", 0), cycle_of.call("c", 0)]))
+
+func test_colour_player(at: Node) -> void:
+	clock = 0
+	var cp := PlayerScript.new()
+	at.add_child(cp)
+	cp.load_source("tempo 240\n" + one("n(\"0 1 2 3\").chord().s(\"lead\")", "<0:7 4:dom7 0:5 0:9>"))
+	cp.transport.frame_source = func() -> int: return clock
+	cp._music.mix_times_source = func() -> Vector2: return Vector2.ZERO
+	cp._music.ticks_source = func() -> int: return 1_000_000 + roundi(clock * 1000000.0 / cp.transport.sample_rate)
+	cp.play()
+	cp._music.latency_sec = 0.0
+	check("get_chord() gives two to five notes", Array(cp.get_chord(0.0)) == [50, 53, 57, 60]
+			and Array(cp.get_chord(1.0)) == [57, 61, 64, 67] and Array(cp.get_chord(2.0)) == [50, 57]
+			and Array(cp.get_chord(3.0)) == [50, 53, 57, 60, 64], str([cp.get_chord(0.0), cp.get_chord(3.0)]))
+	var snapped: int = cp.play_quantized("lead", 61, "now", {"snap": "chord"})["note"]
+	check("snap chord lands on a seventh", snapped == 60, str(snapped))
+	cp.stop()
+	cp.free()
+
+func test_colour_editor() -> void:
+	var completion: RefCounted = load("res://addons/godot_synth/cue/editor/cue_completion.gd").new(catalog)
+	var edit: CodeEdit = load("res://addons/godot_synth/cue/editor/cue_code_edit.gd").new()
+	for text: String in ["chords \"0 4:", "state a:\n  chords \"4:d", "state a:\n  n(\"0\").chord(\"4:",
+			"state a:\n  n(\"0\").voiced(\"<0 4:7"]:
+		edit.text = text
+		var line := edit.get_line_count() - 1
+		var found: Array = completion.entries(edit, line, edit.get_line(line).length(), true).map(
+				func(e: Dictionary) -> String: return e["name"])
+		check("completes colours: " + text.c_escape(), found.has("dom7") or text.ends_with("7") and found.has("7"), str(found))
+	edit.text = "chords \"0 4:dom7\""
+	var help: String = completion.help(edit, 0, 13)
+	check("hover explains a colour", help.begins_with("dom7: chord colour") and help.contains("0 4 7 10"), help)
+	edit.free()
+
+# Every colour is in the reference of the language.
+func test_colour_docs() -> void:
+	var docs := FileAccess.get_file_as_string(ProjectSettings.globalize_path("res://").path_join("../docs/cue-language.md"))
+	var section := docs.get_slice("#### Chord colours", 1).get_slice("### Tuning", 0)
+	var missing := Array(CueTheory.chord_colour_names()).filter(func(name: String) -> bool:
+			return not section.contains(":%s` |" % name))
+	check("the docs list every colour", missing.is_empty(), str(missing))

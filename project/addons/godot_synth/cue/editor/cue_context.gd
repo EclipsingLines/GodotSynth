@@ -150,7 +150,8 @@ func _read_declarations(source: TextEdit) -> Dictionary:
 ##   expression  where an expression starts; "wants" is pattern, numeric,
 ##               transform, string or any
 ##   method      after a dot
-##   string      in a string; "of" is instrument, root, mode, note or param
+##   string      in a string; "of" is instrument, root, mode, note, param
+##               or colour (of a chord)
 ##   word        one of "words" (keywords, "*")
 ##   state, instrument, control, param    a name of that kind; "of" is the
 ##               instrument of a control
@@ -208,6 +209,11 @@ func _read_place(source: TextEdit, line: int, column: int) -> Dictionary:
 		elif head.size() == 3 and head[2][1] == ":":
 			out["place"] = "string"
 			out["of"] = "mode"
+		return out
+	# A chords line is no call: the colour after a chord's colon is what to complete there.
+	if not head.is_empty() and head[0][1] == "chords" and head[0][2] == opener and head.size() == 1 \
+			and not string.is_empty():
+		_colour_string(out, string, column)
 		return out
 	# The statement around the place: it starts at a keyword in column 0.
 	var from := line
@@ -490,6 +496,10 @@ static func _in_string(out: Dictionary, string: Array, tokens: Array, column: in
 	if size < 2 or tokens[size - 1][1] != "(" or tokens[size - 2][0] != Tok.WORD:
 		return
 	var previous := "" if at == 0 else before[at - 1]
+	# Colours may be digits, as in "4:7".
+	if String(tokens[size - 2][1]) in CueLib.CHORD_METHODS:
+		_colour_string(out, string, column)
+		return
 	if not out["prefix"].is_empty() and is_digit(out["prefix"].unicode_at(0)):
 		return
 	var of := ""
@@ -505,6 +515,20 @@ static func _in_string(out: Dictionary, string: Array, tokens: Array, column: in
 	if not of.is_empty():
 		out["place"] = "string"
 		out["of"] = of
+
+
+# In a string of chords: after "degree:", the colour.
+static func _colour_string(out: Dictionary, string: Array, column: int) -> void:
+	var before: String = String(string[1]).substr(0, column - string[2] - 1)
+	var at := before.length()
+	while at > 0 and is_word(before.unicode_at(at - 1)):
+		at -= 1
+	out["prefix"] = before.substr(at)
+	out["start"] = column - out["prefix"].length()
+	out["place"] = "nothing"
+	if at > 0 and before[at - 1] == ":":
+		out["place"] = "string"
+		out["of"] = "colour"
 
 
 static func is_digit(c: int) -> bool:

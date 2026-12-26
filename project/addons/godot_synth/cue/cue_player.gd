@@ -1949,9 +1949,10 @@ func get_key(at_cycle: float = NAN) -> String:
 		return conductor.start_key(_state_preset)
 	return conductor.key_at(_cycle_or_heard(at_cycle))
 
-## The MIDI notes of the chord at [param at_cycle], by default the one heard now: the triad on the
-## degree the cue's chords name, in the key of [method get_key], root first. Empty while stopped,
-## and where there is no chord or no key.
+## The MIDI notes of the chord at [param at_cycle], by default the one heard now: the chord the
+## cue's chords name, in the key of [method get_key], root first. That is three notes for a plain
+## chord and two to five for one with a colour such as "4:dom7" or "0:5". Empty while stopped, and
+## where there is no chord or no key.
 func get_chord(at_cycle: float = NAN) -> PackedInt32Array:
 	var out := PackedInt32Array()
 	if not _playing or conductor == null:
@@ -1963,8 +1964,7 @@ func get_chord(at_cycle: float = NAN) -> PackedInt32Array:
 	var degree: Variant = conductor.chord_degree_at(at)
 	if degree == null:
 		return out
-	for step: int in [0, 2, 4]:
-		var note := CueTheory.degree_to_midi(int(degree) + step, scale)
+	for note: int in CueTheory.chord_tones(int(degree), conductor.chord_colour_at(at), scale):
 		if note >= 0 and note <= 127:
 			out.append(note)
 	return out
