@@ -40,12 +40,42 @@ A `BabbleCharacter` is a small resource:
 | `pitch_variation` | How far the melody strays from the base pitch, in semitones |
 | `speed` | Syllables per second |
 | `brightness` | Covered to bright |
-| `tone` | `SOFT`, `WARM`, `HOLLOW` or `NASAL` |
+| `tone` | `SOFT`, `WARM`, `HOLLOW`, `NASAL` or `THROAT` |
 | `breathiness` | Air in the voice |
+| `size` | `THROAT` only: length of the throat, 0.4 (tiny) to 2.5 (huge), 1 an adult |
+| `tension` | `THROAT` only: 0 soft and dark, 1 pressed and sharp |
+| `growl` | `THROAT` only: rasp |
 | `volume_db` | Softer, 0 to -24 dB |
 | `voice_seed` | Another melody for the same voice |
 
-Ready ones: `adult()`, `child()`, `giant()`, `robot()`, `critter()`. `BabbleCharacter.from_name("Ada")` makes up a voice that is the same in every run.
+Ready ones: `adult()`, `child()`, `giant()`, `robot()`, `critter()`, and with a throat `storyteller()`, `monster()`, `sprite()`, `ghost()`. `BabbleCharacter.from_name("Ada")` makes up a voice that is the same in every run; `from_name("Ada", true)` gives it a throat, with the same pitch, speed and melody.
+
+## A throat
+
+With `tone = BabbleCharacter.Tone.THROAT` the voice is the [formant engine](engines.html#formant-engine) instead of an oscillator and a filter. The first consonant of each syllable is then made with the mouth, the nose and the teeth:
+
+```gdscript
+extends Node
+
+var voice := BabbleVoice.new()
+
+func _ready() -> void:
+	voice.character = BabbleCharacter.storyteller()
+	add_child(voice)
+	voice.say("Mama saw a baboon. Lullaby, hush!")
+```
+
+| First letters | What you hear |
+|---|---|
+| `m n` | A hum, then the lips open |
+| `l r w y v` | A glide: the mouth opens slowly |
+| `b d g` | Closed lips that open: a pop |
+| `p t k c q x` | The pop, with a short burst of air |
+| `s z` | A sharp hiss (`z` with the voice under it) |
+| `sh ch j` | A darker hiss |
+| `f h th ph` | A flat, soft hiss |
+
+`brightness` sets how much of the top is let through (2.5 to 20 kHz), `breathiness` is the breath of the throat, and a throat's hisses are the same in every run.
 
 The melody moves on a pentatonic scale above `base_pitch`, mostly by repeating a note or going one step, now and then by a leap. With `pitch_variation` 0 it stays on the base pitch except at the ends of sentences. A line whose melody would leave the range where syllables can be made equally loud (MIDI 30 to 81) is moved as a whole.
 
@@ -58,7 +88,7 @@ Neither `volume_db` goes above 0: there is no headroom, so for a louder voice tu
 | Latin consonants and vowels | One syllable per consonant and vowel group; a, e, i, o, u colour the sound |
 | `m n l r w y v` first | A softer start |
 | `p t k b d g c q x` first | A harder start |
-| `s f h z j ß` first | A short hiss |
+| `s f h z j ß` first | A short hiss (the table above is for `THROAT`) |
 | Digits, CJK, kana, Hangul, emoji, symbols | One syllable each |
 | Cyrillic, Greek, Arabic and other alphabets | One syllable per two letters |
 | Accented letters | As their base letter |
@@ -69,7 +99,7 @@ Neither `volume_db` goes above 0: there is no headroom, so for a louder voice tu
 | `!` | The sentence is stronger and lifts at the end |
 | `.` | The end falls |
 
-The same character and text always give the same syllables, pitches and timing. The hiss is noise, so its samples differ from run to run.
+The same character and text always give the same syllables, pitches and timing. The oscillator voices' hiss is noise, so its samples differ from run to run; a throat's are repeated.
 
 ## While it speaks
 

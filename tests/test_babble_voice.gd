@@ -9,6 +9,8 @@ extends SceneTree
 const TextScript = preload("res://addons/godot_synth/babble/babble_text.gd")
 const LevelScript = preload("res://addons/godot_synth/babble/babble_level.gd")
 const Analysis = preload("res://addons/godot_synth/cue/cue_audio_analysis.gd")
+const PINNED := {"Ada": [45.647, 7.149, 3, 2472663695], "Bert": [68.275, 7.423, 1, 1891838434],
+		"Cleo": [65.359, 7.262, 0, 2935377631]}
 const DEMO := "res://addons/godot_synth/babble/demo/babble_demo.tscn"
 const STEP := 441 # frames mixed between two calls of the voice's _process
 const LINE := "Hello there! Are you ready? Take the lantern, the cave is very dark. So... shhh, stay close!\nZoo moo see saw."
@@ -74,6 +76,10 @@ func check_rules() -> void:
 	check("y before a vowel opens a syllable", syllables_of("you my") == ["you", "my"], str(syllables_of("you my")))
 	check("digits one by one", syllables_of("42 7") == ["4", "2", "7"], str(syllables_of("42 7")))
 	check("a decimal point is no full stop", TextScript.parse("3.5")[0].pause == TextScript.PAUSE_SPACE, str(TextScript.parse("3.5")[0]))
+	var made: Array = TextScript.parse("ma la pa ba sa za sha cha tha fa va hmm a 4").map(func(s: Dictionary) -> String:
+		return "%d%s%s" % [s.consonant, "v" if s.voiced else "u", str(s.hiss_tone)])
+	var wanted := ["1v0.5", "2v0.5", "3u0.0", "3v0.0", "4u1.0", "4v1.0", "4u0.5", "4u0.5", "4u0.0", "4u0.0", "2v0.5", "4u0.0", "0v0.5", "0v0.5"]
+	check("kinds of consonant", made == wanted, str(made))
 	var onsets: Array = TextScript.parse("ma ta sa a ße").map(func(s: Dictionary) -> int: return s.onset)
 	check("onsets", onsets == [TextScript.Onset.SOFT, TextScript.Onset.HARD, TextScript.Onset.NOISY, TextScript.Onset.PLAIN, TextScript.Onset.NOISY], str(onsets))
 	var scripts := {
@@ -177,7 +183,7 @@ func check_bbcode() -> void:
 
 func check_characters() -> void:
 	var names := BabbleCharacter.PRESET_NAMES
-	check("five ready characters", names.size() == 5, str(names))
+	check("nine ready characters", names.size() == 9, str(names))
 	var apart := ""
 	for a in names.size():
 		for b in range(a + 1, names.size()):
@@ -325,7 +331,7 @@ func check_range_ends() -> void:
 	var weakest := 0.0
 	var top := 0.0
 	for pitch: float in [0.0, 40.0, 127.0]:
-		for tone in 4:
+		for tone in 5:
 			for setting: Array in [[0.0, 0.0], [1.0, 0.0], [0.6, 1.0]]:
 				var character := BabbleCharacter.adult()
 				character.base_pitch = pitch
@@ -661,6 +667,91 @@ func check_vowels() -> void:
 	check("each syllable has the formants of its own vowel", wrong.is_empty() and expected.size() == 40, "%d syllables, wrong (index, wanted, got): %s" % [expected.size(), str(wrong)])
 
 
+# Of a stretch: its level in dB and the shares of its power below 500 Hz and
+# above 3.5 kHz (every 50 Hz up to 12 kHz).
+func shape_of(samples: PackedVector2Array, from: int, to: int) -> Vector3:
+	var low := 0.0
+	var high := 0.0
+	var all := 0.0
+	for k in range(1, 241):
+		var power := pow(level_at(samples, from, to, k * 50.0), 2.0)
+		all += power
+		if k < 10:
+			low += power
+		elif k > 70:
+			high += power
+	var energy := 0.0
+	for i in range(from, to):
+		energy += samples[i].x * samples[i].x
+	return Vector3(linear_to_db(sqrt(energy / (to - from))), low / all, high / all)
+
+
+func check_consonants() -> void:
+	var talker := BabbleCharacter.storyteller()
+	talker.pitch_variation = 0.0
+	talker.speed = 4.0
+	var shapes := {}
+	for word: String in ["ma ma", "sa sa", "sha sha", "ba ba", "pa pa", "la la", "a a"]:
+		var audio := speak(word, talker)
+		var on: int = queued[1].on
+		# The consonant: from 5 to 30 ms. The vowel: from 100 to 160 ms.
+		var first := shape_of(audio, on + int(0.005 * rate), on + int(0.03 * rate))
+		var vowel := shape_of(audio, on + int(0.1 * rate), on + int(0.16 * rate))
+		shapes[word.get_slice(" ", 0)] = Vector3(first.x - vowel.x, first.y, first.z)
+	var told := "(dB against the vowel, share below 500 Hz, above 3.5 kHz) " + str(shapes)
+	check("m hums: low and softer", shapes.ma.y > 0.8 and shapes.ma.x < -3.0 and shapes.ma.x > -16.0 and shapes.a.y < 0.5, told)
+	check("s hisses high, sh lower", shapes.sa.z > 0.7 and shapes.sha.z < shapes.sa.z - 0.3 and shapes.sha.y < 0.3, told)
+	check("b is closed lips", shapes.ba.x < shapes.ma.x - 6.0 and shapes.ba.z < 0.05, told)
+	check("l glides: between closed and open", shapes.la.x > shapes.ba.x + 6.0 and shapes.la.x < shapes.a.x - 2.0 and shapes.la.y < shapes.ma.y, told)
+	# p bursts where b does not: the 30 ms from the lips' opening.
+	var burst := {}
+	for word: String in ["ba ba", "pa pa"]:
+		var audio := speak(word, talker)
+		var on: int = queued[1].on
+		burst[word] = shape_of(audio, on + int(0.035 * rate), on + int(0.06 * rate)).z
+	check("p bursts, b does not", burst["pa pa"] > 4.0 * burst["ba ba"], str(burst))
+
+
+func same_start(a: PackedVector2Array, b: PackedVector2Array) -> bool:
+	var n := mini(a.size(), b.size())
+	return n > 0 and a.slice(0, n) == b.slice(0, n)
+
+
+func check_throat() -> void:
+	var line := "Mama saw a baboon, hush! Lullaby, ssshh... think of your puppy."
+	var talker := BabbleCharacter.monster()
+	# From the first note on: where that falls varies by a few frames.
+	var spoken := func() -> PackedVector2Array:
+		var audio := speak(line, talker)
+		return audio.slice(queued[0].on, audio.size() - STEP)
+	var one: PackedVector2Array = spoken.call()
+	var player: Node = voice._players[voice._current]
+	check("a throat's line is the same in every run, to the sample", same_start(one, spoken.call()) and same_start(one, spoken.call()) and one.size() > int(rate), "%d frames" % one.size())
+	for name: String in ["storyteller", "monster", "sprite", "ghost"]:
+		var fast := BabbleCharacter.preset(name)
+		fast.speed = 14.0
+		var audio := speak(line + " " + line, fast, 120.0, 4.0)
+		player = voice._players[voice._current]
+		var loud_in_gaps := 0.0
+		var late: int = player.get_late_event_count()
+		for i in queued.size() - 1:
+			# The last millisecond before a note: the one before has let go.
+			loud_in_gaps = maxf(loud_in_gaps, peak(audio, queued[i + 1].on - 44, queued[i + 1].on))
+		check(name + " at 14 syllables a second: all sound, apart, no event late", finished_count == 1 and queued.size() == heard.size()
+				and late == 0 and player.get_stolen_note_count() == 0 and loud_in_gaps < 0.02 and peak(audio, 0, audio.size()) < 1.0,
+				"%d syllables, %d late, %d stolen, %f between" % [queued.size(), late, player.get_stolen_note_count(), loud_in_gaps])
+	# Names keep their voices: these numbers are the ones of 0.97.
+	var pinned := {}
+	for name: String in ["Ada", "Bert", "Cleo"]:
+		var c := BabbleCharacter.from_name(name)
+		var t := BabbleCharacter.from_name(name, true)
+		pinned[name] = [snappedf(c.base_pitch, 0.001), snappedf(c.speed, 0.001), c.tone, c.voice_seed]
+		check(name + " with a throat keeps pitch, speed and melody", t.tone == BabbleCharacter.Tone.THROAT and t.base_pitch == c.base_pitch
+				and t.speed == c.speed and t.voice_seed == c.voice_seed and t.size >= 0.4 and t.size <= 2.5 and c.size == 1.0,
+				"size %.2f tension %.2f growl %.2f" % [t.size, t.tension, t.growl])
+	check("from_name gives the voices it gave before", str(pinned) == str(PINNED), str(pinned))
+
+
 # Speaks LINE and checks level, clipping and clicks.
 func check_level(label_text: String, character: BabbleCharacter, speed: float) -> void:
 	var audio := speak(LINE, character, 120.0, speed)
@@ -678,7 +769,10 @@ func check_level(label_text: String, character: BabbleCharacter, speed: float) -
 	for q: Dictionary in queued.values():
 		inside = maxf(inside, largest_step(audio, q.on + 2 * edge, q.off - edge))
 		edges = maxf(edges, maxf(largest_step(audio, q.on - edge, q.on + edge), largest_step(audio, q.off - edge, q.off + 2 * edge)))
-	check(label_text + " no clicks between syllables", edges <= inside and largest_step(audio) < 0.2 and queued.size() >= 30,
+	# A throat's "s" is noise near 6.5 kHz, whose samples step further than a
+	# filtered oscillator's: it only has to stay well under a click.
+	var most := 0.35 if character.tone == BabbleCharacter.Tone.THROAT else 0.2
+	check(label_text + " no clicks between syllables", edges <= inside and largest_step(audio) < most and queued.size() >= 30,
 			"largest step %.3f at edges, %.3f inside, %d syllables" % [edges, inside, queued.size()])
 
 
@@ -870,12 +964,14 @@ func _process(delta: float) -> bool:
 			check_melody()
 			check_bus_volume_and_labels()
 			check_shared_label()
+			check_consonants()
+			check_throat()
 			stage = 1
 		1:
 			for name: String in BabbleCharacter.PRESET_NAMES:
 				check_level(name, BabbleCharacter.preset(name), 1.0)
 				check_level(name + " at top speed", BabbleCharacter.preset(name), 4.0)
-			for tone in 4:
+			for tone in 5:
 				var character := BabbleCharacter.adult()
 				character.tone = tone
 				check_level("tone %d" % tone, character, 1.0)

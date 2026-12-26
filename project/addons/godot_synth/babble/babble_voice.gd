@@ -3,7 +3,9 @@ extends Node
 ## A character that babbles its dialogue: one short voiced sound per syllable,
 ## while the text appears.
 ##
-## It does not try to be intelligible speech. Add the node and call [method say];
+## It does not try to be intelligible speech. A character whose tone is
+## [constant BabbleCharacter.THROAT] speaks with the formant engine and its
+## consonants sound different from one another. Add the node and call [method say];
 ## nothing else needs setting up. [method say_into] also reveals the text in a
 ## [RichTextLabel] or [Label] in step with the voice. A label belongs to the last
 ## voice that called say_into() on it: an earlier one goes on speaking, but leaves
@@ -60,7 +62,25 @@ const _RELEASE := 0.025
 # (measured after the volume), whatever its pitch and vowel.
 const _MAKEUP_DB := 18.0
 const _TARGET_RMS := 0.155
-const _WAVES: Array[int] = [2, 3, 1, 6] # WaveHelper.WaveType per Tone
+const _WAVES: Array[int] = [2, 3, 1, 6] # WaveHelper.WaveType per Tone, THROAT apart
+# A throat is turned up by less: the formant engine holds every note at
+# _THROAT_RMS (at velocity 1, the envelope's sustain included), whatever its
+# pitch, vowel and size. A throat's pulses have high peaks, so it is aimed a
+# little under that level (_THROAT_RMS is set above the measured 0.112).
+# Consonants lower a line's level further.
+const _THROAT_MAKEUP_DB := 9.0
+const _THROAT_RMS := 0.14
+const _THROAT_MOST := 0.72 # velocity: room for the peaks
+# The expression slots that shape a throat's consonants, on one note. Not slot
+# 0: that is the articulation, which a voice keeps from note to note.
+const _CLOSE := 1
+const _HISS := 2
+const _NOSE := 3
+# Most expression events of one syllable.
+const _SHAPES := 6
+# The player moves a note's expression in steps of this many frames of its own
+# clock: a throat's notes start on one, so that a line is the same every time.
+const _GRID := 16
 # How much each onset (none, soft, hard, noisy) changes the loudness.
 const _ONSET_STRENGTH: Array[float] = [1.0, 0.85, 1.12, 1.0]
 const _SCALE: Array[int] = [0, 2, 4, 7, 9] # pentatonic, in semitones
@@ -108,6 +128,7 @@ var _end_frame: int = 0
 var _queued: Array[Dictionary] = [] # queued and not yet heard
 var _voice: BabbleCharacter # the running line's copy of the character
 var _rng := RandomNumberGenerator.new()
+var _noise_seed: int = 0 # of the line: a throat's noise is the same every time
 var _latency: float = 0.0
 var _label: Control
 var _cut: int = -1 # _line when leaving the tree cut the line off
@@ -168,6 +189,7 @@ func _start(text: String, bbcode: bool) -> void:
 	_syllables = TextScript.parse(text, bbcode)
 	_rng.seed = (text.hash() << 24) ^ _voice.voice_seed
 	_compose()
+	_noise_seed = (text.hash() << 8) ^ _voice.voice_seed
 	_next = 0
 	_next_frame = -1
 	_end_frame = -1
@@ -263,7 +285,8 @@ func _finish_cut() -> void:
 
 
 static func _has_library() -> bool:
-	if ClassDB.class_exists(&"AudioSynthPlayer") and ClassDB.class_exists(&"FormantFilter"):
+	if ClassDB.class_exists(&"AudioSynthPlayer") and ClassDB.class_exists(&"FormantFilter") \
+			and ClassDB.class_exists(&"SynthFormantConfiguration"):
 		return true
 	if not _warned:
 		_warned = true
@@ -283,15 +306,21 @@ func _prepare_player() -> void:
 		_reset_player(_current)
 	var player := _players[_current]
 	var sound: Array = [_voice.tone, _voice.brightness, _voice.breathiness]
+	var throat := _voice.tone == BabbleCharacter.Tone.THROAT
+	if throat:
+		sound.append_array([_voice.size, _voice.tension, _voice.growl])
 	if _states[_current]["sound"] != sound:
 		player.set(&"configuration", _make_configuration(_voice))
 		_states[_current]["sound"] = sound
 	player.set(&"bus", bus)
-	_states[_current]["volume"] = _voice.volume_db
+	# _apply_volume() adds _MAKEUP_DB to this.
+	_states[_current]["volume"] = _voice.volume_db + (_THROAT_MAKEUP_DB - _MAKEUP_DB if throat else 0.0)
 	_apply_volume()
 
 
 static func _make_configuration(voice: BabbleCharacter) -> Resource:
+	if voice.tone == BabbleCharacter.Tone.THROAT:
+		return _make_throat(voice)
 	var envelope := _new(&"ADSR", {"attack": 0.008, "decay": 0.06, "sustain_level": 0.7, "release": _RELEASE})
 	var chain := _new(&"EffectChain")
 	chain.call(&"add_effect", _new(&"FormantFilter"))
@@ -303,6 +332,25 @@ static func _make_configuration(voice: BabbleCharacter) -> Resource:
 		"pitch_modulation": _parameter(0.0, -24.0, 24.0),
 		"pulse_width_modulation": _parameter(0.2 if voice.tone == BabbleCharacter.Tone.NASAL else 0.5),
 		"bottom_waveform": _WAVES[voice.tone], "middle_waveform": _WAVES[voice.tone], "top_waveform": 7, # noise
+		"effect_chain": chain,
+	})
+
+
+# The formant engine, its mouth, nose and hiss each moved by one expression
+# slot of a note, so that a consonant does not touch the other voices.
+static func _make_throat(voice: BabbleCharacter) -> Resource:
+	var envelope := _new(&"ADSR", {"attack": 0.008, "decay": 0.06, "sustain_level": 0.7, "release": _RELEASE})
+	var amplitude := _new(&"ModulatedParameter", {"mod_min": 0.0, "mod_max": 1.0, "source": envelope, "mod_amount": 1.0, "mod_type": 2})
+	var chain := _new(&"EffectChain")
+	chain.call(&"add_effect", _new(&"LowPassFilter", {"cutoff_base_value": 2500.0 * pow(8.0, voice.brightness)}))
+	var shaped := func(slot: int, base: float, amount: float) -> Resource:
+		return _new(&"ModulatedParameter", {"mod_min": 0.0, "mod_max": 1.0, "base_value": base, "mod_amount": amount,
+				"source": _new(&"SynthExpressionModSource", {"slot": slot})})
+	return _new(&"SynthFormantConfiguration", {
+		"size": voice.size, "tension": voice.tension, "breath": voice.breathiness, "growl": voice.growl,
+		"vibrato": 0.1, "amplitude_modulation": amplitude,
+		"mouth_modulation": shaped.call(_CLOSE, 1.0, -1.0), "hiss_modulation": shaped.call(_HISS, 0.0, 1.0),
+		"nasal_modulation": shaped.call(_NOSE, 0.0, 1.0),
 		"effect_chain": chain,
 	})
 
@@ -352,29 +400,46 @@ func _queue_ahead() -> void:
 		var period: float = s["length"] / pace
 		# The gap leaves room for the release, also at the highest speed.
 		var gap := maxf(0.18 * period, _RELEASE + 0.003)
+		var throat := _voice.tone == BabbleCharacter.Tone.THROAT
 		var on := _next_frame
+		if throat:
+			on = (on + _GRID - 1) / _GRID * _GRID
 		var off := on + roundi((period - gap) * rate)
 		var pitch: float = _voice.base_pitch + s["semitones"]
 		var note := clampi(roundi(pitch), 0, 127)
 		var onset: int = s["onset"]
-		var expected := LevelScript.rms(440.0 * pow(2.0, (pitch - 69.0) / 12.0), s["vowel"], _voice.tone,
-				_cutoff(_voice), rate) * (1.0 - 0.6 * _voice.breathiness)
+		var expected: float
+		if throat:
+			# Breath is quieter than voice in the formant engine.
+			var air := sin(0.5 * PI * _voice.breathiness)
+			expected = _THROAT_RMS * sqrt(1.0 - 0.64 * air * air)
+		else:
+			expected = LevelScript.rms(440.0 * pow(2.0, (pitch - 69.0) / 12.0), s["vowel"], _voice.tone,
+					_cutoff(_voice), rate) * (1.0 - 0.6 * _voice.breathiness)
 		var velocity := clampf(s["stress"] * _ONSET_STRENGTH[onset] * _TARGET_RMS
-				/ maxf(expected * db_to_linear(_MAKEUP_DB), 0.001), 0.02, 1.0)
-		var noisy := onset == TextScript.Onset.NOISY
+				/ maxf(expected * db_to_linear(_THROAT_MAKEUP_DB if throat else _MAKEUP_DB), 0.001),
+				0.02, _THROAT_MOST if throat else 1.0)
+		var noisy := onset == TextScript.Onset.NOISY and not throat
 		# A control stays on its voice, so every note sends all of them.
-		var controls := {
-			"pitch": pitch - note,
-			"waveform": BabbleCharacter.HISS_WAVEFORM if noisy else _waveform(_voice),
-			"fx0.vowel_position": s["vowel"],
-		}
-		# Room for the note and for the parameter change after a noisy onset. Without
-		# it the next frame tries again.
-		if player.get_free_event_slots() < 3 + controls.size() + POLYPHONY \
-				or player.schedule_note(note, velocity, on, off, controls) == null:
+		var controls := {"pitch": pitch - note}
+		if throat:
+			controls["vowel"] = s["vowel"]
+			controls["hiss_tone"] = s["hiss_tone"]
+			controls["seed"] = 1 + posmod(hash([_noise_seed, _next]), 16777213)
+		else:
+			controls["waveform"] = BabbleCharacter.HISS_WAVEFORM if noisy else _waveform(_voice)
+			controls["fx0.vowel_position"] = s["vowel"]
+		# Room for the note and for what shapes its consonant or follows a noisy
+		# onset. Without it the next frame tries again.
+		if player.get_free_event_slots() < 3 + controls.size() + (_SHAPES if throat else 0) + POLYPHONY:
+			return
+		var context: RefCounted = player.schedule_note(note, velocity, on, off, controls)
+		if context == null:
 			return
 		if noisy:
 			player.schedule_parameter("waveform", _waveform(_voice), on + roundi(BabbleCharacter.HISS_SECONDS * rate))
+		if throat:
+			_shape(player, context, s, on, off, rate)
 		s.merge({"index": _next, "on": on, "off": off, "velocity": velocity, "pitch": pitch}, true)
 		if not _states[_current]["used"]:
 			_states[_current]["used"] = true
@@ -384,6 +449,37 @@ func _queue_ahead() -> void:
 		_next_frame = off + roundi((gap + s["pause"] * 7.0 / pace) * rate)
 		_end_frame = off + roundi(_RELEASE * rate)
 		_next += 1
+
+
+# The consonant at the start of a throat's note: the mouth, nose and hiss are
+# put where it is made, held, and let go. It takes less than the whole note, at
+# any speed.
+func _shape(player: Node, context: RefCounted, s: Dictionary, on: int, off: int, rate: float) -> void:
+	var seconds := (off - on) / rate
+	var voiced: bool = s["voiced"]
+	# Holds a slot at `value` for `hold` seconds, then brings it to 0 in `release`.
+	var shape := func(slot: int, value: float, hold: float, release: float) -> void:
+		var let_go := on + roundi(hold * rate)
+		player.schedule_note_expression(context, slot, value, on)
+		player.schedule_note_expression(context, slot, 0.0, let_go, roundi(release * rate))
+	match s["consonant"]:
+		TextScript.Consonant.HUM:
+			var hold := minf(0.065, 0.35 * seconds)
+			shape.call(_CLOSE, 1.0, hold, 0.012)
+			shape.call(_NOSE, 1.0, hold, 0.02)
+		TextScript.Consonant.GLIDE:
+			shape.call(_CLOSE, 0.55, minf(0.015, 0.15 * seconds), minf(0.07, 0.35 * seconds))
+		TextScript.Consonant.POP:
+			var hold := minf(0.035, 0.3 * seconds)
+			shape.call(_CLOSE, 1.0, hold, 0.008)
+			if not voiced:
+				var burst := on + roundi(hold * rate)
+				player.schedule_note_expression(context, _HISS, 0.4, burst)
+				player.schedule_note_expression(context, _HISS, 0.0, burst + 1, roundi(minf(0.03, 0.25 * seconds) * rate))
+		TextScript.Consonant.HISS:
+			var hold := minf(0.07, 0.35 * seconds)
+			shape.call(_CLOSE, 0.75 if voiced else 1.0, hold, 0.012)
+			shape.call(_HISS, 0.35 if voiced else 0.6, hold, 0.012)
 
 
 # Emits the signals of the syllables that have reached the speakers.
