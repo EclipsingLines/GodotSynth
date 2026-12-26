@@ -1022,7 +1022,7 @@ class Bake extends RefCounted:
 				if duck["trigger"] in scan.get(group, PackedStringArray()) or duck["target"] in scan.get(group, PackedStringArray()):
 					_note("duck %s by %s: nothing ducks between the %s and the states" % [duck["target"], duck["trigger"], group])
 		_note("note_played, get_upcoming_notes() and CueReactive report the recordings, one note a beat, not the notes of the instruments (markers are kept where they come as they do live)")
-		_note("set_track_emitter(), get_level() and get_band_level() do not know the cue's instruments: each recording is an instrument of its own, named in the baked cue")
+		_note("set_track_emitter(), set_track_volume(), set_track_muted(), set_track_bus(), get_level() and get_band_level() do not know the cue's instruments: each recording is an instrument of its own, named in the baked cue")
 		_note("CuePlayer.tuning and tuning_amount change nothing: the tuning the cue was baked with stays")
 		if not (compiled["stingers"] as Dictionary).is_empty():
 			_note("a stinger that is started again ends what still rings of the one before")
