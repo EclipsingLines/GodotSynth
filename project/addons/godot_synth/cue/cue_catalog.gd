@@ -22,7 +22,7 @@ const BASE_CONTROLS: Array[String] = ["gain", "velocity", "legato"]
 const PAN_SPEC := {"target": "pan", "lo": 0.0, "hi": 1.0, "curve": "linear", "out_lo": 0.0, "out_hi": 1.0}
 ## Keys of an instrument's entry. Others are reported and ignored.
 const ENTRY_KEYS: Array[String] = ["preset", "config", "role", "tags", "description", "polyphony",
-		"default_note", "trim_db", "controls", "silent"]
+		"default_note", "trim_db", "controls", "silent", "slice_sec"]
 
 ## Problems found by from_dict (empty when the catalog is well formed).
 var errors: Array[String] = []
@@ -79,19 +79,34 @@ static func register_project_setting() -> void:
 	ProjectSettings.add_property_info({"name": PROJECT_SETTING, "type": TYPE_STRING,
 			"hint": PROPERTY_HINT_FILE, "hint_string": "*.json"})
 
-## Adds the instruments that a baked cue carries in its text, on a line that starts with
-## [constant EMBEDDED_PREFIX]; a name that exists is replaced. Does nothing for any other cue.
-## Their sounds must be under res://: a cue from elsewhere cannot name files of the user's.
-## [method CuePlayer.load_cue] and the renderer call it, so a baked cue needs no catalog of its own.
-func add_embedded(source: String) -> void:
+## This catalog with the instruments that a baked cue carries in its text, on a line that starts
+## with [constant EMBEDDED_PREFIX]; a name that exists is replaced. For any other cue, and where it
+## has them already, it is this catalog itself; this one is never changed, so what one cue carries
+## is not there for the next. Their sounds must be under res://: a cue from elsewhere cannot name
+## files of the user's. [method CuePlayer.load_cue] and the renderer call it, so a baked cue needs
+## no catalog of its own.
+func with_source(source: String) -> CueCatalog:
 	var own := embedded_in(source)
 	if own == null:
-		return
-	for name: String in own._inst:
-		_inst[name] = own._inst[name]
-		_completed.erase(name)
+		return self
 	if not own.errors.is_empty():
 		push_warning("CueCatalog: problems in the instruments of a baked cue:\n" + "\n".join(PackedStringArray(own.errors)))
+	if own._inst.keys().all(func(name: String) -> bool: return _inst.has(name) and config_path(name) == own.config_path(name)):
+		return self
+	var merged := CueCatalog.new()
+	merged.errors = errors.duplicate()
+	merged.warnings = warnings.duplicate()
+	merged._inst = _inst.duplicate()
+	merged._completed = _completed.duplicate()
+	for name: String in own._inst:
+		merged._inst[name] = own._inst[name]
+		merged._completed.erase(name)
+	return merged
+
+## The longest a note of this instrument lasts, in seconds, at a legato of 1: that of a slice of a
+## baked cue. 0 for any other instrument, whose notes are as long as the cue says.
+func slice_seconds(name: String) -> float:
+	return float((_inst.get(name, {}) as Dictionary).get("slice_sec", 0.0))
 
 ## The instruments written into a cue's text as a catalog of their own, or null without any.
 static func embedded_in(source: String) -> CueCatalog:
@@ -221,6 +236,9 @@ static func from_dict(d: Dictionary) -> CueCatalog:
 			"trim_db": trim,
 			"silent": silent,
 		}
+		var slice: Variant = entry.get("slice_sec", 0.0)
+		if cat._is_number(slice) and float(slice) > 0.0:
+			cat._inst[name]["slice_sec"] = float(slice)
 	return cat
 
 func has_instrument(name: String) -> bool:

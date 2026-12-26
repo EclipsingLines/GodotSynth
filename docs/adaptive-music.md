@@ -243,22 +243,28 @@ func _ready() -> void:
         music.set_state("combat")
 ```
 
-The folder holds the new cue, one `.res` sound (a `SynthSampleConfiguration`) per part and `<cue>.bake.json`, the list of those files. The cue names its sounds in a comment line that starts with `//@baked`, so it needs no catalog and no import. Export the whole folder. Do not edit it: change the cue and bake again. A second bake replaces and removes only files that the list names, and writes nothing if another file is in the way.
+The folder holds the new cue, one `.res` sound (a `SynthSampleConfiguration`) per part and `<cue>.bake.json`, the list of those files. The cue names its sounds in a comment line that starts with `//@baked`, so it needs no catalog and no import. Export the whole folder. Do not edit it: change the cue and bake again. A second bake replaces and removes only files that the list names, and writes nothing if another file is in the way, or if the folder holds the bake of another cue with the same name. `--out` stays inside the project.
 
-What it keeps: `set_state()` and transitions on their beats and bars, with `fade`, `sync`, `fill`, intros and outros; named layers, switched live by their params; `when` and `after` rules; stingers; `beat` and `bar`, `get_key()`, `get_chord()` and `play_quantized()`.
+What it keeps: `set_state()` and transitions on their beats and bars, with `fade`, `stutter`, `sync`, `fill`, intros and outros; named layers, switched live by their params; `when` and `after` rules; a state's own `tempo`; stingers; silent [markers](#silent-markers-gameplay-written-as-a-pattern), whose lines are copied as they are, so `note_played`, `CueReactive` and `get_upcoming_notes()` report them as before; `beat` and `bar`, `get_key()`, `get_chord()` and `play_quantized()`.
 
-What it cannot keep, which the bake lists with line numbers:
+A recording is played as one note a beat, and finer where a `stutter` needs it. No such note outlasts its own slice of the recording: in a slower tempo (a fade between states of different tempo, a `tempo` glide, `set_tempo()`) there are short gaps between them, and in a faster one each is cut short. Nothing is stretched.
 
-- `bind` and `game()` stay at the value the params had when baked (their defaults, or `--param`).
+What it cannot keep. The bake lists this, with line numbers where one line is the cause:
+
+- `bind` and `game()` stay at the value the params had when baked (their defaults, or `--param`). A marker line keeps its `game()`.
 - Random choices and patterns longer than the longest loop repeat after that many bars.
-- `note_played` and `get_upcoming_notes()` report the recordings' one note a beat, not the notes of the music. Markers (silent instruments) are not in the baked cue.
+- `note_played`, `CueReactive` and `get_upcoming_notes()` report the recordings' notes, not the notes of the instruments. A line that plays markers together with sounds loses its markers: give them a line of their own.
+- Each recording is an instrument of its own, so `set_track_emitter()`, `get_level()` and `get_band_level()` do not know the cue's instrument names.
+- `CuePlayer.tuning` and `tuning_amount` change nothing: the sound stays in the tuning it was baked with.
+- A `stutter` whose slices are shorter than a 48th of a bar, or do not fit a grid that fine, is left out: a plain switch. A cue with a `stutter` has `on now` turned into `on beat`.
 - `duck` works among the lines of a state, and from them onto a layer, but not from a layer onto the lines, nor between states and stingers or fills.
-- A stinger is recorded in the first state's key and chords and at the file's tempo.
-- A switch without `fade` ends the old state's echoes and release tails with its notes; live they ring on. With `fade` they fade with the state. After a switch in the middle of a beat (`on now`) the old state plays to the end of that beat.
-- A state entered in the middle of a beat (`sync`, `play_from()`) is heard from its next beat.
-- `set_tempo()` cuts the recordings short or leaves gaps, and a `tempo` glide does the same while it lasts. A state's own `tempo` is baked in and works.
+- A stinger is recorded in the first state's key and chords and at the file's tempo. Started again, it ends what still rings of the one before.
+- A switch without `fade` ends the old state's echoes and release tails with its notes; live they ring on. With `fade` they fade with the state. After a switch in the middle of a beat (`on now`) the old state plays to the end of its slice.
+- A state entered between two of its slices (`sync`, `play_from()`) is heard from the next one.
 
-**Cost.** The forest demo on a desktop x86 core with the debug library, as [Check mix](#check-the-mix) estimates it: live, a state takes about 2 to 4 % of real time and its instruments have up to 6 voices; baked, about 0.1 to 0.2 %, with one note at a time in each recording. It is not measured on a phone or in a browser. The price is space: 5.9 MB of 16-bit sound (5.1 MB on disk, compressed) for the demo's 10 files at 44100 Hz. Loaded, it took about 11 MB of memory, the live cue about 10 MB. A longer cue grows with its seconds of music: about 10 MB a minute of stereo, half that in mono or at 22050 Hz.
+A bake that would give a cue that does not load (too many layers on a fine grid, a text above the language's limit) is refused, and nothing is written.
+
+**Cost.** The forest demo on a desktop x86 core with the debug library, as [Check mix](#check-the-mix) estimates it: live, a state takes about 2 to 4 % of real time and its instruments have up to 6 voices; baked, about 0.1 to 0.2 %, with one note at a time in each recording. It is not measured on a phone or in a browser. The price is space: 5.9 MB of 16-bit sound (5.1 MB on disk, compressed) for the demo's 10 files at 44100 Hz. It needs more memory than the live cue: loading the baked demo grew static memory by 7 to 11 MB and the live one by 2 to 10 MB, depending on what the game had loaded before. The sound grows with the seconds of music: about 10 MB a minute of stereo, half that in mono or at 22050 Hz.
 
 A recording is heard at the level of the live cue (the forest demo: every bar within 0.05 dB, apart from the bars where a state begins). The very first pass of a loop already has the tail that the live cue only has from its second. A sum above full scale is stored quieter and played twice at once.
 

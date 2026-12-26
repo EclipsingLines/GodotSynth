@@ -22,6 +22,7 @@ const ConductorScript = preload("res://addons/godot_synth/cue/cue_conductor.gd")
 const OfflineSinkScript = preload("res://addons/godot_synth/cue/cue_offline_sink.gd")
 const ScanScript = preload("res://addons/godot_synth/cue/cue_scan.gd")
 const ParserScript = preload("res://addons/godot_synth/cue/cue_parser.gd")
+const CheckerScript = preload("res://addons/godot_synth/cue/cue_checker.gd")
 
 ## The longest loop of a state or layer, in bars, unless "bars" says otherwise.
 const DEFAULT_BARS := 8
@@ -30,6 +31,8 @@ const DEFAULT_RATE := 44100
 const MANIFEST_SUFFIX := ".bake.json"
 ## Voices of a baked instrument for each copy it plays: a slice, the one fading, and one spare.
 const VOICES := 3
+## The most notes a bar of one recording is cut into, where a "stutter" asks for more than a beat.
+const MAX_GRID := 48
 
 # The sound of a sample sound fades in over FADE_IN when it starts inside its file, and a note
 # that ends without an envelope fades out over FADE_OUT. In seconds, as the sample engine has them.
@@ -123,7 +126,14 @@ static func write(rendered: Dictionary, dir: String) -> Dictionary:
 		if not data is Dictionary or not (data as Dictionary).get("files") is Array:
 			out["error"] = manifest_path + " is not the list of a bake"
 			return out
-		old = data["files"]
+		var from := str((data as Dictionary).get("source", ""))
+		var now := String(rendered.get("source_path", ""))
+		if from != "" and now != "" and from != now:
+			out["error"] = "%s holds the bake of %s, whose name is the same: bake %s into another folder" % [dir, from, now]
+			return out
+		# Plain file names only: a list that was edited cannot reach outside the folder.
+		old = (data["files"] as Array).filter(func(entry: Variant) -> bool:
+				return entry is String and entry != "" and entry == (entry as String).get_file())
 	var files: Array[String] = [name + ".cue"]
 	for piece: Dictionary in rendered["pieces"]:
 		files.append(String(piece["instrument"]) + ".res")
@@ -136,11 +146,11 @@ static func write(rendered: Dictionary, dir: String) -> Dictionary:
 	for file: String in files:
 		if not file in listed:
 			listed.append(file)
-	if not _write_manifest(manifest_path, listed):
+	var source_path := String(rendered.get("source_path", ""))
+	if not _write_manifest(manifest_path, listed, source_path):
 		out["error"] = "cannot write " + manifest_path
 		return out
 
-	var instruments: Dictionary = {}
 	for piece: Dictionary in rendered["pieces"]:
 		var path := dir.path_join(String(piece["instrument"]) + ".res")
 		var error := ResourceSaver.save(_configuration(piece, rendered["sample_rate"]), path, ResourceSaver.FLAG_COMPRESS)
@@ -148,29 +158,22 @@ static func write(rendered: Dictionary, dir: String) -> Dictionary:
 			out["error"] = "cannot write %s: %s" % [path, error_string(error)]
 			return out
 		out["bytes"] += (piece["data"] as PackedByteArray).size()
-		instruments[piece["instrument"]] = {
-			"config": path,
-			"role": "drums",   # never tuned again, and a layer that is off costs nothing
-			"polyphony": VOICES * int(piece["copies"]),
-			"controls": {"vowel": {"target": "start", "lo": 0.0, "hi": 1.0}},
-		}
-	var data := {"version": 1, "instruments": instruments}
+	var data := _instruments(rendered["pieces"], dir)
+	var instruments: Dictionary = data["instruments"]
 	var cue_path := dir.path_join(name + ".cue")
 	var file := FileAccess.open(cue_path, FileAccess.WRITE)
 	if file == null:
 		out["error"] = "cannot write " + cue_path
 		return out
 	var lines: PackedStringArray = rendered["cue"]
-	file.store_string("\n".join(PackedStringArray([lines[0], CatalogScript.EMBEDDED_PREFIX + JSON.stringify(data, "", false)])
-			+ lines.slice(1)) + "\n")
+	file.store_string(_text(lines, data))
 	file.close()
 	for stale: Variant in old:
 		var was := String(stale)
-		# Only plain file names: a list that was edited cannot reach outside the folder.
-		if not was in files and was == was.get_file() and FileAccess.file_exists(dir.path_join(was)):
+		if not was in files and FileAccess.file_exists(dir.path_join(was)):
 			if DirAccess.remove_absolute(dir.path_join(was)) == OK:
 				out["removed"].append(was)
-	if not _write_manifest(manifest_path, files):
+	if not _write_manifest(manifest_path, files, source_path):
 		out["error"] = "cannot write " + manifest_path
 		return out
 
@@ -199,7 +202,10 @@ static func bake_file(cue_path: String, dir: String, catalog: CueCatalog, option
 	# A relative path is one in the project, and the cue needs it written so.
 	if dir.is_relative_path():
 		dir = "res://".path_join(dir).simplify_path()
+	if ".." in dir.split("/"):
+		return {"ok": false, "error": "the folder must be inside the project, without \"..\"", "diagnostics": [], "notes": []}
 	var given := options.duplicate()
+	given["source_path"] = ProjectSettings.localize_path(cue_path) if not cue_path.is_relative_path() else "res://".path_join(cue_path).simplify_path()
 	if not given.has("name"):
 		given["name"] = base
 	if dir.path_join(safe_name(given["name"]) + ".cue").simplify_path() == cue_path.simplify_path():
@@ -249,7 +255,7 @@ static func run(args: PackedStringArray) -> Dictionary:
 	if cue_path.is_empty():
 		return {"lines": [], "exit_code": 2, "error": USAGE}
 	var target := dir if not dir.is_empty() else cue_path.get_base_dir()
-	if not target.begins_with("res://") and not target.is_relative_path():
+	if ".." in dir.split("/") or not target.begins_with("res://") and not target.is_relative_path():
 		return {"lines": [], "exit_code": 2, "error": "bake into a folder under res:// (--out), as the baked cue names its sounds by path"}
 	var catalog: CueCatalog = CatalogScript.load_project() if catalog_path.is_empty() else CatalogScript.load_file(catalog_path)
 	if not catalog.errors.is_empty():
@@ -264,11 +270,31 @@ static func run(args: PackedStringArray) -> Dictionary:
 	return {"lines": [JSON.stringify(output, "", false)], "exit_code": 0, "error": ""}
 
 
-static func _write_manifest(path: String, files: Array) -> bool:
+static func _instruments(pieces: Array, dir: String) -> Dictionary:
+	var instruments: Dictionary = {}
+	for piece: Dictionary in pieces:
+		instruments[piece["instrument"]] = {
+			"config": dir.path_join(String(piece["instrument"]) + ".res"),
+			"role": "drums",   # never tuned again, and a layer that is off costs nothing
+			"polyphony": VOICES * int(piece["copies"]),
+			# No note outlasts its slice, whatever the tempo does.
+			"slice_sec": piece["slice_sec"],
+			"controls": {"vowel": {"target": "start", "lo": 0.0, "hi": piece["last"],
+					"out_lo": piece["from"], "out_hi": piece["to"]}},
+		}
+	return {"version": 1, "instruments": instruments}
+
+
+static func _text(lines: PackedStringArray, data: Dictionary) -> String:
+	return "\n".join(PackedStringArray([lines[0], CatalogScript.EMBEDDED_PREFIX + JSON.stringify(data, "", false, true)])
+			+ lines.slice(1)) + "\n"
+
+
+static func _write_manifest(path: String, files: Array, source_path: String) -> bool:
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:
 		return false
-	file.store_string(JSON.stringify({"files": files}, "\t") + "\n")
+	file.store_string(JSON.stringify({"source": source_path, "files": files}, "\t") + "\n")
 	file.close()
 	return true
 
@@ -308,11 +334,13 @@ class Bake extends RefCounted:
 	var notes: Array[String] = []
 	var pieces: Array[Dictionary] = []
 	var names: Dictionary = {}
+	var grid: Dictionary = {}      # state -> notes in a bar of its recordings
+	var stutter_kept: bool = false
+	var used_lets: Dictionary = {}   # names of the lets that the lines of markers use
 	var done: int = 0
 	var total: int = 1
 
 	func run(source: String) -> Dictionary:
-		catalog.add_embedded(source)
 		var loaded: Dictionary = RendererScript._load(source, catalog, null)
 		diagnostics = loaded["diagnostics"]
 		if not loaded["ok"]:
@@ -340,12 +368,20 @@ class Bake extends RefCounted:
 		name = CueBake.safe_name(String(options.get("name", "baked")))
 		if (compiled["states"] as Dictionary).is_empty():
 			return _failure("the cue has no state")
+		_plan_grid()
 		var cue := _cue()
 		if cancelled.is_valid() and cancelled.call():
 			return _failure("cancelled")
 		if pieces.is_empty():
 			return _failure("nothing to bake: no part of the cue makes a sound with its params as they are")
-		return {"ok": true, "error": "", "diagnostics": diagnostics, "name": name, "pieces": pieces,
+		# Nothing is written for a cue that would not load.
+		var checked: Dictionary = CheckerScript.check_source(CueBake._text(cue, CueBake._instruments(pieces, "res://")),
+				name + ".cue", catalog.validator_catalog())
+		if not checked["ok"]:
+			for d: Dictionary in checked["diagnostics"]:
+				if d["severity"] == "error":
+					return _failure("the baked cue would not load (%s: %s): try fewer \"bars\", or fewer layers" % [d["code"], d["message"]])
+		return {"ok": true, "error": "", "source_path": options.get("source_path", ""), "diagnostics": diagnostics, "name": name, "pieces": pieces,
 				"cue": cue, "notes": notes, "sample_rate": sample_rate}
 
 	func _failure(message: String) -> Dictionary:
@@ -354,6 +390,124 @@ class Bake extends RefCounted:
 	func _note(text: String) -> void:
 		if not text in notes:
 			notes.append(text)
+
+	# A "stutter" repeats the notes that start in a slice, so the state it leaves needs a note at
+	# every place a slice can start: a grid that divides both the beat and the slice.
+	func _plan_grid() -> void:
+		var beats := int(compiled["tempo"]["beats"])
+		for state: String in compiled["states"]:
+			grid[state] = beats
+		for rule: Dictionary in compiled["transitions"]:
+			if float(rule.get("stutter", 0.0)) <= 0.0:
+				continue
+			for state: String in compiled["states"]:
+				if rule["from"] == "*" and state != rule["to"] or rule["from"] == state:
+					var finer := _fine_enough(int(grid[state]), _stutter_slice(rule))
+					if finer > 0:
+						grid[state] = finer
+
+	func _stutter_slice(rule: Dictionary) -> float:
+		var bars := float(rule["stutter"])
+		var into := int(rule.get("into", 0))
+		return bars / float(into if into > 0 else ConductorScript.default_into(bars))
+
+	# The least multiple of `notes` in a bar that has a place at every `slice`, 0 above MAX_GRID.
+	func _fine_enough(notes: int, slice: float) -> int:
+		var count := notes
+		while count <= MAX_GRID:
+			if absf(slice * count - roundf(slice * count)) < 1.0e-4:
+				return count
+			count += notes
+		return 0
+
+	func _stutter_fits(rule: Dictionary) -> bool:
+		for state: String in compiled["states"]:
+			if rule["from"] == "*" and state != rule["to"] or rule["from"] == state:
+				var count := float(grid[state]) * _stutter_slice(rule)
+				if count < 0.5 or absf(count - roundf(count)) >= 1.0e-4:
+					return false
+		return true
+
+	# The first line of a node: a chain written over several lines is placed at its last.
+	func _first_line(node: Variant) -> int:
+		var first := 1 << 30
+		if node is Dictionary:
+			if node.has("line"):
+				first = int(node["line"])
+			for key: Variant in node:
+				first = mini(first, _first_line(node[key]))
+		elif node is Array:
+			for child: Variant in node:
+				first = mini(first, _first_line(child))
+		return first
+
+	# The source of the statement that starts on `line`: the lines that open brackets or a
+	# following "." carry on belong to it.
+	func _statement(line: int) -> PackedStringArray:
+		var out := PackedStringArray()
+		var depth := 0
+		var at := line - 1
+		while at < source_lines.size():
+			var text := source_lines[at]
+			out.append(text)
+			var quoted := false
+			for i: int in text.length():
+				if text[i] == "\"":
+					quoted = not quoted
+				elif not quoted and text.substr(i, 2) == "//":
+					break
+				elif not quoted and text[i] in ["(", "["]:
+					depth += 1
+				elif not quoted and text[i] in [")", "]"]:
+					depth -= 1
+			at += 1
+			if depth <= 0 and not (at < source_lines.size() and source_lines[at].strip_edges().begins_with(".")):
+				break
+		return out
+
+	# Whether an expression plays markers only, markers among other things, or none: 2, 1 or 0.
+	func _markers(expr: Dictionary) -> int:
+		var items: Array = (ast["items"] as Array).filter(func(i: Dictionary) -> bool: return i["type"] == "let")
+		items.append({"type": "state", "name": "x", "layers": [expr], "blocks": [], "sections": []})
+		var found: PackedStringArray = ScanScript.instruments({"items": items}).get("x", PackedStringArray())
+		var silent := 0
+		for instrument: String in found:
+			silent += int(catalog.is_silent(instrument))
+		return 0 if silent == 0 else (2 if silent == found.size() else 1)
+
+	# The lines of markers go into the new cue as they are: they cost nothing, and the game hears
+	# of their notes as before.
+	func _keep_markers(lines: Array, out: PackedStringArray) -> void:
+		for expr: Dictionary in lines:
+			match _markers(expr):
+				2:
+					out.append_array(_statement(_first_line(expr)))
+					_use(expr)
+				1:
+					_note("line %d: this line plays markers together with sounds, so its markers are not in the baked cue: give them a line of their own" % _first_line(expr))
+
+	# Notes the lets an expression uses, and those they use.
+	func _use(node: Variant) -> void:
+		if node is Array:
+			for child: Variant in node:
+				_use(child)
+		elif node is Dictionary:
+			if node.get("type") == "name":
+				for item: Dictionary in ast["items"]:
+					if item["type"] == "let" and item["name"] == node.get("name") and not used_lets.has(item["name"]):
+						used_lets[item["name"]] = int(item["line"])
+						_use(item["expr"])
+			for key: Variant in node:
+				_use(node[key])
+
+	func _with_lets(lines: PackedStringArray) -> PackedStringArray:
+		var out := PackedStringArray()
+		for line: String in lines:
+			if not line.begins_with("\u0001"):
+				out.append(line)
+			elif used_lets.has(line.substr(1)):
+				out.append_array(_statement(used_lets[line.substr(1)]))
+		return out
 
 	# The text of the new cue, line by line, rendering each part where it is written. The first
 	# line is a comment, under which the instruments go.
@@ -384,6 +538,8 @@ class Bake extends RefCounted:
 				break
 			var line := int(item.get("line", 0))
 			match String(item.get("type", "")):
+				"let":
+					out.append("\u0001" + String(item["name"]))   # its place, if a marker line uses it
 				"tempo":
 					if bound == null:
 						out.append(source_lines[line - 1])
@@ -401,28 +557,66 @@ class Bake extends RefCounted:
 					if not compiled["tempos"].is_empty():
 						_note("line %d: the stinger is baked at the file's tempo, and is cut or has gaps in a state with another" % line)
 					var first: String = compiled["states"].keys()[0]
+					var markers := _markers(item["expr"])
+					if markers == 2:
+						out.append_array(_statement(line))
+						_use(item["expr"])
+						continue
+					if markers == 1:
+						_note("line %d: this stinger plays markers together with sounds, so its markers are not in the baked cue" % line)
 					var expr := _piece("sting_" + String(item["name"]), "stingers", first, stinger["pattern"],
 							float(stinger["len"]), _tempo(first, bound_bpm), false, line)
 					out.append("%s: %s" % [header, expr])
 				"transition":
 					var rule: Dictionary = compiled["transitions"][transitions]
 					transitions += 1
-					var text := source_lines[line - 1]
-					if float(rule.get("glide", 0.0)) > 0.0:
-						_note("line %d: while the tempo glides, the slices of a loop are cut short or overlap" % line)
 					var fill: Variant = item.get("fill")
+					var text := "\n".join(_statement(line))
+					var markers := 0
 					if fill != null:
 						fills += 1
-						var at := text.rfind("fill", int(fill.get("col", text.length())) - 1)
-						text = text.substr(0, at).rstrip(" \t")
+						markers = _markers(fill)
+						# The word "fill" before the expression, wherever its lines break.
+						var offset := 0
+						for i: int in int(fill.get("line", line)) - 1:
+							offset += source_lines[i].length() + 1
+						offset += int(fill.get("col", 1)) - 1
+						var whole := "\n".join(source_lines)
+						var from := 0
+						for i: int in line - 1:
+							from += source_lines[i].length() + 1
+						var at := whole.rfind("fill", mini(offset, whole.length()))
+						if markers != 2 and at > from:
+							text = whole.substr(from, at - from).strip_edges(false, true)
+					if float(rule.get("glide", 0.0)) > 0.0:
+						_note("line %d: while the tempo glides, a slower tempo leaves gaps between the beats of a recording and a faster one cuts them short" % line)
+					if float(rule.get("stutter", 0.0)) > 0.0:
+						if _stutter_fits(rule):
+							stutter_kept = true
+						else:
+							text = RegEx.create_from_string("\\s+stutter\\s+[0-9.]+(\\s+into\\s+[0-9]+)?").sub(text, "")
+							_note("line %d: the stutter is left out, the switch is plain: its slices are too short for a recording" % line)
+					if markers == 2:
+						_use(fill)
+					if fill != null and markers != 2:
+						if markers == 1:
+							_note("line %d: this fill plays markers together with sounds, so its markers are not in the baked cue" % line)
 						var to: String = rule["to"]
 						var expr := _piece("fill%d" % fills, "transitions", to, rule["fill"],
 								maxf(1.0, float(rule["fade"])), _tempo(to, bound_bpm), false, line)
 						if expr != "silence":
 							text += " fill " + expr
 					out.append(text)
+		# A slice of a stutter must start where a note does, which a state entered between two
+		# beats would not have.
+		if stutter_kept:
+			var on_now := RegEx.create_from_string("\\bon\\s+now\\b")
+			for i: int in out.size():
+				if out[i].begins_with("transition ") and on_now.search(out[i]) != null:
+					out[i] = on_now.sub(out[i], "on beat")
+					_note("\"%s\": \"on now\" is \"on beat\" in the baked cue, so that its stutters are heard" % out[i].get_slice(" fill ", 0))
 		_review()
-		return out
+		return _with_lets(out)
 
 	func _state(item: Dictionary, out: PackedStringArray, bound_bpm: float) -> void:
 		var state: String = item["name"]
@@ -433,17 +627,20 @@ class Bake extends RefCounted:
 			if item.has(setting):
 				out.append(source_lines[int(item[setting]["line"]) - 1])
 		var sections: Dictionary = compiled["sections"].get(state, {})
-		for section: Dictionary in item.get("sections", []):
-			if section["kind"] == "intro":
+		var written: Array = item.get("sections", [])
+		for kind: String in ["intro", "", "outro"]:
+			if kind == "":
+				var expr := _piece(state, state, state, compiled["states"][state], 0.0, bpm, true, int(item["line"]), int(grid[state]))
+				out.append("  " + expr)
+				_keep_markers(item.get("layers", []), out)
+				continue
+			for section: Dictionary in written:
+				if section["kind"] != kind:
+					continue
 				out.append(source_lines[int(section["line"]) - 1])
-				out.append("    " + _piece(state + "_intro", state, state, sections["intro"]["pattern"],
-						float(sections["intro"]["bars"]), bpm, false, int(section["line"])))
-		out.append("  " + _piece(state, state, state, compiled["states"][state], 0.0, bpm, true, int(item["line"])))
-		for section: Dictionary in item.get("sections", []):
-			if section["kind"] == "outro":
-				out.append(source_lines[int(section["line"]) - 1])
-				out.append("    " + _piece(state + "_outro", state, state, sections["outro"]["pattern"],
-						float(sections["outro"]["bars"]), bpm, false, int(section["line"])))
+				out.append("    " + _piece(state + "_" + kind, state, state, sections[kind]["pattern"],
+						float(sections[kind]["bars"]), bpm, false, int(section["line"]), int(grid[state])))
+				_keep_markers(section["lines"], out)
 		var blocks: Array = compiled["layers"].get(state, [])
 		var nodes: Array = item.get("blocks", [])
 		for i: int in blocks.size():
@@ -452,7 +649,8 @@ class Bake extends RefCounted:
 			out.append(source_lines[line - 1])
 			# The layer alone, over the state's lines so that they duck it as they do live.
 			out.append("    " + _piece("%s_%s" % [state, block["name"]], block["group"], state,
-					block["pattern"], 0.0, bpm, true, line, block))
+					block["pattern"], 0.0, bpm, true, line, int(grid[state]), block))
+			_keep_markers(nodes[i]["lines"], out)
 
 	func _tempo(state: String, bound_bpm: float) -> float:
 		if bound_bpm > 0.0:
@@ -481,7 +679,7 @@ class Bake extends RefCounted:
 	# Renders one part and returns the expression that plays it, "silence" for a part without a
 	# sound. A loop finds its length; else it is `cycles` long and its tail goes with it.
 	# `scan_group` names its instruments, and `state` is the one it is played in.
-	func _piece(label: String, scan_group: String, state: String, pattern: CuePattern, cycles: float, bpm: float, loop: bool, line: int, block: Dictionary = {}) -> String:
+	func _piece(label: String, scan_group: String, state: String, pattern: CuePattern, cycles: float, bpm: float, loop: bool, line: int, notes_a_bar: int = 0, block: Dictionary = {}) -> String:
 		done += 1
 		if progress.is_valid():
 			progress.call(done, total)
@@ -505,7 +703,8 @@ class Bake extends RefCounted:
 		var peak: float = RendererScript._peak(frames)
 		if peak < RendererScript.QUIET or cancelled.is_valid() and cancelled.call():
 			return "silence"
-		return _slices(label, frames, cycles, bpm, loop, peak, line)
+		return _slices(label, frames, cycles, bpm, loop, peak, line,
+				notes_a_bar if notes_a_bar > 0 else int(compiled["tempo"]["beats"]))
 
 	func _record(variant: Dictionary, state: String, group: String, instruments: PackedStringArray, pairs: Dictionary, cycles: float, loop: bool, line: int) -> PackedVector2Array:
 		var mixer := SynthOfflineMixer.new()
@@ -516,7 +715,6 @@ class Bake extends RefCounted:
 		var tuning: SynthTuning = variant.get("tuning")
 		for instrument: String in instruments:
 			if catalog.is_silent(instrument):
-				_note("line %d: the notes of \"%s\", which makes no sound, are not in the baked cue" % [line, instrument])
 				continue
 			var config := catalog.create_configuration(instrument)
 			if config == null:
@@ -563,11 +761,11 @@ class Bake extends RefCounted:
 			frames.resize(end)
 		return frames
 
-	# Cuts a recording into slices of a beat, lays them out in a file and returns the expression
-	# that plays one note for each.
-	func _slices(label: String, frames: PackedVector2Array, cycles: float, bpm: float, loop: bool, peak: float, line: int) -> String:
+	# Cuts a recording into slices of a beat (finer where a stutter needs it), lays them out in a
+	# file and returns the expression that plays one note for each.
+	func _slices(label: String, frames: PackedVector2Array, cycles: float, bpm: float, loop: bool, peak: float, line: int, notes_a_bar: int) -> String:
 		var beats := int(compiled["tempo"]["beats"])
-		var steps := maxi(1, ceili(cycles * beats - 1.0e-6))
+		var steps := maxi(1, ceili(cycles * notes_a_bar - 1.0e-6))
 		var frames_per_cycle := float(sample_rate) * 60.0 * beats / bpm
 		var length := roundi(cycles * frames_per_cycle)
 		# A sum above full scale does not fit in the file: it is written quieter and played twice
@@ -584,17 +782,21 @@ class Bake extends RefCounted:
 		# anything else starts it, and keeps its attack.
 		if loop:
 			file.append(Vector2.ZERO)
-		var offsets := PackedInt32Array()
+		# Every slice gets the same room, so that the cue can name a slice by its number.
+		var room := 0
+		for k: int in steps:
+			room = maxi(room, roundi(float(k + 1) / notes_a_bar * frames_per_cycle) - roundi(float(k) / notes_a_bar * frames_per_cycle))
+		room += pad
+		var lead := file.size()
 		var durations := PackedFloat64Array()
 		for k: int in steps:
-			var from := roundi(cycles * k / steps * frames_per_cycle)
-			var to := roundi(cycles * (k + 1) / steps * frames_per_cycle)
+			var from := roundi(float(k) / notes_a_bar * frames_per_cycle)
+			var to := roundi(float(k + 1) / notes_a_bar * frames_per_cycle)
 			var last := k == steps - 1 and not loop
 			if last:
 				to = maxi(to, frames.size())
-			offsets.append(file.size())
-			var at := file.size()
-			file.resize(at + to - from + pad)
+			var at := lead + k * room
+			file.resize(at + (to - from + pad if last else room))
 			for i: int in to - from:
 				if from + i < frames.size():
 					file[at + i] = frames[from + i] * scale
@@ -609,8 +811,8 @@ class Bake extends RefCounted:
 						file[at + j] = frames[index] * scale * minf(1.0, (1.0 - rising) / falling)
 			durations.append(1.0)
 		if not loop:
-			var from := roundi(cycles * (steps - 1) / steps * frames_per_cycle)
-			durations[steps - 1] = maxf(1.0, (frames.size() - from) / (cycles / steps * frames_per_cycle))
+			var from := roundi(float(steps - 1) / notes_a_bar * frames_per_cycle)
+			durations[steps - 1] = maxf(1.0, (frames.size() - from) / (frames_per_cycle / notes_a_bar))
 
 		var stereo := false
 		for value: Vector2 in file:
@@ -633,21 +835,23 @@ class Bake extends RefCounted:
 			number += 1
 		names[instrument.to_lower()] = true
 		pieces.append({"instrument": instrument, "label": label, "data": data, "stereo": stereo,
-				"copies": copies, "offsets": offsets, "frames": file.size(), "cycles": cycles, "loop": loop})
+				"copies": copies, "slice_sec": frames_per_cycle / notes_a_bar / sample_rate,
+				# The control's value is the slice's number; these are where slice 0 and the last start,
+				# half a frame in, so that rounding cannot land on the frame before.
+				"last": maxi(1, steps - 1), "from": (lead + 0.5) / file.size() if lead > 0 else 0.0,
+				"to": (lead + maxi(1, steps - 1) * room + 0.5) / file.size()})
 
-		var hits := PackedStringArray()
-		var starts := PackedStringArray()
-		var longer := PackedStringArray()
+		var numbers := PackedStringArray()
 		for k: int in steps:
-			hits.append(instrument)
-			# Half a frame in, so that rounding cannot land on the frame before.
-			starts.append("0" if offsets[k] == 0 else "%.10f" % ((offsets[k] + 0.5) / file.size()))
-			longer.append("%.4f" % durations[k])
-		var expr := "s(\"%s\").vowel(\"%s\").velocity(1)" % [" ".join(hits), " ".join(starts)]
+			numbers.append(str(k))
+		# One in turn of the list at a time, so that a bar costs what it plays, however long the list.
+		var each := "<%s>*" + str(notes_a_bar)
+		var expr := "s(\"%s\").vowel(\"%s\").velocity(1)" % [each % (instrument if steps == 1 else "%s!%d" % [instrument, steps]), each % " ".join(numbers)]
 		if not loop and durations[steps - 1] > 1.0:
-			expr += ".legato(\"%s\")" % " ".join(longer)
-		if not is_equal_approx(cycles, 1.0):
-			expr += ".slow(%s)" % _number(cycles)
+			var longer := "%.4f" % durations[steps - 1]
+			if steps > 1:
+				longer = ("1 " if steps == 2 else "1!%d " % (steps - 1)) + longer
+			expr += ".legato(\"%s\")" % (each % longer)
 		if copies > 1:
 			var all := PackedStringArray()
 			all.resize(copies)
@@ -668,9 +872,13 @@ class Bake extends RefCounted:
 			for group: String in ["stingers", "transitions"]:
 				if duck["trigger"] in scan.get(group, PackedStringArray()) or duck["target"] in scan.get(group, PackedStringArray()):
 					_note("duck %s by %s: nothing ducks between the %s and the states" % [duck["target"], duck["trigger"], group])
-		_note("note_played and get_upcoming_notes() report one note a beat for each recording, not the notes of the music")
+		_note("note_played, get_upcoming_notes() and CueReactive report the recordings, one note a beat, not the notes of the instruments (markers are kept)")
+		_note("set_track_emitter(), get_level() and get_band_level() do not know the cue's instruments: each recording is an instrument of its own, named in the baked cue")
+		_note("CuePlayer.tuning and tuning_amount change nothing: the tuning the cue was baked with stays")
+		if not (compiled["stingers"] as Dictionary).is_empty():
+			_note("a stinger that is started again ends what still rings of the one before")
 		_note("a switch without fade ends the old state's echoes and release tails with its notes")
-		_note("set_tempo() cuts the slices short or leaves gaps: do not use it with a baked cue")
+		_note("set_tempo() does not stretch the recordings: slower leaves gaps between their beats, faster cuts them short")
 
 	# game() calls, with their lines.
 	func _walk(node: Variant) -> void:

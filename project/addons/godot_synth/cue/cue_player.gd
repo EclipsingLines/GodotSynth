@@ -804,8 +804,8 @@ func _build(source: String) -> CueDeck:
 	if not bool(parsed["ok"]):
 		diagnostics.assign(parsed["diagnostics"])
 		return null
-	catalog.add_embedded(source)
-	var validated: Array[Dictionary] = CueValidator.validate(parsed["ast"], catalog.validator_catalog())
+	var own := catalog.with_source(source)
+	var validated: Array[Dictionary] = CueValidator.validate(parsed["ast"], own.validator_catalog())
 	for d: Dictionary in validated:
 		if String(d["severity"]) == "error":
 			diagnostics = validated
@@ -827,6 +827,7 @@ func _build(source: String) -> CueDeck:
 		return null
 	var scan: Dictionary = CueScan.instruments(parsed["ast"])
 	var deck := CueDeck.new()
+	deck.catalog = own
 	deck.pairs = scan
 	deck.sink = CueLiveSink.new()
 	for group: Variant in scan:
@@ -834,13 +835,13 @@ func _build(source: String) -> CueDeck:
 		var instruments: PackedStringArray = scan[group]
 		deck.sink.register_group(g)
 		for inst: String in instruments:
-			if catalog.is_silent(inst):
+			if own.is_silent(inst):
 				continue # a marker has no sound, and so no player
 			var p := AudioSynthPlayer.new()
-			var cfg := catalog.create_configuration(inst)
+			var cfg := own.create_configuration(inst)
 			if cfg == null:
 				p.free()
-				var cfg_diag: Dictionary = {"code": "E_CATALOG", "message": "cannot create configuration for '" + inst + "': " + catalog.last_error, "line": 0, "col": 0, "severity": "error"}
+				var cfg_diag: Dictionary = {"code": "E_CATALOG", "message": "cannot create configuration for '" + inst + "': " + own.last_error, "line": 0, "col": 0, "severity": "error"}
 				_free_deck(deck)
 				diagnostics = [cfg_diag]
 				return null
@@ -848,7 +849,7 @@ func _build(source: String) -> CueDeck:
 			p.volume_db = volume_db
 			if bus != &"":
 				p.bus = bus   # after the configuration, so that an explicit "Master" wins too
-			p.polyphony = catalog.polyphony(inst)
+			p.polyphony = own.polyphony(inst)
 			p.name = "%s_%s" % [g, inst]
 			_apply_meter(p)
 			add_child(p, true)
@@ -859,7 +860,7 @@ func _build(source: String) -> CueDeck:
 	var played := PackedStringArray()
 	for group: Variant in scan:
 		played.append_array(scan[group])
-	for warning: Dictionary in catalog.load_warnings(played):
+	for warning: Dictionary in own.load_warnings(played):
 		validated.append(warning)
 		push_warning("CuePlayer: " + String(warning["message"]))
 	deck.transport = SynthTransport.new()
@@ -916,7 +917,8 @@ func _tune_deck(deck: CueDeck) -> void:
 			player.tuning = _tuning_of(deck, track.get_slice("/", 1))
 
 func _tuning_of(deck: CueDeck, instrument: String) -> SynthTuning:
-	return null if catalog != null and catalog.role(instrument) == CueTuning.UNTUNED_ROLE else deck.tuned
+	var of_deck := deck.catalog if deck.catalog != null else catalog
+	return null if of_deck != null and of_deck.role(instrument) == CueTuning.UNTUNED_ROLE else deck.tuned
 
 # Every deck, and the current one also with no cue loaded: play_quantized() plays by it.
 func _tuned_decks() -> Array[CueDeck]:
@@ -927,6 +929,10 @@ func _tuned_decks() -> Array[CueDeck]:
 func _retune() -> void:
 	for deck: CueDeck in _tuned_decks():
 		_tune_deck(deck)
+
+# In the catalog, or one the loaded cue carries itself (a baked one).
+func _has_instrument(instrument: String) -> bool:
+	return catalog.has_instrument(instrument) or (_deck.catalog != null and _deck.catalog.has_instrument(instrument))
 
 # The catalog set on the node, else the default one, loaded once.
 func _ensure_catalog() -> void:
@@ -948,7 +954,7 @@ func set_track_emitter(instrument: String, emitter: Node) -> bool:
 		push_warning("CuePlayer: an emitter is an AudioStreamPlayer2D or AudioStreamPlayer3D, got " + emitter.get_class())
 		return false
 	_ensure_catalog()
-	if not catalog.has_instrument(instrument):
+	if not _has_instrument(instrument):
 		push_warning("CuePlayer: unknown instrument '%s'" % instrument)
 		return false
 	if emitter == null:
@@ -1020,7 +1026,7 @@ func _metered(instrument: String, band: int) -> float:
 	if not found and not _unmetered.has(instrument):
 		# A known instrument that nothing plays is just silent.
 		_ensure_catalog()
-		if not catalog.has_instrument(instrument):
+		if not _has_instrument(instrument):
 			_unmetered[instrument] = true
 			push_warning("CuePlayer: unknown instrument '%s'" % instrument)
 	return sqrt(power)
@@ -1320,7 +1326,7 @@ func _use_seed(seed_value: int) -> void:
 	conductor.file_bpm = bpm
 
 func _make_conductor(deck: CueDeck, compiled: Dictionary) -> CueConductor:
-	var made := CueConductor.new(compiled, catalog, deck.sink, deck.transport.cycle_to_frame, deck.pairs)
+	var made := CueConductor.new(compiled, deck.catalog, deck.sink, deck.transport.cycle_to_frame, deck.pairs)
 	made.rules_enabled = rules_enabled
 	if made.has_tempo_changes():
 		made.set_cps_at = deck.transport.set_cps_at
@@ -1609,7 +1615,7 @@ func get_upcoming_notes(instrument: String, cycles: float = 2.0) -> Dictionary:
 	var out := {"notes": notes, "until_cycle": 0.0}
 	if not _playing or not is_instance_valid(transport) or not is_finite(cycles):
 		return out
-	if instrument != "" and not catalog.has_instrument(instrument):
+	if instrument != "" and not _has_instrument(instrument):
 		_one_shots.warn_once("unknown instrument '%s'" % instrument)
 		return out
 	var end := get_heard_cycle() + clampf(cycles, 0.0, MAX_UPCOMING_CYCLES)

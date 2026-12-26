@@ -62,13 +62,26 @@ func _add_baked_sounds() -> void:
 	for path: String in preset.get_files_to_export():
 		_collect(path, selected)
 	var needed: Dictionary = {}
-	for cue: String in _cue_check.disk_cue_paths("res://"):
+	for cue: String in _packed_cues(_cue_check.disk_cue_paths("res://"), selected, preset.get_include_filter()):
 		var catalog: CueCatalog = CatalogScript.embedded_in(FileAccess.get_file_as_string(cue))
 		if catalog != null:
 			for name: String in catalog.instrument_names():
 				_collect(catalog.config_path(name), needed)
 	for file: String in _additions(needed, selected):
 		add_file(file, FileAccess.get_file_as_bytes(file), false)
+
+# The cues among `cues` that the pack will hold: those the selection brings, and those the
+# include filter names.
+static func _packed_cues(cues: PackedStringArray, selected: Dictionary, include_filter: String) -> PackedStringArray:
+	var out := PackedStringArray()
+	for cue: String in cues:
+		var packed := selected.has(cue)
+		for filter: String in include_filter.split(",", false):
+			var pattern := filter.strip_edges()
+			packed = packed or cue.matchn(pattern) or cue.get_file().matchn(pattern) or cue.trim_prefix("res://").matchn(pattern)
+		if packed:
+			out.append(cue)
+	return out
 
 # The files the "tuning" statements of the cues under `dir` name.
 static func _tuning_files(dir: String, out: Dictionary) -> void:

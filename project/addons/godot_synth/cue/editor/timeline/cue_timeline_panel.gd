@@ -457,11 +457,9 @@ func bake(dir: String) -> void:
 	var job := TaskScript.Bake.new()
 	job.source = source
 	job.dir = dir
-	job.options = {"name": _bake_name()}
+	job.options = {"name": _bake_name(), "source_path": _entry.doc.path}
 	var made := TimelineCatalogScript.new()
-	var base := CatalogScript.load_project()
-	base.add_embedded(source)
-	made.prepare(base, BakeScript.parts(source))
+	made.prepare(CatalogScript.load_project(), BakeScript.parts(source))
 	job.catalog = made
 	_bake = job
 	_start_export(job, "Baking...")
@@ -508,9 +506,7 @@ func _on_baked(job: TaskScript.Bake, state: State) -> void:
 # A catalog whose sounds are made here, for a render on the worker thread.
 func _ready_catalog(source: String) -> CueCatalog:
 	var made := TimelineCatalogScript.new()
-	var base := CatalogScript.load_project()
-	base.add_embedded(source)
-	made.prepare(base, ScanScript.instruments(ParserScript.parse(source)["ast"]))
+	made.prepare(CatalogScript.load_project().with_source(source), ScanScript.instruments(ParserScript.parse(source)["ast"]))
 	return made
 
 
@@ -559,7 +555,7 @@ static func _key(source: String, scenario: Dictionary) -> String:
 # Parses as CueRenderer.render does, keeping what the events can name. False with _state.error set.
 # With `quiet` an error is not shown: nobody asked for a picture.
 func _compile(source: String, catalog: CueCatalog, quiet: bool = false) -> bool:
-	catalog.add_embedded(source)
+	catalog = catalog.with_source(source)
 	var parsed: Dictionary = ParserScript.parse(source)
 	var errors: Array = []
 	if not bool(parsed.get("ok", false)):
