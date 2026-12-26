@@ -264,7 +264,7 @@ What it cannot keep. The bake lists this, with line numbers where one line is th
 - `bind` and `game()` stay at the value the params had when baked (their defaults, or `--param`).
 - Random choices and patterns longer than the longest loop repeat after that many bars.
 - `note_played`, `CueReactive` and `get_upcoming_notes()` report the recordings' notes, not the notes of the instruments. A line that plays markers together with sounds loses its markers: give them a line of their own.
-- Each recording is an instrument of its own, so `set_track_emitter()`, `get_level()` and `get_band_level()` do not know the cue's instrument names.
+- Each recording is an instrument of its own, so `set_track_emitter()`, `set_track_volume()`, `set_track_muted()`, `set_track_bus()`, `get_level()` and `get_band_level()` do not know the cue's instrument names: `set_track_volume("kick", -6)` on a baked cue changes nothing, and `set_track_emitter("kick", ...)` moves nothing. They work with the names of the recordings (after the `/` in the keys of `CuePlayer.players`), once the cue is loaded. A recording is one line or a few lines together, so it may hold more than one instrument.
 - `CuePlayer.tuning` and `tuning_amount` change nothing: the sound stays in the tuning it was baked with.
 - A `stutter` for which a bar cut to fit both its beats and its slices would take more than 48 notes (the default `stutter 1` in 7/8 or 9/8) is left out: a plain switch. A cue with a `stutter` has `on now` turned into `on beat`.
 - `duck` works among the lines of a state, and from them onto a layer, but not from a layer onto the lines, nor between states and stingers or fills.
@@ -925,6 +925,55 @@ music.volume_db = -6.0
 
 Both apply to every instrument of the cue and can change while it plays. With `bus` left empty, each instrument uses the bus of its configuration (`Master`).
 
+### One instrument louder, softer or on its own bus
+
+A settings menu that mutes the drums, and a pad that sounds muffled while the player is under water:
+
+```gdscript
+extends Node
+
+var music := CuePlayer.new()
+var low_pass := AudioEffectLowPassFilter.new()
+
+func _ready() -> void:
+    AudioServer.add_bus()
+    var index := AudioServer.bus_count - 1
+    AudioServer.set_bus_name(index, "Pad")
+    low_pass.cutoff_hz = 20000.0   # open: changes nothing you can hear
+    AudioServer.add_bus_effect(index, low_pass)
+
+    add_child(music)
+    music.set_track_bus("pad", &"Pad")   # once, before it sounds
+    music.load_source("""
+tempo 100
+state explore:
+  n("<0 3 4 3>").scale("C3:minor").s("pad")
+  s("kick ~ snare ~")
+""")
+    music.play()
+
+func _on_drums_toggled(on: bool) -> void:
+    music.set_track_muted("kick", not on)
+    music.set_track_muted("snare", not on)
+
+func _on_water_entered() -> void:
+    create_tween().tween_property(low_pass, "cutoff_hz", 600.0, 0.5)
+    music.set_track_volume("pad", -4.0, 0.5)   # and a little softer, over half a second
+
+func _on_water_left() -> void:
+    create_tween().tween_property(low_pass, "cutoff_hz", 20000.0, 0.5)
+    music.set_track_volume("pad", 0.0, 0.5)
+```
+
+The name is that of the instrument in the catalog (what `s("...")` says), not of a line or a state. The settings hold for that instrument in every state and layer, for its `play_quantized()` notes and for cues loaded later, until you set them again. So a menu can set them before any cue is loaded.
+
+- `set_track_volume(instrument, db, fade_sec)` is added to `volume_db` and to what the cue itself does (fades, layers, ducking). `-80` or lower is silent, `24` is the most. Without a fade it changes at once, without a click.
+- `set_track_muted(instrument, muted, fade_sec)` keeps the volume, so unmuting returns to it.
+- `set_track_bus(instrument, bus)` wins over `bus` and `one_shot_bus`. `&""` takes it back. For a volume slider for one instrument, you can also move its bus's slider.
+- An instrument on an [emitter](positional-audio.md#one-instrument-of-the-music-from-a-place) plays on the emitter's bus, not this one. Its volume still counts.
+- None of this is saved by `get_position_data()`: keep it with your game's settings.
+- Moving an instrument to another bus while it sounds can click: Godot fades it out of the old bus but not into the new one. The same is true of `bus`. Choose the bus before the music plays, or while the instrument is muted (and unmute a moment later, not in the same frame), and change the bus's effects when something happens, as above.
+
 ## 7. Pause
 
 The music follows the `SceneTree`: `get_tree().paused = true` freezes it, and unpausing resumes it where it was. To keep it running under a pause menu, set `keep_playing_when_paused`.
@@ -1012,7 +1061,7 @@ An unknown option or a value of the wrong type is warned about once and plays no
 - **First frame.** A grid call in the frame of `play()` schedules the start of the cue right away, so that a long first frame cannot separate the sound from the music. What you call later in that same frame applies from after that start: `set_param` about a quarter of a second in, `set_state`, `stinger` and `set_tempo` at their next quant point or bar line. Call them before the first grid sound to have them from the first note.
 - **Where to call `prepare_one_shots`.** Not from the `_ready()` of a child of the `CuePlayer`: Godot does not let the node add its players then.
 - **Tempo changes.** `set_tempo` takes effect at a bar line, and a one-shot already waiting for that bar line stays on it. That is not so where the cue changes the tempo itself, at a switch or from a bound param: see [A sound that waits](cue-language.md#tempo).
-- **Mix.** One-shots follow `bus` and `volume_db`. Set `one_shot_bus` to give them their own bus.
+- **Mix.** One-shots follow `bus`, `volume_db` and the [settings of their instrument](#one-instrument-louder-softer-or-on-its-own-bus). Set `one_shot_bus` to give them their own bus.
 
 **When not to quantize.** A grid adds delay. Feedback that answers the player's hand, such as a button press, a footstep, a hit or a shot, has to feel instant: use `"now"` (still in key), or a `max_wait` of a few tens of milliseconds with `play_if_later`. Quantize rewards and ambience that may arrive a moment later: pickups, level-ups, combo counters.
 
@@ -1217,6 +1266,6 @@ func _draw() -> void:
 - `get_level()` is the whole cue, `get_level("bass")` one instrument in every group. `get_band_level(band, instrument)` likewise. One synth has `meter_enabled`, `get_level()`, `get_peak()` and `get_band_level()` too.
 - Levels are linear amplitude from 0 to 1, often well under 0.5: scale them to taste, or use `linear_to_db()`.
 - A level rises at once and falls over `meter_release_ms` (150), however often you read it. It is measured over 512 frames (about 12 ms at 44.1 kHz, 5 ms at 96 kHz), so a very low bass note can read a little above its RMS.
-- It is measured before `volume_db` and the bus, so turning the music down does not stop the lights.
+- It is measured before `volume_db`, `set_track_volume()`, muting and the bus, so turning the music down does not stop the lights.
 - It is the sound being mixed, which is heard the output latency later (see [Calibration](#calibration)). For flashes on the beat use the signals of the previous section, which follow the heard time.
 

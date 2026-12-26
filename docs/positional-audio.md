@@ -70,7 +70,7 @@ music.set_track_emitter("lead", $Radio/Speaker)   # an AudioStreamPlayer3D
 music.play()
 ```
 
-The instrument stays in time with the rest of the cue. It can be set while the music plays, and `set_track_emitter("lead", null)` puts it back.
+The instrument stays in time with the rest of the cue. It can be set while the music plays, and `set_track_emitter("lead", null)` puts it back. [`set_track_volume()`](adaptive-music.md#one-instrument-louder-softer-or-on-its-own-bus) counts on top of the emitter's volume.
 
 ## Rules
 
