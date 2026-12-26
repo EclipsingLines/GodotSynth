@@ -967,7 +967,7 @@ func _on_water_left() -> void:
 
 The name is that of the instrument in the catalog (what `s("...")` says), not of a line or a state. The settings hold for that instrument in every state and layer, for its `play_quantized()` notes and for cues loaded later, until you set them again. So a menu can set them before any cue is loaded.
 
-- `set_track_volume(instrument, db, fade_sec)` is added to `volume_db` and to what the cue itself does (fades, layers, ducking). `-80` or lower is silent, `24` is the most. Without a fade it changes at once, without a click.
+- `set_track_volume(instrument, db, fade_sec)` is added to `volume_db` and to what the cue itself does (fades, layers, ducking). `-80` or lower is silent, `24` is the most. Without a fade it changes at once, without a click. A fade takes real seconds, also in slow motion (`Engine.time_scale`), and waits while the tree is paused.
 - `set_track_muted(instrument, muted, fade_sec)` keeps the volume, so unmuting returns to it.
 - `set_track_bus(instrument, bus)` wins over `bus` and `one_shot_bus`. `&""` takes it back. For a volume slider for one instrument, you can also move its bus's slider.
 - An instrument on an [emitter](positional-audio.md#one-instrument-of-the-music-from-a-place) plays on the emitter's bus, not this one. Its volume still counts.

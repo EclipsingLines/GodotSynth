@@ -1,7 +1,8 @@
 extends SceneTree
-# CuePlayer.set_track_volume(), set_track_muted() and set_track_bus(). Fades are stepped by
-# calling _process() by hand, and every wait for sound is counted on the audio clock, so the
-# checks do not depend on the machine's speed.
+# CuePlayer.set_track_volume(), set_track_muted() and set_track_bus(). Most fades are stepped by
+# calling _advance_fades() by hand, and every wait for sound is counted on the audio clock, so the
+# checks do not depend on the machine's speed. test_fade_clock() runs real frames and compares a
+# fade with the real time that passed, which a slow machine cannot break.
 # Run: bash tests/verify.sh --no-build tests/test_track_mix.gd
 
 const BLOCK := 512
@@ -57,6 +58,7 @@ func _run() -> void:
 		await test_change_cue()
 		await test_one_shots()
 		await test_real_frames()
+		await test_fade_clock()
 		await test_sound()
 		await test_emitter()
 	DirAccess.remove_absolute(SINE_PATH)
@@ -207,11 +209,11 @@ func test_while_playing() -> void:
 	cp.volume_db = -1.0
 	cp.bus = &"Shots"
 	cp.set_process(false)
-	cp._process(2.0)
+	cp._advance_fades(2.0)
 	check("a freed player is left out", at_db(cp, "tone", -9.0) and on_bus(cp, "tone", &"Track"), volumes(cp, "tone"))
 	drop(cp)
 
-# _process() is called by hand: a fade goes by the delta it is given.
+# Fades stepped by hand.
 func test_fades() -> void:
 	var cp := make()
 	cp.load_source(SOURCE)
@@ -219,18 +221,18 @@ func test_fades() -> void:
 	cp.play()
 	check("fade: starts where it is", cp.set_track_volume("tone", -12.0, 1.0) and at_db(cp, "tone", 0.0)
 			and cp.get_track_volume("tone") == -12.0, volumes(cp, "tone"))
-	cp._process(0.5)
+	cp._advance_fades(0.5)
 	var half := linear_to_db((1.0 + db_to_linear(-12.0)) / 2.0)
 	check("fade: halfway in amplitude", at_db(cp, "tone", half) and at_db(cp, "other", 0.0), volumes(cp, "tone"))
 	cp.set_track_volume("tone", -12.0, 1.0)
-	cp._process(0.25)
+	cp._advance_fades(0.25)
 	check("fade: asking again for the same target does not start it over",
 			at_db(cp, "tone", linear_to_db(lerpf(1.0, db_to_linear(-12.0), 0.75))), volumes(cp, "tone"))
 	cp.volume_db = -2.0
 	cp.bus = &"Shots"
 	check("fade: volume_db and bus change in the middle of it", on_bus(cp, "tone", &"Shots")
 			and at_db(cp, "tone", -2.0 + linear_to_db(lerpf(1.0, db_to_linear(-12.0), 0.75))), volumes(cp, "tone"))
-	cp._process(5.0)
+	cp._advance_fades(5.0)
 	check("fade: ends exactly", at_db(cp, "tone", -14.0) and cp._track_fades.is_empty(), volumes(cp, "tone"))
 	cp.volume_db = 0.0
 
@@ -238,47 +240,66 @@ func test_fades() -> void:
 	var last := db_to_linear(-12.0)
 	var rising := true
 	for i in 10:
-		cp._process(0.1)
+		cp._advance_fades(0.1)
 		var now := db_to_linear((of(cp, "tone")[0] as AudioSynthPlayer).volume_db)
 		rising = rising and now > last - 1.0e-6
 		last = now
-	cp._process(0.001) # the sum of ten steps may fall short of 1 by rounding
+	cp._advance_fades(0.001) # the sum of ten steps may fall short of 1 by rounding
 	check("fade: monotonic to the end", rising and at_db(cp, "tone", 0.0), volumes(cp, "tone"))
 
 	# Restarted in the middle: from where it is, towards the new target.
 	cp.set_track_volume("tone", -80.0, 1.0)
-	cp._process(0.5)
+	cp._advance_fades(0.5)
 	cp.set_track_volume("tone", 6.0, 1.0)
 	check("fade restarted: no jump", at_db(cp, "tone", linear_to_db(0.5)), volumes(cp, "tone"))
-	cp._process(0.5)
+	cp._advance_fades(0.5)
 	check("fade restarted: halfway to the new target", at_db(cp, "tone", linear_to_db((0.5 + db_to_linear(6.0)) / 2.0)),
 			volumes(cp, "tone"))
-	cp._process(0.5)
+	cp._advance_fades(0.5)
 	cp.set_track_volume("tone", -4.0)
 
 	cp.set_track_muted("tone", true, 1.0)
-	cp._process(0.5)
+	cp._advance_fades(0.5)
 	var muting := db_to_linear(-4.0) / 2.0
 	check("mute fades", at_db(cp, "tone", linear_to_db(muting)), volumes(cp, "tone"))
 	cp.set_track_volume("tone", 0.0)
 	check("a volume set while muting does not cut the fade", at_db(cp, "tone", linear_to_db(muting)), volumes(cp, "tone"))
 	cp.set_track_muted("tone", false, 1.0)
 	check("unmute during a mute: no jump", at_db(cp, "tone", linear_to_db(muting)), volumes(cp, "tone"))
-	cp._process(0.5)
+	cp._advance_fades(0.5)
 	check("unmute during a mute: towards the volume", at_db(cp, "tone", linear_to_db((muting + 1.0) / 2.0)), volumes(cp, "tone"))
-	cp._process(0.5)
+	cp._advance_fades(0.5)
 	cp.set_track_muted("tone", true)
-	cp._process(1.0)
+	cp._advance_fades(1.0)
 	check("mute ends silent", silent(cp, "tone"), volumes(cp, "tone"))
 	cp.set_track_muted("tone", false)
-	cp._process(1.0)
+	cp._advance_fades(1.0)
 	check("unmute ends at 0 dB", at_db(cp, "tone", 0.0), volumes(cp, "tone"))
 
-	Engine.time_scale = 0.5
-	cp.set_track_volume("tone", -80.0, 1.0)
-	cp._process(0.25)
-	check("time_scale does not slow a fade", at_db(cp, "tone", linear_to_db(0.5)), volumes(cp, "tone"))
-	Engine.time_scale = 1.0
+	# A fade to the same target that would end later than asked for gives way.
+	cp.set_track_volume("tone", -80.0, 5.0)
+	cp._advance_fades(0.5)
+	cp.set_track_muted("tone", true)
+	cp._advance_fades(0.05)
+	check("mute during a slow fade to silence", silent(cp, "tone") and cp._track_fades.is_empty(), volumes(cp, "tone"))
+	cp.set_track_muted("tone", false, 0.0)
+	cp.set_track_volume("tone", 0.0)
+	cp.set_track_volume("tone", -12.0, 5.0)
+	cp._advance_fades(1.0)
+	var from := db_to_linear((of(cp, "tone")[0] as AudioSynthPlayer).volume_db)
+	cp.set_track_volume("tone", -12.0, 1.0)
+	cp._advance_fades(0.5)
+	check("a shorter repeated call: from where it is",
+			at_db(cp, "tone", linear_to_db((from + db_to_linear(-12.0)) / 2.0)), volumes(cp, "tone"))
+	cp.set_track_volume("tone", -12.0, 9.0)
+	cp._advance_fades(0.5)
+	check("a shorter repeated call wins, a longer one after it does not", at_db(cp, "tone", -12.0)
+			and cp._track_fades.is_empty(), volumes(cp, "tone"))
+	cp.set_track_volume("tone", 0.0)
+	for i in 11:
+		cp.set_track_volume("tone", -12.0, 1.0)
+		cp._advance_fades(0.1)
+	check("the same call on every frame arrives", at_db(cp, "tone", -12.0) and cp._track_fades.is_empty(), volumes(cp, "tone"))
 
 	for how: String in ["stop", "play", "load"]:
 		cp.set_track_volume("tone", 0.0)
@@ -390,6 +411,59 @@ func test_real_frames() -> void:
 	while not cp._track_fades.is_empty() and Time.get_ticks_msec() < deadline:
 		await process_frame
 	check("frames take a fade to its end", at_db(cp, "tone", -12.0), volumes(cp, "tone"))
+	drop(cp)
+
+# A fade of one second to silence in real frames. scales[n] is set as time_scale in frame n, the
+# last one stays: after the frame's delta was made and before the node processes, as a physics
+# step or a signal of the game would do it. No frame may find the fade ahead of real time.
+func fade_in_real_time(cp: CuePlayer, name: String, scales: Dictionary) -> void:
+	cp.set_track_volume("tone", 0.0)
+	var start := Time.get_ticks_usec()
+	cp.set_track_volume("tone", -80.0, 1.0)
+	var ahead := ""
+	var frame := 0
+	while cp._track_fades.has("tone") and Time.get_ticks_usec() - start < 15_000_000:
+		await process_frame
+		var since := float(Time.get_ticks_usec() - start) / 1_000_000.0
+		var passed := float(cp._track_fades["tone"]["passed"]) if cp._track_fades.has("tone") else 1.0
+		if ahead == "" and passed > since + 0.001:
+			ahead = "frame %d: %f s of the fade after %f s" % [frame, passed, since]
+		if scales.has(frame):
+			Engine.time_scale = scales[frame]
+		frame += 1
+	Engine.time_scale = 1.0
+	check(name, ahead == "" and silent(cp, "tone") and cp._track_fades.is_empty(), ahead + " " + volumes(cp, "tone"))
+
+func test_fade_clock() -> void:
+	var cp := make()
+	cp.load_source(SOURCE)
+	var max_fps := Engine.max_fps
+	Engine.max_fps = 30   # frames long enough that a delta divided by the wrong scale shows
+	for i in 3:
+		await process_frame
+	await fade_in_real_time(cp, "time_scale down and back up during a fade", {3: 0.05, 8: 0.01, 13: 0.0, 18: 1.0})
+	Engine.time_scale = 0.0
+	await fade_in_real_time(cp, "a fade at time_scale 0 from the start", {0: 0.0})
+
+	# The time under a paused tree does not count, also not as one long frame.
+	cp.set_track_volume("tone", 0.0)
+	cp.set_track_volume("tone", -80.0, 5.0)
+	for i in 3:
+		await process_frame
+	var before := float(cp._track_fades["tone"]["passed"])
+	paused = true
+	var until := Time.get_ticks_msec() + 500
+	while Time.get_ticks_msec() < until:
+		await process_frame
+	var resumed := Time.get_ticks_usec()
+	paused = false
+	for i in 3:
+		await process_frame
+	var since := float(Time.get_ticks_usec() - resumed) / 1_000_000.0
+	var moved := float(cp._track_fades["tone"]["passed"]) - before
+	check("a pause does not count", before > 0.0 and moved > 0.0 and moved <= since + 0.001,
+			"moved %f s in %f s after the pause" % [moved, since])
+	Engine.max_fps = max_fps
 	drop(cp)
 
 # ---------------------------------------------------------------------------

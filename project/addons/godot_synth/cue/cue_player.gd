@@ -242,6 +242,8 @@ const MAX_FADE_IN_SEC := 60.0
 const MAX_TAPE_STOP_SEC := 30.0
 const _PREBUFFER_STEP_SEC := 0.25
 const _MUTED_DB := -200.0   # a player of a silent track, whatever volume_db adds
+# The most one frame moves a fade. Above the 0.133 s Godot itself allows a frame by default.
+const _MAX_FADE_STEP_SEC := 0.15
 const _PREBUFFER_WAIT_MSEC := 100   # for the mixer to take events off a full queue
 
 ## The longest fade of change_cue(), in bars, and the largest N of its "N bars".
@@ -291,7 +293,8 @@ var _track_volumes: Dictionary = {}      # instrument -> dB, only where it is no
 var _track_buses: Dictionary = {}        # instrument -> the bus of set_track_bus()
 var _track_mutes: Dictionary = {}        # instrument -> true
 var _track_fades: Dictionary = {}        # instrument -> {from, to (linear gains), passed, length (seconds)}
-var _track_fade_tick: int = 0            # the time of the last step, for a time_scale of 0
+var _track_fade_tick: int = 0            # the time of the last step
+var _track_fade_frame: int = 0           # the process frame of the last step
 var _unmetered: Dictionary = {}          # unknown names get_level() has warned about
 
 ## Loads the .cue file at [param path] and creates its players. Returns the diagnostics; the cue is loaded if none of them has severity "error". A cue already loaded is unloaded first.
@@ -1002,10 +1005,13 @@ func _apply_emitter(instrument: String, player: AudioSynthPlayer) -> void:
 ## kept within -80..24.
 ##
 ## With [param fade_sec] above 0 the volume moves there over that many seconds, from where it is
-## now, also in the middle of another fade. The fade runs with the node's processing, so it waits
-## while the tree is paused (unless [member keep_playing_when_paused]). Asking again for where a
-## fade already goes leaves it running, so a game may do so on every frame. [method play],
-## [method stop] and loading a cue end it at its target. Without a fade there is no click either.
+## now, also in the middle of another fade. The seconds are real ones, whatever
+## [member Engine.time_scale] is (in Movie Maker mode, seconds of the movie). The fade runs with
+## the node's processing, so it waits while the tree is paused (unless
+## [member keep_playing_when_paused]). Asking again for where a fade already goes leaves it
+## running if it ends within [param fade_sec] seconds, so a game may make the same call on every
+## frame; a shorter [param fade_sec] gets there sooner. [method play], [method stop] and loading
+## a cue end the fade at its target. Without a fade there is no click either.
 ##
 ## Like [method set_track_emitter] it holds for the instrument in every group, for its
 ## [method play_quantized] notes and for cues loaded later, until set again, and can be set before
@@ -1114,10 +1120,12 @@ func _player_db(instrument: String) -> float:
 func _move_track(instrument: String, from: float, fade_sec: float) -> void:
 	var to := _target_gain(instrument)
 	if fade_sec > 0.0 and from != to:
-		# Asking again for where a fade already goes leaves it: a game may do so on every frame.
-		if not _track_fades.has(instrument) or _track_fades[instrument]["to"] != to:
+		# A fade to the same gain that ends soon enough stays: a game may ask on every frame.
+		var running: Dictionary = _track_fades.get(instrument, {})
+		if running.is_empty() or running["to"] != to or float(running["length"]) - float(running["passed"]) > fade_sec:
 			if _track_fades.is_empty():
 				_track_fade_tick = Time.get_ticks_usec()
+				_track_fade_frame = Engine.get_process_frames()
 			_track_fades[instrument] = {"from": from, "to": to, "passed": 0.0, "length": fade_sec}
 	else:
 		_track_fades.erase(instrument)
@@ -1133,12 +1141,17 @@ func _apply_volume(instrument: String) -> void:
 	if _one_shots.players.has(instrument):
 		_one_shots.players[instrument].volume_db = db
 
-# Fades go by the time of the frames. With a time_scale of 0 their delta says nothing.
+# Fades go by real time: a frame's delta is made with the time_scale from before a change of it.
+# Time in which the node did not process (a paused tree) does not count: a frame was missed.
 func _step_fades(delta: float) -> void:
 	var now := Time.get_ticks_usec()
-	var real := minf(float(now - _track_fade_tick) / 1_000_000.0, 0.1)
+	var frame := Engine.get_process_frames()
+	var seconds := float(now - _track_fade_tick) / 1_000_000.0 if frame - _track_fade_frame <= 1 else 0.0
 	_track_fade_tick = now
-	_advance_fades(delta / Engine.time_scale if Engine.time_scale > 0.0 else real)
+	_track_fade_frame = frame
+	if OS.has_feature("movie") and Engine.time_scale > 0.0:   # a movie's frames are not made in real time
+		seconds = delta / Engine.time_scale
+	_advance_fades(minf(seconds, _MAX_FADE_STEP_SEC))
 
 func _advance_fades(seconds: float) -> void:
 	for instrument: String in _track_fades.keys():
