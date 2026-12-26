@@ -5,6 +5,9 @@ extends VBoxContainer
 ##
 ## Each tab keeps its own length, events, zoom and last picture.
 
+## A note's place is about to be shown in the text: the text has to be in view.
+signal text_requested
+
 const PanelScript = preload("res://addons/godot_synth/cue/editor/cue_editor_panel.gd")
 const AuditionScript = preload("res://addons/godot_synth/cue/editor/cue_audition.gd")
 const ViewScript = preload("res://addons/godot_synth/cue/editor/timeline/cue_timeline_view.gd")
@@ -134,6 +137,7 @@ func _init(cue_panel: PanelScript, audition: AuditionScript = null) -> void:
 	view = ViewScript.new()
 	view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	view.seek_requested.connect(seek)
+	view.source_requested.connect(show_in_text)
 	view.add_requested.connect(_open_add_menu)
 	view.move_requested.connect(move_marker)
 	view.edit_requested.connect(_edit_marker)
@@ -366,6 +370,21 @@ func seek(cycle: float) -> void:
 	view.playhead = _state.playhead
 	if speaker.playing:
 		play()
+
+
+## Puts the caret on the word of the text that made a note of the picture (CueHap.from).
+func show_in_text(from: PackedInt32Array) -> void:
+	if _state == null or from.size() < 3:
+		return
+	var code := _entry.editor.code
+	var line := from[0] - 1
+	var was := _state.source.split("\n")
+	if code.get_line_count() != was.size() or line >= was.size() or code.get_line(line) != was[line]:
+		_note = "The text changed there: press Preview first."
+		_refresh()
+		return
+	text_requested.emit()
+	_entry.editor.goto(from[0], from[1])
 
 
 ## Writes the preview to `path` and shows the loudness summary when that is done.

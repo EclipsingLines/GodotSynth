@@ -12,11 +12,16 @@ const PanelScript = preload("res://addons/godot_synth/cue/editor/cue_editor_pane
 const ControlsScript = preload("res://addons/godot_synth/cue/controls/cue_controls.gd")
 const AuditionPlayerScript = preload("res://addons/godot_synth/cue/editor/cue_audition_player.gd")
 
+## The user switched the lighting of words on or off. For remembering it.
+signal lights_committed(on: bool)
+
 const PLAY_KEY := KEY_MASK_ALT | KEY_ENTER
 const STOP_KEY := KEY_MASK_ALT | KEY_PERIOD
 
 var controls: ControlsScript
 var player: AuditionPlayerScript
+## Whether the words light up in the text as their notes are heard.
+var lights_box: CheckBox
 
 var _panel: PanelScript
 var _playing: PanelScript.Entry
@@ -38,6 +43,13 @@ func _init(panel: PanelScript, audition_player: AuditionPlayerScript) -> void:
 	controls.stop_button.tooltip_text = "Stop the music (Alt+Period)."
 	controls.update_button.tooltip_text += " (Alt+Enter)"
 	controls.set_target(player)
+	lights_box = CheckBox.new()
+	lights_box.text = "Light notes"
+	lights_box.tooltip_text = "Light up each word in the text when its note is heard."
+	lights_box.button_pressed = true
+	lights_box.toggled.connect(_on_lights_toggled)
+	controls.play_button.get_parent().add_child(lights_box)
+	set_process(false)
 	controls.play_requested.connect(play)
 	controls.update_requested.connect(update)
 	player.changed.connect(_on_player_changed)
@@ -64,6 +76,33 @@ func update() -> void:
 func stop() -> void:
 	if is_instance_valid(player):
 		player.stop()
+
+
+## Sets the switch without reporting it as the user's choice.
+func set_lights(on: bool) -> void:
+	lights_box.set_pressed_no_signal(on)
+	if not on and _playing != null:
+		_playing.editor.code.playing.clear()
+
+
+func _on_lights_toggled(on: bool) -> void:
+	set_lights(on)
+	lights_committed.emit(on)
+
+
+func _ready() -> void:
+	# Godot turns processing on at ready, whatever _init() asked for.
+	set_process(_playing != null)
+
+
+# Also with the lights off: what was heard is then taken and dropped.
+func _process(_delta: float) -> void:
+	if _playing == null or not is_instance_valid(player):
+		set_process(false)
+		return
+	var heard := player.heard_sources()
+	if lights_box.button_pressed and not heard.is_empty():
+		_playing.editor.code.playing.light(heard)
 
 
 ## Call it when files in the project may have changed. Only this reads them again: the
@@ -100,6 +139,8 @@ func _start(entry: PanelScript.Entry, keep: bool) -> void:
 	_failed = null
 	_sounds_changed = false
 	_watch(entry)
+	entry.editor.code.playing.load_text()
+	set_process(true)
 	_unchecked = entry.editor.is_checking()
 	_played_text = text
 	_refresh()
@@ -118,6 +159,7 @@ func _unwatch() -> void:
 	if _playing == null:
 		return
 	if is_instance_valid(_playing.editor):
+		_playing.editor.code.playing.forget()
 		_playing.editor.text_changed.disconnect(_on_text_changed)
 		_playing.editor.diagnostics_updated.disconnect(_on_diagnostics)
 	_playing = null
