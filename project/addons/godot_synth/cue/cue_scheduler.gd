@@ -322,9 +322,16 @@ func process_window(from_c: float, to_c: float) -> void:
 		var dur := hap.whole.end.to_float() - hap.whole.begin.to_float()
 		var on_frame := int(cycle_to_frame.call(on_c))
 		var off_frame := int(cycle_to_frame.call(float(entry.get("off", on_c + dur * legato))))
+		var src: Dictionary = entry["src"]
+		# A slice of a baked cue ends by itself where the tempo became slower: past its end its
+		# file goes on with the next one. A wind-down slows the sound itself.
+		var slice := catalog.slice_seconds(s)
+		if slice > 0.0 and not src.has("wind"):
+			var clock := cycle_to_frame.get_object()
+			if clock is SynthTransport:
+				off_frame = mini(off_frame, on_frame + roundi(slice * legato * (clock as SynthTransport).sample_rate))
 		if off_frame <= on_frame:
 			off_frame = on_frame + 1
-		var src: Dictionary = entry["src"]
 		var track := String(src["group"]) + "/" + s
 		if entry["muted"]:
 			# A drum hit is over long before anyone could miss it: it is not played, which is

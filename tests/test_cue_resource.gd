@@ -144,6 +144,11 @@ func preset(index: int, name: String, lines: String) -> String:
 # The .cue entries of a pack's directory (format 3 or later), sorted, duplicates kept.
 func packed_cues(pack: String) -> Array[String]:
 	var out: Array[String] = []
+	out.assign(packed_files(pack).filter(func(path: String) -> bool: return path.ends_with(".cue")))
+	return out
+
+func packed_files(pack: String) -> Array[String]:
+	var out: Array[String] = []
 	var file := FileAccess.open(pack, FileAccess.READ)
 	if file == null or file.get_buffer(4).get_string_from_ascii() != "GDPC" or file.get_32() < 3:
 		return out
@@ -152,10 +157,11 @@ func packed_cues(pack: String) -> Array[String]:
 	for i: int in file.get_32():
 		var path := file.get_buffer(file.get_32()).get_string_from_utf8().trim_prefix("res://")
 		file.seek(file.get_position() + 36)   # offset, size, MD5, flags
-		if path.ends_with(".cue"):
-			out.append(path)
+		out.append(path)
 	out.sort()
 	return out
+
+var packed_sounds: Array[String] = []
 
 # Exports a fresh copy of a small project (no .godot/) and returns its cues.
 func export_cues(preset_name: String) -> Array[String]:
@@ -164,8 +170,12 @@ func export_cues(preset_name: String) -> Array[String]:
 	copy_tree(ADDON, project.path_join("addons/godot_synth"))
 	for sub: String in ["sub", "secret"]:
 		DirAccess.make_dir_recursive_absolute(project.path_join(sub))
-	for path: String in ["a.cue", "b.cue", "sub/c.cue", "secret/s.cue"]:
+	for path: String in ["sub/c.cue", "secret/s.cue"]:
 		write(project.path_join(path), GOOD)
+	# Two cues with sounds of their own, as a bake writes them: only a.cue is in the scene.
+	for pair: Array in [["a.cue", "used"], ["b.cue", "unused"]]:
+		write(project.path_join(pair[1] + ".tres"), "[gd_resource type=\"Resource\" format=3]\n\n[resource]\n")
+		write(project.path_join(pair[0]), "//@baked {\"version\":1,\"instruments\":{\"%s\":{\"config\":\"res://%s.tres\"}}}\n" % [pair[1], pair[1]] + GOOD)
 	write(project.path_join("main.tscn"), "[gd_scene format=3]\n\n[ext_resource type=\"Resource\" path=\"res://a.cue\" id=\"1\"]\n\n[node name=\"Main\" type=\"Node\"]\nmetadata/cue = ExtResource(\"1\")\n")
 	write(project.path_join("project.godot"), "config_version=5\n\n[editor_plugins]\n\nenabled=PackedStringArray(\"res://addons/godot_synth/plugin.cfg\")\n")
 	write(project.path_join("export_presets.cfg"),
@@ -177,6 +187,7 @@ func export_cues(preset_name: String) -> Array[String]:
 	# first import, with the pack already written.
 	OS.execute(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path(project),
 			"--export-pack", preset_name, pack], output, true)
+	packed_sounds = packed_files(pack).filter(func(path: String) -> bool: return path.get_file().begins_with("used.") or path.get_file().begins_with("unused."))
 	return packed_cues(pack)
 
 func test_export() -> void:
@@ -185,3 +196,5 @@ func test_export() -> void:
 			all == ["a.cue", "addons/godot_synth/cue/demo/duck_demo.cue", "addons/godot_synth/cue/demo/forest_demo.cue", "addons/godot_synth/cue/demo/music_clock.cue", "addons/godot_synth/cue/demo/rules_demo.cue", "b.cue", "sub/c.cue"], str(all))
 	var scenes := export_cues("scenes")
 	check("a first-run export of selected scenes packs only their cue, once", scenes == ["a.cue"], str(scenes))
+	check("and the sounds of the baked cues it packs, no others", packed_sounds.any(func(p: String) -> bool: return p.begins_with("used."))
+			and not packed_sounds.any(func(p: String) -> bool: return p.begins_with("unused.")), str(packed_sounds))
