@@ -389,6 +389,16 @@ func check_throat_peaks() -> void:
 						if most > top:
 							top = most
 							where = "pitch %d size %s tension %s growl %s breath %s" % [pitch, size, tension, growl, breath]
+	# A growl somewhat over full scale before the limit: rounded off under it,
+	# not cut flat at it (which would leave the peak at the ceiling, -0.1 dB).
+	var rough := BabbleCharacter.new()
+	rough.tone = BabbleCharacter.Tone.THROAT
+	rough.base_pitch = 43.0
+	rough.growl = 0.5
+	rough.speed = 5.0
+	var line := speak("Who woke me? Go away, you! Take a bath!", rough)
+	var rounded := peak(line, 0, line.size())
+	check("a throat's high peaks are rounded, not cut", rounded > 0.8 and rounded < 0.985, "%.4f" % rounded)
 	check("no throat passes full scale", lines == 243 and top > 0.5 and top < 0.99, "%.3f at %s" % [top, where])
 
 
@@ -401,6 +411,9 @@ func check_throat_settings() -> void:
 	var base := BabbleCharacter.new()
 	base.tone = BabbleCharacter.Tone.THROAT
 	var plain := BabbleCharacter.adult()
+	# New players, which no throat has turned up yet.
+	voice.free()
+	voice = new_voice()
 	var before: PackedVector2Array = spoken.call(plain)
 	var one: PackedVector2Array = spoken.call(base)
 	for setting: Array in [["size", 1.5], ["tension", 0.9], ["growl", 0.8]]:
