@@ -623,6 +623,58 @@ func check_master_time() -> void:
 	var found := difference(takes[0], takes[1]) + difference(takes[0], takes[2])
 	check("steps on a master effect", found == "", found)
 
+# A layered sound's own effect hears the layers' glide.
+func check_layered_glide() -> void:
+	for mode: int in [1, 2]:
+		var config := layered()
+		# Both layers glide.
+		config.layers[1].configuration = preset("synth/bass")
+		config.voice_mode = mode
+		config.glide_time = 0.1
+		config.glide_mode = 1
+		config.effect_chain = chain_of([SynthStringResonator.new()])
+		same("layered sound with a string and a %s glide" % ["mono", "legato"][mode - 1], func(m: SynthOfflineMixer) -> void:
+			var t := m.add_track(config, 2)
+			m.schedule_note(t, 57.0, 0.8, 730, 18656)
+			m.schedule_note(t, 64.0, 0.8, 5001, 22000)
+			m.schedule_note(t, 61.0, 0.8, 9001, 26000)
+		, 0.7)
+
+# A change that ends a note's own value is one: it is heard on its frame. And an
+# event that sets what is already there is none. A rest between notes counts its
+# time as a longer block would.
+func check_unnoticed() -> void:
+	var config := sine(VelocityModSource.new(), 12.0)
+	var takes: Array[PackedVector2Array] = []
+	for changed: bool in [false, true]:
+		takes.append(render(func(m: SynthOfflineMixer) -> void:
+			var t := m.add_track(config, 2)
+			m.schedule_note(t, 81.0, 1.0, 0, 30000, {"pitch.amount": 3.0})
+			if changed:
+				m.schedule_parameter(t, "pitch.amount", 12.0, 10241)
+		, 16000, 0))
+	var first := -1
+	for i in takes[0].size():
+		if takes[0][i] != takes[1][i]:
+			first = i
+			break
+	check("the end of a note's own value is heard on its frame", first >= 10241 and first <= 10257, "heard at %d" % first)
+	var moving := sine(lfo(5.0), 12.0)
+	same("a pitch setting set to what it is", func(m: SynthOfflineMixer) -> void:
+		var t := m.add_track(moving, 2)
+		m.schedule_note(t, 69.0, 1.0, 100, at(0.4))
+	, 0.4)
+	var runs: Array[PackedVector2Array] = []
+	for repeated: bool in [false, true]:
+		runs.append(render(func(m: SynthOfflineMixer) -> void:
+			var t := m.add_track(moving, 2)
+			m.schedule_note(t, 69.0, 1.0, 100, at(0.4))
+			if repeated:
+				for i in 20:
+					m.schedule_parameter(t, "pitch.amount", 12.0, 700 + i * 613)
+		, at(0.4), 0))
+	check("setting what is there changes nothing", difference(runs[0], runs[1]) == "", difference(runs[0], runs[1]))
+
 # --- The exceptions ----------------------------------------------------------------
 
 # Noise without a "seed" comes from one random sequence for the whole process, so
@@ -729,6 +781,8 @@ func _run() -> void:
 	check_pitch()
 	check_process_block()
 	check_master_time()
+	check_layered_glide()
+	check_unnoticed()
 	check_exceptions()
 	check_effects()
 	check_renderer()
