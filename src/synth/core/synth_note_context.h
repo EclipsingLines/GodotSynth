@@ -378,6 +378,8 @@ public:
 	float tone_factor = 1.0f;
 	float outer_pitch_variation = 0.0f;
 	float outer_tone_factor = 1.0f;
+	float level_factor = 1.0f; // vary_volume, for the layers to take on
+	float outer_level_factor = 1.0f;
 	// The engine plays on after the release, however long: the release limit
 	// does not apply. Set by the engine (a sample's one-shot).
 	bool rings_on = false;

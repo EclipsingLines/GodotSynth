@@ -520,6 +520,7 @@ void SynthNoteContext::follow(const SynthNoteContext &p_note, float p_semitones)
 	level_map = p_note.level_map;
 	outer_pitch_variation = p_note.pitch_variation;
 	outer_tone_factor = p_note.tone_factor;
+	outer_level_factor = p_note.level_factor;
 	note = p_note.note + p_semitones;
 	articulation = p_note.articulation;
 	copy_note_values(p_note);
@@ -666,6 +667,7 @@ bool SynthNoteContext::get_has_active_tail() const {
 void SynthNoteContext::reset() {
 	pitch_variation = 0.0f;
 	tone_factor = 1.0f;
+	level_factor = 1.0f;
 	rings_on = false;
 	absolute_time = 0.0;
 	note_on_time = 0.0;

@@ -652,6 +652,10 @@ void ResonatorEngine::render(float *out, int frames, const Ref<SynthNoteContext>
 	const float note = raw_note > 0.0f ? MIN(raw_note, MAX_NOTE) : 0.0f; // NaN: 0.
 	if (!ctx->is_note_ready() && (ctx->get_is_note_triggered() || (!started && !ctx->is_note_finished()))) {
 		excite(context);
+		// Nothing of the string is left to chance, but the note's variation and
+		// random modulation sources are: a "seed" control repeats them.
+		const float seed = seed_parameter != nullptr ? seed_parameter->get_base_value() : 0.0f;
+		ctx->note_seed = seed >= 1.0f ? (uint32_t)MIN(seed, 16777215.0f) + 0x9e3779b9u : 0u;
 		ctx->set_is_note_triggered(false);
 	}
 	if (cleared && started) {

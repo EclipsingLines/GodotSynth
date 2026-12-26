@@ -82,7 +82,9 @@ private:
 	uint32_t drawn_restarts = 0;
 	float own_pitch = 0.0f; // Semitones
 	float own_tone = 1.0f; // Factor on the cutoff
-	// The gain, on its way to gain_goal over gain_steps samples.
+	float own_level = 1.0f; // Gain
+	// The gain of a voice without effects (one with effects has it on their
+	// input), on its way to gain_goal over gain_steps samples.
 	float gain = 1.0f;
 	float gain_goal = 1.0f;
 	float gain_step = 0.0f;
@@ -92,6 +94,7 @@ private:
 	static constexpr double GAIN_GLIDE_SECONDS = 0.003;
 
 	void roll_variation(const SynthNoteContext &p_note);
+	void aim_level(float p_gain);
 	void apply_gain(float *out, float *right, int frames);
 	void follow_tail(float *out, float *right, int frames);
 	void leave();
@@ -257,6 +260,10 @@ public:
 		drawn_context = nullptr;
 		own_pitch = 0.0f;
 		own_tone = 1.0f;
+		own_level = 1.0f;
+		if (engine.is_valid() && engine->has_effects()) {
+			engine->get_effect_chain_ptr()->set_input_gain(1.0f, 0);
+		}
 		gain = gain_goal = 1.0f;
 		gain_steps = 0;
 		heard = false;

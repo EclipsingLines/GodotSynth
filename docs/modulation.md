@@ -542,12 +542,12 @@ func _ready() -> void:
 ```
 
 - **One draw per note**, when it starts, kept until it ends. It works with every engine: virtual analog, resonator, sample (granular too), drum, formant, layered sounds and drum kits. A drum's pitch varies although drums have no `tuning`.
-- **It repeats.** A draw comes from the note's number in its player or track, so an offline render is the same every time and a cue sounds alike live and rendered. Notes sent with the same `seed` control get the same draws, so a `seed` set on the sound itself makes all its notes alike. The draws are not those of a [random source](#drawn-envelopes-step-sequences-and-random-values) on the same note. A context that is started again keeps its draw; take a new one from `get_context()` for each note.
-- **Volume only goes down**, so that turning it on cannot make a mix clip. On average the sound is half of `vary_volume` quieter; raise the player's `volume_db` by that if it matters. The level is that of the voice after its effects.
-- **Tone needs a filter**: a low-pass, high-pass or another effect with a `cutoff` in the voice `effect_chain`. Without one it does nothing. Cutoffs sent with a note or ramped as `fx0.cutoff` still work, with the variation on top.
+- **It repeats.** A draw comes from the note's number in its player or track, so an offline render is the same every time and a cue sounds alike live and rendered. Notes sent with the same `seed` control get the same draws (virtual analog, resonator, sample, drum, formant and layered sounds and kits; the chord engine, a work in progress, has no `seed`), so a `seed` set on the sound itself makes all its notes alike. The draws are not those of a [random source](#drawn-envelopes-step-sequences-and-random-values) on the same note. A context that is started again keeps its draw; take a new one from `get_context()` for each note.
+- **Volume only goes down.** On average the sound is half of `vary_volume` quieter; raise the player's `volume_db` by that if it matters. It acts like a softer velocity, ahead of the voice's effects: echoes and tails still ringing from earlier notes keep their level, and a quieter note drives a distortion (or a saturating filter) less, so it also sounds a little different there.
+- **Tone needs a filter**: a low-pass, high-pass or another effect with a `cutoff` in the voice `effect_chain` (`FormantFilter` has one it does not use, and does not move). Without one it does nothing. Cutoffs sent with a note or ramped as `fx0.cutoff` still work, with the variation on top.
 - **Layers and kits.** The outer sound's settings move all layers or drums together. A layer's or piece's own settings add to them.
 - **Mono and legato.** A legato note goes on with the draws of the note it takes over, so nothing jumps. A mono note draws anew, its level moves over 3 ms, and a glide ends on the new varied pitch.
-- A change while the game runs applies to the notes started afterwards.
+- A change while the game runs applies to the notes started afterwards. For a layer's or a drum kit piece's own settings, assign the player's configuration again, as for [other changes inside a layer](engines.md#layered-sounds).
 
 ## Note Starts
 

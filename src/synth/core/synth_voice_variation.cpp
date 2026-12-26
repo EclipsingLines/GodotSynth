@@ -42,12 +42,19 @@ void SynthVoice::draw_variation() {
 		drawn_restarts = restarts;
 		// A silent note is nothing to hear: what still sounds stays as it is.
 		if (!note->was_started_silent()) {
+			const float before = own_pitch;
 			roll_variation(*note);
+			// A layer of a sounding mono voice glides from the pitch it had,
+			// its own draw included.
+			if (heard) {
+				engine->shift_glide(before - own_pitch);
+			}
 		}
 	}
 	engine->set_variation_offset(own_pitch);
 	note->pitch_variation = note->outer_pitch_variation + own_pitch;
 	note->tone_factor = note->outer_tone_factor * own_tone;
+	note->level_factor = note->outer_level_factor * own_level;
 }
 
 void SynthVoice::roll_variation(const SynthNoteContext &p_note) {
@@ -56,7 +63,7 @@ void SynthVoice::roll_variation(const SynthNoteContext &p_note) {
 	const float tone = engine->get_vary_tone();
 	own_pitch = 0.0f;
 	own_tone = 1.0f;
-	float wanted = 1.0f;
+	own_level = 1.0f;
 	if (semitones > 0.0f || volume > 0.0f || tone > 0.0f) {
 		// As SynthRandomModSource: a note sent with a "seed" repeats, any other
 		// has its own. An engine with a "seed" says it itself, as its note_seed
@@ -72,20 +79,32 @@ void SynthVoice::roll_variation(const SynthNoteContext &p_note) {
 		own_pitch = semitones * (2.0f * number(key, 0) - 1.0f);
 		// Only quieter: turning it on can never clip a mix that was fine.
 		if (volume > 0.0f) {
-			wanted = std::pow(10.0f, -volume * number(key, 1) / 20.0f);
+			own_level = std::pow(10.0f, -volume * number(key, 1) / 20.0f);
 		}
 		if (tone > 0.0f) {
 			own_tone = std::pow(2.0f, tone * (2.0f * number(key, 2) - 1.0f));
 		}
 	}
-	gain_goal = wanted;
-	const int length = (int)(GAIN_GLIDE_SECONDS * engine->get_sample_rate());
-	if (!heard || wanted == gain || length < 1) {
-		gain = wanted;
+	// A layered sound leaves its level to the layers, so that it is ahead of
+	// their effects too.
+	aim_level(layered ? 1.0f : p_note.outer_level_factor * own_level);
+}
+
+// As a velocity: ahead of the voice's effects, so that what still rings in them
+// from earlier notes keeps its level.
+void SynthVoice::aim_level(float p_gain) {
+	const int length = heard ? (int)(GAIN_GLIDE_SECONDS * engine->get_sample_rate()) : 0;
+	if (engine->has_effects()) {
+		engine->get_effect_chain_ptr()->set_input_gain(p_gain, length);
+		return;
+	}
+	gain_goal = p_gain;
+	if (length < 1 || p_gain == gain) {
+		gain = p_gain;
 		gain_steps = 0;
 	} else {
 		gain_steps = length;
-		gain_step = (wanted - gain) / (float)length;
+		gain_step = (p_gain - gain) / (float)length;
 	}
 }
 

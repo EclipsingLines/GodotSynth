@@ -39,6 +39,7 @@ protected:
 	float glide_from = 0.0f;
 	int64_t glide_frames = 0;
 	int64_t glide_pos = 0;
+	int64_t glide_length = 0; // Of the last set_glide(), also one from 0
 	// The engine's parameters, kept flat so note_start() can walk them without
 	// allocating. Every set_parameter() override refreshes it.
 	std::vector<Ref<ModulatedParameter>> note_start_params;
@@ -108,6 +109,14 @@ public:
 			glide_frames = 0;
 		}
 		glide_pos = 0;
+		glide_length = frames >= 1.0f ? (int64_t)(frames + 0.5f) : 0;
+	}
+	// Audio thread: a glide about to start begins p_semitones further off.
+	void shift_glide(float p_semitones) {
+		if (glide_pos == 0 && glide_length > 0 && p_semitones != 0.0f) {
+			glide_from = glide_offset = glide_from + p_semitones;
+			glide_frames = glide_length;
+		}
 	}
 	float get_glide_offset() const { return glide_offset; }
 

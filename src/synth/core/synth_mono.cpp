@@ -68,7 +68,7 @@ void start_glide(SynthVoicePool &r_pool, int p_voice, const Ref<SynthNoteContext
 	const float note = p_context->get_note() + p_context->pitch_variation;
 	if (engine != nullptr && engine->can_glide()) {
 		const bool glides = mono.has_last && (p_overlapped || r_pool.get_glide_always());
-		engine->set_glide(glides ? p_from - (note + p_context->get_bend()) : 0.0f, voice->get_glide_time(r_pool.get_glide_time()));
+		engine->set_glide(glides ? p_from - (note + p_context->get_bend()) : 0.0f, glides ? voice->get_glide_time(r_pool.get_glide_time()) : 0.0f);
 		p_context->set_glide_offset(engine->get_glide_offset());
 	}
 	mono.sounding = p_context;

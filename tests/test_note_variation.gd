@@ -7,6 +7,7 @@ const RATE := 44100
 const NOTES := 40
 const SPACING := 11025 # Frames from note to note
 const HELD := 8820
+const WAVE_SAW := 3
 const MUTATOR_PATH := "res://addons/godot_synth/variations/synth_sound_mutator.gd"
 
 var failures: Array[String] = []
@@ -27,7 +28,15 @@ func _initialize() -> void:
 	test_layers()
 	test_kit()
 	test_mono()
+	test_overlap_glide()
+	test_echoes()
+	test_stereo()
+	test_left_alone()
+	test_resonator_seed()
 	test_renderer()
+	test_running_player.call_deferred()
+
+func finish() -> void:
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
 	quit(0 if failures.is_empty() else 1)
 
@@ -48,7 +57,9 @@ func make_va(wave: int = 0) -> VASynthConfiguration:
 	amp.source = adsr
 	sound.amplitude_modulation = amp
 	sound.pitch_modulation = ModulatedParameter.new()
-	sound.pulse_width_modulation = ModulatedParameter.new()
+	var width := ModulatedParameter.new()
+	width.base_value = 0.5 # A sine is a sine only here
+	sound.pulse_width_modulation = width
 	sound.top_waveform = wave
 	sound.middle_waveform = wave
 	sound.bottom_waveform = wave
@@ -90,7 +101,7 @@ func layered(sounds: Array[SynthConfiguration]) -> SynthLayeredConfiguration:
 	return out
 
 func filtered(cutoff: float) -> VASynthConfiguration:
-	var sound := make_va(2)
+	var sound := make_va(WAVE_SAW)
 	var filter := LowPassFilter.new()
 	filter.cutoff_base_value = cutoff
 	var chain := EffectChain.new()
@@ -310,7 +321,7 @@ func test_tone() -> void:
 		finite = finite and is_finite(value) and absf(value) <= 1.0
 	check("a cutoff at the top of its range stays clean", finite)
 
-	var bare := make_va(2)
+	var bare := make_va(WAVE_SAW)
 	var before := play(bare, 8)
 	bare.vary_tone = 2.0
 	check("without a filter vary_tone changes nothing", play(bare, 8) == before)
@@ -355,6 +366,18 @@ func test_seed_and_repeat() -> void:
 		matching += (both_pitch[k] / 50.0) * (both_level[k] / 6.0 + 1.0)
 	check("pitch and volume are drawn apart", absf(matching / NOTES) < 0.2, str(matching / NOTES))
 
+	var bright := filtered(1200.0)
+	var dull := play(bright)
+	bright.vary_tone = 1.0
+	var toned := play(bright)
+	bright.vary_tone = 0.0
+	bright.vary_pitch = 50.0
+	var moved := cents(dull, play(bright), RATE / 261.63)
+	matching = 0.0
+	for k: int in NOTES:
+		matching += (moved[k] / 50.0) * log(brightness(part(toned, k)) / brightness(part(dull, k)))
+	check("pitch and tone are drawn apart", absf(matching / NOTES) < 0.1, str(matching / NOTES))
+
 func test_layers() -> void:
 	var first := make_va()
 	var second := make_va()
@@ -384,6 +407,9 @@ func test_layers() -> void:
 	check("a layer's own setting moves only that layer",
 			highest(own_first) > 20.0 and lowest(own_first) < -20.0 and highest(own_second) < 1.0 and lowest(own_second) > -1.0,
 			summary(own_first) + " / " + summary(own_second))
+
+	check("the outer sound draws apart from its first layer", apart(outer_first, own_first) > 20.0,
+			str(apart(outer_first, own_first)))
 
 	both.vary_pitch = 40.0
 	var sum_first := cents(plain_first, alone.call(0), about)
@@ -433,10 +459,10 @@ func test_kit() -> void:
 		sound.vary_volume = 0.0
 
 # A held sine with a second note on top of it, in a mono or legato sound.
-func overlap(sound: SynthConfiguration, second: float) -> PackedFloat32Array:
+func overlap(sound: SynthConfiguration, second: float, polyphony: int = 16) -> PackedFloat32Array:
 	var mixer := SynthOfflineMixer.new()
 	mixer.init(RATE)
-	var track := mixer.add_track(sound)
+	var track := mixer.add_track(sound, polyphony)
 	for k: int in 12:
 		var at := k * 22050
 		mixer.schedule_note(track, 60.0, 1.0, at, at + 17640)
@@ -471,9 +497,14 @@ func test_mono() -> void:
 				/ rms(legato.slice(at, at + 22050), 4000, 7000))))
 	check("and keeps the level of the note it took over", held < 0.1, "%.3f dB" % held)
 
-	sound.voice_mode = SynthConfiguration.VOICE_MONO
-	var mono := overlap(sound, 67.0)
-	check("a mono note's new level makes no click", steepest(mono) <= plain_step * 1.3, "%f against %f" % [steepest(mono), plain_step])
+	for entry: Array in [["mono", SynthConfiguration.VOICE_MONO, 16], ["stolen", SynthConfiguration.VOICE_POLY, 1]]:
+		var other := make_va()
+		other.voice_mode = entry[1]
+		var plain := steepest(overlap(other, 67.0, entry[2]))
+		other.vary_volume = 12.0
+		var step := steepest(overlap(other, 67.0, entry[2]))
+		check("a %s voice moves to the new level without a click" % entry[0], step <= plain * 1.05,
+				"%f against %f" % [step, plain])
 
 	test_glide()
 
@@ -511,6 +542,207 @@ func test_glide() -> void:
 	check("a glide starts at the pitch heard and ends on the varied one without a step",
 			jump < 26.0 and seam < 26.0 and moved > 60.0,
 			"largest step %.1f cents, between notes %.1f, moved %.1f" % [jump, seam, moved])
+
+# Two of the same note, the second while the first sounds: the glide starts where
+# the pitch is, whatever each has drawn.
+func test_overlap_glide() -> void:
+	var outer := make_va()
+	var inner := make_va()
+	var sounds := {
+		"a mono glide": [outer, outer],
+		"a mono glide of a layered sound": [layered([make_va()]), null],
+		"a mono glide of a layer's own setting": [layered([inner]), inner],
+	}
+	sounds["a mono glide of a layered sound"][1] = sounds["a mono glide of a layered sound"][0]
+	for name: String in sounds:
+		var sound: SynthConfiguration = sounds[name][0]
+		var varied: SynthConfiguration = sounds[name][1]
+		sound.voice_mode = SynthConfiguration.VOICE_MONO
+		sound.glide_time = 1.0
+		varied.vary_pitch = 100.0
+		var audio := overlap(sound, 60.0)
+		var step := 0.0
+		for k: int in 12:
+			var at := k * 22050 + 8820
+			var before := cycles(audio, at - 1500, at - 100, RATE / 261.63)
+			var after := cycles(audio, at + 400, at + 1100, RATE / 261.63)
+			step = maxf(step, absf(mean(after) - mean(before)))
+		check(name + " starts at the pitch heard", step < 12.0, "%.1f cents" % step)
+
+# --- echoes ---------------------------------------------------------------------------------
+
+func with_delay(sound: SynthConfiguration) -> SynthConfiguration:
+	var delay := PingPongDelay.new()
+	delay.get_parameter("delay_time").base_value = 0.4
+	delay.get_parameter("feedback").base_value = 0.9
+	delay.get_parameter("mix").base_value = 0.5
+	var chain := EffectChain.new()
+	chain.add_effect(delay)
+	sound.effect_chain = chain
+	return sound
+
+# One loud note, then quiet ones on the same voice while its echoes ring.
+func echoes(sound: SynthConfiguration, polyphony: int) -> PackedFloat32Array:
+	var mixer := SynthOfflineMixer.new()
+	mixer.init(RATE)
+	var track := mixer.add_track(sound, polyphony)
+	mixer.schedule_note(track, 60.0, 1.0, 0, 4410)
+	for k: int in range(1, 9):
+		mixer.schedule_note(track, 60.0, 0.001, k * 22050, k * 22050 + 4410)
+	var out := PackedFloat32Array()
+	for frame: Vector2 in mixer.render(9 * 22050):
+		out.append(frame.x + frame.y)
+	return out
+
+func test_echoes() -> void:
+	var mono := with_delay(make_va())
+	mono.voice_mode = SynthConfiguration.VOICE_MONO
+	var on_layer := layered([with_delay(make_va())])
+	on_layer.voice_mode = SynthConfiguration.VOICE_MONO
+	var on_sum := with_delay(layered([make_va()]))
+	on_sum.voice_mode = SynthConfiguration.VOICE_MONO
+	for entry: Array in [["a mono voice", mono, 16], ["a stolen voice", with_delay(make_va()), 1],
+			["a layer's effects", on_layer, 16], ["a layered sound's effects", on_sum, 16]]:
+		var sound: SynthConfiguration = entry[1]
+		var plain := echoes(sound, entry[2])
+		sound.vary_volume = 12.0
+		var varied := echoes(sound, entry[2])
+		# Wherever an echo of the loud note is heard: the quiet notes are far below.
+		var found := PackedFloat64Array()
+		for from: int in range(8820, plain.size() - 2205, 2205):
+			if rms(plain, from, from + 2205) > 0.002:
+				found.append(window(plain, varied, from, from + 2205))
+		check("what still rings keeps its level: " + entry[0], found.size() > 8 and highest(found) - lowest(found) < 0.3, summary(found))
+
+# --- the rest -------------------------------------------------------------------------------
+
+func test_stereo() -> void:
+	for with_effects: bool in [false, true]:
+		var sound := make_va()
+		sound.unison = 3
+		sound.unison_spread = 1.0
+		if with_effects:
+			var chain := EffectChain.new()
+			chain.add_effect(LowPassFilter.new())
+			sound.effect_chain = chain
+		var plain := SynthOfflineRenderer.render_note_stereo(sound, 60.0, 1.0, 0.2, 0.15, RATE)
+		sound.vary_volume = 12.0
+		var varied := SynthOfflineRenderer.render_note_stereo(sound, 60.0, 1.0, 0.2, 0.15, RATE)
+		var sides: Array[float] = []
+		for side: int in 2:
+			var sums: Array[float] = [0.0, 0.0]
+			for i: int in range(500, 6000):
+				sums[0] += plain[i][side] ** 2
+				sums[1] += varied[i][side] ** 2
+			sides.append(linear_to_db(sqrt(sums[1] / sums[0])))
+		check("both sides get the level%s" % (", ahead of effects" if with_effects else ""),
+				absf(sides[0] - sides[1]) < 0.1 and sides[0] < -0.5, str(sides))
+
+# How much quieter each window of the varied render is than of the plain one.
+func window(plain: PackedFloat32Array, varied: PackedFloat32Array, from: int, to: int) -> float:
+	return linear_to_db(rms(varied, from, to) / maxf(rms(plain, from, to), 1.0e-9))
+
+func mixed_down(mixer: SynthOfflineMixer, frames: int) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	for frame: Vector2 in mixer.render(frames):
+		out.append(frame.x)
+	return out
+
+# A voice that is handed a note of velocity 0, and a choked drum whose voice is hit again.
+func test_left_alone() -> void:
+	var sound := make_va()
+	var silent := func() -> PackedFloat32Array:
+		var mixer := SynthOfflineMixer.new()
+		mixer.init(RATE)
+		var track := mixer.add_track(sound, 1)
+		for k: int in 8:
+			mixer.schedule_note(track, 60.0, 1.0, k * 11025, k * 11025 + 8820)
+			mixer.schedule_note(track, 60.0, 0.0, k * 11025 + 4410, k * 11025 + 5000)
+		return mixed_down(mixer, 8 * 11025)
+	var plain: PackedFloat32Array = silent.call()
+	sound.vary_volume = 12.0
+	var varied: PackedFloat32Array = silent.call()
+	var off := 0.0
+	for k: int in 8:
+		var at := k * 11025 + 4410
+		off = maxf(off, absf(window(plain, varied, at + 60, at + 180) - window(plain, varied, at - 2000, at)))
+	check("a silent note leaves the level of what it cuts off", off < 0.3, "%.2f dB" % off)
+
+	var open := make_drum(SynthDrumEngine.MODEL_TOM)
+	var kit := SynthDrumKitConfiguration.new()
+	var pieces: Array[SynthDrumKitPiece] = []
+	for key: int in [46, 42]:
+		var piece := SynthDrumKitPiece.new()
+		piece.configuration = open if key == 46 else make_drum(SynthDrumEngine.MODEL_TOM)
+		piece.key = key
+		piece.play_note = 45
+		piece.choke_group = 1
+		pieces.append(piece)
+	kit.pieces = pieces
+	var choked := func() -> PackedFloat32Array:
+		var mixer := SynthOfflineMixer.new()
+		mixer.init(RATE)
+		var track := mixer.add_track(kit, 2, 1) # The oldest voice is taken
+		for k: int in 8:
+			var at := k * 22050
+			mixer.schedule_note(track, 46.0, 1.0, at, at + 100)
+			mixer.schedule_note(track, 42.0, 0.00001, at + 4410, at + 4500)
+			mixer.schedule_note(track, 46.0, 0.00001, at + 4450, at + 4500)
+		return mixed_down(mixer, 8 * 22050)
+	plain = choked.call()
+	open.vary_volume = 12.0
+	varied = choked.call()
+	off = 0.0
+	for k: int in 8:
+		var at := k * 22050 + 4450
+		off = maxf(off, absf(window(plain, varied, at + 5, at + 100) - window(plain, varied, at - 2000, at - 100)))
+	check("a choked drum fades at its own level on a voice hit again", off < 0.5, "%.2f dB" % off)
+
+func test_resonator_seed() -> void:
+	var sound := ResonatorSynthConfiguration.new()
+	var plain := play(sound, 12)
+	sound.vary_volume = 12.0
+	var same := decibels(plain, play(sound, 12, 60.0, [{"seed": 5}]), 12)
+	check("a resonator note takes a seed", highest(same) - lowest(same) < 0.001, summary(same))
+	var two := decibels(plain, play(sound, 2, 60.0, [{"seed": 5}, {"seed": 6}]), 2)
+	check("and another seed differs", absf(two[0] - two[1]) > 0.01, str(two))
+
+# A paused player's playback, mixed by hand: settings changed while it plays.
+func test_running_player() -> void:
+	var sound := make_va()
+	var player := AudioSynthPlayer.new()
+	player.configuration = sound
+	root.add_child(player)
+	player.play()
+	for i: int in 4:
+		await process_frame
+	player.stream_paused = true
+	var until := Time.get_ticks_msec() + 100
+	while Time.get_ticks_msec() < until:
+		await process_frame
+	var source := KeyboardTrackingModSource.new()
+	var moved := 0.0
+	var followed := 0.0
+	for turn: int in 2:
+		sound.vary_pitch = 100.0 * turn
+		var most := 0.0
+		for i: int in 8:
+			var note := player.get_context()
+			player.play_note_on_context(note, 60.0, 1.0)
+			player.get_stream_playback().mix_audio(1.0, 512)
+			most = maxf(most, absf(note.get_sounding_note() - 60.0))
+			var heard := SynthNoteContext.new()
+			heard.note = note.get_sounding_note()
+			followed = maxf(followed, absf(source.get_value(note) - source.get_value(heard)))
+			player.play_note_off_context(note)
+			player.get_stream_playback().mix_audio(1.0, 512)
+		if turn == 0:
+			check("a player without variation plays the note", most < 0.001, str(most))
+		moved = most
+	check("a setting changed on a running player reaches the next notes", moved > 0.2 and moved < 1.01, str(moved))
+	check("keyboard tracking follows the varied pitch", followed < 0.00001, str(followed))
+	player.free()
+	finish()
 
 # The single-note renderer, not the mixer, draws the same every time too.
 func test_renderer() -> void:
