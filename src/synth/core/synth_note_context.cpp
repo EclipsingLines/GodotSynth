@@ -51,7 +51,7 @@ void SynthNoteContext::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_note_off_time", "time"), &SynthNoteContext::set_note_off_time);
 	ClassDB::bind_method(D_METHOD("get_note_off_time"), &SynthNoteContext::get_reported_note_off_time);
 
-	ClassDB::bind_method(D_METHOD("note_on", "note", "velocity"), &SynthNoteContext::note_on);
+	ClassDB::bind_method(D_METHOD("note_on", "note", "velocity"), &SynthNoteContext::note_on_key);
 	ClassDB::bind_method(D_METHOD("note_off", "note_off_time"), &SynthNoteContext::note_off);
 	ClassDB::bind_method(D_METHOD("note_on_deferred", "note", "velocity"), &SynthNoteContext::note_on_deferred);
 	ClassDB::bind_method(D_METHOD("note_off_deferred"), &SynthNoteContext::note_off_deferred);
@@ -200,6 +200,11 @@ void SynthNoteContext::start_again(float p_note, float p_velocity) {
 
 	// Set state to ACTIVE
 	set_note_state(NOTE_STATE_ACTIVE);
+}
+
+void SynthNoteContext::note_on_key(float p_note, float p_velocity) {
+	const AudioSynthPlayer *player = player_id == 0 ? nullptr : Object::cast_to<AudioSynthPlayer>(ObjectDB::get_instance(player_id));
+	note_on(player == nullptr ? p_note : player->tuned_note(p_note), p_velocity);
 }
 
 void SynthNoteContext::note_on_deferred(float p_note, float p_velocity) {

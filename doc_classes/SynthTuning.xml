@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthTuning" inherits="Resource" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Another tuning than equal temperament: the pitch of every key.
+	</brief_description>
+	<description>
+		Set it as [member AudioSynthPlayer.tuning]. It is applied once, when a note is sent: a MIDI key goes in, a fractional MIDI note comes out, so notes that already sound keep their pitch. Key [member root_note] + [code]k[/code] plays step [code]k[/code] of [member cents], repeating every [member period_cents], also when a period has other than 12 steps. It may be edited while notes are sent. Drum sounds and drum kits are not tuned.
+		[codeblock]
+		player.tuning = SynthTuning.just("C")
+		[/codeblock]
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="equal" qualifiers="static">
+			<return type="SynthTuning" />
+			<param index="0" name="steps" type="int" />
+			<param index="1" name="root" type="String" default="&quot;C&quot;" />
+			<description>
+				[param steps] equal steps per octave, 1 to 1024, counted from [param root], a note name such as [code]"C"[/code], [code]"F#"[/code] or [code]"Bb3"[/code] (octave 4 by default). Null for an unknown name or number.
+			</description>
+		</method>
+		<method name="from_scala" qualifiers="static">
+			<return type="SynthTuning" />
+			<param index="0" name="text" type="String" />
+			<description>
+				The tuning of the text of a Scala [code].scl[/code] file, with root key 60. Returns null with a warning that names the line for a broken one. Keyboard maps ([code].kbm[/code]) are not read.
+			</description>
+		</method>
+		<method name="just" qualifiers="static">
+			<return type="SynthTuning" />
+			<param index="0" name="root" type="String" default="&quot;C&quot;" />
+			<description>
+				Five-limit just intonation from [param root]: 1/1 16/15 9/8 6/5 5/4 4/3 45/32 3/2 8/5 5/3 9/5 15/8.
+			</description>
+		</method>
+		<method name="meantone" qualifiers="static">
+			<return type="SynthTuning" />
+			<param index="0" name="root" type="String" default="&quot;C&quot;" />
+			<description>
+				Quarter-comma meantone: fifths of 696.578 cents from three below [param root] to eight above, which makes major thirds pure.
+			</description>
+		</method>
+		<method name="pythagorean" qualifiers="static">
+			<return type="SynthTuning" />
+			<param index="0" name="root" type="String" default="&quot;C&quot;" />
+			<description>
+				Pure fifths (3/2), from three below [param root] to eight above.
+			</description>
+		</method>
+		<method name="tune" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="note" type="float" />
+			<description>
+				The MIDI note, fraction included, at which [param note] sounds. A fraction of a key is interpolated between its neighbours. An empty table returns [param note]. The result is finite for any input; a sender keeps tuned notes from turning negative.
+			</description>
+		</method>
+		<method name="werckmeister" qualifiers="static">
+			<return type="SynthTuning" />
+			<param index="0" name="root" type="String" default="&quot;C&quot;" />
+			<description>
+				Werckmeister III, a well temperament, from [param root].
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="amount" type="float" setter="set_amount" getter="get_amount" default="1.0">
+			How far the notes are from equal temperament (0) towards the tuning (1), linear in cents. Cheap to change.
+		</member>
+		<member name="cents" type="PackedFloat64Array" setter="set_cents" getter="get_cents" default="PackedFloat64Array()">
+			The pitch of each step of a period in cents above the root, in step order; the first is step 0, normally 0. At most 1024, all finite. Empty: equal temperament.
+		</member>
+		<member name="period_cents" type="float" setter="set_period_cents" getter="get_period_cents" default="1200.0">
+			The size of the period after which the table repeats. 1200 is an octave.
+		</member>
+		<member name="reference_hertz" type="float" setter="set_reference_hertz" getter="get_reference_hertz" default="440.0">
+			The frequency of [member reference_note], if that is set.
+		</member>
+		<member name="reference_note" type="int" setter="set_reference_note" getter="get_reference_note" default="-1">
+			-1: the root keeps its equal-tempered pitch. Else the key that sounds at [member reference_hertz], such as 69.
+		</member>
+		<member name="root_note" type="int" setter="set_root_note" getter="get_root_note" default="60">
+			The MIDI key that plays step 0.
+		</member>
+	</members>
+</class>

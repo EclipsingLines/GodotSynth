@@ -76,7 +76,7 @@ func _all(source: TextEdit, line: int, column: int, at: Dictionary) -> Array:
 					has[source.get_line(i).get_slice(" ", 0)] = true
 			for word: String in CueReference.KEYWORDS.keys() + CueReference.SETTINGS.keys():
 				if CueReference.KEYWORDS.get(word, CueReference.SETTINGS.get(word))["statement"] \
-						and not (word in ["tempo", "seed", "key", "chords"] and has.has(word)):
+						and not (word in ["tempo", "seed", "key", "chords", "tuning"] and has.has(word)):
 					out.append(_entry(word, CodeEdit.KIND_PLAIN_TEXT, word + " "))
 		"word":
 			for word: String in at["words"]:

@@ -351,6 +351,8 @@ public:
 	 * @param p_velocity The velocity (0.0-1.0).
 	 */
 	void note_on_deferred(float p_note, float p_velocity);
+	// note_on() as scripts call it: the note is a key, tuned by the owning player.
+	void note_on_key(float p_note, float p_velocity);
 
 	/**
 	 * @brief Queues a note_off to be applied by the audio thread, after any note_on queued before it.

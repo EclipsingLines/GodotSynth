@@ -63,6 +63,7 @@ bind pad.lpf <- danger 400..4000
 | `let` | `let name = expr` | Binds a pattern or a transform. Lets are resolved in file order, so a forward reference is an error (`E_UNKNOWN_IDENT`). |
 | `key` | `key D:minor` | The [key](#key-and-chords), written without quotes: at the start of a line for the file (at most one), or under a state's header for that state. |
 | `chords` | `chords "<0 5 3 4>"` | [Chords](#key-and-chords) as degrees of the key, for the file (at most one) or under a state's header, after its `key`. |
+| `tuning` | `tuning just C` | The [tuning](#tuning) of the instruments, drums apart. At most one per file. |
 | `param` | `param name lo..hi = default` or `param name = default` | A numeric game param. The range defaults to `0..1`, and the default must lie inside it (`E_RANGE`). |
 | `state` | `state name [hold B] [tempo BPM]:` then lines, named layers, an intro and an outro | Each line is exactly two spaces and then an expression. Blank and comment lines may sit between lines. The state plays the `stack` of its lines. It may also hold named layers, one intro and one outro. A file needs at least one state (`E_NO_STATE`), and the first state declared is the initial one. |
 | `layer` | `layer name when param > number [margin M] [fade F]:` then lines | Inside a state, indented by two spaces; its lines are indented by four. Heard only while the condition holds. `<` works too. See [Layers](#layers). |
@@ -96,6 +97,7 @@ Every keyword, with the form it is written in:
 | `bar` | `on bar` | At the next bar line. |
 | `bars` | `on N bars` | At the next bar whose number is a multiple of N. |
 | `beats` | `on N beats` | At the next beat that is a multiple of N. |
+| `tuning` | `tuning name [steps] [root] \| "path"` | The tuning of the cue's instruments, those of the role drums apart: just, pythagorean, meantone, werckmeister or equal N from a root (else the key's, else C), or a SynthTuning or Scala .scl file. |
 | `key` | `key root:mode` | The key of the cue, or under a state's header of that state: what scale() without an argument and the game's sound effects use. |
 | `chords` | `chords "degrees"` | The chords that chord() and the game's sound effects follow, as degrees of the key, at the top of the file or under a state's header. |
 | `when` | `when param > number [for bars]: from -> to` | Switches state by itself when a param passes a limit (> or <). from may be * for any state. The first rule that applies wins. |
@@ -539,6 +541,21 @@ state explore:
 - **`CuePlayer.key`**, set by the game, moves its sound effects but not the cue's patterns.
 - **Triads only.** There are no seventh chords and no altered notes; `scale()` or `note()` play those.
 
+### Tuning
+
+`tuning name [steps] [root]` or `tuning "path"` plays the cue in another [tuning](tuning.md) than equal temperament:
+
+```text
+tuning just C
+tuning equal 19
+tuning pythagorean D
+tuning meantone
+tuning werckmeister Bb
+tuning "res://music/slendro.tres"
+```
+
+(One of them: a file has at most one.) Without a root, the root of the file's `key` is used, else C; the root keeps its equal-tempered pitch. A file is a saved `SynthTuning` or Scala `.scl` text. Notes are MIDI keys as before, and are tuned when they are sent; instruments with the catalog role `drums` are not. A state's own `key` does not change the tuning. `CuePlayer.tuning` replaces it from the game, and `tuning_amount` blends it in.
+
 ## 7. Diagnostics
 
 Every diagnostic is `{code, message, line, col, severity}` with 1-based line and col.
@@ -560,6 +577,7 @@ Every diagnostic is `{code, message, line, col, severity}` with 1-based line and
 | `E_CHORD` | Something in `chords`, or in the progression of `chord()`, is not a whole number, or two chords at once. |
 | `E_ARITY` | A function is called with too few or too many arguments. |
 | `E_ARG_TYPE` | An argument has the wrong type, for example a number where a string is required. |
+| `E_TUNING` | A `tuning` with an unknown name, a wrong root or number of steps, or a file that is missing or no tuning. |
 | `E_KIND` | A pattern is used where a transform is required, or the other way round. |
 | `E_DUPLICATE` | A name is declared twice, or a state has two intros or two outros. |
 | `E_RESERVED` | A user name is a keyword or a library function (`vowel` excepted). |

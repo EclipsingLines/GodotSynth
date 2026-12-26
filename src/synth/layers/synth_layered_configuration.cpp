@@ -1,5 +1,6 @@
 #include "synth_layered_configuration.h"
 #include "../core/engine_factory.h"
+#include "../drum/synth_drum_kit_configuration.h"
 #include "../effects/effect_chain.h"
 #include "../va/va_synth_configuration.h"
 #include "synth_layered_engine.h"
@@ -64,6 +65,25 @@ Ref<ModulatedParameter> SynthLayeredConfiguration::resolve_sound_parameter(const
 		va->require_optional_parameter(rest);
 	}
 	return inner->resolve_sound_parameter(rest);
+}
+
+// A kit layer needs its keys as they are, and a sound of drums alone is a drum.
+bool SynthLayeredConfiguration::uses_tuning() const {
+	bool pitched = false;
+	bool any = false;
+	for (int i = 0; i < get_layer_count(); i++) {
+		const Ref<SynthLayer> layer = get_layer(i);
+		if (layer.is_null() || layer->get_configuration().is_null()) {
+			continue;
+		}
+		const Ref<SynthConfiguration> inner = layer->get_configuration();
+		if (Object::cast_to<SynthDrumKitConfiguration>(inner.ptr()) != nullptr) {
+			return false;
+		}
+		any = true;
+		pitched = pitched || inner->uses_tuning();
+	}
+	return pitched || !any;
 }
 
 Ref<AudioStreamGeneratorEngine> SynthLayeredConfiguration::create_engine() const {

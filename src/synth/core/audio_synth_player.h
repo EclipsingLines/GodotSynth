@@ -4,6 +4,7 @@
 #include "synth_macros.h"
 #include "synth_note_context.h"
 #include "synth_target.h"
+#include "synth_tuning.h"
 #include "synth_voice_pool.h"
 #include <godot_cpp/classes/audio_stream_player.hpp>
 
@@ -61,6 +62,9 @@ private:
 	float read_meter(int p_value) const;
 	// The slot of a macro the configuration has, or -1 after a warning.
 	int find_macro(const String &p_name, const char *p_what);
+
+	// See set_tuning(). Shared with the playbacks, for their queue_note().
+	std::shared_ptr<SynthTuningSlot> tuning_slot = std::make_shared<SynthTuningSlot>();
 
 	// See set_tempo(). A new playback starts with it.
 	double tempo = SynthTempo::DEFAULT_BPM;
@@ -209,6 +213,12 @@ public:
 
 	Ref<SynthNoteContext> get_context();
 
+	// The tuning of the notes sent from now on; null is equal temperament.
+	void set_tuning(const Ref<SynthTuning> &p_tuning) { tuning_slot->set(p_tuning); }
+	Ref<SynthTuning> get_tuning() const { return tuning_slot->get(); }
+	// The note at which a key sent now sounds. For every way a note is sent, once.
+	float tuned_note(float p_note) const;
+
 	// The tempo of the stream in BPM, for what is in beats (LFO.sync, delay_beats).
 	// A change while playing keeps the beat position.
 	void set_tempo(double p_bpm);
@@ -248,7 +258,7 @@ public:
 	// All or nothing: when the events do not all fit, none is queued.
 	// The voice is chosen on the audio thread at p_on_frame. A per-note control stays on that
 	// voice for later notes until it is overwritten: send a control with every note.
-	Ref<SynthNoteContext> schedule_note(int p_note, float p_velocity, int64_t p_on_frame, int64_t p_off_frame, const Dictionary &p_controls = Dictionary());
+	Ref<SynthNoteContext> schedule_note(float p_note, float p_velocity, int64_t p_on_frame, int64_t p_off_frame, const Dictionary &p_controls = Dictionary());
 	// Queues a SET_PARAMETER at p_frame for the parameter p_name on every pooled voice engine,
 	// or for "master.fx<i>.<param>" on the master chain.
 	// Unlike set_parameter() it does not change the configuration's base value.

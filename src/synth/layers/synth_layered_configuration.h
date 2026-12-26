@@ -21,6 +21,7 @@ protected:
 	static void _bind_methods();
 
 public:
+	bool uses_tuning() const override;
 	static constexpr int MAX_LAYERS = 4;
 
 	void set_layers(const TypedArray<SynthLayer> &p_layers);

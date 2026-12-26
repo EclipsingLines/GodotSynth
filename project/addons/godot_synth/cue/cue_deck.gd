@@ -44,6 +44,8 @@ var source: String = ""
 var path: String = ""
 ## The newest text of that cue, where it was saved after this deck was built, else "".
 var newer: String = ""
+## The tuning its instruments play in now: a copy, so that the game's amount can move it.
+var tuned: SynthTuning
 ## The seed the cue was loaded with.
 var seed: int = 0
 ## The cycle up to which the conductor has made its windows.

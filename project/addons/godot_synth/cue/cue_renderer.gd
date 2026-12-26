@@ -284,7 +284,7 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog, ca
 		diagnostics.append(_diag("cannot initialize the offline mixer at %d Hz" % sample_rate))
 		return _failure(diagnostics)
 	var offline := OfflineSinkScript.new(mixer)
-	var added := _add_tracks(parsed["ast"], catalog, mixer, offline, diagnostics)
+	var added := _add_tracks(parsed["ast"], compiled.get("tuning"), catalog, mixer, offline, diagnostics)
 	if not added["ok"]:
 		return _failure(diagnostics)
 	var scan: Dictionary = added["scan"]
@@ -434,7 +434,7 @@ static func _load(source: String, catalog: CueCatalog, seed_value: Variant) -> D
 	return {"ok": true, "diagnostics": diagnostics, "parsed": parsed, "compiled": compiled}
 
 # One mixer track per group and audible instrument. {ok, scan, instruments: the name per track}
-static func _add_tracks(ast: Dictionary, catalog: CueCatalog, mixer: SynthOfflineMixer, offline: CueOfflineSink, diagnostics: Array) -> Dictionary:
+static func _add_tracks(ast: Dictionary, tuning: SynthTuning, catalog: CueCatalog, mixer: SynthOfflineMixer, offline: CueOfflineSink, diagnostics: Array) -> Dictionary:
 	var scan: Dictionary = ScanScript.instruments(ast)
 	var of_track := PackedStringArray()
 	var group_keys: Array = scan.keys()
@@ -455,6 +455,8 @@ static func _add_tracks(ast: Dictionary, catalog: CueCatalog, mixer: SynthOfflin
 				diagnostics.append(_diag("cannot create a configuration for '" + instrument + "': " + catalog.last_error))
 				return {"ok": false}
 			var index: int = mixer.add_track(config, catalog.polyphony(instrument))
+			if tuning != null and catalog.role(instrument) != CueTuning.UNTUNED_ROLE:
+				mixer.set_track_tuning(index, tuning)
 			offline.register_track(group, instrument, index)
 			of_track.append(instrument)
 	var played := PackedStringArray()
@@ -561,7 +563,7 @@ static func render_loop(source: String, options: Dictionary, catalog: CueCatalog
 		diagnostics.append(_diag("cannot initialize the offline mixer at %d Hz" % sample_rate))
 		return _loop_failure(diagnostics)
 	var offline := OfflineSinkScript.new(mixer)
-	var added := _add_tracks(parsed["ast"], catalog, mixer, offline, diagnostics)
+	var added := _add_tracks(parsed["ast"], compiled.get("tuning"), catalog, mixer, offline, diagnostics)
 	if not added["ok"]:
 		return _loop_failure(diagnostics)
 	var scan: Dictionary = added["scan"]

@@ -125,6 +125,8 @@ static func _words_here(line: String) -> PackedStringArray:
 		return ["after"]
 	if first == "state":
 		return ["hold"]
+	if first == "tuning":
+		return ["tuning"]
 	if first == "duck":
 		return ["duck", "by", "to", "over"]
 	for word: String in ["key", "chords"]:

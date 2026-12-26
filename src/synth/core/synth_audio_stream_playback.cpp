@@ -234,6 +234,10 @@ void SynthAudioStreamPlayback::release_macros() {
 	}
 }
 
+float SynthAudioStreamPlayback::tuned_note(const Ref<SynthConfiguration> &p_config, float p_note) const {
+	return tuning_slot && p_config->uses_tuning() ? tuning_slot->apply(p_note) : p_note;
+}
+
 // Main thread. Builds the same voice/context pair SynthOfflineRenderer does, but
 // feeds it through the event queue so _mix itself plays it.
 Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note(const Ref<SynthConfiguration> &p_config, float p_note, float p_velocity) {
@@ -260,6 +264,7 @@ Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note(const Ref<SynthConfig
 	Ref<SynthNoteContext> context;
 	context.instantiate();
 	context->set_voice_id(next_voice_id++);
+	p_note = tuned_note(p_config, p_note);
 
 	SynthNoteEvent events[2];
 	events[0].type = SynthNoteEvent::START_VOICE;
@@ -302,6 +307,7 @@ Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note_at(const Ref<SynthCon
 	Ref<SynthNoteContext> context;
 	context.instantiate();
 	context->set_voice_id(next_voice_id++);
+	p_note = tuned_note(p_config, p_note);
 
 	SynthNoteEvent events[3];
 	events[0].type = SynthNoteEvent::START_VOICE;

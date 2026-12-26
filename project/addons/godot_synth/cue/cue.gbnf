@@ -2,7 +2,7 @@ root        ::= item*
 item        ::= blank | stmt-line | state-block
 blank       ::= sp comment? nl
 stmt-line   ::= stmt sp comment? nl
-stmt        ::= tempo | seed | let | param | transition | stinger | bind | key | chords | rule | after | duck
+stmt        ::= tempo | seed | let | param | transition | stinger | bind | key | chords | rule | after | duck | tuning
 
 tempo       ::= "tempo" sp1 number (sp1 int "/" int)?
 seed        ::= "seed" sp1 int
@@ -16,6 +16,7 @@ after       ::= "after" sp1 number sp ":" sp ident sp "->" sp ident weight? (sp 
 weight      ::= sp "@" sp number
 duck        ::= "duck" sp1 (ident | "*") sp1 "by" sp1 ident (sp1 "to" sp1 number)? (sp1 "over" sp1 number)?
 key         ::= "key" sp1 scalename
+tuning      ::= "tuning" sp1 ("\"" [^"\n]* "\"" | [a-zA-Z]+ (sp1 [0-9]+)? (sp1 [a-zA-Z] [a-zA-Z0-9#]*)?)
 chords      ::= "chords" sp1 string
 scalename   ::= [a-zA-Z] [a-zA-Z0-9#]* ":" [a-zA-Z]+
 range       ::= number ".." number
