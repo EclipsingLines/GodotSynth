@@ -49,6 +49,8 @@ void AudioSynthPlayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("restart_stream"), &AudioSynthPlayer::restart_stream);
 	ClassDB::bind_method(D_METHOD("play_note_on_context", "context", "note", "velocity"), &AudioSynthPlayer::play_note_on_context);
 	ClassDB::bind_method(D_METHOD("play_note_off_context", "context"), &AudioSynthPlayer::play_note_off_context);
+	ClassDB::bind_method(D_METHOD("schedule_note_expression", "context", "slot", "value", "frame", "ramp_frames"), &AudioSynthPlayer::schedule_note_expression, DEFVAL(-1), DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("schedule_note_bend", "context", "semitones", "frame", "ramp_frames"), &AudioSynthPlayer::schedule_note_bend, DEFVAL(-1), DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("stop_all_notes"), &AudioSynthPlayer::stop_all_notes);
 	ClassDB::bind_method(D_METHOD("schedule_release_all", "frame"), &AudioSynthPlayer::schedule_release_all, DEFVAL(-1));
 
@@ -975,6 +977,50 @@ void AudioSynthPlayer::play_note_on_context(const Ref<SynthNoteContext> &p_conte
 
 void AudioSynthPlayer::play_note_off_context(const Ref<SynthNoteContext> &p_context) {
 	queue_context_event(p_context, SynthNoteEvent::NOTE_OFF, 0.0f, 0.0f);
+}
+
+bool AudioSynthPlayer::queue_note_expression(const Ref<SynthNoteContext> &p_context, int p_lane, float p_value, int64_t p_frame, int64_t p_ramp_frames, const char *p_what) {
+	if (p_context.is_null() || p_context->get_player_id() != get_instance_id()) {
+		UtilityFunctions::push_warning(String("AudioSynthPlayer: ") + p_what + " needs a note of this player.");
+		return false;
+	}
+	if (OutputStage::reject_non_finite(p_value, p_what)) {
+		return false;
+	}
+	// Stopped: its notes are gone, and this must not start it.
+	if (playback.is_null() || playback->is_abandoned() || (!is_playing() && !get_stream_paused())) {
+		return false;
+	}
+	SynthNoteEvent event;
+	event.type = SynthNoteEvent::NOTE_EXPRESSION;
+	event.context = p_context;
+	event.lane = (uint8_t)p_lane;
+	event.value = p_value;
+	event.frame = p_frame;
+	event.ramp_frames = (int32_t)CLAMP(p_ramp_frames, (int64_t)0, (int64_t)INT32_MAX);
+	if (!playback->push_event(event)) {
+		UtilityFunctions::push_warning(String("AudioSynthPlayer: note event queue is full, ") + p_what + " dropped.");
+		return false;
+	}
+	if (get_stream_paused()) {
+		// Taken in now, or a value sent every frame would fill the queue.
+		AudioServer *server = AudioServer::get_singleton();
+		server->lock();
+		if (!playback->is_abandoned()) {
+			playback->apply_due_events();
+		}
+		server->unlock();
+	}
+	return true;
+}
+
+bool AudioSynthPlayer::schedule_note_expression(const Ref<SynthNoteContext> &p_context, int p_slot, float p_value, int64_t p_frame, int64_t p_ramp_frames) {
+	ERR_FAIL_INDEX_V_MSG(p_slot, SynthNoteContext::EXPRESSION_SLOTS, false, "AudioSynthPlayer: expression slots are 0 to 3.");
+	return queue_note_expression(p_context, p_slot, p_value, p_frame, p_ramp_frames, "schedule_note_expression");
+}
+
+bool AudioSynthPlayer::schedule_note_bend(const Ref<SynthNoteContext> &p_context, float p_semitones, int64_t p_frame, int64_t p_ramp_frames) {
+	return queue_note_expression(p_context, SynthNoteContext::BEND_LANE, p_semitones, p_frame, p_ramp_frames, "schedule_note_bend");
 }
 
 void AudioSynthPlayer::stop_all_notes() {

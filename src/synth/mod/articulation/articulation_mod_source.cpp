@@ -36,16 +36,7 @@ float ArticulationModSource::get_value(const Ref<SynthNoteContext> &context) con
 	ERR_FAIL_COND_V(context.is_null(), 1.0f);
 	const float articulation = context->get_articulation();
 
-	// The same mapping as VelocityModSource. Not clamped: at the default range
-	// the articulation comes through as it is, whatever the script sets.
-	if (bipolar) {
-		// Articulation 0 gives min_value, 0.5 gives 0 and 1 gives max_value
-		if (articulation <= 0.5f) {
-			return min_value.value + (0.0f - min_value.value) * (articulation / 0.5f);
-		}
-		return max_value.value * ((articulation - 0.5f) / 0.5f);
-	}
-	return min_value.value + (max_value.value - min_value.value) * articulation;
+	return synth_map_note_value(articulation, min_value.value, max_value.value, bipolar);
 }
 
 void ArticulationModSource::set_min_value(float p_min) {

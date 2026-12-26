@@ -54,6 +54,8 @@ private:
 	// there is only one output, in track order.
 	void mix(int p_frames, Vector2 *const *p_outputs, size_t p_output_count);
 	bool can_render(int p_frames) const;
+	Ref<SynthNoteContext> last_note; // Of schedule_note()
+	bool queue_note_expression(int p_track, const Ref<SynthNoteContext> &p_context, int p_lane, float p_value, int64_t p_frame, int64_t p_ramp_frames);
 	// Queues one SET_PARAMETER or RAMP_PARAMETER; false for bad arguments.
 	bool queue_parameter(int p_type, int p_track, const String &p_name, float p_value, int64_t p_frame, int64_t p_ramp_frames);
 
@@ -66,6 +68,11 @@ public:
 	// The track's tuning for the notes scheduled from now on, as AudioSynthPlayer.tuning.
 	bool set_track_tuning(int p_track, const Ref<SynthTuning> &p_tuning);
 	bool schedule_note(int p_track, float p_note, float p_velocity, int64_t p_on_frame, int64_t p_off_frame, const Dictionary &p_controls = Dictionary());
+	// The note the last successful schedule_note() made, to bend or express.
+	Ref<SynthNoteContext> get_last_note() const { return last_note; }
+	// As AudioSynthPlayer's, for a note of p_track.
+	bool schedule_note_expression(int p_track, const Ref<SynthNoteContext> &p_context, int p_slot, float p_value, int64_t p_frame, int64_t p_ramp_frames = 0);
+	bool schedule_note_bend(int p_track, const Ref<SynthNoteContext> &p_context, float p_semitones, int64_t p_frame, int64_t p_ramp_frames = 0);
 	bool schedule_parameter(int p_track, const String &p_name, float p_value, int64_t p_frame);
 	bool schedule_parameter_ramp(int p_track, const String &p_name, float p_value, int64_t p_frame, int64_t p_ramp_frames);
 	// As AudioSynthPlayer::schedule_macro.

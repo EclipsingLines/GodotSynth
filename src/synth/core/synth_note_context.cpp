@@ -1,8 +1,10 @@
 #include "synth_note_context.h"
 #include "audio_synth_player.h"
+#include "output_stage_report.h"
 #include "synth_tuning.h"
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/core/object.hpp>
+#include <algorithm>
 #include <godot_cpp/variant/utility_functions.hpp>
 
 namespace godot {
@@ -41,6 +43,11 @@ void SynthNoteContext::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_articulation", "articulation"), &SynthNoteContext::set_articulation);
 	ClassDB::bind_method(D_METHOD("get_articulation"), &SynthNoteContext::get_articulation);
+
+	ClassDB::bind_method(D_METHOD("bend", "semitones", "seconds"), &SynthNoteContext::bend, DEFVAL(0.0));
+	ClassDB::bind_method(D_METHOD("express", "slot", "value", "seconds"), &SynthNoteContext::express, DEFVAL(0.0));
+	ClassDB::bind_method(D_METHOD("get_bend"), &SynthNoteContext::get_bend);
+	ClassDB::bind_method(D_METHOD("get_expression", "slot"), &SynthNoteContext::get_expression);
 
 	ClassDB::bind_method(D_METHOD("set_note_active", "on"), &SynthNoteContext::set_note_active);
 	ClassDB::bind_method(D_METHOD("is_note_on"), &SynthNoteContext::get_is_key_down);
@@ -146,6 +153,93 @@ void SynthNoteContext::set_articulation(float p_articulation) {
 
 float SynthNoteContext::get_articulation() const {
 	return articulation;
+}
+
+float SynthNoteContext::get_expression(int p_slot) const {
+	ERR_FAIL_INDEX_V_MSG(p_slot, EXPRESSION_SLOTS, 0.0f, "SynthNoteContext: expression slots are 0 to 3.");
+	return p_slot == 0 ? articulation : expression[p_slot - 1];
+}
+
+void SynthNoteContext::bend(float p_semitones, float p_seconds) {
+	send_to_lane(BEND_LANE, p_semitones, p_seconds);
+}
+
+void SynthNoteContext::express(int p_slot, float p_value, float p_seconds) {
+	ERR_FAIL_INDEX_MSG(p_slot, EXPRESSION_SLOTS, "SynthNoteContext: expression slots are 0 to 3.");
+	send_to_lane(p_slot, p_value, p_seconds);
+}
+
+void SynthNoteContext::send_to_lane(int p_lane, float p_value, float p_seconds) {
+	if (OutputStage::reject_non_finite(p_value, p_lane == BEND_LANE ? "semitones" : "value") || OutputStage::reject_non_finite(p_seconds, "seconds")) {
+		return;
+	}
+	AudioSynthPlayer *player = player_id == 0 ? nullptr : Object::cast_to<AudioSynthPlayer>(ObjectDB::get_instance(player_id));
+	if (player == nullptr) {
+		// No clock to ramp on: as note_on_deferred(), it acts at once.
+		start_note_ramp(p_lane, p_value, 0, 0);
+		return;
+	}
+	const double frames = CLAMP((double)p_seconds * player->get_synth_sample_rate(), 0.0, (double)INT32_MAX);
+	if (p_lane == BEND_LANE) {
+		player->schedule_note_bend(Ref<SynthNoteContext>(this), p_value, -1, (int64_t)Math::round(frames));
+	} else {
+		player->schedule_note_expression(Ref<SynthNoteContext>(this), p_lane, p_value, -1, (int64_t)Math::round(frames));
+	}
+}
+
+void SynthNoteContext::start_note_ramp(int p_lane, float p_value, int64_t p_position, int32_t p_frames) {
+	if (p_lane < 0 || p_lane > BEND_LANE || OutputStage::is_non_finite(p_value)) {
+		return;
+	}
+	const float limit = p_lane == BEND_LANE ? MAX_BEND : MAX_EXPRESSION;
+	const float target = CLAMP(p_value, -limit, limit);
+	NoteRamp &ramp = ramps[p_lane];
+	float &value = lane_value(p_lane);
+	const uint8_t bit = (uint8_t)(1 << p_lane);
+	// A new ramp goes on from where a running one is now.
+	if ((running_ramps & bit) != 0 && p_position - ramp.start < ramp.length) {
+		value = (float)((double)ramp.from + ((double)ramp.to - (double)ramp.from) * (double)(p_position - ramp.start) / (double)ramp.length);
+	} else if ((running_ramps & bit) != 0) {
+		value = ramp.to;
+	}
+	if (p_frames <= 0 || OutputStage::is_non_finite(value)) {
+		value = target;
+		running_ramps &= (uint8_t)~bit;
+		return;
+	}
+	ramp = { p_position, p_frames, value, target };
+	running_ramps |= bit;
+}
+
+int SynthNoteContext::step_note_ramps(int64_t p_position, int p_frames) {
+	for (int lane = 0; lane <= BEND_LANE; lane++) {
+		const uint8_t bit = (uint8_t)(1 << lane);
+		if ((running_ramps & bit) == 0) {
+			continue;
+		}
+		const NoteRamp &ramp = ramps[lane];
+		const int64_t into = p_position - ramp.start;
+		if (into >= ramp.length) {
+			lane_value(lane) = ramp.to;
+			running_ramps &= (uint8_t)~bit;
+			continue;
+		}
+		const int64_t past = into % RAMP_BLOCK;
+		lane_value(lane) = (float)((double)ramp.from + ((double)ramp.to - (double)ramp.from) * (double)(into - past) / (double)ramp.length);
+		p_frames = (int)MIN((int64_t)p_frames, MIN((int64_t)RAMP_BLOCK - past, ramp.length - into));
+	}
+	return p_frames;
+}
+
+void SynthNoteContext::restart() {
+	// The same note again: it keeps what was sent to it.
+	const float kept_bend = bend_semitones;
+	const float kept[EXPRESSION_SLOTS - 1] = { expression[0], expression[1], expression[2] };
+	const uint8_t kept_running = running_ramps;
+	start_again(note, velocity);
+	bend_semitones = kept_bend;
+	std::copy(kept, kept + EXPRESSION_SLOTS - 1, expression);
+	running_ramps = kept_running;
 }
 
 void SynthNoteContext::set_note_active(bool p_on) {
@@ -397,6 +491,8 @@ void SynthNoteContext::follow(const SynthNoteContext &p_note, float p_semitones)
 	level_map = p_note.level_map;
 	note = p_note.note + p_semitones;
 	articulation = p_note.articulation;
+	bend_semitones = p_note.bend_semitones;
+	std::copy(p_note.expression, p_note.expression + EXPRESSION_SLOTS - 1, expression);
 	if (p_note.note_state == NOTE_STATE_FINISHED) {
 		end_note();
 	} else if (!p_note.is_note_active && is_note_active) {
@@ -414,6 +510,8 @@ void SynthNoteContext::follow_held(const SynthNoteContext &p_note) {
 	note = p_note.note;
 	velocity = p_note.velocity;
 	articulation = p_note.articulation;
+	bend_semitones = p_note.bend_semitones;
+	std::copy(p_note.expression, p_note.expression + EXPRESSION_SLOTS - 1, expression);
 	started_silent = p_note.started_silent;
 	voice_id = p_note.voice_id;
 	value_id = p_note.value_id;
@@ -535,6 +633,14 @@ bool SynthNoteContext::get_has_active_tail() const {
 }
 
 void SynthNoteContext::reset() {
+	// A context used again starts at the defaults. One that has not started yet
+	// keeps what was sent ahead of its note_on(). The articulation stays, as a
+	// script sets it before the note.
+	if (note_state != NOTE_STATE_READY) {
+		bend_semitones = 0.0f;
+		std::fill(expression, expression + EXPRESSION_SLOTS - 1, 0.0f);
+		running_ramps = 0;
+	}
 	rings_on = false;
 	absolute_time = 0.0;
 	note_on_time = 0.0;

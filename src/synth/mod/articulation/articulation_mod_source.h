@@ -4,6 +4,20 @@
 
 namespace godot {
 
+// The mapping of ArticulationModSource and SynthExpressionModSource, that of
+// VelocityModSource too. Not clamped: at the default range the input comes
+// through as it is, whatever the script sets. Bipolar: an input of 0 gives
+// p_min, 0.5 gives 0 and 1 gives p_max.
+inline float synth_map_note_value(float p_input, float p_min, float p_max, bool p_bipolar) {
+	if (p_bipolar) {
+		if (p_input <= 0.5f) {
+			return p_min + (0.0f - p_min) * (p_input / 0.5f);
+		}
+		return p_max * ((p_input - 0.5f) / 0.5f);
+	}
+	return p_min + (p_max - p_min) * p_input;
+}
+
 class ArticulationModSource : public ModulationSource {
 	GDCLASS(ArticulationModSource, ModulationSource);
 

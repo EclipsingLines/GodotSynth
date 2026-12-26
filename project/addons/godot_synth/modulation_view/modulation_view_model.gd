@@ -21,16 +21,17 @@ const SOURCES: Array = [
 	["SynthStepModSource", "Steps", "A row of values, one after the other."],
 	["SynthRandomModSource", "Random", "A new value several times a second."],
 	["ArticulationModSource", "Articulation", "A value the game gives each note."],
+	["SynthExpressionModSource", "Expression", "A value the game changes while a note sounds."],
 	["SynthLevelModSource", "Level", "How loud the synth itself is: auto-wah, ducking."],
 	["SynthMacroModSource", "Macro", "A value the game sets by name (see the sound's macros)."],
 ]
 # Sources that follow a note. The master chain starts none.
 const NOTE_BASED: PackedStringArray = ["ADSR", "VelocityModSource", "KeyboardTrackingModSource",
-		"NoteDurationModSource", "ArticulationModSource"]
+		"NoteDurationModSource", "ArticulationModSource", "SynthExpressionModSource"]
 # On the amplitude these take from the loudness instead of shaping it from silence: they
 # can be 0 for as long as they like (Level for ever, as it follows the sound itself).
 const DUCKS: PackedStringArray = ["SynthLevelModSource", "SynthMacroModSource", "KeyboardTrackingModSource",
-		"SynthRandomModSource"]
+		"SynthRandomModSource", "SynthExpressionModSource"]
 # Sources that change under a note. A setting read at the note's start never hears them.
 const UNDER_A_NOTE: PackedStringArray = ["ADSR", "LFO", "SynthCurveModSource", "SynthStepModSource",
 		"NoteDurationModSource", "SynthLevelModSource"]
@@ -99,6 +100,8 @@ static func label(source: ModulationSource) -> String:
 			return "%s %s Hz" % [name, number(source.get("rate"), 2)]
 		"SynthRandomModSource":
 			return "%s %s Hz" % [name, number(source.get("rate"), 2)]
+		"SynthExpressionModSource":
+			return "%s %d" % [name, source.get("slot")]
 		"SynthStepModSource":
 			return "%s (%d)" % [name, (source.get("steps") as PackedFloat32Array).size()]
 		"SynthMacroModSource":

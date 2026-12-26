@@ -55,7 +55,7 @@ float heard_pitch(const SynthVoicePool &p_pool) {
 		return mono.last_note;
 	}
 	// The note from its context: note_on() on it again changes it.
-	return mono.sounding->get_note() + (engine != nullptr ? engine->get_glide_offset() : 0.0f);
+	return mono.sounding->get_note() + (engine != nullptr ? engine->get_glide_offset() + mono.sounding->get_bend() : 0.0f);
 }
 
 // The voice has p_context now: slides to its note from p_from, if it is to.
@@ -66,7 +66,7 @@ void start_glide(SynthVoicePool &r_pool, int p_voice, const Ref<SynthNoteContext
 	const float note = p_context->get_note();
 	if (engine != nullptr && engine->can_glide()) {
 		const bool glides = mono.has_last && (p_overlapped || r_pool.get_glide_always());
-		engine->set_glide(glides ? p_from - note : 0.0f, voice->get_glide_time(r_pool.get_glide_time()));
+		engine->set_glide(glides ? p_from - (note + p_context->get_bend()) : 0.0f, voice->get_glide_time(r_pool.get_glide_time()));
 		p_context->set_glide_offset(engine->get_glide_offset());
 	}
 	mono.sounding = p_context;

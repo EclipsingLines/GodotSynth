@@ -617,6 +617,11 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 			break;
 		case SynthNoteEvent::DROPPED:
 			break;
+		case SynthNoteEvent::NOTE_EXPRESSION:
+			if (p_event.context.is_valid()) {
+				p_event.context->start_note_ramp(p_event.lane, p_event.value, p_event.frame, p_event.ramp_frames);
+			}
+			break;
 		case SynthNoteEvent::PITCH_RAMP: {
 			if (OutputStage::is_non_finite(p_event.value)) {
 				break;
@@ -676,6 +681,7 @@ void SynthAudioStreamPlayback::silence(uint32_t p_serial) {
 			case SynthNoteEvent::NOTE_ON:
 			case SynthNoteEvent::NOTE_OFF:
 			case SynthNoteEvent::SET_NOTE_PARAMETER:
+			case SynthNoteEvent::NOTE_EXPRESSION:
 				event.type = SynthNoteEvent::DROPPED;
 				break;
 			default:
@@ -787,8 +793,9 @@ void SynthAudioStreamPlayback::process_events(int64_t p_block_start) {
 		}
 		// A late ramp still ends on its frame: the ramp after it starts from there.
 		// A gain keeps a few milliseconds of it, or the rest of the way would click.
-		if (late && (event.type == SynthNoteEvent::RAMP_PARAMETER || event.type == SynthNoteEvent::GAIN_RAMP || event.type == SynthNoteEvent::PITCH_RAMP || event.type == SynthNoteEvent::SET_MACRO)) {
-			const int32_t shortest = event.type == SynthNoteEvent::GAIN_RAMP || event.type == SynthNoteEvent::PITCH_RAMP ? MIN(event.ramp_frames, LATE_GAIN_RAMP_FRAMES) : 0;
+		if (late && (event.type == SynthNoteEvent::RAMP_PARAMETER || event.type == SynthNoteEvent::GAIN_RAMP || event.type == SynthNoteEvent::PITCH_RAMP || event.type == SynthNoteEvent::SET_MACRO || event.type == SynthNoteEvent::NOTE_EXPRESSION)) {
+			const bool audible = event.type == SynthNoteEvent::GAIN_RAMP || event.type == SynthNoteEvent::PITCH_RAMP || event.type == SynthNoteEvent::NOTE_EXPRESSION;
+			const int32_t shortest = audible ? MIN(event.ramp_frames, LATE_GAIN_RAMP_FRAMES) : 0;
 			event.ramp_frames = (int32_t)MAX((int64_t)shortest, event.ramp_frames - (p_block_start - event.frame));
 		}
 
@@ -1166,6 +1173,13 @@ void SynthAudioStreamPlayback::render(AudioFrame *p_buffer, float p_rate_scale, 
 			frames = MIN(frames, MIN(PITCH_RAMP_BLOCK - into, pitch_ramp.ramp_total - pitch_ramp.ramp_pos));
 		}
 		pitch_ramp_offset = ramped == 1.0f ? 0.0f : (float)(12.0 * std::log2((double)ramped));
+		// The same for the ramps of single notes.
+		for (int i = 0; i < active_voice_count; i++) {
+			SynthNoteContext *note = active_voices[i]->get_context_ptr();
+			if (note != nullptr) {
+				frames = note->advance_note_ramps(position, frames);
+			}
+		}
 		const bool voiced = active_voice_count > 0;
 		mix_chunk(p_buffer + done, frames, position);
 		// After the output stage, silent chunks too, so that the level falls.

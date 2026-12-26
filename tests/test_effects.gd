@@ -1211,6 +1211,7 @@ func sweep(src: ModulationSource) -> PackedFloat32Array:
 		var ctx := SynthNoteContext.new()
 		ctx.note_on(float(step * 15 + 4), float(step) / 8.0)
 		ctx.articulation = float(step) / 8.0
+		ctx.express(1, float(step) / 8.0) # Without a player: at once
 		src.reset()
 		var released := false
 		for i in 400:
@@ -1240,12 +1241,12 @@ func documented_range(src: ModulationSource) -> Array[float]:
 		"LFO":
 			var amp: float = src.get("amplitude")
 			return [-amp, amp]
-		"VelocityModSource", "KeyboardTrackingModSource", "NoteDurationModSource", "ArticulationModSource", "SynthMacroModSource", "SynthRandomModSource", "SynthLevelModSource":
+		"VelocityModSource", "KeyboardTrackingModSource", "NoteDurationModSource", "ArticulationModSource", "SynthExpressionModSource", "SynthMacroModSource", "SynthRandomModSource", "SynthLevelModSource":
 			var lo: float = src.get("min_value")
 			var hi: float = src.get("max_value")
 			# Bipolar velocity passes through 0 at velocity 0.5 by design, and bipolar articulation
 			# means the same (see check_bipolar).
-			if src.get_class() in ["VelocityModSource", "ArticulationModSource"] and src.get("bipolar"):
+			if src.get_class() in ["VelocityModSource", "ArticulationModSource", "SynthExpressionModSource"] and src.get("bipolar"):
 				return [minf(minf(lo, hi), 0.0), maxf(maxf(lo, hi), 0.0)]
 			return [minf(lo, hi), maxf(lo, hi)]
 	return []
@@ -1282,6 +1283,7 @@ func check_bipolar(cls: String) -> void:
 		var ctx := SynthNoteContext.new()
 		ctx.note_on(60.0, input)
 		ctx.articulation = input
+		ctx.express(1, input)
 		got.append(src.get_value(ctx))
 	var ok := absf(got[0] - 0.2) < 0.001 and absf(got[1]) < 0.001 and absf(got[2] - 0.7) < 0.001
 	check("%s: bipolar maps the middle input to 0" % cls, ok,

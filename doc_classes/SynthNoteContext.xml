@@ -11,6 +11,23 @@
 	<tutorials>
 	</tutorials>
 	<methods>
+		<method name="bend">
+			<return type="void" />
+			<param index="0" name="semitones" type="float" />
+			<param index="1" name="seconds" type="float" default="0.0" />
+			<description>
+				Bends this note's pitch to [param semitones] (clamped to -48..48) over [param seconds], from the bend it has. Only this note moves. It goes through the player's event queue, see [method AudioSynthPlayer.schedule_note_bend]. A note used again with a new [code]note_on[/code] starts at 0, so send the bend after it. Without an [AudioSynthPlayer] (a note of [SynthOfflineMixer]) the value is set at once and [param seconds] is ignored.
+			</description>
+		</method>
+		<method name="express">
+			<return type="void" />
+			<param index="0" name="slot" type="int" />
+			<param index="1" name="value" type="float" />
+			<param index="2" name="seconds" type="float" default="0.0" />
+			<description>
+				Moves expression slot [param slot] (0 to 3) of this note to [param value] over [param seconds], as [method bend] does the pitch. Slot 0 is [member articulation]; while a ramp of slot 0 runs, it overwrites values set on [member articulation].
+			</description>
+		</method>
 		<method name="get_beat_position" qualifiers="const">
 			<return type="float" />
 			<description>
@@ -21,6 +38,19 @@
 			<return type="float" />
 			<description>
 				Beats passed since [method note_on]. A tempo change does not make it jump.
+			</description>
+		</method>
+		<method name="get_bend" qualifiers="const">
+			<return type="float" />
+			<description>
+				The pitch bend in semitones, as the audio thread rendered it last. Right after [method bend] it is still the old value.
+			</description>
+		</method>
+		<method name="get_expression" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="slot" type="int" />
+			<description>
+				The value of expression slot [param slot] as rendered last. Slot 0 is [member articulation].
 			</description>
 		</method>
 		<method name="get_has_active_tail" qualifiers="const">
@@ -172,7 +202,7 @@
 			Time of this note's clock, in seconds. Reset to 0 by [method note_on] and advanced by the voice while it renders.
 		</member>
 		<member name="articulation" type="float" setter="set_articulation" getter="get_articulation" default="1.0">
-			Free per-note value, 1 by default. [ArticulationModSource] reads it. Any range is accepted.
+			Free per-note value, 1 by default. [ArticulationModSource] reads it. It is also expression slot 0 (see [method express]). Any range is accepted.
 		</member>
 		<member name="note" type="float" setter="set_note" getter="get_note" default="60.0">
 			MIDI note number, fractions allowed (69 is 440 Hz). Default 60.

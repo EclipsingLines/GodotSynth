@@ -17,6 +17,9 @@ void SynthOfflineMixer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_track", "config", "polyphony", "steal_policy"), &SynthOfflineMixer::add_track, DEFVAL(16), DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("set_track_tuning", "track", "tuning"), &SynthOfflineMixer::set_track_tuning);
 	ClassDB::bind_method(D_METHOD("schedule_note", "track", "note", "velocity", "on_frame", "off_frame", "controls"), &SynthOfflineMixer::schedule_note, DEFVAL(Dictionary()));
+	ClassDB::bind_method(D_METHOD("get_last_note"), &SynthOfflineMixer::get_last_note);
+	ClassDB::bind_method(D_METHOD("schedule_note_expression", "track", "context", "slot", "value", "frame", "ramp_frames"), &SynthOfflineMixer::schedule_note_expression, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("schedule_note_bend", "track", "context", "semitones", "frame", "ramp_frames"), &SynthOfflineMixer::schedule_note_bend, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("schedule_parameter", "track", "name", "value", "frame"), &SynthOfflineMixer::schedule_parameter);
 	ClassDB::bind_method(D_METHOD("schedule_parameter_ramp", "track", "name", "value", "frame", "ramp_frames"), &SynthOfflineMixer::schedule_parameter_ramp);
 	ClassDB::bind_method(D_METHOD("schedule_macro", "track", "name", "value", "frame"), &SynthOfflineMixer::schedule_macro);
@@ -194,7 +197,36 @@ bool SynthOfflineMixer::schedule_note(int p_track, float p_note, float p_velocit
 		track.queue.push_back(note_off);
 	}
 
+	last_note = context;
 	return true;
+}
+
+bool SynthOfflineMixer::queue_note_expression(int p_track, const Ref<SynthNoteContext> &p_context, int p_lane, float p_value, int64_t p_frame, int64_t p_ramp_frames) {
+	ERR_FAIL_INDEX_V_MSG(p_track, (int)tracks.size(), false, "SynthOfflineMixer: invalid track index.");
+	ERR_FAIL_COND_V_MSG(p_frame < 0, false, "SynthOfflineMixer: frame must be >= 0.");
+	// A player's note belongs to the audio thread.
+	ERR_FAIL_COND_V_MSG(p_context.is_null() || p_context->get_player_id() != 0, false, "SynthOfflineMixer: needs a note of a mixer (get_last_note()).");
+	if (OutputStage::reject_non_finite(p_value, "value")) {
+		return false;
+	}
+	SynthNoteEvent event;
+	event.type = SynthNoteEvent::NOTE_EXPRESSION;
+	event.context = p_context;
+	event.lane = (uint8_t)p_lane;
+	event.value = p_value;
+	event.frame = p_frame;
+	event.ramp_frames = (int32_t)CLAMP(p_ramp_frames, (int64_t)0, (int64_t)INT32_MAX);
+	tracks[p_track].queue.push_back(event);
+	return true;
+}
+
+bool SynthOfflineMixer::schedule_note_expression(int p_track, const Ref<SynthNoteContext> &p_context, int p_slot, float p_value, int64_t p_frame, int64_t p_ramp_frames) {
+	ERR_FAIL_INDEX_V_MSG(p_slot, SynthNoteContext::EXPRESSION_SLOTS, false, "SynthOfflineMixer: expression slots are 0 to 3.");
+	return queue_note_expression(p_track, p_context, p_slot, p_value, p_frame, p_ramp_frames);
+}
+
+bool SynthOfflineMixer::schedule_note_bend(int p_track, const Ref<SynthNoteContext> &p_context, float p_semitones, int64_t p_frame, int64_t p_ramp_frames) {
+	return queue_note_expression(p_track, p_context, SynthNoteContext::BEND_LANE, p_semitones, p_frame, p_ramp_frames);
 }
 
 bool SynthOfflineMixer::queue_parameter(int p_type, int p_track, const String &p_name, float p_value, int64_t p_frame, int64_t p_ramp_frames) {
@@ -316,7 +348,7 @@ bool SynthOfflineMixer::schedule_silence(int p_track, int64_t p_frame) {
 	for (size_t i = track.queue_head; i < track.queue.size(); i++) {
 		SynthNoteEvent &event = track.queue[i];
 		const bool starts = event.type == SynthNoteEvent::START_NOTE || event.type == SynthNoteEvent::START_VOICE;
-		if (event.frame > p_frame && (starts || event.type == SynthNoteEvent::NOTE_ON || event.type == SynthNoteEvent::NOTE_OFF || event.type == SynthNoteEvent::SET_NOTE_PARAMETER)) {
+		if (event.frame > p_frame && (starts || event.type == SynthNoteEvent::NOTE_ON || event.type == SynthNoteEvent::NOTE_OFF || event.type == SynthNoteEvent::SET_NOTE_PARAMETER || event.type == SynthNoteEvent::NOTE_EXPRESSION)) {
 			if (starts && event.context.is_valid()) {
 				event.context->drop();
 			}
