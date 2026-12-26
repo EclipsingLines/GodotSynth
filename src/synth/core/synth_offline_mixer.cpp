@@ -15,6 +15,7 @@ namespace godot {
 void SynthOfflineMixer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("init", "sample_rate"), &SynthOfflineMixer::init);
 	ClassDB::bind_method(D_METHOD("add_track", "config", "polyphony", "steal_policy"), &SynthOfflineMixer::add_track, DEFVAL(16), DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("set_track_tuning", "track", "tuning"), &SynthOfflineMixer::set_track_tuning);
 	ClassDB::bind_method(D_METHOD("schedule_note", "track", "note", "velocity", "on_frame", "off_frame", "controls"), &SynthOfflineMixer::schedule_note, DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("schedule_parameter", "track", "name", "value", "frame"), &SynthOfflineMixer::schedule_parameter);
 	ClassDB::bind_method(D_METHOD("schedule_parameter_ramp", "track", "name", "value", "frame", "ramp_frames"), &SynthOfflineMixer::schedule_parameter_ramp);
@@ -54,6 +55,7 @@ int SynthOfflineMixer::add_track(const Ref<SynthConfiguration> &p_config, int p_
 	const int polyphony = Math::clamp(p_polyphony, 1, 32);
 
 	Track track;
+	track.uses_tuning = p_config->uses_tuning();
 	track.playback.instantiate();
 	track.playback->set_sample_rate((float)sample_rate);
 	track.playback->set_output_stage(p_config->get_soft_clip(), p_config->get_headroom_db());
@@ -85,6 +87,12 @@ int SynthOfflineMixer::add_track(const Ref<SynthConfiguration> &p_config, int p_
 	track.queue = tempo_events;
 	tracks.push_back(track);
 	return (int)tracks.size() - 1;
+}
+
+bool SynthOfflineMixer::set_track_tuning(int p_track, const Ref<SynthTuning> &p_tuning) {
+	ERR_FAIL_INDEX_V_MSG(p_track, (int)tracks.size(), false, "SynthOfflineMixer: invalid track index.");
+	tracks[p_track].tuning = p_tuning;
+	return true;
 }
 
 bool SynthOfflineMixer::schedule_note(int p_track, float p_note, float p_velocity, int64_t p_on_frame, int64_t p_off_frame, const Dictionary &p_controls) {
@@ -174,7 +182,7 @@ bool SynthOfflineMixer::schedule_note(int p_track, float p_note, float p_velocit
 	note_on.type = SynthNoteEvent::NOTE_ON;
 	note_on.frame = p_on_frame;
 	note_on.context = context;
-	note_on.note = p_note;
+	note_on.note = track.tuning.is_valid() && track.uses_tuning ? track.tuning->apply(p_note) : p_note;
 	note_on.velocity = p_velocity;
 	track.queue.push_back(note_on);
 

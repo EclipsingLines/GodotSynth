@@ -4,7 +4,7 @@
 		Maps the note number to a range around a centre note.
 	</brief_description>
 	<description>
-		At [member center_note] the output is halfway between [member min_value] and [member max_value]. It moves linearly to them [member note_range] semitones below and above, and stays there beyond. The note is truncated to a whole number first.
+		At [member center_note] the output is halfway between [member min_value] and [member max_value]. It moves linearly to them [member note_range] semitones below and above, and stays there beyond. The note is used with its fraction, so it follows a [SynthTuning] and other notes between the keys.
 	</description>
 	<tutorials>
 	</tutorials>

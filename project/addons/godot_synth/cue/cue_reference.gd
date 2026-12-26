@@ -73,6 +73,9 @@ const KEYWORDS: Dictionary = {
 ## Words that are keywords only where the language reads them, and no reserved names: a let may be
 ## called the same. "statement": it starts a line, at the top of the file or under a state's header.
 const SETTINGS: Dictionary = {
+	"tuning": {"statement": true, "form": "tuning name [steps] [root] \\| \"path\"",
+		"help": "The tuning of the cue's instruments, those of the role drums apart: just, pythagorean, meantone, werckmeister or equal N from a root (else the key's, else C), or a SynthTuning or Scala .scl file.",
+		"example": "tuning just C"},
 	"key": {"statement": true, "form": "key root:mode",
 		"help": "The key of the cue, or under a state's header of that state: what scale() without an argument and the game's sound effects use.",
 		"example": "key D:minor"},

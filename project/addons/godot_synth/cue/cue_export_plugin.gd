@@ -28,6 +28,39 @@ func _get_name() -> String:
 func _export_begin(_features: PackedStringArray, _is_debug: bool, _path: String, _flags: int) -> void:
 	_cue_check.register_missed(EditorInterface.get_resource_filesystem())
 	_add_project_catalog()
+	_add_tuning_files()
+
+# A cue names its tuning file by path only: a .scl is no resource, and the "selected" modes do not
+# follow the path of a .tres either.
+func _add_tuning_files() -> void:
+	var preset := get_export_preset()
+	if preset == null:
+		return
+	var mode := preset.get_export_filter()
+	var selects := mode == EditorExportPreset.EXPORT_SELECTED_SCENES or mode == EditorExportPreset.EXPORT_SELECTED_RESOURCES
+	var selected: Dictionary = {}
+	if selects:
+		for path: String in preset.get_files_to_export():
+			_collect(path, selected)
+	var files: Dictionary = {}
+	_tuning_files("res://", files)
+	for path: String in files:
+		var scala := path.get_extension().to_lower() == "scl"
+		if (scala or selects) and not selected.has(path):
+			add_file(path, FileAccess.get_file_as_bytes(path), false)
+
+# The files the "tuning" statements of the cues under `dir` name.
+static func _tuning_files(dir: String, out: Dictionary) -> void:
+	var line := RegEx.create_from_string("(?m)^tuning[ \\t]+\"([^\"\\n]*)\"")
+	for name: String in DirAccess.get_files_at(dir):
+		if name.get_extension().to_lower() == "cue":
+			for found: RegExMatch in line.search_all(FileAccess.get_file_as_string(dir.path_join(name))):
+				var path := _resolve(found.get_string(1))
+				if path.begins_with("res://") and FileAccess.file_exists(path):
+					out[path] = true
+	for name: String in DirAccess.get_directories_at(dir):
+		if not name.begins_with("."):
+			_tuning_files(dir.path_join(name), out)
 
 func _add_project_catalog() -> void:
 	_rewrite_path = ""

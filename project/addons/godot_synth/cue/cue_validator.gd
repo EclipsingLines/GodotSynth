@@ -108,8 +108,21 @@ class _Run:
 				for control: Variant in controls:
 					control_names[String(control)] = true
 
+	func _check_tunings(items: Array) -> void:
+		var key_text := ""
+		for item: Variant in items:
+			if item is Dictionary and String(item.get("type", "")) == "key":
+				key_text = String(item["text"])
+		for item: Variant in items:
+			if not (item is Dictionary) or String(item.get("type", "")) != "tuning":
+				continue
+			var error := String(CueTuning.build(item, key_text)["error"])
+			if error != "":
+				_err("E_TUNING", error, _node_line(item), int(item.get("text_col", _node_col(item))))
+
 	func run(ast: Dictionary) -> void:
 		var items: Array = ast.get("items", [])
+		_check_tunings(items)
 
 		# Pass 1: declarations. Names are global, so states and params declared
 		# later are still visible to earlier references.
@@ -126,7 +139,7 @@ class _Run:
 				continue
 			var node: Dictionary = item
 			match String(node.get("type", "")):
-				"key", "chords":
+				"key", "chords", "tuning":
 					var word := String(node["type"])
 					if seen_settings.has(word):
 						_err("E_DUPLICATE", "%s is declared more than once" % word, _node_line(node), _node_col(node))

@@ -14,6 +14,8 @@ class SynthConfiguration : public Resource {
 	GDCLASS(SynthConfiguration, Resource);
 
 public:
+	// False for a sound whose note picks what plays, as in a drum kit: a tuning leaves it alone.
+	virtual bool uses_tuning() const { return true; }
 	// How many notes sound at once, and what a note does to the one before.
 	enum VoiceMode {
 		VOICE_POLY, ///< Each note has its own voice.

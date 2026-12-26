@@ -21,6 +21,7 @@ protected:
 	static void _bind_methods();
 
 public:
+	bool uses_tuning() const override { return false; }
 	static constexpr int MAX_PIECES = 32;
 
 	void set_pieces(const TypedArray<SynthDrumKitPiece> &p_pieces);

@@ -169,5 +169,13 @@
 				As [method AudioSynthPlayer.schedule_tempo], for every track, also those added later. Without it the tempo is 120 BPM and beat 0 is frame 0.
 			</description>
 		</method>
+		<method name="set_track_tuning">
+			<return type="bool" />
+			<param index="0" name="track" type="int" />
+			<param index="1" name="tuning" type="SynthTuning" />
+			<description>
+				As [member AudioSynthPlayer.tuning], for the notes scheduled on the track from now on; null removes it. A drum sound ignores it. False for a bad track index.
+			</description>
+		</method>
 	</methods>
 </class>

@@ -135,6 +135,30 @@ signal tape_stopped
 				return
 			_scale = parsed
 		key = value
+## The tuning of the music and of [method play_quantized], in place of the cue's own "tuning"
+## statement; null leaves the cue's. Instruments with the catalog role "drums" are never tuned.
+## Notes already sounding or sent keep their pitch.
+@export var tuning: SynthTuning = null:
+	set(value):
+		if value == tuning:
+			return
+		if tuning != null:
+			tuning.changed.disconnect(_retune)
+		tuning = value
+		if tuning != null:
+			tuning.changed.connect(_retune)
+		_retune()
+## How far the notes are from equal temperament (0) towards the tuning (1), on top of the tuning's
+## own [member SynthTuning.amount]. Cheap to move every frame: let a tuning drift as a game value
+## rises. Without a tuning it does nothing.
+@export_range(0.0, 1.0, 0.001) var tuning_amount: float = 1.0:
+	set(value):
+		if not is_finite(value):
+			return
+		tuning_amount = clampf(value, 0.0, 1.0)
+		for deck: CueDeck in _tuned_decks():
+			if deck.tuned != null:
+				deck.tuned.amount = _tuning_source(deck).amount * tuning_amount
 ## How late the player's inputs reach the game, in milliseconds: the controller's and the screen's
 ## delay. [method judge] takes it out of every input; nothing else is moved by it. See
 ## [member calibration_offset_ms] for the sound.
@@ -858,6 +882,7 @@ func _build(source: String) -> CueDeck:
 	if deck.conductor.has_tempo_changes():
 		deck.transport.manual_tempo_send = true
 		deck.transport.reset_tempo(deck.conductor.start_bpm() / 60.0 / float(tempo["beats"]))
+	_tune_deck(deck)
 	deck.max_cps = CueCost.measure(parsed["ast"])["max_cps"]
 	diagnostics = validated
 	return deck
@@ -871,6 +896,36 @@ func _install(deck: CueDeck) -> void:
 	_deck = deck
 	_loaded = true
 	notify_property_list_changed()
+
+# The override, else what the deck's cue says, else null.
+func _tuning_source(deck: CueDeck) -> SynthTuning:
+	if tuning != null:
+		return tuning
+	return null if deck.conductor == null else deck.conductor.compiled.get("tuning")
+
+func _tune_deck(deck: CueDeck) -> void:
+	var source := _tuning_source(deck)
+	deck.tuned = null
+	if source != null:
+		deck.tuned = source.duplicate()
+		deck.tuned.amount = source.amount * tuning_amount
+	for track: String in deck.players:
+		var player: Variant = deck.players[track]
+		if is_instance_valid(player):
+			player.tuning = _tuning_of(deck, track.get_slice("/", 1))
+
+func _tuning_of(deck: CueDeck, instrument: String) -> SynthTuning:
+	return null if catalog != null and catalog.role(instrument) == CueTuning.UNTUNED_ROLE else deck.tuned
+
+# Every deck, and the current one also with no cue loaded: play_quantized() plays by it.
+func _tuned_decks() -> Array[CueDeck]:
+	var out := _other_decks()
+	out.append(_deck)
+	return out
+
+func _retune() -> void:
+	for deck: CueDeck in _tuned_decks():
+		_tune_deck(deck)
 
 # The catalog set on the node, else the default one, loaded once.
 func _ensure_catalog() -> void:
@@ -1838,6 +1893,9 @@ func play_quantized(instrument: String, note: int, quant: String = "beat/4", opt
 		# cycle 0 is inside the window whatever the lookahead.
 		_pump(transport.start_delay_sec + lookahead)
 
+	if _deck.tuned == null and tuning != null:
+		_tune_deck(_deck) # no cue is loaded
+	_one_shots.players[instrument].tuning = _tuning_of(_deck, instrument)
 	var snap := Callable()
 	if snaps and (chord or key == "" and conductor != null and conductor.has_keys):
 		snap = func(cycle: float) -> int: return _snapped(asked, cycle, chord)

@@ -66,6 +66,22 @@ Ref<ModulatedParameter> SynthLayeredConfiguration::resolve_sound_parameter(const
 	return inner->resolve_sound_parameter(rest);
 }
 
+// A sound of drums alone is a drum. (A kit cannot be a layer.)
+bool SynthLayeredConfiguration::uses_tuning() const {
+	bool pitched = false;
+	bool any = false;
+	for (int i = 0; i < get_layer_count(); i++) {
+		const Ref<SynthLayer> layer = get_layer(i);
+		if (layer.is_null() || layer->get_configuration().is_null()) {
+			continue;
+		}
+		const Ref<SynthConfiguration> inner = layer->get_configuration();
+		any = true;
+		pitched = pitched || inner->uses_tuning();
+	}
+	return pitched || !any;
+}
+
 Ref<AudioStreamGeneratorEngine> SynthLayeredConfiguration::create_engine() const {
 	warn_if_too_many(); // Also for a fifth layer appended in place
 	Ref<SynthLayeredEngine> engine = memnew(SynthLayeredEngine);

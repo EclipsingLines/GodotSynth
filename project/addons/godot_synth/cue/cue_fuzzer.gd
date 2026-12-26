@@ -577,6 +577,9 @@ func _program() -> String:
 	_chorded = false
 	if _keyed:
 		lines.append("key " + _atom("scale"))
+	if _keyed:
+		# Without a draw from _rng, so that the cases stay the ones they were.
+		lines.append("tuning " + ["just", "pythagorean D", "meantone", "equal 31"][lines.size() % 4])
 	if _chance(0.15 if _keyed else 0.0):
 		_chorded = true
 		lines.append("chords \"%s\"" % _chords())

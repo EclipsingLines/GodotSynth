@@ -194,13 +194,13 @@
 		</method>
 		<method name="schedule_note">
 			<return type="SynthNoteContext" />
-			<param index="0" name="note" type="int" />
+			<param index="0" name="note" type="float" />
 			<param index="1" name="velocity" type="float" />
 			<param index="2" name="on_frame" type="int" />
 			<param index="3" name="off_frame" type="int" />
 			<param index="4" name="controls" type="Dictionary" default="{}" />
 			<description>
-				Queues a note, whole or not at all, that starts at [param on_frame] and is released at [param off_frame], both counted like [method get_mixed_frames]. Pass -1 as [param off_frame] to hold the note. [param controls] maps parameter names (see [method has_parameter]) to numbers that are set on the voice this note gets, at [param on_frame]. A [code]master.[/code] name sets the master chain, which all notes share, on that frame. A control with a plain parameter name stays on that voice for later notes until it is set again, so send such a control with every note. One that reaches inside a modulation, ends in [code].note[/code] or is [code]pan[/code] lasts for this note only. A frame that has already passed takes effect at the next block. Returns the note's context, or [code]null[/code] on error or when the events do not fit in the queue.
+				Queues a note (a MIDI key, fractions allowed, tuned by [member tuning]), whole or not at all, that starts at [param on_frame] and is released at [param off_frame], both counted like [method get_mixed_frames]. Pass -1 as [param off_frame] to hold the note. [param controls] maps parameter names (see [method has_parameter]) to numbers that are set on the voice this note gets, at [param on_frame]. A [code]master.[/code] name sets the master chain, which all notes share, on that frame. A control with a plain parameter name stays on that voice for later notes until it is set again, so send such a control with every note. One that reaches inside a modulation, ends in [code].note[/code] or is [code]pan[/code] lasts for this note only. A frame that has already passed takes effect at the next block. Returns the note's context, or [code]null[/code] on error or when the events do not fit in the queue.
 			</description>
 		</method>
 		<method name="schedule_parameter">
@@ -312,6 +312,9 @@
 		</member>
 		<member name="tempo" type="float" setter="set_tempo" getter="get_tempo" default="120.0">
 			The tempo in beats (quarter notes) per minute, for what is measured in beats: [member LFO.sync] and the [code]delay_beats[/code] of the delays. Default 120, from 1 to 1000; other values are refused with a warning. A change while playing keeps the position of the music; beat 0 is the first frame of the stream unless [method schedule_tempo] said otherwise. A [CuePlayer] sets it on its players.
+		</member>
+		<member name="tuning" type="SynthTuning" setter="set_tuning" getter="get_tuning">
+			The [SynthTuning] of the notes sent from now on: [method schedule_note], [method play_note_on_context], [method SynthNoteContext.note_on], [method SynthNoteContext.note_on_deferred] and the playback's [code]queue_note[/code]. Null (default) is equal temperament. Drum configurations ignore it.
 		</member>
 	</members>
 	<constants>

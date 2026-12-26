@@ -5,6 +5,8 @@ title: Synthesis Engines
 
 # Synthesis Engines
 
+Any pitched sound can play in [another tuning](tuning.html) than equal temperament.
+
 ## Virtual Analog Synthesis
 
 Godot Synth has two engines: a Virtual Analog (VA) engine that simulates classic analog synthesizers, and a [physical modelling engine](#physical-modelling-strings-and-struck-objects) for plucked strings and struck objects.

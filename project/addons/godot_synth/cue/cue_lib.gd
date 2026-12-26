@@ -225,6 +225,16 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 			var own: Variant = item.get("key")
 			state_keys[String(item.get("name", ""))] = String(own["text"]) if own != null else file_key
 
+	var tuning: SynthTuning = null
+	var tuning_errors: Array = []
+	for item: Variant in items:
+		if item is Dictionary and String(item.get("type", "")) == "tuning":
+			var built := CueTuning.build(item, file_key)
+			tuning = built["tuning"]
+			if tuning == null:
+				tuning_errors.append({"code": "E_TUNING", "message": built["error"],
+						"line": int(item.get("line", 0)), "col": int(item.get("col", 0))})
+
 	var chords: Dictionary = {}   # state -> the pattern of its chords' degrees
 	var chord_sites := CHORD_SITES
 	var shared_chords: CuePattern = null
@@ -426,7 +436,8 @@ static func compile(program_ast: Dictionary, seed: int, force_seed: bool = false
 		"chords": chords,
 		"tempo": tempo,
 		"seed": seed_value,
-		"errors": ctx["errors"],
+		"tuning": tuning,
+		"errors": (ctx["errors"] as Array) + tuning_errors,
 	}
 
 # Chords take random sites of their own, so that adding them changes nothing else.
