@@ -27,6 +27,7 @@ void SynthOfflineMixer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("schedule_gain_ramp", "track", "gain", "frame", "ramp_frames", "stage"), &SynthOfflineMixer::schedule_gain_ramp, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("schedule_pitch_scale_ramp", "track", "scale", "frame", "ramp_frames"), &SynthOfflineMixer::schedule_pitch_scale_ramp);
 	ClassDB::bind_method(D_METHOD("schedule_silence", "track", "frame"), &SynthOfflineMixer::schedule_silence);
+	ClassDB::bind_method(D_METHOD("schedule_master_effects", "track", "chain", "frame", "fade_frames"), &SynthOfflineMixer::schedule_master_effects, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("schedule_tempo", "bpm", "frame", "beat"), &SynthOfflineMixer::schedule_tempo);
 	ClassDB::bind_method(D_METHOD("render", "frames"), &SynthOfflineMixer::render);
 	ClassDB::bind_method(D_METHOD("render_stems", "frames"), &SynthOfflineMixer::render_stems);
@@ -158,7 +159,7 @@ bool SynthOfflineMixer::schedule_note(int p_track, float p_note, float p_velocit
 			SynthNoteEvent master_event;
 			master_event.type = SynthNoteEvent::SET_PARAMETER;
 			master_event.frame = p_on_frame;
-			master_event.targets = track.playback->master_parameter_set(effect_name);
+			master_event.targets = track.playback->master_parameter_set(effect_name, p_on_frame);
 			master_event.value = (float)value;
 			if (master_event.targets) {
 				track.queue.push_back(master_event);
@@ -258,7 +259,7 @@ bool SynthOfflineMixer::queue_parameter(int p_type, int p_track, const String &p
 	}
 	String effect_name;
 	event.targets = AudioStreamGeneratorEngine::parse_master_name(p_name, effect_name)
-			? track.playback->master_parameter_set(effect_name)
+			? track.playback->master_parameter_set(effect_name, p_frame)
 			: track.pool->parameter_set(p_name);
 	if (!event.targets) {
 		UtilityFunctions::push_warning("SynthOfflineMixer: unknown parameter '" + p_name + "': " + track.pool->describe_unknown(p_name));
@@ -289,6 +290,14 @@ bool SynthOfflineMixer::schedule_parameter(int p_track, const String &p_name, fl
 
 bool SynthOfflineMixer::schedule_parameter_ramp(int p_track, const String &p_name, float p_value, int64_t p_frame, int64_t p_ramp_frames) {
 	return queue_parameter(SynthNoteEvent::RAMP_PARAMETER, p_track, p_name, p_value, p_frame, p_ramp_frames);
+}
+
+bool SynthOfflineMixer::schedule_master_effects(int p_track, const Ref<EffectChain> &p_chain, int64_t p_frame, int64_t p_fade_frames) {
+	ERR_FAIL_INDEX_V_MSG(p_track, (int)tracks.size(), false, "SynthOfflineMixer: invalid track index.");
+	ERR_FAIL_COND_V_MSG(p_frame < 0, false, "SynthOfflineMixer: frame must be >= 0.");
+	Track &track = tracks[p_track];
+	track.queue.push_back(track.playback->master_chain_event(p_chain, p_frame, p_fade_frames));
+	return true;
 }
 
 bool SynthOfflineMixer::schedule_tempo(double p_bpm, int64_t p_frame, double p_beat) {

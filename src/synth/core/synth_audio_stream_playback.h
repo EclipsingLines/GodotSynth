@@ -62,7 +62,7 @@ struct SynthNoteEvent {
 		RELEASE_ALL, ///< Call note_off on the context of every voice in the mix.
 		SET_PARAMETER, ///< Set every parameter of `targets` to `value`, ending their ramp.
 		RAMP_PARAMETER, ///< Ramp the parameters of `targets` to `value` over `ramp_frames` frames, starting at `frame`.
-		SET_MASTER_CHAIN, ///< Install `chain` as the master chain (`value` = its tail in seconds).
+		SET_MASTER_CHAIN, ///< Change to the master chain `chain` (`value` = its tail in seconds) over `ramp_frames` frames from `frame` on.
 		GAIN_RAMP, ///< Ramp the output gain of stage `gain_stage` to `value` over `ramp_frames` frames, starting at `frame`.
 		SET_MACRO, ///< Send macro `macro` to `value`, over its smoothing time or `ramp_frames` if longer, from `frame` on.
 		SET_TEMPO, ///< The tempo is `bpm` from `frame` on; `beat` is the position at `anchor_frame`, or NaN to go on.
@@ -80,9 +80,9 @@ struct SynthNoteEvent {
 	std::shared_ptr<SynthParameterSet> targets;
 	// START_NOTE and SET_NOTE_PARAMETER: the voices to choose from.
 	Ref<SynthVoicePool> pool;
-	// SET_MASTER_CHAIN: the new chain going in. The audio thread leaves the
-	// previous chain in this slot, so it's released by the next push into the
-	// slot (on a producer thread), not on the audio thread.
+	// SET_MASTER_CHAIN: the new chain going in. The audio thread leaves a chain
+	// it is done with here, for a producer thread to let go of (collect_locked()).
+	// The producer side keeps a reference too (kept_chains).
 	Ref<EffectChain> chain;
 	float note = 0.0f;
 	float velocity = 0.0f;
@@ -98,7 +98,7 @@ struct SynthNoteEvent {
 	uint8_t macro = 0; // SET_MACRO: the slot
 	uint8_t lane = 0; // NOTE_EXPRESSION
 	union {
-		int32_t ramp_frames = 0; // GAIN_RAMP, PITCH_RAMP, RAMP_PARAMETER
+		int32_t ramp_frames = 0; // GAIN_RAMP, PITCH_RAMP, RAMP_PARAMETER, SET_MASTER_CHAIN
 		int32_t slot; // SET_NOTE_PARAMETER
 	};
 };
@@ -207,6 +207,7 @@ private:
 	std::vector<Ref<SynthVoice>> kept_voices; // Those of START_VOICE events
 	std::vector<Ref<SynthVoicePool>> kept_pools;
 	std::vector<std::shared_ptr<SynthParameterSet>> kept_sets;
+	std::vector<Ref<EffectChain>> kept_chains; // Master chains, as long as the bus has them
 	size_t collect_at = 64;
 	// Notes cut off or not played because every voice was busy.
 	std::atomic<int64_t> stolen_notes{ 0 };
@@ -261,10 +262,21 @@ private:
 	SynthMasterBus master_bus;
 	uint32_t master_chain_number = 0; // Of the installed chain
 
-	// The chain last queued, for resolving parameter names (guarded by producer_mutex).
-	Ref<EffectChain> queued_chain;
-	uint32_t queued_chain_number = 0;
-	std::vector<std::pair<String, std::shared_ptr<SynthParameterSet>>> master_sets;
+	// The master chains asked for, for resolving parameter names: the one in use
+	// and those still to come, by the frame they take effect (guarded by
+	// producer_mutex).
+	struct QueuedChain {
+		int64_t frame = 0;
+		uint32_t number = 0;
+		Ref<EffectChain> chain;
+		Ref<EffectChain> source; // What `chain` is a copy of
+		std::vector<std::pair<String, std::shared_ptr<SynthParameterSet>>> sets;
+	};
+	std::vector<QueuedChain> queued_chains;
+	uint32_t chain_numbers = 0;
+	// The entry in use on p_frame (< 0: now), or null. With producer_mutex held.
+	QueuedChain *chain_on(int64_t p_frame);
+	void apply_master_chain(SynthNoteEvent &p_event);
 
 	// The player's (or mixer track's) macro values, null without. The pointer is
 	// what the audio thread reads.
@@ -382,8 +394,9 @@ private:
 	// Audio thread: SILENCE.
 	void silence(uint32_t p_serial);
 
-	// A master chain is installed as it is read from the queue and never waits in pending_events.
-	static bool takes_pending_slot(const SynthNoteEvent &p_event) { return p_event.type != SynthNoteEvent::SET_MASTER_CHAIN; }
+	// A master chain without a frame is installed as it is read from the queue and
+	// never waits in pending_events.
+	static bool takes_pending_slot(const SynthNoteEvent &p_event) { return p_event.type != SynthNoteEvent::SET_MASTER_CHAIN || p_event.frame >= 0; }
 	int get_free_ring_slots() const;
 	int get_free_pending_slots() const;
 
@@ -529,8 +542,12 @@ public:
 	// Queues a SILENCE. Returns false if the queue is full.
 	bool queue_silence(int64_t p_frame);
 	// Main thread: the left and right parameters p_name ("fx<i>.<param>") of the
-	// master chain last queued, or null.
-	std::shared_ptr<SynthParameterSet> master_parameter_set(const String &p_name);
+	// master chain in use on p_frame (< 0: now), or null. A change of chain that
+	// is scheduled has to be asked for before what is set on the new one.
+	std::shared_ptr<SynthParameterSet> master_parameter_set(const String &p_name, int64_t p_frame = -1);
+	// Main thread: in r_source the chain (as given, not its copy; may be null)
+	// whose copy is in use now. False before any was asked for.
+	bool get_master_source(Ref<EffectChain> &r_source);
 	// Takes in what the next mix would start with, on the calling thread: the queued
 	// events, and those due on the next frame. Events for later frames go on waiting.
 	// For a paused stream, so that a change asked for before a set_parameter() cannot
@@ -563,9 +580,16 @@ public:
 	float get_peak() const { return meter.get(SynthMeter::PEAK); }
 	float get_band_level(int p_band) const;
 
-	// Main thread: queues a new master effect chain (a private copy of
-	// p_source; null or empty removes it). Returns false if the queue is full.
-	bool set_master_effect_chain(const Ref<EffectChain> &p_source);
+	// Main thread: queues a change to the master effect chain p_source (a private
+	// copy of it; null or empty removes the effects) on p_frame (< 0: at the next
+	// block), over p_fade_frames (see SynthMasterBus::change_chain()). One
+	// without a frame also replaces the changes still scheduled. Returns false if
+	// the queue is full.
+	bool set_master_effect_chain(const Ref<EffectChain> &p_source, int64_t p_frame = -1, int64_t p_fade_frames = 0);
+	// The same in two steps, for a producer with a queue of its own: the event to
+	// push when it is due. It is what parameter names resolve against from
+	// p_frame on.
+	SynthNoteEvent master_chain_event(const Ref<EffectChain> &p_source, int64_t p_frame, int64_t p_fade_frames);
 	int get_active_voice_count() const;
 
 	// The cost of rendering (see SynthLoadMeter), and the voices: 0 once the
