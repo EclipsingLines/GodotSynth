@@ -254,6 +254,7 @@ static func render(source: String, scenario: Dictionary, catalog: CueCatalog, ca
 		return _failure(diagnostics)
 	var parsed: Dictionary = loaded["parsed"]
 	var compiled: Dictionary = loaded["compiled"]
+	catalog = loaded["catalog"]
 
 	var tempo: Dictionary = compiled["tempo"]
 	var cps: float = float(tempo["bpm"]) / 60.0 / float(tempo["beats"])
@@ -433,6 +434,7 @@ static func _load(source: String, catalog: CueCatalog, seed_value: Variant, sour
 	if not bool(parsed.get("ok", false)):
 		return {"ok": false, "diagnostics": parsed.get("diagnostics", [])}
 	var diagnostics: Array = []
+	catalog = catalog.with_source(source)
 	for diagnostic: Dictionary in ValidatorScript.validate(parsed["ast"], catalog.validator_catalog()):
 		diagnostics.append(diagnostic)
 	for diagnostic: Dictionary in diagnostics:
@@ -450,7 +452,7 @@ static func _load(source: String, catalog: CueCatalog, seed_value: Variant, sour
 				"severity": "error",
 			})
 		return {"ok": false, "diagnostics": diagnostics}
-	return {"ok": true, "diagnostics": diagnostics, "parsed": parsed, "compiled": compiled}
+	return {"ok": true, "diagnostics": diagnostics, "parsed": parsed, "compiled": compiled, "catalog": catalog}
 
 # One mixer track per group and audible instrument. {ok, scan, instruments: the name per track}
 static func _add_tracks(ast: Dictionary, tuning: SynthTuning, catalog: CueCatalog, mixer: SynthOfflineMixer, offline: CueOfflineSink, diagnostics: Array) -> Dictionary:
@@ -545,6 +547,7 @@ static func render_loop(source: String, options: Dictionary, catalog: CueCatalog
 		return _loop_failure(diagnostics)
 	var parsed: Dictionary = loaded["parsed"]
 	var compiled: Dictionary = (loaded["compiled"] as Dictionary).duplicate()
+	catalog = loaded["catalog"]
 	compiled["sections"] = {}
 	for key: Variant in options.keys():
 		if not String(key) in ["state", "bars", "params", "sample_rate", "stems"]:

@@ -215,6 +215,69 @@ music.play()
 - The tail is rendered until the sound has been quiet for longer than the longest gap the delays can leave. A sound that has not died 30 s after the last bar is cut off there, and the output says so.
 - A folded loop can be louder than the cue. If it goes over full scale, the output says so.
 
+### Baked cues: the same music on a weak device
+
+Where an old phone or a web export cannot play a cue live, bake it: every state, layer, intro, outro, fill and stinger is rendered once, and a new `.cue` with the same states, rules and transitions plays the recordings. **Bake...** in the timeline does it, or:
+
+```
+godot --headless --path project -s ../tools/cue_bake.gd -- res://addons/godot_synth/cue/demo/forest_demo.cue --out res://forest_baked
+```
+
+In your own project, copy `tools/cue_bake.gd` next to your project files and run it with `-s res://cue_bake.gd`. Without `--out` the folder is `<cue>_baked` beside the cue. `--bars <n>` sets the longest loop (8), `--sample-rate 22050` halves the size, `--param danger=0.5` bakes at another value of a param and `--catalog <file>` names the instruments.
+
+The game code stays as it is: only the path of the cue differs.
+
+```gdscript
+extends Node
+
+func _ready() -> void:
+    var music := CuePlayer.new()
+    add_child(music)
+    var weak := OS.has_feature("web") or OS.has_feature("mobile")
+    var path := "res://forest_baked/forest_demo.cue" if weak \
+            else "res://addons/godot_synth/cue/demo/forest_demo.cue"
+    for problem: Dictionary in music.load_cue(path):
+        push_warning("%d: %s" % [problem.line, problem.message])
+    if music.is_loaded():
+        music.play()
+        music.set_state("combat")
+```
+
+The folder holds the new cue, one `.res` sound (a `SynthSampleConfiguration`) per part and `<cue>.bake.json`, the list of those files. The cue names its sounds in a comment line that starts with `//@baked`, so it needs no catalog and no import. Export the whole folder. Do not edit it: change the cue and bake again. A second bake replaces and removes only files that the list names, and writes nothing if another file is in the way, or if the folder holds the bake of another cue with the same name. `--out` stays inside the project.
+
+What it keeps: `set_state()` and transitions on their beats and bars, with `fade`, `stutter`, `sync`, `fill`, intros and outros; named layers, switched live by their params; `when` and `after` rules; a state's own `tempo`; stingers; silent [markers](#silent-markers-gameplay-written-as-a-pattern) on lines of their own, where their copied lines give the same notes as live (see below); `beat` and `bar`, `get_key()`, `get_chord()` and `play_quantized()`.
+
+**Markers.** A line that plays only markers is copied where it stays in step with the recording. It is left out, and listed with its line number:
+
+- where a loop of its state is cut at `--bars` (in the state's lines or any of its layers): then all marker lines of that state and its layers go;
+- where it reads `game()`, itself or through a `let`: the recording stays as the params were when it was baked;
+- where its notes, compared with the live cue's, differ. A random marker line (`degradeBy`, `irand`, `?`) will usually not survive, as random choices are numbered by their place in the text, which the new cue changes.
+
+A kept line gives `note_played`, `CueReactive` and `get_upcoming_notes()` the notes it gave live. All marker lines of one state, layer, intro, outro, stinger or fill are compared together. With `override_seed` the game changes a random marker line and not the recording.
+
+A `stutter` repeats the recording, so what still rings from the notes before is repeated too: a slice can be louder than live.
+
+A recording is played as one note a beat, and finer where a `stutter` needs it. No such note outlasts its own slice of the recording: in a slower tempo (a fade between states of different tempo, a `tempo` glide, `set_tempo()`) there are short gaps between them, and in a faster one each is cut short. Nothing is stretched.
+
+What it cannot keep. The bake lists this, with line numbers where one line is the cause:
+
+- `bind` and `game()` stay at the value the params had when baked (their defaults, or `--param`).
+- Random choices and patterns longer than the longest loop repeat after that many bars.
+- `note_played`, `CueReactive` and `get_upcoming_notes()` report the recordings' notes, not the notes of the instruments. A line that plays markers together with sounds loses its markers: give them a line of their own.
+- Each recording is an instrument of its own, so `set_track_emitter()`, `get_level()` and `get_band_level()` do not know the cue's instrument names.
+- `CuePlayer.tuning` and `tuning_amount` change nothing: the sound stays in the tuning it was baked with.
+- A `stutter` for which a bar cut to fit both its beats and its slices would take more than 48 notes (the default `stutter 1` in 7/8 or 9/8) is left out: a plain switch. A cue with a `stutter` has `on now` turned into `on beat`.
+- `duck` works among the lines of a state, and from them onto a layer, but not from a layer onto the lines, nor between states and stingers or fills.
+- A stinger is recorded in the first state's key and chords and at the file's tempo. Started again, it ends what still rings of the one before.
+- A switch without `fade` ends the old state's echoes and release tails with its notes; live they ring on. With `fade` they fade with the state. After a switch in the middle of a beat (`on now`) the old state plays to the end of its slice.
+- A state entered between two of its slices (`sync`, `play_from()`) is heard from the next one.
+
+A bake that would give a cue that does not load (too many layers on a fine grid, a text above the language's limit) is refused, and nothing is written.
+
+**Cost.** The forest demo on a desktop x86 core with the debug library, as [Check mix](#check-the-mix) estimates it: live, a state takes about 2 to 4 % of real time and its instruments have up to 6 voices; baked, about 0.1 to 0.2 %, with one note at a time in each recording. It is not measured on a phone or in a browser. The price is space: 5.9 MB of 16-bit sound (5.1 MB on disk, compressed) for the demo's 10 files at 44100 Hz. It needs more memory than the live cue: loading the baked demo grew static memory by 7 to 11 MB and the live one by 2 to 10 MB, depending on what the game had loaded before. The sound grows with the seconds of music: about 10 MB a minute of stereo, half that in mono or at 22050 Hz.
+
+A recording is heard at the level of the live cue (the forest demo: every bar within 0.05 dB, apart from the bars where a state begins). The very first pass of a loop already has the tail that the live cue only has from its second. A sum above full scale is stored quieter and played twice at once.
+
 ### Check the mix
 
 **Check mix** in the Cue dock's toolbar renders every state of the open tab, saved or not, and says in plain sentences what would go wrong. It only runs when you press it and can be cancelled. The demo cues take 2 to 15 seconds; three states with six instruments each at 60 BPM took half a minute, and a long, slow cue with many states takes minutes. Click a finding to go to its line. After an edit the result says that the text has changed since.

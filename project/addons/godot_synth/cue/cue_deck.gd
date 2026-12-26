@@ -25,6 +25,8 @@ const TAIL_SEC := 20.0
 const _SILENT := 0.0005
 
 var sink: CueLiveSink
+## The player's catalog, with the instruments the cue carries itself.
+var catalog: CueCatalog
 var conductor: CueConductor
 var transport: SynthTransport
 var players: Dictionary = {} # "group/instrument" -> AudioSynthPlayer

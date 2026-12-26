@@ -298,6 +298,7 @@ class _Check:
 			return CueMixCheck._failed(parsed.get("diagnostics", []))
 		ast = parsed["ast"]
 		var diagnostics: Array = []
+		catalog = catalog.with_source(source)
 		diagnostics.append_array(ValidatorScript.validate(ast, catalog.validator_catalog()))
 		for d: Dictionary in diagnostics:
 			if String(d.get("severity", "")) == "error":

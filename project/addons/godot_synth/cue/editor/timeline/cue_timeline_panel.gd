@@ -20,6 +20,7 @@ const ParserScript = preload("res://addons/godot_synth/cue/cue_parser.gd")
 const ValidatorScript = preload("res://addons/godot_synth/cue/cue_validator.gd")
 const LibScript = preload("res://addons/godot_synth/cue/cue_lib.gd")
 const ScanScript = preload("res://addons/godot_synth/cue/cue_scan.gd")
+const BakeScript = preload("res://addons/godot_synth/cue/cue_bake.gd")
 
 
 class State:
@@ -58,6 +59,9 @@ var reset_button: Button
 var export_button: Button
 var stems_button: Button
 var loop_button: Button
+var bake_button: Button
+var bake_dialog: FileDialog
+var _bake: TaskScript.Bake
 var stems_dialog: FileDialog
 var loop_dialog: ConfirmationDialog
 var loop_state_box: OptionButton
@@ -123,6 +127,8 @@ func _init(cue_panel: PanelScript, audition: AuditionScript = null) -> void:
 			"Render the preview's text and events again, as one WAV per instrument and their mix, into a folder.")
 	loop_button = _button(bar, "Export loop...", _ask_loop,
 			"Write one state as a WAV that loops without a gap, its tail folded onto its start.")
+	bake_button = _button(bar, "Bake...", _ask_bake,
+			"For slow devices: write the cue as ready-rendered loops and a new cue that plays them.")
 	volume_slider = HSlider.new()
 	volume_slider.custom_minimum_size.x = 70.0
 	volume_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -439,10 +445,68 @@ func export_loop(path: String, state_name: String, bars: int, params: Dictionary
 	_start_export(job, "Writing the loop %s..." % path)
 
 
+## Bakes the cue of the open tab into [param dir], a folder under res:// (see CueBake). A second
+## press of the button cancels.
+func bake(dir: String) -> void:
+	if _state == null or _exporting:
+		return
+	var source := _entry.editor.get_text()
+	if not _compile(source, CatalogScript.load_project()):
+		_refresh()
+		return
+	var job := TaskScript.Bake.new()
+	job.source = source
+	job.dir = dir
+	job.options = {"name": _bake_name(), "source_path": _entry.doc.path}
+	var made := TimelineCatalogScript.new()
+	made.prepare(CatalogScript.load_project(), BakeScript.parts(source))
+	job.catalog = made
+	_bake = job
+	_start_export(job, "Baking...")
+
+
+func _bake_name() -> String:
+	var path: String = _entry.doc.path
+	return "baked" if path.is_empty() else path.get_file().get_basename()
+
+
+func _ask_bake() -> void:
+	if _bake != null:
+		_bake.stopped = true
+		return
+	if _state == null:
+		return
+	if bake_dialog == null:
+		bake_dialog = FileDialog.new()
+		bake_dialog.title = "Bake into a folder"
+		bake_dialog.file_mode = FileDialog.FILE_MODE_OPEN_DIR
+		bake_dialog.access = FileDialog.ACCESS_RESOURCES
+		bake_dialog.min_size = Vector2i(600, 400)
+		bake_dialog.dir_selected.connect(bake)
+		add_child(bake_dialog)
+	bake_dialog.popup_centered()
+
+
+func _on_baked(job: TaskScript.Bake, state: State) -> void:
+	_bake = null
+	if job.stopped:
+		_note = "Bake cancelled: nothing was written."
+		return
+	var written := BakeScript.write(job.result, job.dir)
+	if not written["ok"]:
+		_note = "Not baked: " + String(written["error"])
+		return
+	if Engine.is_editor_hint():
+		EditorInterface.get_resource_filesystem().scan()
+	var lines := PackedStringArray(["Baked to %s (%.1f MB of sound)" % [written["cue_path"], written["bytes"] / 1048576.0]])
+	lines.append_array(PackedStringArray(written["notes"]))
+	_tell(state, "\n".join(lines), "Baked: " + String(written["cue_path"]))
+
+
 # A catalog whose sounds are made here, for a render on the worker thread.
 func _ready_catalog(source: String) -> CueCatalog:
 	var made := TimelineCatalogScript.new()
-	made.prepare(CatalogScript.load_project(), ScanScript.instruments(ParserScript.parse(source)["ast"]))
+	made.prepare(CatalogScript.load_project().with_source(source), ScanScript.instruments(ParserScript.parse(source)["ast"]))
 	return made
 
 
@@ -460,6 +524,7 @@ func shutdown() -> void:
 	stop()
 	_render.stop()
 	_export.stop()
+	_bake = null
 	_rendering = null
 	_exporting = false
 	set_process(false)
@@ -468,6 +533,9 @@ func shutdown() -> void:
 func _process(_delta: float) -> void:
 	_render.poll()
 	_export.poll()
+	if _bake != null and _bake.total > 0:
+		_note = "Baking: part %d of %d..." % [_bake.done, _bake.total]
+		_refresh()
 	if speaker.playing and _state != null and not _state.result.is_empty():
 		var heard := speaker.get_playback_position() + AudioServer.get_time_since_last_mix() - AudioServer.get_output_latency()
 		_state.playhead = cycle_at_seconds(heard)
@@ -487,6 +555,7 @@ static func _key(source: String, scenario: Dictionary) -> String:
 # Parses as CueRenderer.render does, keeping what the events can name. False with _state.error set.
 # With `quiet` an error is not shown: nobody asked for a picture.
 func _compile(source: String, catalog: CueCatalog, quiet: bool = false) -> bool:
+	catalog = catalog.with_source(source)
 	var parsed: Dictionary = ParserScript.parse(source)
 	var errors: Array = []
 	if not bool(parsed.get("ok", false)):
@@ -651,6 +720,10 @@ func _on_rendered(job: TaskScript.Job) -> void:
 func _on_exported(job: TaskScript.Job) -> void:
 	var state: State = job.get_meta("state")
 	_exporting = false
+	if job is TaskScript.Bake:
+		_on_baked(job as TaskScript.Bake, state)
+		_refresh()
+		return
 	if job is TaskScript.Stems:
 		_on_stems(job as TaskScript.Stems, state)
 		return
@@ -730,6 +803,8 @@ func _refresh() -> void:
 	export_button.disabled = not made or _exporting
 	stems_button.disabled = not made or _exporting
 	loop_button.disabled = not has or _exporting
+	bake_button.disabled = _bake == null and (not has or _exporting)
+	bake_button.text = "Bake..." if _bake == null else "Cancel bake"
 
 	var message := "Open a cue file."
 	var color := ""
