@@ -49,6 +49,8 @@ void SynthVoice::start(const Ref<SynthNoteContext> &p_context, bool p_keep_previ
 		context->drop();
 	}
 	context = p_context;
+	drawn_context = nullptr;
+	heard = active && level > SILENT_OUTPUT;
 	waited = false;
 	// A voice that is still heard moves to the new note's place, else it is there.
 	pan.note_start(active && level > SILENT_OUTPUT);
@@ -67,6 +69,11 @@ void SynthVoice::start(const Ref<SynthNoteContext> &p_context, bool p_keep_previ
 
 void SynthVoice::takeover(const Ref<SynthNoteContext> &p_context) {
 	context = p_context;
+	// A legato note goes on with what was drawn for the one before.
+	if (drawn_context != nullptr) {
+		drawn_context = p_context.ptr();
+		drawn_restarts = p_context->restarts.load(std::memory_order_acquire);
+	}
 	pan.note_start(true);
 	glide->end_note();
 	rung_frames = -1;
@@ -79,6 +86,7 @@ void SynthVoice::takeover(const Ref<SynthNoteContext> &p_context) {
 
 void SynthVoice::set_engine(const Ref<AudioStreamGeneratorEngine> &p_engine) {
 	engine = p_engine;
+	layered = Object::cast_to<SynthLayeredEngine>(engine.ptr()) != nullptr;
 	choker = Object::cast_to<SynthLayeredEngine>(engine.ptr());
 	if (choker != nullptr && !choker->has_choke_groups()) {
 		choker = nullptr;
@@ -174,6 +182,7 @@ void SynthVoice::render(float *out, int frames, double p_time, float *right) {
 
 	// With effects the note stays RELEASED until follow_tail() has heard them out.
 	context->set_has_active_tail(engine->has_effects());
+	draw_variation();
 
 	if (right != nullptr) {
 		engine->render_stereo(out, right, frames, context, fast);
@@ -212,6 +221,9 @@ void SynthVoice::ring(float *out, int frames, double p_time, float *right) {
 }
 
 void SynthVoice::follow_tail(float *out, float *right, int frames) {
+	if (gain != 1.0f || gain_steps > 0) {
+		apply_gain(out, right, frames);
+	}
 	const bool over = context->get_note_state() >= SynthNoteContext::NOTE_STATE_RELEASED;
 	if (!engine->has_effects()) {
 		// Not while the sound of a note it was taken from is still fading.
@@ -381,6 +393,7 @@ int SynthVoice::screen(float *out, int frames, bool &r_flush_master, float *righ
 	}
 	// Flushed, to stay clear of denormals where no guard does.
 	level = loudness > 1.0e-9f ? loudness : 0.0f;
+	heard = level > SILENT_OUTPUT;
 	return bad;
 }
 

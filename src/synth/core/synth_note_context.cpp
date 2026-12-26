@@ -518,6 +518,8 @@ void SynthNoteContext::follow(const SynthNoteContext &p_note, float p_semitones)
 	beat_clock = p_note.beat_clock;
 	note_on_beat = p_note.note_on_beat;
 	level_map = p_note.level_map;
+	outer_pitch_variation = p_note.pitch_variation;
+	outer_tone_factor = p_note.tone_factor;
 	note = p_note.note + p_semitones;
 	articulation = p_note.articulation;
 	copy_note_values(p_note);
@@ -545,6 +547,8 @@ void SynthNoteContext::follow_held(const SynthNoteContext &p_note) {
 	note_seed = p_note.note_seed;
 	is_note_triggered = p_note.is_note_triggered;
 	glide_offset = p_note.glide_offset;
+	pitch_variation = p_note.pitch_variation;
+	tone_factor = p_note.tone_factor;
 	sounding_note = p_note.sounding_note;
 	is_note_active = true;
 	note_state = NOTE_STATE_ACTIVE;
@@ -660,6 +664,8 @@ bool SynthNoteContext::get_has_active_tail() const {
 }
 
 void SynthNoteContext::reset() {
+	pitch_variation = 0.0f;
+	tone_factor = 1.0f;
 	rings_on = false;
 	absolute_time = 0.0;
 	note_on_time = 0.0;

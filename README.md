@@ -77,6 +77,7 @@ On Linux, MIDI needs an ALSA sound device (`/dev/snd`).
 - **Positional Audio**: hear a synth, or one instrument of the music, through an `AudioStreamPlayer2D` or `3D`: an engine hum on a car, a radio in a room. See [Positional Audio](docs/positional-audio.md)
 - **Babbling Characters**: `BabbleVoice` gives dialogue cheerful gibberish, one sound per syllable, while the text appears. See [Babbling Characters](docs/babble-voices.md)
 - **Sound Effects**: `SynthSfxPlayer` plays coins, footsteps, lasers and more from one line, never quite the same twice, from recipes you can edit, generate or bake. See [Sound Effects](docs/sound-effects.md)
+- **Note Variation**: three settings on any sound (pitch, volume, tone) so that repeated notes are never quite alike. See [Note Variation](docs/modulation.md#note-variation)
 - **Statistics**: what the synth costs, from code, as graphs in Debugger > Monitors and in an overlay on the device. See [What does it cost?](docs/performance.md)
 - **Bake to WAV**: write any sound to WAV files and randomizers from the editor, and bake again after a change. See [Bake to files](docs/sound-effects.md#bake-to-files)
 

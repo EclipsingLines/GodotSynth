@@ -23,6 +23,16 @@ protected:
 	Ref<EffectChain> effect_chain;
 	// Semitones added to every note's pitch: the player's rate scale. Audio thread.
 	float pitch_offset = 0.0f;
+	// What set_pitch_offset() was given, and this note's own variation: the two
+	// add up to pitch_offset. Audio thread.
+	float given_pitch_offset = 0.0f;
+	float variation_offset = 0.0f;
+	// SynthConfiguration's vary_pitch (in semitones), vary_volume and vary_tone.
+	// Set on the main thread, read by the voice when a note starts.
+	std::atomic<float> vary_pitch{ 0.0f };
+	std::atomic<float> vary_volume{ 0.0f };
+	std::atomic<float> vary_tone{ 0.0f };
+	ModulatedParameter *seed_parameter = nullptr; // "seed", if the engine has one
 	// A glide: a straight line in semitones from glide_from to 0 over
 	// glide_frames samples (0 = none). Audio thread.
 	float glide_offset = 0.0f;
@@ -105,7 +115,31 @@ public:
 	bool get_reset_phase_on_note() const { return reset_phase_on_note; }
 
 	// Audio thread: see pitch_offset. Envelopes, LFOs and effects keep their timing.
-	void set_pitch_offset(float p_semitones) { pitch_offset = p_semitones; }
+	void set_pitch_offset(float p_semitones) {
+		given_pitch_offset = p_semitones;
+		pitch_offset = given_pitch_offset + variation_offset;
+	}
+	// Audio thread: the semitones the note that sounds is off by (vary_pitch).
+	void set_variation_offset(float p_semitones) {
+		variation_offset = p_semitones;
+		pitch_offset = given_pitch_offset + variation_offset;
+	}
+
+	// How much each note may differ: cents, dB and octaves.
+	void set_note_variation(float p_cents, float p_db, float p_octaves) {
+		vary_pitch.store(p_cents * 0.01f, std::memory_order_relaxed);
+		vary_volume.store(p_db, std::memory_order_relaxed);
+		vary_tone.store(p_octaves, std::memory_order_relaxed);
+	}
+	void copy_note_variation(const AudioStreamGeneratorEngine &p_from) {
+		vary_pitch.store(p_from.vary_pitch.load(std::memory_order_relaxed), std::memory_order_relaxed);
+		vary_volume.store(p_from.vary_volume.load(std::memory_order_relaxed), std::memory_order_relaxed);
+		vary_tone.store(p_from.vary_tone.load(std::memory_order_relaxed), std::memory_order_relaxed);
+	}
+	float get_vary_semitones() const { return vary_pitch.load(std::memory_order_relaxed); }
+	float get_vary_volume() const { return vary_volume.load(std::memory_order_relaxed); }
+	float get_vary_tone() const { return vary_tone.load(std::memory_order_relaxed); }
+	ModulatedParameter *get_seed_parameter() const { return seed_parameter; }
 
 	virtual void set_sample_rate(float p_sample_rate);
 	float get_sample_rate() const;

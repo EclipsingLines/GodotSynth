@@ -509,6 +509,46 @@ synth.schedule_note_expression(note, 1, 1.0, now + rate, rate)
 - **Smoothness.** A ramp moves in steps of at most 16 frames, the same in any block size. A time of 0 is a step, which can click on a level or a filter.
 - **Stopped and paused.** A stopped player takes nothing. A paused one keeps the values for when it goes on.
 
+## Note Variation
+
+The same footstep, shot or hat played again and again sounds like a machine, because every note is identical. Every sound has three settings in the inspector, under **Note Variation**. All are off at 0.
+
+| Setting | What each note gets | Range |
+|---|---|---|
+| `vary_pitch` | up to this many cents sharp or flat | 0 to 100, or more |
+| `vary_volume` | up to this many dB quieter | 0 to 12 dB |
+| `vary_tone` | the cutoff of the voice filters up to this many octaves higher or lower | 0 to 2 |
+
+A good start for a footstep is 60 cents, 3 dB and 0.3 octaves. Put this script on a node and run the scene:
+
+```gdscript
+extends Node
+
+func _ready() -> void:
+	var sound: VASynthConfiguration = load("res://addons/godot_synth/presets/sfx/footstep.tres").duplicate(true)
+	sound.vary_pitch = 60.0
+	sound.vary_volume = 3.0
+	sound.vary_tone = 0.3
+	var player := AudioSynthPlayer.new()
+	player.configuration = sound
+	add_child(player)
+	player.play()
+	for step: int in 12:
+		var note := player.get_context()
+		player.play_note_on_context(note, 60.0, 0.9)
+		await get_tree().create_timer(0.1).timeout
+		player.play_note_off_context(note)
+		await get_tree().create_timer(0.3).timeout
+```
+
+- **One draw per note**, when it starts, kept until it ends. It works with every engine: virtual analog, resonator, sample (granular too), drum, formant, layered sounds and drum kits. A drum's pitch varies although drums have no `tuning`.
+- **It repeats.** A draw comes from the note's number in its player or track, so an offline render is the same every time and a cue sounds alike live and rendered. Notes sent with the same `seed` control get the same draws, so a `seed` set on the sound itself makes all its notes alike. The draws are not those of a [random source](#drawn-envelopes-step-sequences-and-random-values) on the same note. A context that is started again keeps its draw; take a new one from `get_context()` for each note.
+- **Volume only goes down**, so that turning it on cannot make a mix clip. On average the sound is half of `vary_volume` quieter; raise the player's `volume_db` by that if it matters. The level is that of the voice after its effects.
+- **Tone needs a filter**: a low-pass, high-pass or another effect with a `cutoff` in the voice `effect_chain`. Without one it does nothing. Cutoffs sent with a note or ramped as `fx0.cutoff` still work, with the variation on top.
+- **Layers and kits.** The outer sound's settings move all layers or drums together. A layer's or piece's own settings add to them.
+- **Mono and legato.** A legato note goes on with the draws of the note it takes over, so nothing jumps. A mono note draws anew, its level moves over 3 ms, and a glide ends on the new varied pitch.
+- A change while the game runs applies to the notes started afterwards.
+
 ## Note Starts
 
 Every note starts its envelopes from the attack stage, including a note that takes over a voice still playing or releasing another one. LFOs and note duration modulation follow the note's own time, so they also begin again with each note. Effect buffers are not cleared, so delay tails keep ringing.

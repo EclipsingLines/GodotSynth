@@ -158,7 +158,7 @@ void SynthLayeredEngine::fade_ahead(Part &r_part) {
 			tail_right[i] = i < waiting ? tail_right[tail_at + i] : 0.0f;
 		}
 		for (int i = 0; i < count; i++) {
-			const float gain = r_part.gain * (float)(r_part.choke_left - i) / (float)choke_length;
+			const float gain = r_part.gain * r_part.voice->get_variation_gain() * (float)(r_part.choke_left - i) / (float)choke_length;
 			tail_left[i] += ahead_left[i] * (gain * r_part.left);
 			tail_right[i] += from_right[i] * (gain * r_part.right);
 		}
@@ -681,6 +681,7 @@ SynthTarget SynthLayeredEngine::resolve_target(const String &p_name) const {
 Ref<AudioStreamGeneratorEngine> SynthLayeredEngine::duplicate() const {
 	Ref<SynthLayeredEngine> copy = memnew(SynthLayeredEngine);
 	copy->set_reset_phase_on_note(reset_phase_on_note);
+	copy->copy_note_variation(*this);
 	copy->kit = kit;
 	for (const Part &part : parts) {
 		Part fresh = part;

@@ -434,6 +434,9 @@ void AudioSynthPlayer::on_configuration_changed() {
 		const Ref<SynthVoice> &voice = voice_pool->get_voice(i);
 		if (voice->get_engine().is_valid()) {
 			voice->get_engine()->set_reset_phase_on_note(configuration.is_valid() && configuration->get_reset_phase_on_note());
+			if (configuration.is_valid()) {
+				voice->get_engine()->set_note_variation(configuration->get_vary_pitch(), configuration->get_vary_volume(), configuration->get_vary_tone());
+			}
 		}
 	}
 }
