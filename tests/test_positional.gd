@@ -627,6 +627,26 @@ func test_duplicate() -> void:
 	car.free()
 	await wait()
 
+# A generated stream cannot be played as a sample, which is a web export's
+# default: with it Godot warns on every play().
+func test_playback_type() -> void:
+	var car := Node2D.new()
+	var speaker := AudioStreamPlayer2D.new()
+	speaker.name = "Speaker"
+	var synth := AudioSynthPlayer.new()
+	check("playback_type: the synth streams", synth.playback_type == AudioServer.PLAYBACK_TYPE_STREAM, str(synth.playback_type))
+	synth.host_path = ^"../Speaker"
+	car.add_child(speaker)
+	car.add_child(synth)
+	root.add_child(car)
+	await wait()
+	check("playback_type: the host streams while it has the synth", speaker.playback_type == AudioServer.PLAYBACK_TYPE_STREAM, str(speaker.playback_type))
+	synth.free()
+	await wait()
+	check("playback_type: the host gets its own back", speaker.playback_type == AudioServer.PLAYBACK_TYPE_DEFAULT, str(speaker.playback_type))
+	car.free()
+	await wait()
+
 func test_packed_while_running() -> void:
 	var own_stream := AudioStreamWAV.new()
 	own_stream.mix_rate = 12345
@@ -749,6 +769,7 @@ func _run() -> void:
 	await test_glide_and_paused_swap()
 	await test_engine_rates()
 	await test_duplicate()
+	await test_playback_type()
 	await test_packed_while_running()
 	await test_places()
 	await test_no_leaks()

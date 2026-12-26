@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Libraries for more platforms: Linux arm64 (Raspberry Pi with a 64-bit system), Windows arm64, Android x86_64 (the emulator on a PC) and web exports with **Thread Support** on. See [Platforms](README.md#platforms) for what has been run.
+- Libraries for more platforms: Linux arm64 (Raspberry Pi with a 64-bit system), Windows arm64, Android x86_64 (the emulator on a PC) and web exports with **Thread Support** on. See [Platforms](README.md#platforms) for what has been run. The web libraries are built with Emscripten 4.0.20, as Godot 4.7's web templates are.
 - Tunings: `SynthTuning` (just, Pythagorean, meantone, Werckmeister III, any number of equal steps, your own tables, Scala `.scl` files) on `AudioSynthPlayer.tuning`, a `tuning just C` statement in cues, and `CuePlayer.tuning` with `tuning_amount` to drift from the game. Drums are not tuned. See [Tunings](docs/tuning.md) (`tests/test_tuning.gd`).
 - **Cue** dock: notes light up in the text as they play. Each word of a pattern glows at the moment its note is heard; **Light notes** turns it off. A double click on a note in the timeline puts the caret on the word that made it. See [Playing a cue in the editor](docs/adaptive-music.md#playing-a-cue-in-the-editor) (`tests/test_playing_tokens.gd`).
 - A load limit for weak devices: `SynthStats.set_load_limit(0.6)` makes the synths fade out voices, those missed least first, before rendering takes too long and the sound crackles, and take them back when there is room. Off by default. `AudioSynthPlayer.load_shedding = false` exempts a player; new statistics `shed_notes`, `voice_limit` and `limited_playbacks`. See [Set a limit](docs/performance.md#set-a-limit).
@@ -135,6 +135,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Web exports: an `AudioSynthPlayer`, and the player it is heard through (`host_path`), now have `playback_type` **Stream**, so Godot no longer warns "trying to play a sample from a stream that cannot be sampled" each time a synth starts.
 - Fewer chances for a rare crackle: the audio thread took a lock in the engine each time it looked at a voice, moved a voice or a queued note along, or swapped the master chain. It no longer does. Contributors can check the mix with `bash tools/rt_check.sh`.
 - Quitting while a synth was sounding, or just after, could still crash Godot now and then (about 1 or 2 of 100 times): its audio thread mixed the last bit of sound after the extension had shut down. The extension now waits for that mix first, 0.3 seconds at most.
 - The `unison` property of `VASynthConfiguration` had no label in the inspector.

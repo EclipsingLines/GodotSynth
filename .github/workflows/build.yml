@@ -163,6 +163,12 @@ jobs:
               echo "::error file=$lib::Library does not contain synth_library_init (#20)."
               status=1
             fi
+            echo "$lib: $(file -b "$lib")"
+            # A missing ARM64 compiler must not leave an x64 DLL with an arm64 name.
+            case "$lib" in
+              *.windows.*.arm64.dll)
+                file -b "$lib" | grep -qiE 'aarch64|arm64' || { echo "::error file=$lib::Not an ARM64 library"; status=1; } ;;
+            esac
             if command -v nm >/dev/null && file "$lib" | grep -qE 'ELF.*(x86-64|ARM aarch64)'; then
               nm -D --defined-only "$lib" | grep -w synth_library_init || { echo "::error file=$lib::synth_library_init is not an exported dynamic symbol"; status=1; }
             fi

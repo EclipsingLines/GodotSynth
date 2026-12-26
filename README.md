@@ -20,7 +20,7 @@ A release holds a debug and a release library for each of these. "Built only" me
 | Windows | x86_64 | test suite in CI |
 | Windows on ARM | arm64 | built only |
 | Linux | x86_64 | test suite and an exported game in CI |
-| Linux on ARM (Raspberry Pi with a 64-bit system) | arm64 | built only |
+| Linux on ARM (Raspberry Pi with a 64-bit system) | arm64 | built in CI; a short run by hand under emulation, never on real hardware |
 | macOS | universal (Intel and Apple silicon) | built only |
 | iOS | universal | built only |
 | Android | arm64, arm32 | built only |
@@ -349,6 +349,8 @@ python -m SCons target=template_debug   # or target=template_release
 ```
 
 On Windows, SCons finds MSVC (Visual Studio 2022 or its Build Tools) on its own; run it from PowerShell or cmd, not Git Bash. CI builds Windows with MSVC on `windows-latest`. The library is installed into `project/addons/godot_synth/bin/`.
+
+A web build needs Emscripten 4.0.20. `platform=web` builds the library for **Thread Support** on; add `threads=no` for the other one.
 
 ## Contributing
 

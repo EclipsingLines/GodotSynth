@@ -256,9 +256,11 @@ void AudioSynthPlayer::update_host() {
 void AudioSynthPlayer::attach_host(Node *p_host) {
 	Ref<SynthSpeakerStream> shared = speaker_of(p_host);
 	Ref<AudioStream> previous = p_host->call("get_stream");
+	int previous_type = p_host->call("get_playback_type");
 	if (shared.is_valid() && shared->host != (uint64_t)p_host->get_instance_id()) {
 		// Made for another node, and copied here by duplicate() or a saved scene.
 		previous = shared->previous;
+		previous_type = shared->previous_playback_type;
 		shared.unref();
 	}
 	const bool fresh = shared.is_null();
@@ -275,6 +277,8 @@ void AudioSynthPlayer::attach_host(Node *p_host) {
 		shared.instantiate();
 		shared->host = p_host->get_instance_id();
 		shared->previous = previous;
+		shared->previous_playback_type = previous_type;
+		p_host->call("set_playback_type", AudioServer::PLAYBACK_TYPE_STREAM);
 	}
 	sync_host();
 	AudioServer *server = AudioServer::get_singleton();
@@ -315,6 +319,7 @@ void AudioSynthPlayer::detach_host() {
 	// The last synth to leave gives the host its own stream back, not playing.
 	if (unused && host != nullptr && speaker_of(host) == speaker) {
 		host->call("set_stream", speaker->previous);
+		host->call("set_playback_type", speaker->previous_playback_type);
 	}
 	speaker.unref();
 }
