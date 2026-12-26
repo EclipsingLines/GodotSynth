@@ -14,6 +14,10 @@ enum FormantParam {
 	FORMANT_BREATH,
 	FORMANT_GROWL,
 	FORMANT_VIBRATO,
+	FORMANT_MOUTH,
+	FORMANT_NASAL,
+	FORMANT_HISS,
+	FORMANT_HISS_TONE,
 	FORMANT_PARAM_COUNT
 };
 
@@ -34,6 +38,10 @@ inline constexpr FormantParamInfo FORMANT_PARAMS[FORMANT_PARAM_COUNT] = {
 	{ "breath", 0.1f, 0.0f, 1.0f, "0,1,0.01" },
 	{ "growl", 0.0f, 0.0f, 1.0f, "0,1,0.01" },
 	{ "vibrato", 0.15f, 0.0f, 2.0f, "0,2,0.01,suffix:semitones" },
+	{ "mouth", 1.0f, 0.0f, 1.0f, "0,1,0.01" }, // 0 = closed lips.
+	{ "nasal", 0.0f, 0.0f, 1.0f, "0,1,0.01" }, // The nose: with the mouth closed, a hum.
+	{ "hiss", 0.0f, 0.0f, 1.0f, "0,1,0.01" }, // Noise at the teeth.
+	{ "hiss_tone", 0.5f, 0.0f, 1.0f, "0,1,0.01" }, // 0 "f", 0.5 "sh", 1 "s".
 };
 
 } // namespace godot
