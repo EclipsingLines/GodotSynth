@@ -1,0 +1,28 @@
+# Calls that tools/rt_check.sh accepts in the mix. Rare, bounded and deliberate
+# ones only. A line is: kind (or *) | a part of one frame of the stack | reason.
+#
+# The kind "refcount" is the lock that the engine takes in RefCounted::reference()
+# and unreference() on an object of the extension (copying, assigning or dropping
+# a Ref). Its part is matched against the innermost frame in src/ alone, so a new
+# copy in a function that is not listed is reported. Where a Ref is only read,
+# do not add it here: use a raw pointer or synth_swap_refs().
+#
+# An entry that matches nothing in a full run fails it.
+
+# What is left: the mix takes or drops a reference of its own, when a note or a
+# voice changes hands. A few per note, not per block. The lock is the object's
+# own and is contended only while the main thread copies a Ref of the same note
+# at that moment. To get rid of them the mix would have to hold plain pointers,
+# with another way than the reference count to say when the main thread may free
+# what they point at.
+refcount | SynthAudioStreamPlayback::clear_event( | an applied event lets go of its note, voice and pool
+refcount | SynthAudioStreamPlayback::start_voice( | a voice joins the mix
+refcount | SynthAudioStreamPlayback::remove_active_voice_at( | a voice leaves the mix
+refcount | SynthVoice::start( | a voice takes a note
+refcount | SynthVoice::resume( | a layer's voice takes a note
+refcount | SynthVoice::reset( | a voice lets go of its note
+refcount | finish_held | mono: the held notes end
+refcount | start_glide | mono and glide: which note sounds
+refcount | SynthAudioStreamPlayback::update_pool( | mono and glide: waiting and held notes let go
+refcount | SynthAudioStreamPlayback::mono_note( | mono: the note before, while the voice changes over
+refcount | SynthAudioStreamPlayback::mono_return( | mono: back to a held note

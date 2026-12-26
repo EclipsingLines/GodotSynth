@@ -111,6 +111,8 @@ public:
 
 	void set_engine(const Ref<AudioStreamGeneratorEngine> &p_engine);
 	Ref<AudioStreamGeneratorEngine> get_engine() const;
+	// Audio thread: the same without taking a reference.
+	AudioStreamGeneratorEngine *get_engine_ptr() const { return engine.ptr(); }
 	static constexpr const char *GLIDE_NAME = "glide";
 	static constexpr float MAX_GLIDE_SECONDS = 60.0f;
 

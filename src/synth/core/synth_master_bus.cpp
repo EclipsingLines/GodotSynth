@@ -1,4 +1,5 @@
 #include "synth_master_bus.h"
+#include "ref_swap.h"
 #include "output_stage.h"
 
 namespace godot {
@@ -34,9 +35,7 @@ Ref<EffectChain> SynthMasterBus::prepare_chain(const Ref<EffectChain> &p_source,
 }
 
 void SynthMasterBus::swap_chain(Ref<EffectChain> &p_chain, float p_tail_seconds, float p_sample_rate) {
-	Ref<EffectChain> previous = chain;
-	chain = p_chain;
-	p_chain = previous;
+	synth_swap_refs(chain, p_chain); // The previous chain goes back to the caller
 	idle();
 	tail_frames = (int64_t)(MAX(0.0f, p_tail_seconds) * p_sample_rate);
 	tail_frames_left = 0;
