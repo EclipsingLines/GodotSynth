@@ -13,21 +13,15 @@
 // - A one-shot that ends by itself takes the held notes with it: the sound they
 //   were under is over.
 #include "audio_stream_generator_engine.h"
-#include "ref_swap.h"
 #include "synth_audio_stream_playback.h"
 #include "synth_configuration.h"
+#include <utility>
 
 namespace godot {
 
 namespace {
 
 using MonoState = SynthVoicePool::MonoState;
-
-// As synth_swap_refs(), for a waiting note.
-void synth_swap_waiting(MonoState::Waiting &r_a, MonoState::Waiting &r_b) {
-	synth_swap_refs(r_a.context, r_b.context);
-	SWAP(r_a.voice, r_b.voice);
-}
 
 void finish_held(MonoState &r_mono) {
 	for (int i = 0; i < r_mono.held_count; i++) {
@@ -41,7 +35,7 @@ void push_held(MonoState &r_mono, const Ref<SynthNoteContext> &p_context) {
 	if (r_mono.held_count == MonoState::HELD_NOTES) {
 		r_mono.held[0]->finish_now();
 		for (int i = 1; i < r_mono.held_count; i++) {
-			synth_swap_refs(r_mono.held[i - 1], r_mono.held[i]);
+			std::swap(r_mono.held[i - 1], r_mono.held[i]);
 		}
 		r_mono.held_count--;
 	}
@@ -104,7 +98,7 @@ void SynthAudioStreamPlayback::wait_for_note(const Ref<SynthVoicePool> &p_pool, 
 			mono.waiting[0].context->drop();
 		}
 		for (int i = 1; i < mono.waiting_count; i++) {
-			synth_swap_waiting(mono.waiting[i - 1], mono.waiting[i]);
+			std::swap(mono.waiting[i - 1], mono.waiting[i]);
 		}
 		mono.waiting_count--;
 	}
@@ -120,7 +114,7 @@ void SynthAudioStreamPlayback::update_mono() {
 		// A pool with nothing to wait for or go back to needs no looking after.
 		if (!tracked_pools[i]->mono.is_idle()) {
 			if (kept != i) {
-				synth_swap_refs(tracked_pools[kept], tracked_pools[i]);
+				std::swap(tracked_pools[kept], tracked_pools[i]);
 			}
 			kept++;
 		}
@@ -153,7 +147,7 @@ void SynthAudioStreamPlayback::update_pool(const Ref<SynthVoicePool> &p_pool) {
 	for (int i = 0; i < mono.held_count; i++) {
 		if (mono.held[i]->get_is_note_on()) {
 			if (held != i) {
-				synth_swap_refs(mono.held[held], mono.held[i]);
+				std::swap(mono.held[held], mono.held[i]);
 			}
 			held++;
 		} else {
@@ -172,7 +166,7 @@ void SynthAudioStreamPlayback::update_pool(const Ref<SynthVoicePool> &p_pool) {
 		const int voice = mono.waiting[i].voice;
 		if (context->is_note_ready()) {
 			if (waiting != i) {
-				synth_swap_waiting(mono.waiting[waiting], mono.waiting[i]); // \p context moves too
+				std::swap(mono.waiting[waiting], mono.waiting[i]); // \p context moves too
 			}
 			waiting++;
 		} else if (voice >= 0) {
@@ -200,7 +194,7 @@ void SynthAudioStreamPlayback::update_pool(const Ref<SynthVoicePool> &p_pool) {
 	// The sounding note was released: back to the last one still held.
 	if (mono.held_count > 0 && is_playing_last(**p_pool) && !mono.sounding->get_is_note_on()) {
 		Ref<SynthNoteContext> back;
-		synth_swap_refs(back, mono.held[--mono.held_count]);
+		std::swap(back, mono.held[--mono.held_count]); // Moved, not counted
 		mono_return(p_pool, back);
 	}
 }

@@ -38,21 +38,22 @@ Run the following command to download godot-cpp:
 
 env = SConscript("godot-cpp/SConstruct", {"env": env, "customs": customs, "api_version": "4.7"})
 
+# Add debug symbols and optimization settings
+if env["target"] == "template_debug":     # Debug symbols in binary
+    env.Append(CPPDEFINES=["DEBUG_ENABLED"])
+
 if localEnv["rt_check"]:
     if env["platform"] != "linux":
         print_error("rt_check=yes is for Linux only.")
         Exit(1)
-    # A clone, so that godot-cpp is built as without the option. With line numbers
+    # A clone, so that godot-cpp is built as without the option: below the lines
+    # that change the environment it shares. With line numbers
     # and frame pointers for the report, and not stripped.
     env = env.Clone()
     env.Append(CPPDEFINES=["SYNTH_RT_CHECK"])
     env.Append(CCFLAGS=["-g1", "-fno-omit-frame-pointer"])
     env.Append(LIBS=["dl"])
     env["LINKFLAGS"] = [flag for flag in env["LINKFLAGS"] if flag != "-s"]
-
-# Add debug symbols and optimization settings
-if env["target"] == "template_debug":     # Debug symbols in binary
-    env.Append(CPPDEFINES=["DEBUG_ENABLED"])
 
 # Collect every .cpp under src/synth/, at any depth. SCons' Glob() treats "**"
 # like "*" (one directory level, not recursive), so walk the tree instead.

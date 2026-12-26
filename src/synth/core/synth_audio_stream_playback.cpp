@@ -5,16 +5,15 @@
 #include "engine_factory.h"
 #include "output_stage.h"
 #include "output_stage_report.h"
-#include "ref_swap.h"
 #include "rt_check.h"
 #include "synth_configuration.h"
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 #include <vector>
+#include <utility>
 
 namespace godot {
 
@@ -695,15 +694,6 @@ void SynthAudioStreamPlayback::clear_event(SynthNoteEvent &p_event) {
 	p_event.chain.unref();
 }
 
-// Audio thread. Exchanges two events without copying their references (see
-// synth_swap_refs). Byte by byte: the shared pointer may be moved so too.
-void SynthAudioStreamPlayback::swap_events(SynthNoteEvent &r_a, SynthNoteEvent &r_b) {
-	unsigned char held[sizeof(SynthNoteEvent)];
-	std::memcpy(held, static_cast<void *>(&r_a), sizeof(held));
-	std::memcpy(static_cast<void *>(&r_a), static_cast<void *>(&r_b), sizeof(held));
-	std::memcpy(static_cast<void *>(&r_b), held, sizeof(held));
-}
-
 void SynthAudioStreamPlayback::abandon() {
 	std::unique_lock<std::mutex> lock = lock_producers();
 	// Every note that has not left the mix is in an active voice or has a
@@ -807,10 +797,11 @@ void SynthAudioStreamPlayback::process_events(int64_t p_block_start) {
 			i--;
 		}
 		// The empty slot at the end takes the event and moves down to its place.
+		// std::swap moves the references: none is counted, so none takes a lock.
 		event.frame = frame;
-		swap_events(pending_events[pending_count], event);
+		std::swap(pending_events[pending_count], event);
 		for (int j = pending_count; j > i; j--) {
-			swap_events(pending_events[j], pending_events[j - 1]);
+			std::swap(pending_events[j], pending_events[j - 1]);
 		}
 		pending_count++;
 
@@ -838,7 +829,7 @@ void SynthAudioStreamPlayback::apply_pending_until(int64_t p_frame) {
 		clear_event(pending_events[i]);
 	}
 	for (int i = 0; i < pending_count - n; i++) {
-		swap_events(pending_events[i], pending_events[i + n]);
+		std::swap(pending_events[i], pending_events[i + n]);
 	}
 	pending_count -= n;
 	pending_count_published.store(pending_count, std::memory_order_release);
@@ -986,7 +977,7 @@ void SynthAudioStreamPlayback::start_voice(const Ref<SynthVoice> &p_voice, const
 
 void SynthAudioStreamPlayback::move_voice_to_end(int p_index) {
 	for (int i = p_index; i < active_voice_count - 1; i++) {
-		synth_swap_refs(active_voices[i], active_voices[i + 1]);
+		std::swap(active_voices[i], active_voices[i + 1]);
 	}
 }
 

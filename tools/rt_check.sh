@@ -4,6 +4,13 @@
 #
 #   bash tools/rt_check.sh [-j <n>] [tests/test_x.gd ...]
 #
+# The mix here is the playback's, the speakers' and drivers', and the voice and
+# master chain of SynthOfflineRenderer. Only code that a test runs is checked.
+# Not seen: what does not go through the watched functions (for one
+# std::timed_mutex::try_lock_for, stat, printf; a condition_variable::wait_for
+# only through its mutex), and the engine's lock on a Ref copy of an object with
+# several owners, which it takes only at low reference counts.
+#
 # Needs Linux x86_64, gcc, addr2line, python3 and GODOT_BIN (the Godot 4.7 editor).
 #
 # It builds the extension with rt_check=yes into build/rt_check/ (the library in
@@ -26,6 +33,12 @@
 set -u
 cd "$(dirname "$0")/.."
 root=$PWD
+case "$root" in
+	*[[:space:]:]*)
+		echo "rt_check: the repository's path must have no space or colon (LD_PRELOAD splits it): $root"
+		exit 2
+		;;
+esac
 
 if [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != x86_64 ]; then
 	echo "rt_check: only on Linux x86_64"

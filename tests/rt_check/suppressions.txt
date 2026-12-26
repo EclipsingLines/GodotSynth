@@ -4,8 +4,9 @@
 # The kind "refcount" is the lock that the engine takes in RefCounted::reference()
 # and unreference() on an object of the extension (copying, assigning or dropping
 # a Ref). Its part is matched against the innermost frame in src/ alone, so a new
-# copy in a function that is not listed is reported. Where a Ref is only read,
-# do not add it here: use a raw pointer or synth_swap_refs().
+# copy in a function that is not listed is reported when it locks (the engine
+# locks only at low reference counts). Where a Ref is only read,
+# do not add it here: use a raw pointer or std::swap().
 #
 # An entry that matches nothing in a full run fails it.
 
@@ -26,3 +27,4 @@ refcount | start_glide | mono and glide: which note sounds
 refcount | SynthAudioStreamPlayback::update_pool( | mono and glide: waiting and held notes let go
 refcount | SynthAudioStreamPlayback::mono_note( | mono: the note before, while the voice changes over
 refcount | SynthAudioStreamPlayback::mono_return( | mono: back to a held note
+refcount | SynthAudioStreamPlayback::update_mono( | mono and glide: a pool is done with

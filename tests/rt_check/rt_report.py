@@ -12,6 +12,7 @@ import subprocess
 import sys
 
 SELFTEST = "synth_rt_selftest_violation"
+MAX_STACKS = 4096  # As in rt_watch.c
 
 
 def read(path, violations, entries):
@@ -32,6 +33,9 @@ def read(path, violations, entries):
                 found[current][1].append((field[1], int(field[2], 16), field[3]))
             elif field[0] == "C":
                 counts[(field[1], field[2])] = int(field[3])
+            elif field[0] == "D":
+                print(f"FAIL {script}: stacks were dropped ({field[2]} calls): more than {MAX_STACKS} distinct ones in one process")
+                entries[2] += int(field[2])
             elif field[0] == "E":
                 entries[0] += int(field[2])
                 entries[1] += int(field[3])
@@ -103,7 +107,7 @@ def main(arguments):
             reports.append(argument)
 
     violations = {}
-    entries = [0, 0]  # On the main thread, on others
+    entries = [0, 0, 0]  # On the main thread, on others; calls with a dropped stack
     for report in reports:
         read(report, violations, entries)
     names = symbolise(violations)
@@ -157,7 +161,7 @@ def main(arguments):
         print(f"FAIL {kind} in the mix, {count} times, in {', '.join(scripts[:6])}{more}")
         for line in lines[:30]:
             print(f"    {line}")
-    failed = bool(left)
+    failed = bool(left) or entries[2] > 0
     for kind, function, reason, count in suppressions:
         if count:
             print(f"suppressed: {kind} in {function}, {count} times: {reason}")

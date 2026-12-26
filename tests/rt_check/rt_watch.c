@@ -10,6 +10,7 @@
 //   V <pid> <number> <kind>        a stack not seen before, followed by
 //   F <module> <offset> <symbol>   its frames, the innermost first
 //   C <pid> <number> <count>       at exit: how often each happened
+//   D <pid> <count>                at exit: calls whose new stack did not fit any more
 //   E <pid> <main> <other>         at exit: entries of the mix, on the main thread and others
 //
 // Nothing here may allocate between the marks: fixed tables, and write().
@@ -50,6 +51,7 @@ static struct {
 } stacks[MAX_STACKS];
 static int stack_count;
 static volatile char table_lock;
+static long dropped; // Calls with a stack that no longer fitted in the table
 static long main_entries;
 static long other_entries;
 static int report = -1;
@@ -101,6 +103,8 @@ static __attribute__((noinline)) void record(const char *p_kind) {
 			}
 		}
 		stacks[at].count++;
+	} else {
+		dropped++;
 	}
 	__atomic_clear(&table_lock, __ATOMIC_RELEASE);
 	errno = saved_errno;
@@ -121,6 +125,9 @@ static void finish(void) {
 	char line[128];
 	for (int i = 0; i < stack_count; i++) {
 		say(line, snprintf(line, sizeof(line), "C\t%d\t%d\t%ld\n", (int)getpid(), i, stacks[i].count));
+	}
+	if (dropped > 0) {
+		say(line, snprintf(line, sizeof(line), "D\t%d\t%ld\n", (int)getpid(), dropped));
 	}
 	if (main_entries + other_entries > 0) {
 		say(line, snprintf(line, sizeof(line), "E\t%d\t%ld\t%ld\n", (int)getpid(), main_entries, other_entries));
