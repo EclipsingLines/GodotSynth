@@ -8,6 +8,7 @@ const AuditionScript = preload("res://addons/godot_synth/cue/editor/cue_audition
 const AuditionPlayerScript = preload("res://addons/godot_synth/cue/editor/cue_audition_player.gd")
 const TimelineScript = preload("res://addons/godot_synth/cue/editor/timeline/cue_timeline_panel.gd")
 const MixScript = preload("res://addons/godot_synth/cue/editor/cue_mix_panel.gd")
+const RecordScript = preload("res://addons/godot_synth/cue/editor/cue_record_panel.gd")
 const MapScript = preload("res://addons/godot_synth/cue/editor/map/cue_map_panel.gd")
 const GameScript = preload("res://addons/godot_synth/live/synth_live_music_view.gd")
 
@@ -32,6 +33,9 @@ var mix: MixScript
 ## The cue's states and the ways between them, beside the text.
 var map: MapScript
 var map_button: Button
+## Records what is played on a keyboard into the text, above it.
+var record: RecordScript
+var record_button: Button
 ## What the music of the running game does. The plugin gives it the debugger link.
 var game: GameScript
 var game_button: Button
@@ -61,6 +65,9 @@ func _init(cue_check: RefCounted = null, audition_player: AuditionPlayerScript =
 	map = MapScript.new(panel, audition, game)
 	map_button = panel.set_beside("Map", map)
 	map_button.tooltip_text = "Draw the cue's states and the ways between them, next to the text."
+	record = RecordScript.new(panel, audition)
+	record_button = panel.set_strip("Record", record)
+	record_button.tooltip_text = "Record what you play on a keyboard into the cue."
 	mix.line_requested.connect(func() -> void:
 		timeline_button.button_pressed = false
 		game_button.button_pressed = false)
@@ -102,6 +109,7 @@ func disconnect_editor() -> void:
 	fs.resources_reload.disconnect(_on_resources_reload)
 	EditorInterface.get_editor_settings().settings_changed.disconnect(_apply_editor_style)
 	_connected = false
+	record.shutdown()
 	map.shutdown()
 	mix.shutdown()
 	timeline.shutdown()

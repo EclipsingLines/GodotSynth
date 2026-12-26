@@ -47,6 +47,7 @@ var _snapshot := {}
 var _watched: Array = []
 var _strips: Array[Node] = []
 var _midi_open := false
+var _midi_muted := false
 var _once := {} # note -> seconds its key stays lit
 var _loaded := false # The player holds the configuration and is running.
 var _played := false # A note was played since the sound was chosen or stopped.
@@ -483,15 +484,22 @@ func set_midi_enabled(enabled: bool) -> void:
 		return
 	midi_enabled = enabled
 	if enabled:
-		if can_open_midi():
-			OS.open_midi_inputs()
-			_midi_open = true
+		MidiDevices.acquire()
+		_midi_open = true
 	else:
 		release_sources(MIDI_PREFIX)
 		if _midi_open:
-			OS.close_midi_inputs()
+			MidiDevices.release()
 			_midi_open = false
 	state_changed.emit()
+
+
+# While muted no MIDI key starts a note here; letting one go still ends it. For a take in the Cue
+# dock, which sounds the keys itself.
+func set_midi_muted(muted: bool) -> void:
+	_midi_muted = muted
+	if muted:
+		release_sources(MIDI_PREFIX)
 
 
 func _input(event: InputEvent) -> void:
@@ -500,6 +508,8 @@ func _input(event: InputEvent) -> void:
 		return
 	var source := "%s%d:%d" % [MIDI_PREFIX, midi.channel, midi.pitch]
 	if midi.message == MIDI_MESSAGE_NOTE_ON and midi.velocity > 0:
+		if _midi_muted:
+			return
 		note_off(source)
 		note_on(source, midi.pitch, midi.velocity / 127.0)
 	elif midi.message == MIDI_MESSAGE_NOTE_OFF or midi.message == MIDI_MESSAGE_NOTE_ON:
