@@ -91,7 +91,7 @@ func with_source(source: String) -> CueCatalog:
 		return self
 	if not own.errors.is_empty():
 		push_warning("CueCatalog: problems in the instruments of a baked cue:\n" + "\n".join(PackedStringArray(own.errors)))
-	if own._inst.keys().all(func(name: String) -> bool: return _inst.has(name) and config_path(name) == own.config_path(name)):
+	if own._inst.keys().all(_has_as.bind(own)):
 		return self
 	var merged := CueCatalog.new()
 	merged.errors = errors.duplicate()
@@ -102,6 +102,13 @@ func with_source(source: String) -> CueCatalog:
 		merged._inst[name] = own._inst[name]
 		merged._completed.erase(name)
 	return merged
+
+# Whether the instrument is here as [param other] has it. The same paths after a new bake hold other
+# sounds, so what the entry says of them counts too.
+func _has_as(name: String, other: CueCatalog) -> bool:
+	return _inst.has(name) and config_path(name) == other.config_path(name) and polyphony(name) == other.polyphony(name) \
+			and slice_seconds(name) == other.slice_seconds(name) \
+			and (_inst[name]["controls"] as Dictionary).get("vowel") == (other._inst[name]["controls"] as Dictionary).get("vowel")
 
 ## The longest a note of this instrument lasts, in seconds, at a legato of 1: that of a slice of a
 ## baked cue. 0 for any other instrument, whose notes are as long as the cue says.

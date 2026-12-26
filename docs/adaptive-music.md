@@ -245,18 +245,22 @@ func _ready() -> void:
 
 The folder holds the new cue, one `.res` sound (a `SynthSampleConfiguration`) per part and `<cue>.bake.json`, the list of those files. The cue names its sounds in a comment line that starts with `//@baked`, so it needs no catalog and no import. Export the whole folder. Do not edit it: change the cue and bake again. A second bake replaces and removes only files that the list names, and writes nothing if another file is in the way, or if the folder holds the bake of another cue with the same name. `--out` stays inside the project.
 
-What it keeps: `set_state()` and transitions on their beats and bars, with `fade`, `stutter`, `sync`, `fill`, intros and outros; named layers, switched live by their params; `when` and `after` rules; a state's own `tempo`; stingers; silent [markers](#silent-markers-gameplay-written-as-a-pattern), whose lines are copied as they are, so `note_played`, `CueReactive` and `get_upcoming_notes()` report them as before; `beat` and `bar`, `get_key()`, `get_chord()` and `play_quantized()`.
+What it keeps: `set_state()` and transitions on their beats and bars, with `fade`, `stutter`, `sync`, `fill`, intros and outros; named layers, switched live by their params; `when` and `after` rules; a state's own `tempo`; stingers; silent [markers](#silent-markers-gameplay-written-as-a-pattern) on lines of their own, where their copied lines give the same notes as live (see below); `beat` and `bar`, `get_key()`, `get_chord()` and `play_quantized()`.
+
+**Markers.** A line that plays only markers is copied, and then compared: it is kept where it gives `note_played`, `CueReactive` and `get_upcoming_notes()` the notes it gave live, in step with the recording. It is left out, and listed with its line number, where it would not: random choices are numbered by their place in the text, which the new cue changes, and a loop cut at `--bars` starts over while a longer marker line would go on. All marker lines of one state, layer, intro, outro, stinger or fill are kept or left out together. With `override_seed` the game changes a random marker line and not the recording.
+
+A `stutter` repeats the recording, so what still rings from the notes before is repeated too: a slice can be louder than live.
 
 A recording is played as one note a beat, and finer where a `stutter` needs it. No such note outlasts its own slice of the recording: in a slower tempo (a fade between states of different tempo, a `tempo` glide, `set_tempo()`) there are short gaps between them, and in a faster one each is cut short. Nothing is stretched.
 
 What it cannot keep. The bake lists this, with line numbers where one line is the cause:
 
-- `bind` and `game()` stay at the value the params had when baked (their defaults, or `--param`). A marker line keeps its `game()`.
+- `bind` and `game()` stay at the value the params had when baked (their defaults, or `--param`). A kept marker line keeps its `game()`.
 - Random choices and patterns longer than the longest loop repeat after that many bars.
 - `note_played`, `CueReactive` and `get_upcoming_notes()` report the recordings' notes, not the notes of the instruments. A line that plays markers together with sounds loses its markers: give them a line of their own.
 - Each recording is an instrument of its own, so `set_track_emitter()`, `get_level()` and `get_band_level()` do not know the cue's instrument names.
 - `CuePlayer.tuning` and `tuning_amount` change nothing: the sound stays in the tuning it was baked with.
-- A `stutter` whose slices are shorter than a 48th of a bar, or do not fit a grid that fine, is left out: a plain switch. A cue with a `stutter` has `on now` turned into `on beat`.
+- A `stutter` for which a bar cut to fit both its beats and its slices would take more than 48 notes (the default `stutter 1` in 7/8 or 9/8) is left out: a plain switch. A cue with a `stutter` has `on now` turned into `on beat`.
 - `duck` works among the lines of a state, and from them onto a layer, but not from a layer onto the lines, nor between states and stingers or fills.
 - A stinger is recorded in the first state's key and chords and at the file's tempo. Started again, it ends what still rings of the one before.
 - A switch without `fade` ends the old state's echoes and release tails with its notes; live they ring on. With `fade` they fade with the state. After a switch in the middle of a beat (`on now`) the old state plays to the end of its slice.

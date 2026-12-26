@@ -221,6 +221,7 @@ func _run() -> void:
 	test_rules_and_tails()
 	test_markers_and_text()
 	test_lists()
+	test_marker_checks()
 	await test_player()
 	cleanup()
 	quit(1 if failures > 0 else 0)
@@ -560,6 +561,64 @@ func test_lists() -> void:
 	check("the mix check reads a baked cue", mixed["ok"], str(mixed.get("diagnostics")))
 	var ducked := bake(FileAccess.get_file_as_string("res://addons/godot_synth/cue/demo/duck_demo.cue"), "ducked")
 	check("a lost duck is listed", "\n".join(PackedStringArray(ducked["result"]["notes"])).contains("duck bass by hat"), str(ducked["result"]["notes"]))
+
+
+func test_marker_checks() -> void:
+	var random := """tempo 240
+seed 5
+key C:minor
+let h = s("hat*8").degradeBy(0.3).gain(0.1)
+let r = n(irand(8).segment(8)).scale()
+state a:
+  h
+  r.s("lead")
+  r.s("marker")
+state b:
+  s("kick")
+  s("marker*4")
+"""
+	var baked := bake(random, "random")
+	var notes := "\n".join(PackedStringArray(baked["result"]["notes"]))
+	check("a marker line that would give other random notes is left out and said", not baked["cue"].contains("r.s(\"marker\")")
+			and not baked["cue"].contains("let r") and notes.contains("line 9: these markers are left out"), baked["cue"] + notes)
+	check("a plain marker line beside it is kept", baked["cue"].contains("s(\"marker*4\")"), baked["cue"])
+	var long := """tempo 240
+key C:minor
+let r = n("<0 1 2 3 4 5 6 7 8 9 10 11>").scale()
+state a:
+  r.s("lead")
+  r.s("marker")
+state b:
+  s("kick")
+  s("marker*2")
+"""
+	baked = bake(long, "long")
+	notes = "\n".join(PackedStringArray(baked["result"]["notes"]))
+	check("a marker line longer than the cut loop is left out and said", not baked["cue"].contains("r.s(\"marker\")")
+			and notes.contains("line 6: these markers") and baked["cue"].contains("s(\"marker*2\")"), baked["cue"] + notes)
+	baked = bake(long, "whole", {"bars": 12})
+	check("and kept where the loop has all of it", baked["cue"].contains("r.s(\"marker\")"), str(baked["result"]["notes"]))
+	baked = bake("""state a:
+  intro 1:
+    s("kick")
+    s("marker*3")
+  s("kick")
+  outro 1:
+    s("kick")
+    s("marker*5")
+""", "sections")
+	check("marker lines of intros and outros are kept", baked["cue"].contains("    s(\"marker*3\")") and baked["cue"].contains("    s(\"marker*5\")"), baked["cue"])
+	baked = bake(STUTTER.replace("  s(\"hat*8\").gain(0.6)\n", "  layer more when p > 0.5:\n    s(\"hat*8\")\n").replace("tempo 128\n", "tempo 128\nparam p 0..1 = 0\n"), "layered")
+	var catalog: CueCatalog = baked["result"]["catalog"]
+	check("a layer has the finer notes of its state's stutter", catalog.slice_seconds("layered_build_more") > 0.0
+			and catalog.slice_seconds("layered_build_more") == catalog.slice_seconds("layered_build")
+			and catalog.slice_seconds("layered_build") < 0.3, str(catalog.slice_seconds("layered_build_more")))
+	var wound := bake("tempo 120\nstate a:\n  s(\"pad*4\")\nstate b:\n  s(\"kick\")\ntransition a -> b on bar stop 1\n", "wound")
+	var events: Array = render(wound["cue"], {"duration_cycles": 2.0, "tail_sec": 0.0, "events": [{"at": 0.1, "set_state": "b"}]})["events"]
+	check("a wind-down stretches the slices", events.any(func(e: Dictionary) -> bool:
+			return e["type"] == "note" and e["off_frame"] - e["on_frame"] > 26000), str(events))
+	var refused := BakeScript.bake_file(FOREST, "res://test_cue_bake_tmp/../x", CatalogScript.load_default())
+	check("bake_file() does not take \"..\"", not refused["ok"] and String(refused["error"]).contains(".."), str(refused.get("error")))
 
 
 func cleanup() -> void:

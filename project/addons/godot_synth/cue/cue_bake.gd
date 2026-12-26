@@ -20,6 +20,7 @@ const RendererScript = preload("res://addons/godot_synth/cue/cue_renderer.gd")
 const CatalogScript = preload("res://addons/godot_synth/cue/cue_catalog.gd")
 const ConductorScript = preload("res://addons/godot_synth/cue/cue_conductor.gd")
 const OfflineSinkScript = preload("res://addons/godot_synth/cue/cue_offline_sink.gd")
+const LibScript = preload("res://addons/godot_synth/cue/cue_lib.gd")
 const ScanScript = preload("res://addons/godot_synth/cue/cue_scan.gd")
 const ParserScript = preload("res://addons/godot_synth/cue/cue_parser.gd")
 const CheckerScript = preload("res://addons/godot_synth/cue/cue_checker.gd")
@@ -337,6 +338,8 @@ class Bake extends RefCounted:
 	var grid: Dictionary = {}      # state -> notes in a bar of its recordings
 	var stutter_kept: bool = false
 	var used_lets: Dictionary = {}   # names of the lets that the lines of markers use
+	var markers: Array[Dictionary] = []   # {text, instead, expr, line, group, loop, cycles, cut, kept}
+	var recorded: Dictionary = {}   # of the last part: {loop, cycles, cut}
 	var done: int = 0
 	var total: int = 1
 
@@ -369,7 +372,7 @@ class Bake extends RefCounted:
 		if (compiled["states"] as Dictionary).is_empty():
 			return _failure("the cue has no state")
 		_plan_grid()
-		var cue := _cue()
+		var cue := _checked_markers(_cue())
 		if cancelled.is_valid() and cancelled.call():
 			return _failure("cancelled")
 		if pieces.is_empty():
@@ -477,14 +480,112 @@ class Bake extends RefCounted:
 
 	# The lines of markers go into the new cue as they are: they cost nothing, and the game hears
 	# of their notes as before.
-	func _keep_markers(lines: Array, out: PackedStringArray) -> void:
+	func _keep_markers(lines: Array, out: PackedStringArray, group: Array) -> void:
 		for expr: Dictionary in lines:
 			match _markers(expr):
 				2:
-					out.append_array(_statement(_first_line(expr)))
-					_use(expr)
+					out.append(_marker(_statement(_first_line(expr)), "", expr, _first_line(expr), group, recorded))
 				1:
 					_note("line %d: this line plays markers together with sounds, so its markers are not in the baked cue: give them a line of their own" % _first_line(expr))
+
+	# A statement of markers and its place among the lines: whether it stays is decided at the end.
+	# `instead` is written where it does not.
+	func _marker(text: PackedStringArray, instead: String, expr: Dictionary, line: int, group: Array, part: Dictionary) -> String:
+		markers.append({"text": "\n".join(text), "instead": instead, "expr": expr, "line": line, "group": group,
+				"loop": part["loop"], "cycles": part["cycles"], "cut": part.get("cut", false), "kept": true})
+		return "\u0002%d" % (markers.size() - 1)
+
+	# The new cue with the markers that are still kept, and the lets they use.
+	func _assemble(lines: PackedStringArray) -> PackedStringArray:
+		used_lets = {}
+		for marker: Dictionary in markers:
+			if marker["kept"]:
+				_use(marker["expr"])
+		var out := PackedStringArray()
+		for line: String in lines:
+			if line.begins_with("\u0002"):
+				var marker: Dictionary = markers[line.substr(1).to_int()]
+				var text: String = marker["text"] if marker["kept"] else marker["instead"]
+				if text != "":
+					out.append(text)
+			else:
+				out.append(line)
+		return _with_lets(out)
+
+	# A copied line must give the game the notes it gave live, where the recording is now: random
+	# choices are numbered by their place in the text, which the new cue changes, and a loop that was
+	# cut at its longest starts over where the line goes on. What does not compare is left out.
+	func _checked_markers(lines: PackedStringArray) -> PackedStringArray:
+		while true:
+			var cue := _assemble(lines)
+			var parsed: Dictionary = ParserScript.parse(CueBake._text(cue, CueBake._instruments(pieces, "res://")))
+			if not parsed.get("ok", false):
+				return cue   # the checker says why
+			var made: Dictionary = LibScript.compile(parsed["ast"], 0)
+			var differing: Array = []
+			for marker: Dictionary in markers:
+				if marker["kept"] and not marker["group"] in differing and not _same_notes(made, marker):
+					differing.append(marker["group"])
+			if differing.is_empty():
+				return cue
+			for marker: Dictionary in markers:
+				if marker["kept"] and marker["group"] in differing:
+					marker["kept"] = false
+					_note("line %d: these markers are left out: in the baked cue they would not come as they do live, with the recording (random choices are numbered anew, or the loop was cut shorter than the line)" % marker["line"])
+		return lines
+
+	func _group_pattern(of: Dictionary, group: Array) -> CuePattern:
+		match group[0]:
+			"states":
+				return of["states"].get(group[1])
+			"sections":
+				return of["sections"].get(group[1], {}).get(group[2], {}).get("pattern")
+			"layers":
+				return of["layers"][group[1]][group[2]]["pattern"]
+			"stingers":
+				return of["stingers"][group[1]]["pattern"]
+		return of["transitions"][group[1]]["fill"]
+
+	# The markers' notes that start in [0, to), as text.
+	func _marker_notes(pattern: CuePattern, to: int) -> PackedStringArray:
+		var out := PackedStringArray()
+		if pattern == null:
+			return out
+		var defaults: Dictionary = {}
+		for param: String in compiled["params"]:
+			defaults[param] = float(compiled["params"][param]["default"])
+		for k: int in to:
+			for hap: CueHap in pattern.onsets_in(CueFrac.new(k), CueFrac.new(k + 1), {"params": defaults, "t0": 0.0, "count": []}):
+				if not hap.value is Dictionary or not catalog.is_silent(String(hap.value.get("s", ""))):
+					continue
+				var values := PackedStringArray()
+				var keys: Array = hap.value.keys()
+				keys.sort()
+				for key: String in keys:
+					var value: Variant = hap.value[key]
+					values.append("%s=%s" % [key, snappedf(value, 0.0001) if value is float else value])
+				out.append("%.5f %.5f %s" % [hap.whole.begin.to_float(), hap.whole.end.to_float(), ",".join(values)])
+		return out
+
+	func _same_notes(made: Dictionary, marker: Dictionary) -> bool:
+		var cycles := float(marker["cycles"])
+		var span := ceili(cycles)
+		if marker["loop"]:
+			span = maxi(2 * span, 64)
+		var live := _group_pattern(compiled, marker["group"])
+		var expected := _marker_notes(live, span)
+		if marker["loop"] and marker["cut"]:
+			var first := _marker_notes(live, int(cycles))
+			expected = PackedStringArray()
+			for k: int in ceili(span / cycles):
+				for note: String in first:
+					var begin := note.get_slice(" ", 0).to_float() + k * cycles
+					if begin < span - 1.0e-4:
+						expected.append("%.5f %.5f %s" % [begin, note.get_slice(" ", 1).to_float() + k * cycles, note.get_slice(" ", 2)])
+		var baked := _marker_notes(_group_pattern(made, marker["group"]), span)
+		expected.sort()
+		baked.sort()
+		return expected == baked
 
 	# Notes the lets an expression uses, and those they use.
 	func _use(node: Variant) -> void:
@@ -559,8 +660,8 @@ class Bake extends RefCounted:
 					var first: String = compiled["states"].keys()[0]
 					var markers := _markers(item["expr"])
 					if markers == 2:
-						out.append_array(_statement(line))
-						_use(item["expr"])
+						out.append(_marker(_statement(line), "%s: silence" % header, item["expr"], line,
+								["stingers", item["name"]], {"loop": false, "cycles": float(stinger["len"])}))
 						continue
 					if markers == 1:
 						_note("line %d: this stinger plays markers together with sounds, so its markers are not in the baked cue" % line)
@@ -573,6 +674,7 @@ class Bake extends RefCounted:
 					var fill: Variant = item.get("fill")
 					var text := "\n".join(_statement(line))
 					var markers := 0
+					var bare := ""
 					if fill != null:
 						fills += 1
 						markers = _markers(fill)
@@ -586,8 +688,12 @@ class Bake extends RefCounted:
 						for i: int in line - 1:
 							from += source_lines[i].length() + 1
 						var at := whole.rfind("fill", mini(offset, whole.length()))
-						if markers != 2 and at > from:
-							text = whole.substr(from, at - from).strip_edges(false, true)
+						if at > from:
+							var cut_text := whole.substr(from, at - from).strip_edges(false, true)
+							if markers == 2:
+								bare = cut_text
+							else:
+								text = cut_text
 					if float(rule.get("glide", 0.0)) > 0.0:
 						_note("line %d: while the tempo glides, a slower tempo leaves gaps between the beats of a recording and a faster one cuts them short" % line)
 					if float(rule.get("stutter", 0.0)) > 0.0:
@@ -595,9 +701,7 @@ class Bake extends RefCounted:
 							stutter_kept = true
 						else:
 							text = RegEx.create_from_string("\\s+stutter\\s+[0-9.]+(\\s+into\\s+[0-9]+)?").sub(text, "")
-							_note("line %d: the stutter is left out, the switch is plain: its slices are too short for a recording" % line)
-					if markers == 2:
-						_use(fill)
+							_note("line %d: the stutter is left out, the switch is plain: a bar cut to fit both the beats and its slices would take more than %d notes" % [line, MAX_GRID])
 					if fill != null and markers != 2:
 						if markers == 1:
 							_note("line %d: this fill plays markers together with sounds, so its markers are not in the baked cue" % line)
@@ -606,6 +710,10 @@ class Bake extends RefCounted:
 								maxf(1.0, float(rule["fade"])), _tempo(to, bound_bpm), false, line)
 						if expr != "silence":
 							text += " fill " + expr
+					if markers == 2:
+						var rule_at := transitions - 1
+						text = _marker(PackedStringArray([text]), bare, fill, _first_line(fill),
+								["transitions", rule_at], {"loop": false, "cycles": maxf(1.0, float(rule["fade"]))})
 					out.append(text)
 		# A slice of a stutter must start where a note does, which a state entered between two
 		# beats would not have.
@@ -616,7 +724,7 @@ class Bake extends RefCounted:
 					out[i] = on_now.sub(out[i], "on beat")
 					_note("\"%s\": \"on now\" is \"on beat\" in the baked cue, so that its stutters are heard" % out[i].get_slice(" fill ", 0))
 		_review()
-		return _with_lets(out)
+		return out
 
 	func _state(item: Dictionary, out: PackedStringArray, bound_bpm: float) -> void:
 		var state: String = item["name"]
@@ -632,7 +740,7 @@ class Bake extends RefCounted:
 			if kind == "":
 				var expr := _piece(state, state, state, compiled["states"][state], 0.0, bpm, true, int(item["line"]), int(grid[state]))
 				out.append("  " + expr)
-				_keep_markers(item.get("layers", []), out)
+				_keep_markers(item.get("layers", []), out, ["states", state])
 				continue
 			for section: Dictionary in written:
 				if section["kind"] != kind:
@@ -640,7 +748,7 @@ class Bake extends RefCounted:
 				out.append(source_lines[int(section["line"]) - 1])
 				out.append("    " + _piece(state + "_" + kind, state, state, sections[kind]["pattern"],
 						float(sections[kind]["bars"]), bpm, false, int(section["line"]), int(grid[state])))
-				_keep_markers(section["lines"], out)
+				_keep_markers(section["lines"], out, ["sections", state, kind])
 		var blocks: Array = compiled["layers"].get(state, [])
 		var nodes: Array = item.get("blocks", [])
 		for i: int in blocks.size():
@@ -650,7 +758,7 @@ class Bake extends RefCounted:
 			# The layer alone, over the state's lines so that they duck it as they do live.
 			out.append("    " + _piece("%s_%s" % [state, block["name"]], block["group"], state,
 					block["pattern"], 0.0, bpm, true, line, int(grid[state]), block))
-			_keep_markers(nodes[i]["lines"], out)
+			_keep_markers(nodes[i]["lines"], out, ["layers", state, i])
 
 	func _tempo(state: String, bound_bpm: float) -> float:
 		if bound_bpm > 0.0:
@@ -683,9 +791,11 @@ class Bake extends RefCounted:
 		done += 1
 		if progress.is_valid():
 			progress.call(done, total)
+		recorded = {"loop": false, "cycles": cycles, "cut": false}
 		var group := state if block.is_empty() else String(block["group"])
 		var instruments: PackedStringArray = scan.get(scan_group, PackedStringArray())
 		if instruments.is_empty():
+			recorded = {"loop": loop, "cycles": 1.0 if loop else cycles, "cut": false}
 			return "silence"
 		var pairs := {group: instruments}
 		if not block.is_empty():
@@ -694,6 +804,8 @@ class Bake extends RefCounted:
 			var alone := _variant(state, pattern, bpm, {})
 			var repeat: Dictionary = RendererScript._repeat_of(alone, catalog, {state: instruments}, state, params, 1, cancelled)
 			var bars := int(repeat["repeat_bars"])
+			recorded = {"loop": true, "cycles": float(bars if bars >= 1 and bars <= max_bars else max_bars),
+					"cut": bars < 1 or bars > max_bars}
 			if bars < 1 or bars > max_bars:
 				_note("line %d: the notes of \"%s\" do not repeat within %d bars (random choices, or a longer pattern): the loop is %d bars of it, over and over" % [line, label, max_bars, max_bars])
 				bars = max_bars
@@ -702,6 +814,8 @@ class Bake extends RefCounted:
 		var frames := _record(variant, state, group, instruments, pairs, cycles, loop, line)
 		var peak: float = RendererScript._peak(frames)
 		if peak < RendererScript.QUIET or cancelled.is_valid() and cancelled.call():
+			if loop:
+				recorded = {"loop": true, "cycles": 1.0, "cut": false}   # nothing to be in step with
 			return "silence"
 		return _slices(label, frames, cycles, bpm, loop, peak, line,
 				notes_a_bar if notes_a_bar > 0 else int(compiled["tempo"]["beats"]))
@@ -872,7 +986,7 @@ class Bake extends RefCounted:
 			for group: String in ["stingers", "transitions"]:
 				if duck["trigger"] in scan.get(group, PackedStringArray()) or duck["target"] in scan.get(group, PackedStringArray()):
 					_note("duck %s by %s: nothing ducks between the %s and the states" % [duck["target"], duck["trigger"], group])
-		_note("note_played, get_upcoming_notes() and CueReactive report the recordings, one note a beat, not the notes of the instruments (markers are kept)")
+		_note("note_played, get_upcoming_notes() and CueReactive report the recordings, one note a beat, not the notes of the instruments (markers are kept where they come as they do live)")
 		_note("set_track_emitter(), get_level() and get_band_level() do not know the cue's instruments: each recording is an instrument of its own, named in the baked cue")
 		_note("CuePlayer.tuning and tuning_amount change nothing: the tuning the cue was baked with stays")
 		if not (compiled["stingers"] as Dictionary).is_empty():
