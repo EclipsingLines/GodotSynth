@@ -63,14 +63,18 @@ const _RELEASE := 0.025
 const _MAKEUP_DB := 18.0
 const _TARGET_RMS := 0.155
 const _WAVES: Array[int] = [2, 3, 1, 6] # WaveHelper.WaveType per Tone, THROAT apart
-# A throat is turned up by less: the formant engine holds every note at
+# A throat is turned up by less, and inside its player, before a soft limit: its
+# peaks grow as the voice gets lower, smaller or rougher, and the limit rounds
+# the ones that would pass full scale. The formant engine holds every note at
 # _THROAT_RMS (at velocity 1, the envelope's sustain included), whatever its
 # pitch, vowel and size. A throat's pulses have high peaks, so it is aimed a
 # little under that level (_THROAT_RMS is set above the measured 0.112).
 # Consonants lower a line's level further.
 const _THROAT_MAKEUP_DB := 9.0
 const _THROAT_RMS := 0.14
-const _THROAT_MOST := 0.72 # velocity: room for the peaks
+const _THROAT_MOST := 0.72 # velocity
+# Taken off a throat's volume: the soft limit reaches full scale for huge peaks.
+const _THROAT_CEILING_DB := -0.1
 # The expression slots that shape a throat's consonants, on one note. Not slot
 # 0: that is the articulation, which a voice keeps from note to note.
 const _CLOSE := 1
@@ -114,7 +118,7 @@ static var _warned: bool = false
 
 var _players: Array[Node] = []
 # Per player: "used" (notes queued since it was last clean), "first" (frame of
-# the earliest of them), "fade_end" (frame at which a fade-out is over, or -1),
+# the earliest of them), "gain" (the one its output stage was last sent), "fade_end" (frame at which a fade-out is over, or -1),
 # "sound" (what its configuration was built for), "volume" (its line's character).
 var _states: Array[Dictionary] = []
 var _current: int = 0
@@ -301,7 +305,7 @@ func _prepare_player() -> void:
 		added.set(&"polyphony", POLYPHONY)
 		add_child(added, false, Node.INTERNAL_MODE_BACK)
 		_players.append(added)
-		_states.append({"used": false, "first": 0, "fade_end": -1, "sound": [], "volume": 0.0})
+		_states.append({"used": false, "first": 0, "fade_end": -1, "sound": [], "volume": 0.0, "gain": 1.0})
 	if _states[_current]["used"]:
 		_reset_player(_current)
 	var player := _players[_current]
@@ -313,8 +317,14 @@ func _prepare_player() -> void:
 		player.set(&"configuration", _make_configuration(_voice))
 		_states[_current]["sound"] = sound
 	player.set(&"bus", bus)
+	# A throat's makeup is a gain ahead of its soft limit, so that no volume (none
+	# is above 0 dB) takes the player past full scale.
+	var gain := db_to_linear(_THROAT_MAKEUP_DB) if throat else 1.0
+	if _states[_current]["gain"] != gain:
+		player.call(&"schedule_gain_ramp", gain, player.call(&"get_mixed_frames"), 0)
+		_states[_current]["gain"] = gain
 	# _apply_volume() adds _MAKEUP_DB to this.
-	_states[_current]["volume"] = _voice.volume_db + (_THROAT_MAKEUP_DB - _MAKEUP_DB if throat else 0.0)
+	_states[_current]["volume"] = _voice.volume_db + (_THROAT_CEILING_DB - _MAKEUP_DB if throat else 0.0)
 	_apply_volume()
 
 
@@ -352,6 +362,8 @@ static func _make_throat(voice: BabbleCharacter) -> Resource:
 		"mouth_modulation": shaped.call(_CLOSE, 1.0, -1.0), "hiss_modulation": shaped.call(_HISS, 0.0, 1.0),
 		"nasal_modulation": shaped.call(_NOSE, 0.0, 1.0),
 		"effect_chain": chain,
+		# The limit for the peaks, after the makeup gain.
+		"soft_clip": true,
 	})
 
 
@@ -528,6 +540,7 @@ func _retire() -> void:
 # Drops everything a player holds and puts its gain back to 1.
 func _reset_player(i: int) -> void:
 	_players[i].restart_stream()
+	_states[i]["gain"] = 1.0
 	_states[i]["used"] = false
 	_states[i]["fade_end"] = -1
 

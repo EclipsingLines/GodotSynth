@@ -655,21 +655,6 @@ void SynthFormantEngine::update_controls(const Ref<SynthNoteContext> &p_context)
 		norm_age = 0;
 	}
 
-	// The hiss's filter costs a little to set, so it follows in small steps.
-	if (hiss > 0.0f && (std::fabs(hiss_tone - hiss_key[0]) > 0.005f || std::fabs(size - hiss_key[1]) > 0.01f * size || sample_rate != hiss_key[2])) {
-		hiss_key[0] = hiss_tone;
-		hiss_key[1] = size;
-		hiss_key[2] = sample_rate;
-		tune_hiss();
-	}
-	const float hiss_target = hiss * hiss_norm;
-	if (fresh || (hiss == 0.0f && std::fabs(hiss_gain) < 1.0e-6f)) {
-		hiss_gain = hiss_target;
-		hiss_step = 0.0f;
-	} else {
-		hiss_step = (hiss_target - hiss_gain) * inv_period;
-	}
-
 	// What is past the formants: the closing and the hiss.
 	if (fresh || colored || mouth < 1.0f || nasal > 0.0f || hiss > 0.0f) {
 		update_mouth(inv_period);

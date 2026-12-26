@@ -879,6 +879,20 @@ func test_mouth_moves() -> void:
 	check("lips open without a click", step < 1.3 and high < 1.5, "step %.2f, above 8 kHz %.2f times the open voice's" % [step, high])
 	check("and are open within 15 ms", late.is_empty(), str(late))
 
+	# A long control period: a mouth level that jumped at its start would be heard.
+	var coarse := make({"vowel": 4.0, "tension": 0.0})
+	coarse.mod_update_rate = 64
+	var moving := SynthOfflineMixer.new()
+	moving.init(int(SR))
+	moving.add_track(coarse, 1)
+	moving.schedule_note(0, 36, 1.0, 0, -1)
+	for k in 8:
+		moving.schedule_parameter(0, "mouth", float(k % 2), at + k * 1003)
+	var flapping := left(moving.render(int(0.6 * SR)))
+	var still := render(coarse, 36, 0.6)
+	var ratio := top_end(flapping, at - 100, at + 8100) / top_end(still, at - 100, at + 8100)
+	check("the mouth's level moves on a ramp", ratio < 1.5, "%.2f times the still voice's above 8 kHz" % ratio)
+
 	var sound := make({"breath": 0.3, "singers": 2})
 	for entry: Array in [["mouth", 11.0, -1.0], ["nasal", 7.0, 1.0], ["hiss", 9.0, 1.0], ["hiss_tone", 5.0, 0.5]]:
 		var lfo := LFO.new()

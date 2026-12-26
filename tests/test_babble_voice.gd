@@ -211,6 +211,12 @@ class ErrorCounter extends Logger:
 func check_bad_numbers() -> void:
 	var line := "ma la na wa ma la"
 	for bad: float in [NAN, INF, -INF]:
+		var throat := BabbleCharacter.monster()
+		for setting: String in ["size", "tension", "growl"]:
+			throat.set(setting, bad)
+		var safe := throat.sanitized()
+		check("%s size, tension and growl are brought back into range" % bad,
+				safe.size == 1.0 and safe.tension == 0.5 and safe.growl == 0.0, "%s %s %s" % [safe.size, safe.tension, safe.growl])
 		var character := BabbleCharacter.adult()
 		for setting: String in ["base_pitch", "pitch_variation", "speed", "brightness", "breathiness", "volume_db"]:
 			character.set(setting, bad)
@@ -355,6 +361,57 @@ func check_range_ends() -> void:
 	voice.speed_scale = 1.0
 	check("no syllable nearly vanishes at the ends of the ranges", weakest > -13.0, "%.1f dB below the line's average" % weakest)
 	check("and nothing goes over full scale", top <= 1.0, "%.1f dBFS" % linear_to_db(top))
+
+
+# Peaks grow as a throat gets lower, smaller and rougher. None may pass full
+# scale at the player, at the loudest volumes there are.
+func check_throat_peaks() -> void:
+	var top := 0.0
+	var where := ""
+	var lines := 0
+	for pitch: float in [36.0, 57.0, 79.0]:
+		for size: float in [0.4, 1.0, 2.5]:
+			for tension: float in [0.0, 0.5, 1.0]:
+				for growl: float in [0.0, 0.5, 1.0]:
+					for breath: float in [0.0, 0.5, 1.0]:
+						var character := BabbleCharacter.new()
+						character.tone = BabbleCharacter.Tone.THROAT
+						character.base_pitch = pitch
+						character.size = size
+						character.tension = tension
+						character.growl = growl
+						character.breathiness = breath
+						character.brightness = 1.0
+						character.speed = 14.0 if lines % 2 == 0 else 5.0
+						lines += 1
+						var audio := speak("ba! sa! mo!", character)
+						var most := peak(audio, 0, audio.size())
+						if most > top:
+							top = most
+							where = "pitch %d size %s tension %s growl %s breath %s" % [pitch, size, tension, growl, breath]
+	check("no throat passes full scale", lines == 243 and top > 0.5 and top < 0.99, "%.3f at %s" % [top, where])
+
+
+# The same voice, one setting changed between two lines.
+func check_throat_settings() -> void:
+	var line := "ma sa la"
+	var spoken := func(character: BabbleCharacter) -> PackedVector2Array:
+		var audio := speak(line, character)
+		return audio.slice(queued[0].on, audio.size() - STEP)
+	var base := BabbleCharacter.new()
+	base.tone = BabbleCharacter.Tone.THROAT
+	var plain := BabbleCharacter.adult()
+	var before: PackedVector2Array = spoken.call(plain)
+	var one: PackedVector2Array = spoken.call(base)
+	for setting: Array in [["size", 1.5], ["tension", 0.9], ["growl", 0.8]]:
+		var changed: BabbleCharacter = base.duplicate()
+		changed.set(setting[0], setting[1])
+		var two: PackedVector2Array = spoken.call(changed)
+		check("a change of %s alone is heard in the next line" % setting[0], not same_start(one, two), "%d frames" % two.size())
+		check("and undone by the change back, %s" % setting[0], same_start(one, spoken.call(base)), "")
+	var after: PackedVector2Array = spoken.call(plain)
+	var levels := Vector2(peak(before, 0, before.size()), peak(after, 0, after.size()))
+	check("an oscillator voice is as loud after a throat as before", absf(levels.y / levels.x - 1.0) < 0.05, str(levels))
 
 
 func check_melody() -> void:
@@ -754,13 +811,17 @@ func check_throat() -> void:
 
 # Speaks LINE and checks level, clipping and clicks.
 func check_level(label_text: String, character: BabbleCharacter, speed: float) -> void:
+	# A player counts since it was made, the extreme voices before included.
+	var limited := {}
+	for p: Node in voice._players:
+		limited[p] = p.get_clipped_sample_count()
 	var audio := speak(LINE, character, 120.0, speed)
 	var player: Node = voice._players[voice._current]
 	var total: Dictionary = Analysis.analyze(audio, int(rate), []).total
 	check(label_text + " level", total.lufs > -20.0 and total.lufs < -15.0 and total.peak_dbfs < -1.0,
 			"%.1f LUFS, peak %.1f dBFS" % [total.lufs, total.peak_dbfs])
-	check(label_text + " no clipped or bad samples", player.get_clipped_sample_count() == 0 and player.get_non_finite_sample_count() == 0 and player.get_late_event_count() == 0,
-			"%d clipped, %d bad, %d late" % [player.get_clipped_sample_count(), player.get_non_finite_sample_count(), player.get_late_event_count()])
+	check(label_text + " no clipped or bad samples", player.get_clipped_sample_count() == limited.get(player, 0) and player.get_non_finite_sample_count() == 0 and player.get_late_event_count() == 0,
+			"%d clipped, %d bad, %d late" % [player.get_clipped_sample_count() - limited.get(player, 0), player.get_non_finite_sample_count(), player.get_late_event_count()])
 	# A click is a step at a note's start or end that is larger than the steps
 	# inside the notes themselves.
 	var inside := 0.0
@@ -966,6 +1027,8 @@ func _process(delta: float) -> bool:
 			check_shared_label()
 			check_consonants()
 			check_throat()
+			check_throat_settings()
+			check_throat_peaks()
 			stage = 1
 		1:
 			for name: String in BabbleCharacter.PRESET_NAMES:
@@ -985,6 +1048,7 @@ func _process(delta: float) -> bool:
 		3:
 			# From here on the audio server runs on its own.
 			reset_records()
+			voice.character = BabbleCharacter.storyteller() # pauses with a throat
 			voice.say("ta ta ta ta ta ta ta ta ta ta ta ta ta ta ta ta ta ta ta ta")
 			stage = 4
 		4:
@@ -1065,6 +1129,7 @@ func _process(delta: float) -> bool:
 			label = RichTextLabel.new()
 			label.bbcode_enabled = true
 			root.add_child(label)
+			voice.character = BabbleCharacter.monster() # reveals with a throat
 			voice.say_into(label, "[b]Hi[/b] there")
 			check("say_into hides the text first", label.visible_characters == 0, str(label.visible_characters))
 			voice.syllable.connect(_on_reveal)
