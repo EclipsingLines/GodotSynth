@@ -195,6 +195,8 @@ func render(config: SynthConfiguration) -> PackedVector2Array:
 	mixer.init(44100)
 	var track := mixer.add_track(config)
 	mixer.schedule_note(track, 52.0, 0.6, 0, 22050)
+	# Or an expression source on the note would have nothing to say.
+	mixer.schedule_note_expression(track, mixer.get_last_note(), 1, 1.0, 0)
 	return mixer.render(30870)
 
 func energy(frames: PackedVector2Array) -> float:

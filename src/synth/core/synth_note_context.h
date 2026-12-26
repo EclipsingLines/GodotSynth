@@ -38,6 +38,16 @@ public:
 		NOTE_STATE_FINISHED
 	};
 
+	// Per note: a pitch bend and EXPRESSION_SLOTS free values, of which slot 0 is
+	// the articulation. Each has a lane of its own for ramps.
+	static constexpr int EXPRESSION_SLOTS = 4;
+	static constexpr int BEND_LANE = EXPRESSION_SLOTS;
+	static constexpr float MAX_BEND = 48.0f; // Semitones, either way
+	static constexpr float MAX_EXPRESSION = 1.0e9f; // So that a ramp stays finite
+	// A running ramp gives a new value on every frame of the playback's clock that
+	// divides by this: one grid for all ramps, so that they cut the mix together.
+	static constexpr int RAMP_BLOCK = 16;
+
 	// A release still running this long after note-off is over. NoteEnding fades
 	// the voice out just before.
 	static constexpr double RELEASE_LIMIT_SECONDS = 5.0;
@@ -77,6 +87,36 @@ private:
 	std::atomic<uint32_t> asked_release{ 0 };
 	std::atomic<float> asked_time{ 0.0f };
 	uint32_t releases_asked = 0; // Of the thread that calls note_off()
+
+	// Each note_on() a context is given has a number, so that a bend or a value
+	// stays with the note it was sent to, also while it waits in the queue.
+	std::atomic<uint32_t> starts_asked{ 0 }; // The last one asked for
+	std::atomic<uint32_t> started{ 0 }; // Of the note the context has now
+	// The lanes belong to the note with this number. Written, like them, by the
+	// audio thread (and by bend() of a context without a player).
+	uint32_t values_of = 1;
+	uint64_t mixer_id = 0; ///< Of the SynthOfflineMixer note (0 if none)
+	int mixer_track = -1;
+	float bend_semitones = 0.0f;
+	float expression[EXPRESSION_SLOTS - 1] = {}; // Slots 1 and up
+	struct NoteRamp {
+		int64_t start = 0;
+		int32_t length = 0;
+		float from = 0.0f;
+		float to = 0.0f;
+	};
+	NoteRamp ramps[EXPRESSION_SLOTS + 1];
+	uint8_t running_ramps = 0; // A bit per lane
+
+	float &lane_value(int p_lane) { return p_lane == BEND_LANE ? bend_semitones : (p_lane == 0 ? articulation : expression[p_lane - 1]); }
+	// The lanes are still those of an earlier note.
+	bool are_values_stale() const { return started.load(std::memory_order_relaxed) > values_of; }
+	// The lanes start over for note p_number.
+	void clear_note_values(uint32_t p_number);
+	// A copy of a note reads what that was sent.
+	void copy_note_values(const SynthNoteContext &p_note);
+	// bend() and express().
+	void send_to_lane(int p_lane, float p_value, float p_seconds);
 
 	bool is_release_asked() const { return asked_release.load(std::memory_order_acquire) != 0; }
 	// note_on() without withdrawing a waiting note_off().
@@ -195,6 +235,37 @@ public:
 	 * @return The articulation value.
 	 */
 	float get_articulation() const;
+
+	// Semitones on top of the note, and slot p_slot (0 is the articulation), as
+	// rendered last.
+	float get_bend() const { return are_values_stale() ? 0.0f : bend_semitones; }
+	float get_expression(int p_slot) const;
+	// From a script: reach the value over p_seconds, through the player's event
+	// queue. Without a player the value is set at once.
+	void bend(float p_semitones, float p_seconds = 0.0f);
+	void express(int p_slot, float p_value, float p_seconds = 0.0f);
+	// Audio thread: from frame p_position on lane p_lane goes to p_value over
+	// p_frames frames, from what it is there. p_number: the note it was sent to;
+	// dropped when the context has a later one.
+	void start_note_ramp(int p_lane, float p_value, int64_t p_position, int32_t p_frames, uint32_t p_number);
+	// The thread that sends notes: the number of the last note_on() asked for,
+	// and that of one queued as an event.
+	uint32_t get_starts_asked() const { return starts_asked.load(std::memory_order_relaxed); }
+	void set_starts_asked(uint32_t p_number) { starts_asked.store(p_number, std::memory_order_relaxed); }
+	// note_on() of a queued event, with the number it was given.
+	void note_on_numbered(float p_note, float p_velocity, uint32_t p_number);
+	// Which SynthOfflineMixer track made the note.
+	void set_mixer_track(uint64_t p_mixer_id, int p_track) {
+		mixer_id = p_mixer_id;
+		mixer_track = p_track;
+	}
+	bool is_of_mixer_track(uint64_t p_mixer_id, int p_track) const { return mixer_id == p_mixer_id && mixer_track == p_track; }
+	// Audio thread, before a block that starts at p_position: the values it is
+	// rendered with. Returns how many frames they hold, at most p_frames.
+	int advance_note_ramps(int64_t p_position, int p_frames) {
+		return running_ramps == 0 ? p_frames : step_note_ramps(p_position, p_frames);
+	}
+	int step_note_ramps(int64_t p_position, int p_frames);
 
 	/**
 	 * @brief Sets whether the note is active.
@@ -369,6 +440,7 @@ public:
 	 * @brief Sets the ObjectID of the player that owns this context. Internal.
 	 */
 	void set_player_id(uint64_t p_player_id) { player_id = p_player_id; }
+	uint64_t get_player_id() const { return player_id; }
 	void set_tuning_slot(const std::shared_ptr<SynthTuningSlot> &p_slot) { tuning_slot = p_slot; }
 
 	/**

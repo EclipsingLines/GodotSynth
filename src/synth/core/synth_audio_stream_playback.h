@@ -45,6 +45,9 @@ class SynthConfiguration;
  *
  * PITCH_RAMP does the same for the scale of the voices' pitch (see PITCH_SCALE_MIN).
  *
+ * NOTE_EXPRESSION sends lane `lane` of `context` (an expression slot, or its pitch
+ * bend) to `value` over `ramp_frames` frames from `frame` on; late as a PITCH_RAMP.
+ *
  * SILENCE ends, on `frame`, every voice and empties the effects, and drops the notes
  * that were pushed before it (see `serial`), however late their frame is. Events pushed
  * after it are untouched, on the same frame too.
@@ -64,6 +67,7 @@ struct SynthNoteEvent {
 		SET_MACRO, ///< Send macro `macro` to `value`, over its smoothing time or `ramp_frames` if longer, from `frame` on.
 		SET_TEMPO, ///< The tempo is `bpm` from `frame` on; `beat` is the position at `anchor_frame`, or NaN to go on.
 		PITCH_RAMP, ///< Ramp the pitch scale of the voices to `value` over `ramp_frames` frames, starting at `frame`.
+		NOTE_EXPRESSION, ///< Ramp the bend or an expression slot of `context` (see SynthNoteContext).
 		SILENCE, ///< Cut every voice and what rings in the effects, and drop the notes pushed before this.
 		DROPPED, ///< A note's event that a SILENCE has cancelled: nothing happens.
 	};
@@ -86,9 +90,13 @@ struct SynthNoteEvent {
 	double bpm = 0.0; // SET_TEMPO
 	double beat = 0.0; // SET_TEMPO
 	int64_t anchor_frame = 0; // SET_TEMPO: may be before the stream's start
-	uint32_t chain_number = 0; // SET_MASTER_CHAIN
+	union {
+		uint32_t chain_number = 0; // SET_MASTER_CHAIN
+		uint32_t note_start; // NOTE_ON and NOTE_EXPRESSION: see SynthNoteContext::starts_asked
+	};
 	uint8_t gain_stage = 0; // GAIN_RAMP
 	uint8_t macro = 0; // SET_MACRO: the slot
+	uint8_t lane = 0; // NOTE_EXPRESSION
 	union {
 		int32_t ramp_frames = 0; // GAIN_RAMP, PITCH_RAMP, RAMP_PARAMETER
 		int32_t slot; // SET_NOTE_PARAMETER
@@ -348,6 +356,8 @@ private:
 	void apply_output_stage(AudioFrame *p_buffer, int p_frames, bool p_silent);
 
 	// Audio thread helpers
+	// Brings the ramps of single notes to p_position, covered and waiting ones too.
+	void follow_note_ramps(int64_t p_position);
 	void process_events(int64_t p_block_start);
 	void apply_event(SynthNoteEvent &p_event);
 	void start_note(const SynthNoteEvent &p_event);

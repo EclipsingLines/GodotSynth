@@ -72,12 +72,12 @@ static func source_range(source: ModulationSource) -> Vector2:
 		var to: float = (source as SynthRandomModSource).max_value
 		return Vector2(minf(from, to), maxf(from, to))
 	if source is VelocityModSource or source is KeyboardTrackingModSource or source is NoteDurationModSource \
-			or source is SynthMacroModSource:
+			or source is SynthMacroModSource or source is SynthExpressionModSource:
 		var low: float = source.get("min_value")
 		var high: float = source.get("max_value")
 		var result := Vector2(minf(low, high), maxf(low, high))
 		# A bipolar velocity source runs from min_value to 0, then from 0 to max_value.
-		if source is VelocityModSource and (source as VelocityModSource).bipolar:
+		if (source is VelocityModSource or source is SynthExpressionModSource) and source.get("bipolar"):
 			result = Vector2(minf(result.x, 0.0), maxf(result.y, 0.0))
 		return result
 	return Vector2(0.0, 1.0)

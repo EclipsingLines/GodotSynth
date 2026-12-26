@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SynthExpressionModSource" inherits="ModulationSource" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Maps one expression value of a note to a range.
+	</brief_description>
+	<description>
+		Reads expression slot [member slot] of the note, which [method SynthNoteContext.express] and [method AudioSynthPlayer.schedule_note_expression] change while the note sounds, each note on its own.
+		With [member bipolar] off, the output is [code]min_value + (max_value - min_value) * value[/code]. With it on, a value of 0 to 0.5 runs from [member min_value] to 0 and 0.5 to 1 from 0 to [member max_value]. Values outside 0 to 1 are extrapolated. Slots 1 to 3 start at 0, which gives [member min_value].
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_value" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="context" type="SynthNoteContext" />
+			<description>
+				The value for [param context].
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="bipolar" type="bool" setter="set_bipolar" getter="get_bipolar" default="false">
+			Split the mapping around 0 at a value of 0.5. Default [code]false[/code].
+		</member>
+		<member name="max_value" type="float" setter="set_max_value" getter="get_max_value" default="1.0">
+			Output at a value of 1. Default 1.
+		</member>
+		<member name="min_value" type="float" setter="set_min_value" getter="get_min_value" default="0.0">
+			Output at a value of 0. Default 0.
+		</member>
+		<member name="slot" type="int" setter="set_slot" getter="get_slot" default="1">
+			The expression slot to read, 0 to 3. Default 1. Slot 0 is [member SynthNoteContext.articulation].
+		</member>
+	</members>
+</class>
