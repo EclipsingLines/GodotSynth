@@ -94,15 +94,19 @@ signal tape_stopped
 @export var bus: StringName = &"":
 	set(value):
 		bus = value
-		for player: AudioSynthPlayer in _music_players():
-			_apply_bus(player)
+		for deck: CueDeck in _playing_decks():
+			for track: String in deck.players:
+				if is_instance_valid(deck.players[track]):
+					_apply_bus(track.get_slice("/", 1), deck.players[track], bus)
 		_apply_one_shot_mix()
 ## Volume of every player of the cue, on top of the cue's own gains and fades.
 @export_range(-80.0, 24.0, 0.1, "suffix:dB") var volume_db: float = 0.0:
 	set(value):
 		volume_db = value
-		for player: AudioSynthPlayer in _music_players():
-			player.volume_db = value
+		for deck: CueDeck in _playing_decks():
+			for track: String in deck.players:
+				if is_instance_valid(deck.players[track]):
+					deck.players[track].volume_db = _player_db(track.get_slice("/", 1))
 		_apply_one_shot_mix()
 ## Keep the music running while the SceneTree is paused. Sets process_mode to ALWAYS, and puts the
 ## previous mode back when turned off. Off: the cue freezes with the tree and resumes where it was.
@@ -188,7 +192,8 @@ signal tape_stopped
 		# As the players take it: NaN is 0.
 		meter_release_ms = minf(value, 60000.0) if value > 0.0 else 0.0
 		_apply_meters()
-## Audio bus of the one-shots of [method play_quantized]. Empty: they follow [member bus].
+## Audio bus of the one-shots of [method play_quantized]. Empty: they follow [member bus]. An
+## instrument with a [method set_track_bus] uses that one.
 @export var one_shot_bus: StringName = &"":
 	set(value):
 		one_shot_bus = value
@@ -236,6 +241,9 @@ const MAX_FADE_IN_SEC := 60.0
 ## The longest [method tape_stop].
 const MAX_TAPE_STOP_SEC := 30.0
 const _PREBUFFER_STEP_SEC := 0.25
+const _MUTED_DB := -200.0   # a player of a silent track, whatever volume_db adds
+# The most one frame moves a fade. Above the 0.133 s Godot itself allows a frame by default.
+const _MAX_FADE_STEP_SEC := 0.15
 const _PREBUFFER_WAIT_MSEC := 100   # for the mixer to take events off a full queue
 
 ## The longest fade of change_cue(), in bars, and the largest N of its "N bars".
@@ -281,6 +289,12 @@ var _clock_player: AudioSynthPlayer:     # only for a cue with no sounding instr
 		return _deck.clock_player
 var _trace_sources: bool = false         # set before loading, by the Cue dock: see _heard_sources()
 var _emitters: Dictionary = {}           # instrument -> the node it is heard from
+var _track_volumes: Dictionary = {}      # instrument -> dB, only where it is not 0
+var _track_buses: Dictionary = {}        # instrument -> the bus of set_track_bus()
+var _track_mutes: Dictionary = {}        # instrument -> true
+var _track_fades: Dictionary = {}        # instrument -> {from, to (linear gains), passed, length (seconds)}
+var _track_fade_tick: int = 0            # the time of the last step
+var _track_fade_frame: int = 0           # the process frame of the last step
 var _unmetered: Dictionary = {}          # unknown names get_level() has warned about
 
 ## Loads the .cue file at [param path] and creates its players. Returns the diagnostics; the cue is loaded if none of them has severity "error". A cue already loaded is unloaded first.
@@ -846,9 +860,10 @@ func _build(source: String) -> CueDeck:
 				diagnostics = [cfg_diag]
 				return null
 			p.configuration = cfg
-			p.volume_db = volume_db
-			if bus != &"":
-				p.bus = bus   # after the configuration, so that an explicit "Master" wins too
+			p.volume_db = _player_db(inst)
+			var own_bus: StringName = _track_buses.get(inst, bus)
+			if own_bus != &"":
+				p.bus = own_bus   # after the configuration, so that an explicit "Master" wins too
 			p.polyphony = own.polyphony(inst)
 			p.name = "%s_%s" % [g, inst]
 			_apply_meter(p)
@@ -953,9 +968,7 @@ func set_track_emitter(instrument: String, emitter: Node) -> bool:
 	if emitter != null and not (emitter is AudioStreamPlayer2D or emitter is AudioStreamPlayer3D):
 		push_warning("CuePlayer: an emitter is an AudioStreamPlayer2D or AudioStreamPlayer3D, got " + emitter.get_class())
 		return false
-	_ensure_catalog()
-	if not _has_instrument(instrument):
-		push_warning("CuePlayer: unknown instrument '%s'" % instrument)
+	if not _known_instrument(instrument):
 		return false
 	if emitter == null:
 		_emitters.erase(instrument)
@@ -986,6 +999,180 @@ func _apply_emitter(instrument: String, player: AudioSynthPlayer) -> void:
 	else:
 		player.host_path = ^"FreedEmitter"   # names nothing: the instrument stays silent
 
+## Makes the catalog instrument [param instrument] louder or softer, by [param db] decibels on top of
+## everything else: [member volume_db], the cue's own gains, layers, ducking and fades between
+## cues. 0 is as the cue has it, -6 sounds clearly softer, -80 or below is silent. Values are
+## kept within -80..24.
+##
+## With [param fade_sec] above 0 the volume moves there over that many seconds, from where it is
+## now, also in the middle of another fade. The seconds are real ones, whatever
+## [member Engine.time_scale] is (in Movie Maker mode, seconds of the movie). The fade runs with
+## the node's processing, so it waits while the tree is paused (unless
+## [member keep_playing_when_paused]). Asking again for where a fade already goes leaves it
+## running if it ends within [param fade_sec] seconds, so a game may make the same call on every
+## frame; a shorter [param fade_sec] gets there sooner. [method play], [method stop] and loading
+## a cue end the fade at its target. Without a fade there is no click either.
+##
+## Like [method set_track_emitter] it holds for the instrument in every group, for its
+## [method play_quantized] notes and for cues loaded later, until set again, and can be set before
+## anything is loaded. It is not part of [method get_position_data]. On an emitter it counts on
+## top of the emitter's volume. Returns false, with a warning, for an instrument the catalog does
+## not have or a value that is not a number.
+func set_track_volume(instrument: String, db: float, fade_sec: float = 0.0) -> bool:
+	if not (is_finite(db) and is_finite(fade_sec)):
+		push_warning("CuePlayer: set_track_volume() needs numbers, not %s dB over %s seconds" % [db, fade_sec])
+		return false
+	if not _known_instrument(instrument):
+		return false
+	var from := _track_gain(instrument)
+	db = clampf(db, -80.0, 24.0)
+	if db == 0.0:
+		_track_volumes.erase(instrument)
+	else:
+		_track_volumes[instrument] = db
+	if not _track_mutes.has(instrument):   # muted: the new volume waits, a fade to silence goes on
+		_move_track(instrument, from, fade_sec)
+	return true
+
+## The volume set with [method set_track_volume], in decibels, 0 by default. During a fade it is
+## where the fade goes. Muting does not change it.
+func get_track_volume(instrument: String) -> float:
+	return _track_volumes.get(instrument, 0.0)
+
+## Silences the catalog instrument [param instrument], or brings it back at its
+## [method set_track_volume], over [param fade_sec] seconds. Everything else is as for that method.
+func set_track_muted(instrument: String, muted: bool, fade_sec: float = 0.05) -> bool:
+	if not is_finite(fade_sec):
+		push_warning("CuePlayer: set_track_muted() needs a number of seconds, not %s" % fade_sec)
+		return false
+	if not _known_instrument(instrument):
+		return false
+	var from := _track_gain(instrument)
+	if muted:
+		_track_mutes[instrument] = true
+	else:
+		_track_mutes.erase(instrument)
+	_move_track(instrument, from, fade_sec)
+	return true
+
+## True after [method set_track_muted] with true.
+func is_track_muted(instrument: String) -> bool:
+	return _track_mutes.has(instrument)
+
+## Sends the catalog instrument [param instrument] to the audio bus [param track_bus], in place
+## of [member bus] and of the bus of its configuration: for effects or a volume slider of its own.
+## &"" gives it back to those. Moving an instrument while it sounds can click, as with
+## [member bus]: choose the bus before the music plays, or while the instrument has been muted
+## for a moment.
+##
+## Like [method set_track_emitter] it holds for the instrument in every group, for cues loaded
+## later and for its [method play_quantized] notes, where it wins over [member one_shot_bus].
+## While the instrument has an emitter the emitter's bus is used instead. Returns false, with a
+## warning, for an instrument the catalog does not have.
+func set_track_bus(instrument: String, track_bus: StringName) -> bool:
+	if not _known_instrument(instrument):
+		return false
+	if track_bus == &"":
+		_track_buses.erase(instrument)
+	else:
+		_track_buses[instrument] = track_bus
+	for deck: CueDeck in _playing_decks():
+		for track: String in deck.players:
+			if track.get_slice("/", 1) == instrument and is_instance_valid(deck.players[track]):
+				_apply_bus(instrument, deck.players[track], bus)
+	_apply_one_shot_mix()
+	return true
+
+## The bus set with [method set_track_bus], &"" if none.
+func get_track_bus(instrument: String) -> StringName:
+	return _track_buses.get(instrument, &"")
+
+# False with a warning for a name neither the catalog nor the loaded cue has.
+func _known_instrument(instrument: String) -> bool:
+	_ensure_catalog()
+	if _has_instrument(instrument):
+		return true
+	push_warning("CuePlayer: unknown instrument '%s'" % instrument)
+	return false
+
+# The linear gain the track settings ask for, once no fade runs.
+func _target_gain(instrument: String) -> float:
+	var db := get_track_volume(instrument)
+	return 0.0 if _track_mutes.has(instrument) or db <= -80.0 else db_to_linear(db)
+
+# The linear gain of the track now.
+func _track_gain(instrument: String) -> float:
+	if not _track_fades.has(instrument):
+		return _target_gain(instrument)
+	var fade: Dictionary = _track_fades[instrument]
+	return lerpf(fade["from"], fade["to"], float(fade["passed"]) / float(fade["length"]))
+
+# volume_db of a player of the instrument.
+func _player_db(instrument: String) -> float:
+	if _track_fades.has(instrument):
+		var gain := _track_gain(instrument)
+		return volume_db + linear_to_db(gain) if gain > 0.0 else _MUTED_DB
+	if _target_gain(instrument) == 0.0:
+		return _MUTED_DB
+	return volume_db + get_track_volume(instrument)
+
+# Takes the track from the gain `from` to what its settings ask for.
+func _move_track(instrument: String, from: float, fade_sec: float) -> void:
+	var to := _target_gain(instrument)
+	if fade_sec > 0.0 and from != to:
+		# A fade to the same gain that ends soon enough stays: a game may ask on every frame.
+		var running: Dictionary = _track_fades.get(instrument, {})
+		if running.is_empty() or running["to"] != to or float(running["length"]) - float(running["passed"]) > fade_sec:
+			if _track_fades.is_empty():
+				_track_fade_tick = Time.get_ticks_usec()
+				_track_fade_frame = Engine.get_process_frames()
+			_track_fades[instrument] = {"from": from, "to": to, "passed": 0.0, "length": fade_sec}
+	else:
+		_track_fades.erase(instrument)
+	_apply_volume(instrument)
+
+func _apply_volume(instrument: String) -> void:
+	var db := _player_db(instrument)
+	for deck: CueDeck in _playing_decks():
+		for track: String in deck.players:
+			if track.get_slice("/", 1) == instrument and is_instance_valid(deck.players[track]):
+				deck.players[track].volume_db = db
+	_one_shots.drop_freed()
+	if _one_shots.players.has(instrument):
+		_one_shots.players[instrument].volume_db = db
+
+# Fades go by real time: a frame's delta is made with the time_scale from before a change of it.
+# Time in which the node did not process (a paused tree) does not count: a frame was missed.
+func _step_fades(delta: float) -> void:
+	var now := Time.get_ticks_usec()
+	var frame := Engine.get_process_frames()
+	var seconds := float(now - _track_fade_tick) / 1_000_000.0 if frame - _track_fade_frame <= 1 else 0.0
+	_track_fade_tick = now
+	_track_fade_frame = frame
+	if OS.has_feature("movie") and Engine.time_scale > 0.0:   # a movie's frames are not made in real time
+		seconds = delta / Engine.time_scale
+	_advance_fades(minf(seconds, _MAX_FADE_STEP_SEC))
+
+func _advance_fades(seconds: float) -> void:
+	for instrument: String in _track_fades.keys():
+		var fade: Dictionary = _track_fades[instrument]
+		fade["passed"] = float(fade["passed"]) + seconds
+		if float(fade["passed"]) >= float(fade["length"]):
+			_track_fades.erase(instrument)
+		_apply_volume(instrument)
+
+func _finish_fades() -> void:
+	var fading := _track_fades.keys()
+	_track_fades.clear()
+	for instrument: String in fading:
+		_apply_volume(instrument)
+
+# The current deck and every other one.
+func _playing_decks() -> Array[CueDeck]:
+	var out := _other_decks()
+	out.append(_deck)
+	return out
+
 # Other code can free a player, for example by clearing the node's children.
 func _live(of: Array) -> Array:
 	return of.filter(func(player: Variant) -> bool: return is_instance_valid(player))
@@ -993,8 +1180,9 @@ func _live(of: Array) -> Array:
 ## The level of the cue's sound, or of one catalog instrument of it in every group: 0..1 linear
 ## amplitude (use [method @GlobalScope.linear_to_db] for decibels), the players' powers added.
 ## [param instrument] "" is everything, one-shots included. Needs [member meter_enabled]; 0 while
-## off, stopped or paused. It is the level before the players' volume ([member volume_db]) and
-## bus, and of the sound being mixed: it is heard the output latency later.
+## off, stopped or paused. It is the level before the players' volume ([member volume_db],
+## [method set_track_volume] and [method set_track_muted]) and bus, and of the sound being mixed:
+## it is heard the output latency later.
 func get_level(instrument: String = "") -> float:
 	return _metered(instrument, -1)
 
@@ -1046,8 +1234,10 @@ func _apply_meters() -> void:
 		for player: AudioSynthPlayer in deck.all_players():
 			player.meter_enabled = true
 
-func _apply_bus(player: AudioSynthPlayer) -> void:
-	player.bus = bus if bus != &"" else StringName(player.configuration.output_bus)
+# The track's own bus, else `shared` (bus, or one_shot_bus), else the configuration's.
+func _apply_bus(instrument: String, player: AudioSynthPlayer, shared: StringName) -> void:
+	var own: StringName = _track_buses.get(instrument, shared)
+	player.bus = own if own != &"" else StringName(player.configuration.output_bus)
 
 ## True if a cue is loaded.
 func is_loaded() -> bool:
@@ -1139,6 +1329,7 @@ func _start(from: Dictionary, fade_sec: float = 0.0) -> bool:
 	if _playing:
 		_one_shots.stop()   # what waits for the beat belongs to the run that ends here
 	_drop_changes()
+	_finish_fades()
 	_deck.rewind()
 	_tape_end = -1
 	_tape_tell = false
@@ -1356,6 +1547,7 @@ func _halt() -> void:
 		_one_shots.dirty = false
 	_drop_changes()
 	_deck.rewind()
+	_finish_fades()
 
 ## Asks for a switch to the state [param name]; the cue decides on which beat or bar it happens. Returns false before [method play] or for an unknown state.
 ##
@@ -1986,11 +2178,8 @@ func _apply_one_shot_mix() -> void:
 	_one_shots.drop_freed()
 	for name: String in _one_shots.players:
 		var player: AudioSynthPlayer = _one_shots.players[name]
-		player.volume_db = volume_db
-		if one_shot_bus != &"":
-			player.bus = one_shot_bus
-		else:
-			_apply_bus(player)
+		player.volume_db = _player_db(name)
+		_apply_bus(name, player, one_shot_bus if one_shot_bus != &"" else bus)
 
 # Retries held events until they are all sent (true) or the deadline passes (false). The mixer
 # makes room by taking events off the queue; events still waiting for their frame do not move.
@@ -2029,7 +2218,9 @@ func _boundary_heard() -> bool:
 	var heard := _music.advance(transport, calibration_offset_ms)
 	return transport.cycle_to_frame(heard) >= transport.cycle_to_frame(_next_at)
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	if not _track_fades.is_empty():
+		_step_fades(delta)
 	# What stop() told at once counts for this frame: the next telling waits one.
 	var told := _told_by_stop
 	_told_by_stop = false
