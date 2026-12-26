@@ -62,7 +62,7 @@ bind pad.lpf <- danger 400..4000
 | `seed` | `seed 42` | Seed of every random function (default 0). At most one per file. |
 | `let` | `let name = expr` | Binds a pattern or a transform. Lets are resolved in file order, so a forward reference is an error (`E_UNKNOWN_IDENT`). |
 | `key` | `key D:minor` | The [key](#key-and-chords), written without quotes: at the start of a line for the file (at most one), or under a state's header for that state. |
-| `chords` | `chords "<0 5 3 4>"` | [Chords](#key-and-chords) as degrees of the key, for the file (at most one) or under a state's header, after its `key`. |
+| `chords` | `chords "<0 5:maj7 3:sus2 4:dom7>"` | [Chords](#key-and-chords) as degrees of the key, each with an optional [colour](#chord-colours), for the file (at most one) or under a state's header, after its `key`. |
 | `tuning` | `tuning just C` | The [tuning](#tuning) of the instruments, drums apart. At most one per file. |
 | `param` | `param name lo..hi = default` or `param name = default` | A numeric game param. The range defaults to `0..1`, and the default must lie inside it (`E_RANGE`). |
 | `state` | `state name [hold B] [tempo BPM]:` then lines, named layers, an intro and an outro | Each line is exactly two spaces and then an expression. Blank and comment lines may sit between lines. The state plays the `stack` of its lines. It may also hold named layers, one intro and one outro. A file needs at least one state (`E_NO_STATE`), and the first state declared is the initial one. |
@@ -99,7 +99,7 @@ Every keyword, with the form it is written in:
 | `beats` | `on N beats` | At the next beat that is a multiple of N. |
 | `tuning` | `tuning name [steps] [root] \| "path"` | The tuning of the cue's instruments, those of the role drums apart: just, pythagorean, meantone, werckmeister or equal N from a root (else the key's, else C), or a SynthTuning or Scala .scl file. |
 | `key` | `key root:mode` | The key of the cue, or under a state's header of that state: what scale() without an argument and the game's sound effects use. |
-| `chords` | `chords "degrees"` | The chords that chord() and the game's sound effects follow, as degrees of the key, at the top of the file or under a state's header. |
+| `chords` | `chords "degrees"` | The chords that chord() and the game's sound effects follow, as degrees of the key, each with an optional colour as in 4:dom7, at the top of the file or under a state's header. |
 | `when` | `when param > number [for bars]: from -> to` | Switches state by itself when a param passes a limit (> or <). from may be * for any state. The first rule that applies wins. |
 | `after` | `after bars: from -> to [@weight] [\| to [@weight]]...` | Leaves a state by itself once it has played that many bars. Between alternatives the cue's seed picks, a heavier one more often. |
 | `for` | `for bars` | How long the condition of a rule must have held. Left out: not at all. |
@@ -161,7 +161,7 @@ Patterned arguments: every numeric argument of a method accepts a number, a mini
 | `almostNever` | method | `almostNever(transform)` | Applies the transform to about 10 % of the events. |
 | `attack` | method | `attack(numeric)` | Seconds the note takes to reach full level. Instruments with an envelope have it. |
 | `cat` | constructor | `cat(pattern...)` | Plays one pattern per cycle, in turn. |
-| `chord` | method | `chord([string])` | Reads the numbers as notes of the chord playing, or of a progression given here: 0 root, 1 third, 2 fifth, 3 the root an octave up. Needs a key. |
+| `chord` | method | `chord([string])` | Reads the numbers as notes of the chord playing, or of a progression given here: 0 root, 1 third, 2 fifth, 3 the root an octave up (the seventh in a chord such as 4:dom7). Needs a key. |
 | `decay` | method | `decay(numeric)` | Seconds from full level down to the sustain level. On drums and arp it is how long the hit rings, however short the note: a longer one opens a hi-hat. |
 | `degrade` | method | `degrade()` | Drops about half the events, seeded. |
 | `degradeBy` | method | `degradeBy(numeric)` | Drops events with this probability, seeded. |
@@ -504,7 +504,7 @@ transition explore -> victory on bar
 
 - `key` takes what `scale()` takes, `root[octave]:mode`, without quotes. A state's own `key` and `chords` stand directly under its header, `key` first, indented by two spaces; a state without them has the file's.
 - `scale()` with no argument reads the key of the state that plays it: `riff` sounds in D minor in `explore` and in F major in `victory`, with the same random choices. Its layers, intro and outro use the state's key too. A transition's fill uses the key of the state it leads to. A stinger uses the file's key, as it may play over any state. With no key where one is needed, the cue does not load (`E_NO_KEY`). `scale("C:minor")` works as before.
-- `chords` is [mini-notation](#4-mini-notation) of whole numbers, degrees of the key counted from 0, one chord at a time. The chord on degree `d` is the notes `d`, `d+2` and `d+4` of the key: `0` in D minor is D F A. A rest (`~`) means no chord. Patterns play the chords with [`chord()`](#playing-the-chords), and the game reads them for its [sound effects](adaptive-music.html#9-sound-effects-in-key-and-on-the-beat).
+- `chords` is [mini-notation](#4-mini-notation) of whole numbers, degrees of the key counted from 0, one chord at a time. The chord on degree `d` is the notes `d`, `d+2` and `d+4` of the key: `0` in D minor is D F A. A [colour](#chord-colours) after a colon makes another chord on that degree, as in `4:dom7`. A rest (`~`) means no chord. Patterns play the chords with [`chord()`](#playing-the-chords), and the game reads them for its [sound effects](adaptive-music.html#9-sound-effects-in-key-and-on-the-beat).
 - **At a switch** the new state's key and chords count from the switch point, at the start of a crossfade too. The chords count with the lines of the part that is playing: from the start of an intro, again from the start of the body, and on through an outro. With `sync` they count on as the patterns do.
 
 #### Playing the chords
@@ -529,6 +529,8 @@ state explore:
 | `3` | root, an octave up | D4 |
 | `-1` | fifth, an octave down | A2 |
 
+That is a plain chord of three notes. In a chord with a [colour](#chord-colours) the numbers count its own notes from the lowest up: in `0:7`, `3` is the seventh (C4), `4` the root an octave up and `-1` the seventh an octave down.
+
 - **Result.** Notes, as after `scale()`. `add()` and `transpose()` after `chord()` are semitones; `add()` before it moves through the chord's notes.
 - **Which chord.** That of the state the line belongs to, counted as its `chords` are: in its intro, body, outro and layers, and after a `sync` switch. Written last among the calls that change time, `chord()` gives the chord `get_chord()` names where the note starts, except during a crossfade (below). A note that sounds on into the next chord keeps its pitch.
 - **Order.** `chord()` takes the chord at its own place in the chain, as `scale("<..>")` does. Write it after `slow`, `fast`, `early`, `late`, `off` and `cat`: `n("0 1 2 3").slow(2).chord()` plays two bars in the chords heard over them, and `cat(n("0 1"), n("2 1")).chord()` follows the chords bar by bar. Written before them, `chord()` picks the notes first and they are then moved, chords and all: `n("0 1 2 3").chord().slow(2)` stretches the progression with the notes. It is still the state's own progression and key, going on from where the state began, not those of a state played before or after.
@@ -539,7 +541,48 @@ state explore:
 - **Close voicing.** `voiced()` is `chord()` with the chord's notes kept between the key's root and the octave above, so that a pad moves by small steps and does not jump with the root. `0` is then the lowest note, not always the root: the chords of the example become D F A, D F Bb, F A C and E G C. It takes a progression too.
 - **Without chords.** A rest in `chords` silences the notes that start on it; events without `n` are not touched. `chord()` without a progression where there are no chords is an error (`E_NO_CHORDS`), and without a key `E_NO_KEY`.
 - **`CuePlayer.key`**, set by the game, moves its sound effects but not the cue's patterns.
-- **Triads only.** There are no seventh chords and no altered notes; `scale()` or `note()` play those.
+
+#### Chord colours
+
+Write a colour after the degree and a colon, in `chords` or in the progression of `chord()` and `voiced()`: `chords "<0:7 5:maj7 3:sus2 4:dom7>"`. Without one the chord is the plain chord of three notes. The first six colours take their notes from the key, so the same colour sounds a little different on each degree:
+
+| Written | Notes of the chord (the number is the degree) | In D minor | Good for |
+|---|---|---|---|
+| `0:7` | root, third, fifth, seventh | D F A C | A softer home chord. |
+| `0:9` | root, third, fifth, seventh, ninth | D F A C E | A wide, dreamy pad. |
+| `5:6` | root, third, fifth, sixth | Bb D F G | A warm chord at rest. |
+| `3:sus2` | root, second, fifth | G A D | Light and open, for exploring. |
+| `4:sus4` | root, fourth, fifth | A D E | It waits for something to happen. |
+| `0:5` | root and fifth | D A | Open, neither happy nor sad; strong in a low part. |
+
+The others have the same shape in every key: only the note they stand on comes from the degree. They can bring in notes the key does not have.
+
+| Written | Semitones above the root | In D minor | Good for |
+|---|---|---|---|
+| `3:maj` | 0 4 7 | G B D | A ray of light in a minor key. |
+| `6:min` | 0 3 7 | C Eb G | A sudden shadow. |
+| `4:dim` | 0 3 6 | A C Eb | Something is wrong. |
+| `0:aug` | 0 4 8 | D F# A# | Magic, or a dream. |
+| `4:dom7` | 0 4 7 10 | A C# E G | It pulls back home, to `0`. |
+| `5:maj7` | 0 4 7 11 | Bb D F A | Calm and glowing. |
+| `3:min7` | 0 3 7 10 | G Bb D F | Mellow, for night scenes. |
+
+```cue
+tempo 96
+key D:minor
+chords "<0:7 5:maj7 3:sus2 4:dom7>"
+
+state explore:
+  n("[0,1,2,3]").voiced().s("pad")
+  n("0 1 2 3 4 3 2 1").chord().s("arp")
+  n("0 ~ 0 ~").chord().transpose(-12).s("bass")
+```
+
+- **Four notes in a pad.** `n("[0,1,2]")` plays only the lowest three. `n("[0,1,2,3]")` plays all four; on a chord of three notes it doubles the root (with `voiced()`, the lowest note) an octave up.
+- **One line, two meanings.** `n("0 1 2 3")` reaches the seventh in a `:7` chord but the octave in a plain one.
+- **Higher numbers** are always higher notes. Past the last note the chord starts again an octave up. A `9` chord is wider than an octave, so it starts again two octaves up: in `0:9`, `4` is E4 and `5` is D5.
+- **`voiced()`** folds every note into the octave above the key's root, the ninth too: `0:9` becomes D E F A C.
+- **Keys of five or six notes** (`majPent`, `minPent`, `blues`) count their own notes. A step past the end of the key is in the next octave, so a colour there can repeat a note of the chord higher up (`6` in a key of five notes ends on the root). It is played as a note of its own; `voiced()` plays it once.
 
 ### Tuning
 
