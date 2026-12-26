@@ -16,6 +16,9 @@ extends RefCounted
 ## [b]Onset.[/b] The first consonant: m n l r w y v are soft, p t k b d g c q x
 ## are hard, s f h z j and ß are noisy.
 ## [br]
+## [b]Consonant.[/b] For [constant BabbleCharacter.THROAT]: m n hum, l r w y v
+## glide, p t k b d g c q x pop, and s z f h j ß sh ch th ph hiss.
+## [br]
 ## [b]Pauses.[/b] Space, comma, full stop and line end, from short to long.
 ## [br]
 ## [b]Sentences.[/b] "?" raises the end, "!" lifts and strengthens it, "." lets
@@ -25,6 +28,8 @@ extends RefCounted
 ## marks, joined emoji, skin tones and flags are never cut apart.
 
 enum Onset { PLAIN, SOFT, HARD, NOISY }
+## How the first consonant is made.
+enum Consonant { NONE, HUM, GLIDE, POP, HISS }
 
 ## Pause lengths in seconds at speed 1. Of several in a row the longest counts.
 const PAUSE_SPACE := 0.05
@@ -40,6 +45,10 @@ const _DIGIT_VOWELS: Array[int] = [3, 0, 4, 2, 3, 0, 2, 1, 1, 0]
 const _SOFT := "mnlrwyvñńňĺľłŕř"
 const _HARD := "ptkbdgcqxďđťĝğġģķ"
 const _NOISY := "sfhzjßẞçćĉċčśŝşšźżžĥħĵþð"
+const _HUMS := "mnñńň"
+const _VOICED := "bdgďđĝğġģzjźżžĵð"
+const _DULL := "fhĥħþð" # hisses like "f"
+const _BROAD := "jĵčćŝşš" # like "sh"
 
 const _SPACES := " \t\u000b\u000c\u00a0\u2002\u2003\u2009\u202f\u3000"
 const _LINE_ENDS := "\n\r\u2028\u2029"
@@ -78,6 +87,8 @@ static var _graphemes: RegEx = RegEx.create_from_string("\\X")
 ## [code]from[/code], [code]to[/code]: its characters in [param text] (to is one past the last).
 ## [code]shown[/code]: characters a label shows once it is heard, without BBCode tags.
 ## [code]vowel[/code]: a [FormantFilter] position, 0 to 4. [code]onset[/code]: an [enum Onset].
+## [code]consonant[/code]: an [enum Consonant]. [code]voiced[/code]: whether the voice sounds through it.
+## [code]hiss_tone[/code]: the colour of its hiss or burst, as [member SynthFormantConfiguration.hiss_tone].
 ## [code]length[/code]: 1 is a normal syllable. [code]pause[/code]: seconds of silence after it.
 ## [code]tone[/code]: scale steps of sentence melody. [code]stress[/code]: loudness, 1 is normal.
 static func parse(text: String, skip_bbcode: bool = false) -> Array[Dictionary]:
@@ -131,6 +142,7 @@ static func _syllable(shown: PackedInt32Array, at: PackedInt32Array, ends: Packe
 	var end := i + 1
 	var vowel: float = BabbleCharacter.VOWELS[first % 5]
 	var onset := Onset.PLAIN
+	var consonant := {"consonant": Consonant.NONE, "voiced": true, "hiss_tone": 0.5}
 	var length := 1.0
 	match kind:
 		_Kind.DIGIT:
@@ -147,6 +159,7 @@ static func _syllable(shown: PackedInt32Array, at: PackedInt32Array, ends: Packe
 			var consonants := 0
 			var vowels := 0
 			var first_consonant := 0
+			var after_first := 0 # the character right after it
 			var j := i
 			while j < n:
 				var k := _kind(shown[j])
@@ -158,6 +171,7 @@ static func _syllable(shown: PackedInt32Array, at: PackedInt32Array, ends: Packe
 						break
 					if consonants == 0:
 						first_consonant = shown[j]
+						after_first = shown[j + 1] if j + 1 < n else 0
 					consonants += 1
 				elif k == _Kind.VOWEL:
 					if vowels == _MAX_VOWELS:
@@ -177,6 +191,7 @@ static func _syllable(shown: PackedInt32Array, at: PackedInt32Array, ends: Packe
 					length += 0.1
 			if first_consonant != 0:
 				onset = int(_entry(first_consonant).y) as Onset
+				consonant = _consonant(first_consonant, after_first, onset)
 				if vowels == 0:
 					vowel = _hum_vowel(first_consonant)
 			if vowels > 1:
@@ -186,7 +201,29 @@ static func _syllable(shown: PackedInt32Array, at: PackedInt32Array, ends: Packe
 		"from": at[i], "to": at[end - 1] + 1, "shown": _reveal(shown, end), "vowel": vowel,
 		"onset": onset, "length": length, "pause": 0.0, "tone": 0, "stress": 1.0,
 	})
+	out[-1].merge(consonant)
 	return end
+
+
+# How the consonant c, followed by `next`, is made.
+static func _consonant(c: int, next: int, onset: Onset) -> Dictionary:
+	var lower := String.chr(c).to_lower()
+	# sh, ch, th and ph hiss, whatever their first letter does alone.
+	if (next | 0x20) == 0x68 and "sctp".contains(lower):
+		return {"consonant": Consonant.HISS, "voiced": false, "hiss_tone": 0.5 if "sc".contains(lower) else 0.0}
+	var kind := Consonant.GLIDE
+	var colour := 0.5
+	if onset == Onset.HARD:
+		kind = Consonant.POP
+		# Lips dull, tongue tip sharp, the back in between.
+		colour = 0.0 if "bp".contains(lower) else (0.85 if "tdťďđ".contains(lower) else 0.45)
+	elif onset == Onset.NOISY:
+		kind = Consonant.HISS
+		colour = 0.0 if _DULL.contains(lower) else (0.5 if _BROAD.contains(lower) else 1.0)
+	elif _HUMS.contains(lower):
+		kind = Consonant.HUM
+	var voiced := kind == Consonant.HUM or kind == Consonant.GLIDE or _VOICED.contains(lower)
+	return {"consonant": kind, "voiced": voiced, "hiss_tone": colour}
 
 
 # How far the text shows with a syllable that ends at i: over the punctuation that

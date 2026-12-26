@@ -45,6 +45,16 @@ constexpr float NOISE_CORNER = 800.0f; // Above it the noise falls like the voic
 constexpr float SMOOTH_SECONDS = 0.005f;
 constexpr float THROAT_SECONDS = 0.02f; // Vowel and size: slower, so that a jump does not burst.
 constexpr float RISE_SECONDS = 0.01f; // The level correction on its way up.
+constexpr float MOUTH_SECONDS = 0.004f; // Mouth, nose and hiss: a "b" opens in 12 ms.
+constexpr float LIPS_HERTZ = 220.0f; // The first formant behind closed lips, on an adult.
+constexpr float HUM_HERTZ = 270.0f; // And with the nose open.
+constexpr float LIPS_LEVEL = 0.1f; // A closed mouth against an open one.
+constexpr float HUM_LEVEL = 0.5f;
+constexpr float HISS_Q = 2.5f;
+constexpr float SH_HERTZ = 2700.0f;
+constexpr float S_HERTZ = 6500.0f;
+constexpr float F_HERTZ = 9000.0f; // "f" and "h" are flat up to here.
+constexpr int HISS_POINTS = 128; // Frequencies the hiss's level is measured at.
 constexpr float START_SECONDS = 0.002f;
 constexpr float STEAL_FADE_SECONDS = 0.003f;
 constexpr float VIBRATO_HERTZ = 5.5f;
@@ -141,6 +151,37 @@ float tilt_hertz(float p_tension) {
 	return 350.0f * std::pow(18.0f, p_tension);
 }
 
+// What takes back the source's fall at p_hertz, so that the table's levels are heard.
+float source_fall(float p_hertz) {
+	const float tilt = p_hertz / tilt_hertz(0.5f);
+	return (p_hertz / 500.0f) * std::sqrt(1.0f + tilt * tilt);
+}
+
+// tan(w / 2) at HISS_POINTS frequencies up to half the sample rate.
+struct HissPoints {
+	float tangent[HISS_POINTS];
+
+	HissPoints() {
+		for (int i = 0; i < HISS_POINTS; i++) {
+			tangent[i] = std::tan(0.5f * PI_F * ((float)i + 0.5f) / (float)HISS_POINTS);
+		}
+	}
+};
+
+// Built like the tables, on the main thread.
+const HissPoints &hiss_points() {
+	static const HissPoints made;
+	return made;
+}
+
+// Towards p_target, and there once it is close.
+void follow(float &r_value, float p_target, float p_share) {
+	r_value += p_share * (p_target - r_value);
+	if (std::fabs(p_target - r_value) < 1.0e-4f) {
+		r_value = p_target;
+	}
+}
+
 } // namespace
 
 void SynthFormantEngine::_bind_methods() {
@@ -157,6 +198,7 @@ void SynthFormantEngine::_bind_methods() {
 
 SynthFormantEngine::SynthFormantEngine() {
 	table = tables().get(0);
+	hiss_points();
 }
 
 SynthFormantEngine::~SynthFormantEngine() {
@@ -196,6 +238,11 @@ float SynthFormantEngine::read_parameter(FormantParam p_index, const Ref<SynthNo
 	return CLAMP(value, info.min, info.max);
 }
 
+bool SynthFormantEngine::is_moved(FormantParam p_index) const {
+	const ModulatedParameter *param = params[p_index];
+	return param && (param->get_mod_source_ptr() || param->get_base_value() != FORMANT_PARAMS[p_index].def);
+}
+
 void SynthFormantEngine::clear_state() {
 	for (Resonator &resonator : bank) {
 		resonator.s1 = resonator.s2 = 0.0f;
@@ -203,6 +250,10 @@ void SynthFormantEngine::clear_state() {
 	tilt_state = air_state = 0.0f;
 	noise_low = 0.0f;
 	level = level_step = 0.0f;
+	hiss_bands[0] = hiss_bands[1] = HissBand();
+	hiss_low = 0.0f;
+	hiss_gain = hiss_step = 0.0f;
+	colored = false;
 }
 
 void SynthFormantEngine::start_note(SynthNoteContext *p_context) {
@@ -227,6 +278,7 @@ void SynthFormantEngine::start_note(SynthNoteContext *p_context) {
 					? (uint32_t)MIN(wanted, 16777215.0f) + 0x9e3779b9u
 					: ((uint32_t)id * 2654435761u) ^ ((uint32_t)(id >> 32) * 2246822519u) ^ (notes * 40503u + 0x9e3779b9u));
 	notes++;
+	hiss_state = mix_bits(noise_state ^ 0xbb67ae85u);
 	p_context->note_seed = seeded ? noise_state : 0u;
 	if (seeded && fade_frames == 0 && effect_chain.is_valid()) {
 		effect_chain.ptr()->reset_for_seed();
@@ -279,26 +331,125 @@ void SynthFormantEngine::tune_formants(float p_first) {
 		formant_hertz[i] = MIN(hertz, nyquist_limit);
 		// The source falls by 6 dB an octave, and more above the tilt of a
 		// middle tension: taken back, so that the table's levels are heard.
+		// Multiplied in this order: the sound depends on the rounding.
 		const float tilt = formant_hertz[i] / tilt_hertz(0.5f);
 		formant_level[i] = table_level[i] * heard * (formant_hertz[i] / 500.0f) * std::sqrt(1.0f + tilt * tilt);
 	}
 }
 
+void SynthFormantEngine::shape_formant(int p_index, float p_note_hertz, float &r_hertz, float &r_width, float &r_level) const {
+	if (p_index == 0) {
+		// The first formant falls as the mouth closes, never below the note.
+		const float closed = (LIPS_HERTZ + (HUM_HERTZ - LIPS_HERTZ) * nasal) / size;
+		if (mouth < 1.0f && r_hertz > closed) {
+			const float hertz = MIN(MAX(closed * std::pow(r_hertz / closed, mouth), p_note_hertz), r_hertz);
+			r_level *= source_fall(hertz) / source_fall(r_hertz);
+			r_hertz = hertz;
+		}
+		r_width *= 1.0f + nasal;
+		return;
+	}
+	// The others get quieter behind the lips, and damped and wide in the nose.
+	const float behind = 0.04f + 0.1f * nasal;
+	r_level *= (behind + (1.0f - behind) * mouth * mouth) * (1.0f - 0.5f * nasal);
+	r_width *= 1.0f + 2.0f * nasal;
+}
+
+// The hiss's filter for hiss_tone on a throat of this size, and the gain that
+// makes hiss 1 as loud as breath 1 ("f" and "h" half that).
+void SynthFormantEngine::tune_hiss() {
+	const float nyquist_limit = 0.45f * sample_rate;
+	const float sharp = CLAMP(2.0f * hiss_tone - 1.0f, 0.0f, 1.0f);
+	const float centre = MIN(SH_HERTZ * std::pow(S_HERTZ / SH_HERTZ, sharp) * std::pow(size, -0.35f), 0.9f * nyquist_limit);
+	const float g = std::tan(PI_F * centre / sample_rate);
+	const float k = 1.0f / HISS_Q;
+	hiss_a1 = 1.0f / (1.0f + g * (g + k));
+	hiss_a2 = g * hiss_a1;
+	hiss_a3 = g * hiss_a2;
+	hiss_band_weight = MIN(2.0f * hiss_tone, 1.0f);
+	hiss_low_coefficient = low_pass_coefficient(F_HERTZ, sample_rate);
+	const float corner = std::tan(PI_F * MIN(F_HERTZ, nyquist_limit) / sample_rate);
+
+	// The mean power gain up to half the sample rate, of the mix as next_hiss()
+	// makes it. In w = tan(f pi / rate) both filters are the analog ones.
+	const HissPoints &points = hiss_points();
+	float power = 0.0f;
+	for (int i = 0; i < HISS_POINTS; i++) {
+		// The band-pass, twice: (i k x / (1 - x^2 + i k x))^2.
+		const float x = points.tangent[i] / g;
+		const float re = 1.0f - x * x, im = k * x;
+		const float d = re * re + im * im;
+		const float band_re = im * im / d, band_im = im * re / d;
+		const float y = points.tangent[i] / corner;
+		const float flat = (1.0f - hiss_band_weight) / (1.0f + y * y);
+		const float sum_re = flat + hiss_band_weight * (band_re * band_re - band_im * band_im);
+		const float sum_im = -flat * y + hiss_band_weight * 2.0f * band_re * band_im;
+		power += sum_re * sum_re + sum_im * sum_im;
+	}
+	power /= (float)HISS_POINTS;
+	// Uniform noise in -1..1 has a variance of 1/3, here per Hertz as at 44.1 kHz.
+	const float target = WHISPER * LOUDNESS * (0.5f + 0.5f * hiss_band_weight);
+	hiss_norm = target / std::sqrt(MAX(power / 3.0f, 1.0e-12f));
+}
+
+void SynthFormantEngine::update_mouth(float p_inv_period) {
+	float mouth_target = 1.0f;
+	if (mouth < 1.0f || nasal > 0.0f) {
+		const float closed_level = LIPS_LEVEL + (HUM_LEVEL - LIPS_LEVEL) * nasal;
+		mouth_target = (closed_level + (1.0f - closed_level) * mouth * mouth) * shape_ratio;
+	}
+	if (fresh || std::fabs(mouth_target - mouth_gain) < 1.0e-5f) {
+		mouth_gain = mouth_target;
+		mouth_step = 0.0f;
+	} else {
+		mouth_step = (mouth_target - mouth_gain) * p_inv_period;
+	}
+
+	// The hiss's filter costs a little to set, so it follows in small steps.
+	if (hiss > 0.0f && (std::fabs(hiss_tone - hiss_key[0]) > 0.005f || std::fabs(size - hiss_key[1]) > 0.01f * size || sample_rate != hiss_key[2])) {
+		hiss_key[0] = hiss_tone;
+		hiss_key[1] = size;
+		hiss_key[2] = sample_rate;
+		tune_hiss();
+	}
+	const float hiss_target = hiss * hiss_norm;
+	if (fresh || (hiss == 0.0f && std::fabs(hiss_gain) < 1.0e-6f)) {
+		hiss_gain = hiss_target;
+		hiss_step = 0.0f;
+	} else {
+		hiss_step = (hiss_target - hiss_gain) * p_inv_period;
+	}
+	colored = mouth_gain != 1.0f || mouth_step != 0.0f || hiss_gain != 0.0f || hiss_step != 0.0f;
+}
+
+float SynthFormantEngine::next_hiss() {
+	const float white = 2.0f * next_random(hiss_state) - 1.0f;
+	const float step = (white - hiss_low) * hiss_low_coefficient;
+	const float low = step + hiss_low;
+	hiss_low = low + step;
+	const float k = 1.0f / HISS_Q;
+	float band = k * hiss_bands[0].process(white, hiss_a1, hiss_a2, hiss_a3);
+	band = k * hiss_bands[1].process(band, hiss_a1, hiss_a2, hiss_a3);
+	const float out = ((1.0f - hiss_band_weight) * low + hiss_band_weight * band) * hiss_gain;
+	hiss_gain += hiss_step;
+	return out;
+}
+
 // The gain that brings a held voice at p_hertz to LOUDNESS: the power of the
 // source's harmonics through the tilt and the formants, and of the noise.
-float SynthFormantEngine::compute_norm(float p_hertz) {
+float SynthFormantEngine::compute_norm(float p_hertz, const float *p_formants, const float *p_widths, const float *p_levels) {
 	const float inv_rate = 1.0f / sample_rate;
 	float wf[FORMANTS], k[FORMANTS], g[FORMANTS];
 	for (int i = 0; i < FORMANTS; i++) {
-		wf[i] = std::tan(PI_F * formant_hertz[i] * inv_rate);
-		k[i] = formant_width[i] / formant_hertz[i];
-		g[i] = (i & 1) ? -formant_level[i] : formant_level[i];
+		wf[i] = std::tan(PI_F * p_formants[i] * inv_rate);
+		k[i] = p_widths[i] / p_formants[i];
+		g[i] = (i & 1) ? -p_levels[i] : p_levels[i];
 	}
 	const float wt = tilt_coefficient / (1.0f - tilt_coefficient);
 	// Every harmonic the source has, up to well past the highest formant.
 	float top = 0.0f;
 	for (int i = 0; i < FORMANTS; i++) {
-		top = formant_level[i] > 0.0f ? MAX(top, formant_hertz[i]) : top;
+		top = p_levels[i] > 0.0f ? MAX(top, p_formants[i]) : top;
 	}
 	const int count = CLAMP((int)(MIN(1.5f * top, 0.45f * sample_rate) / p_hertz) + 1, 1, MIN(harmonics, NORM_HARMONICS));
 	norm_cost = MAX(32, 3 * count);
@@ -330,10 +481,10 @@ float SynthFormantEngine::compute_norm(float p_hertz) {
 	// A low note has harmonics beyond the last one added. They are dense there:
 	// each formant above gets those in its noise bandwidth.
 	for (int i = 0; i < FORMANTS; i++) {
-		if (count < harmonics && formant_hertz[i] > (float)count * p_hertz) {
-			const float order = formant_hertz[i] / p_hertz;
+		if (count < harmonics && p_formants[i] > (float)count * p_hertz) {
+			const float order = p_formants[i] / p_hertz;
 			const float ratio = wf[i] / wt;
-			power += g[i] * g[i] * 0.5f * PI_F * formant_width[i] / (p_hertz * order * order * (1.0f + ratio * ratio));
+			power += g[i] * g[i] * 0.5f * PI_F * p_widths[i] / (p_hertz * order * order * (1.0f + ratio * ratio));
 		}
 	}
 	power *= 0.5f;
@@ -342,9 +493,9 @@ float SynthFormantEngine::compute_norm(float p_hertz) {
 	// bandwidth (pi / 2 widths) of each formant.
 	float noise_power = 0.0f;
 	for (int i = 0; i < FORMANTS; i++) {
-		const float corner = formant_hertz[i] / NOISE_CORNER;
+		const float corner = p_formants[i] / NOISE_CORNER;
 		const float tilt = wf[i] / wt;
-		noise_power += g[i] * g[i] * PI_F * formant_width[i] / 44100.0f / ((1.0f + corner * corner) * (1.0f + tilt * tilt));
+		noise_power += g[i] * g[i] * PI_F * p_widths[i] / 44100.0f / ((1.0f + corner * corner) * (1.0f + tilt * tilt));
 	}
 	// Uniform noise in -1..1 has a variance of 1/3, here per Hertz as at 44.1 kHz.
 	noise_norm = WHISPER * LOUDNESS / std::sqrt(MAX(noise_power / 3.0f, 1.0e-12f));
@@ -414,6 +565,14 @@ void SynthFormantEngine::update_controls(const Ref<SynthNoteContext> &p_context)
 	if (growl < 1.0e-4f) {
 		growl = 0.0f;
 	}
+	// Mouth, nose and hiss are mostly left alone, and then cost next to nothing.
+	if (fresh || mouth != 1.0f || nasal != 0.0f || hiss != 0.0f || is_moved(FORMANT_MOUTH) || is_moved(FORMANT_NASAL) || is_moved(FORMANT_HISS)) {
+		const float quick = fresh ? 1.0f : 1.0f - std::exp(-(float)mod_update_rate / (MOUTH_SECONDS * sample_rate));
+		follow(mouth, read_parameter(FORMANT_MOUTH, p_context), quick);
+		follow(nasal, read_parameter(FORMANT_NASAL, p_context), quick);
+		follow(hiss, read_parameter(FORMANT_HISS, p_context), quick);
+		follow(hiss_tone, read_parameter(FORMANT_HISS_TONE, p_context), quick);
+	}
 
 	// The pitch of the note, and apart from it the vibrato, which the loudness
 	// correction must not follow.
@@ -438,8 +597,10 @@ void SynthFormantEngine::update_controls(const Ref<SynthNoteContext> &p_context)
 		tilt_coefficient = low_pass_coefficient(cutoff, sample_rate);
 		noise_coefficient = low_pass_coefficient(NOISE_CORNER, sample_rate);
 	}
-	const bool reshaped = fresh || vowel != formant_key[0] || size != formant_key[1];
+	const bool reshaped = fresh || vowel != formant_key[0] || size != formant_key[1] || mouth != mouth_key[0] || nasal != mouth_key[1];
 	if (reshaped) {
+		mouth_key[0] = mouth;
+		mouth_key[1] = nasal;
 		formant_key[0] = vowel;
 		formant_key[1] = size;
 		update_formants(size);
@@ -450,12 +611,19 @@ void SynthFormantEngine::update_controls(const Ref<SynthNoteContext> &p_context)
 		tune_formants(first);
 		for (int i = 0; i < FORMANTS; i++) {
 			Resonator &resonator = bank[i];
-			const float g = std::tan(PI_F * formant_hertz[i] * inv_rate);
-			const float k = formant_width[i] / formant_hertz[i];
+			float formant = formant_hertz[i], width = formant_width[i], share = formant_level[i];
+			if (mouth < 1.0f || nasal > 0.0f) {
+				shape_formant(i, hertz, formant, width, share);
+				shaped_hertz[i] = formant;
+				shaped_width[i] = width;
+				shaped_level[i] = share;
+			}
+			const float g = std::tan(PI_F * formant * inv_rate);
+			const float k = width / formant;
 			resonator.a1 = 1.0f / (1.0f + g * (g + k));
 			resonator.a2 = g * resonator.a1;
 			resonator.a3 = g * resonator.a2;
-			const float gain = ((i & 1) ? -formant_level[i] : formant_level[i]) * k;
+			const float gain = ((i & 1) ? -share : share) * k;
 			resonator.gain_step = fresh ? 0.0f : (gain - resonator.gain) * inv_period;
 			if (fresh) {
 				resonator.gain = gain;
@@ -471,14 +639,25 @@ void SynthFormantEngine::update_controls(const Ref<SynthNoteContext> &p_context)
 	// a few operations per harmonic and formant, so what only drifts (vibrato, a
 	// slow glide) waits, longer with more harmonics. A jump does not.
 	norm_age += mod_update_rate;
-	const float key[5] = { hertz, vowel, size, tension, growl };
-	const bool moved = !std::equal(key, key + 5, norm_key);
+	const float key[7] = { hertz, vowel, size, tension, growl, mouth, nasal };
+	const bool moved = !std::equal(key, key + 7, norm_key);
 	const bool jumped = std::fabs(hertz - norm_key[0]) > 0.02f * norm_key[0] || std::fabs(vowel - norm_key[1]) > 0.02f ||
-			std::fabs(size - norm_key[2]) > 0.01f * norm_key[2] || std::fabs(tension - norm_key[3]) > 0.02f;
+			std::fabs(size - norm_key[2]) > 0.01f * norm_key[2] || std::fabs(tension - norm_key[3]) > 0.02f ||
+			std::fabs(mouth - norm_key[5]) > 0.05f || std::fabs(nasal - norm_key[6]) > 0.05f;
 	if (fresh || (moved && (jumped || norm_age >= norm_cost))) {
-		std::copy(key, key + 5, norm_key);
-		norm_goal = compute_norm(hertz);
+		std::copy(key, key + 7, norm_key);
+		// First, as the open one's call leaves noise_norm and norm_cost behind.
+		const bool shaped = mouth < 1.0f || nasal > 0.0f;
+		const float behind = shaped ? compute_norm(hertz, shaped_hertz, shaped_width, shaped_level) : 0.0f;
+		norm_goal = compute_norm(hertz, formant_hertz, formant_width, formant_level);
+		// A closed mouth IS quieter: its own level is found and then turned down.
+		shape_ratio = shaped ? CLAMP(behind / norm_goal, 0.1f, 10.0f) : 1.0f;
 		norm_age = 0;
+	}
+
+	// What is past the formants: the closing and the hiss.
+	if (fresh || colored || mouth < 1.0f || nasal > 0.0f || hiss > 0.0f) {
+		update_mouth(inv_period);
 	}
 
 	// Growl takes level away in every other period; some is given back.
@@ -554,6 +733,13 @@ float SynthFormantEngine::next_sample() {
 	for (Resonator &resonator : bank) {
 		out += resonator.process(tilted) * resonator.gain;
 		resonator.gain += resonator.gain_step;
+	}
+	if (colored) {
+		out *= mouth_gain;
+		mouth_gain += mouth_step;
+		if (hiss_gain != 0.0f || hiss_step != 0.0f) {
+			out += next_hiss();
+		}
 	}
 	out *= level;
 	level += level_step;
@@ -664,6 +850,7 @@ void SynthFormantEngine::fade_out_note() {
 	// raised cosine that starts at 1 with no slope.
 	const int length = CLAMP((int)(STEAL_FADE_SECONDS * sample_rate), 1, (int)FADE_CAPACITY);
 	level_step = voiced_step = noise_step = norm_step = 0.0f;
+	mouth_step = hiss_step = 0.0f;
 	for (int i = 0; i < singers; i++) {
 		voices[i].increment_step = voices[i].gain_step = 0.0f;
 	}
