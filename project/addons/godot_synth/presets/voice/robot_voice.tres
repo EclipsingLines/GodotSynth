@@ -16,6 +16,16 @@ mod_type = 2
 
 [sub_resource type="ModulatedParameter" id="ModulatedParameter_2bpsn"]
 
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_4fieq"]
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_s77sc"]
+base_value = 0.5
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_xek3f"]
+base_value = 1.0
+
+[sub_resource type="ModulatedParameter" id="ModulatedParameter_chtey"]
+
 [sub_resource type="ModulatedParameter" id="ModulatedParameter_klccb"]
 mod_min = -48.0
 mod_max = 48.0
@@ -48,11 +58,19 @@ tension_modulation = SubResource("ModulatedParameter_ygwy2")
 breath_modulation = SubResource("ModulatedParameter_gmtql")
 growl_modulation = SubResource("ModulatedParameter_2bpsn")
 vibrato_modulation = SubResource("ModulatedParameter_61yop")
+mouth_modulation = SubResource("ModulatedParameter_xek3f")
+nasal_modulation = SubResource("ModulatedParameter_chtey")
+hiss_modulation = SubResource("ModulatedParameter_4fieq")
+hiss_tone_modulation = SubResource("ModulatedParameter_s77sc")
 headroom_db = 6.7
 parameters = {
 "amplitude": SubResource("ModulatedParameter_mrx75"),
 "breath": SubResource("ModulatedParameter_gmtql"),
 "growl": SubResource("ModulatedParameter_2bpsn"),
+"hiss": SubResource("ModulatedParameter_4fieq"),
+"hiss_tone": SubResource("ModulatedParameter_s77sc"),
+"mouth": SubResource("ModulatedParameter_xek3f"),
+"nasal": SubResource("ModulatedParameter_chtey"),
 "pitch": SubResource("ModulatedParameter_klccb"),
 "size": SubResource("ModulatedParameter_q08je"),
 "tension": SubResource("ModulatedParameter_ygwy2"),
