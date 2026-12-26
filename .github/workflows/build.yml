@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        identifier: [linux, windows, macos, ios, android-arm32, android-arm64, web-nothreads]
+        identifier: [linux, linux-arm64, windows, windows-arm64, macos, ios, android-arm32, android-arm64, android-x86_64, web-nothreads, web-threads]
         target: [debug, release]
         include:
           - identifier: linux
@@ -27,13 +27,27 @@ jobs:
             name: 🐧 Linux
             runner: ubuntu-22.04
             flags: arch=x86_64
-            
+
+          # Raspberry Pi and other ARM Linux machines, on a native ARM runner.
+          - identifier: linux-arm64
+            platform: linux
+            name: 🐧 Linux Arm64
+            runner: ubuntu-22.04-arm
+            flags: arch=arm64
+
           - identifier: windows
             platform: windows
             name: 🪟 Windows
             # Native MSVC build, like godot-cpp-template. SCons finds MSVC on its own.
             runner: windows-latest
             flags: arch=x86_64
+
+          # Cross-built with MSVC's ARM64 tools.
+          - identifier: windows-arm64
+            platform: windows
+            name: 🪟 Windows Arm64
+            runner: windows-latest
+            flags: arch=arm64
 
           - identifier: macos
             platform: macos
@@ -59,11 +73,25 @@ jobs:
             runner: ubuntu-22.04
             flags: arch=arm64
 
+          # The Android emulator on a PC.
+          - identifier: android-x86_64
+            platform: android
+            name: 🤖 Android x86_64
+            runner: ubuntu-22.04
+            flags: arch=x86_64
+
           - identifier: web-nothreads
             platform: web
             name: 🌐 Web No-threads
             runner: ubuntu-22.04
             flags: threads=no
+
+          # For web exports with "Thread Support" on.
+          - identifier: web-threads
+            platform: web
+            name: 🌐 Web Threads
+            runner: ubuntu-22.04
+            flags: threads=yes
     steps:
       - name: Checkout Godot Synth
         uses: actions/checkout@v4
@@ -135,7 +163,7 @@ jobs:
               echo "::error file=$lib::Library does not contain synth_library_init (#20)."
               status=1
             fi
-            if command -v nm >/dev/null && file "$lib" | grep -q 'ELF.*x86-64'; then
+            if command -v nm >/dev/null && file "$lib" | grep -qE 'ELF.*(x86-64|ARM aarch64)'; then
               nm -D --defined-only "$lib" | grep -w synth_library_init || { echo "::error file=$lib::synth_library_init is not an exported dynamic symbol"; status=1; }
             fi
           done <<EOF

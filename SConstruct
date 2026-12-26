@@ -103,11 +103,16 @@ elif env["platform"] == "macos" or env["platform"] == "ios":
     )
 else:  # Linux, Android, etc.
     target_type = "debug" if env["target"] == "template_debug" else "release"
+    arch_name = env["arch"]
+    # A web export with Thread Support needs its own library. The one without
+    # threads keeps the name it has always had.
+    if env["platform"] == "web" and env["threads"]:
+        arch_name += ".threads"
     file = "lib{}.{}.{}.{}{}".format(
         libname,
         env["platform"],
         target_type,  # Using our simplified target_type variable
-        env["arch"],
+        arch_name,
         env["SHLIBSUFFIX"]
     )
 

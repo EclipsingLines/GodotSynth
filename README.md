@@ -11,6 +11,25 @@ A powerful and flexible synthesizer engine for Godot 4, providing virtual analog
 
 - **Godot 4.7 or later.** Earlier Godot versions are not supported (v0.95 and older targeted Godot 4.4).
 
+## Platforms
+
+A release holds a debug and a release library for each of these. "Built only" means that CI compiles it, but nobody has run it: please report how it goes.
+
+| Platform | Architectures | How it is checked |
+|---|---|---|
+| Windows | x86_64 | test suite in CI |
+| Windows on ARM | arm64 | built only |
+| Linux | x86_64 | test suite and an exported game in CI |
+| Linux on ARM (Raspberry Pi with a 64-bit system) | arm64 | built only |
+| macOS | universal (Intel and Apple silicon) | built only |
+| iOS | universal | built only |
+| Android | arm64, arm32 | built only |
+| Android emulator on a PC | x86_64 | built only |
+| Web, "Thread Support" off | wasm32 | run by hand in Chromium |
+| Web, "Thread Support" on | wasm32 | run by hand in Chromium |
+
+A web export needs **Extensions Support** turned on in its export preset. **Thread Support** can be on or off; with it on, the web server has to send the headers for cross-origin isolation (`Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`). See Godot's [Exporting for the Web](https://docs.godotengine.org/en/stable/tutorials/export/exporting_for_web.html).
+
 ## Installation
 
 Download [latest zip](https://github.com/EclipsingLines/GodotSynth/releases) or directly from the [asset library](https://godotengine.org/asset-library/asset/3839).

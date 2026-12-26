@@ -10,9 +10,13 @@ compatibility_minimum = "4.7"
 
 windows.debug.x86_64 = "res://addons/godot_synth/bin/libgodot_synth.windows.debug.x86_64.dll"
 windows.release.x86_64 = "res://addons/godot_synth/bin/libgodot_synth.windows.release.x86_64.dll"
+windows.debug.arm64 = "res://addons/godot_synth/bin/libgodot_synth.windows.debug.arm64.dll"
+windows.release.arm64 = "res://addons/godot_synth/bin/libgodot_synth.windows.release.arm64.dll"
 
 linux.debug.x86_64 = "res://addons/godot_synth/bin/libgodot_synth.linux.debug.x86_64.so"
 linux.release.x86_64 = "res://addons/godot_synth/bin/libgodot_synth.linux.release.x86_64.so"
+linux.debug.arm64 = "res://addons/godot_synth/bin/libgodot_synth.linux.debug.arm64.so"
+linux.release.arm64 = "res://addons/godot_synth/bin/libgodot_synth.linux.release.arm64.so"
 
 ; arch=universal; SConstruct installs into bin/macos.framework/ and bin/ios.framework/.
 macos.debug = "res://addons/godot_synth/bin/macos.framework/libgodot_synth.macos.debug"
@@ -25,11 +29,16 @@ android.debug.arm32 = "res://addons/godot_synth/bin/libgodot_synth.android.debug
 android.release.arm32 = "res://addons/godot_synth/bin/libgodot_synth.android.release.arm32.so"
 android.debug.arm64 = "res://addons/godot_synth/bin/libgodot_synth.android.debug.arm64.so"
 android.release.arm64 = "res://addons/godot_synth/bin/libgodot_synth.android.release.arm64.so"
+; The Android emulator on a PC.
+android.debug.x86_64 = "res://addons/godot_synth/bin/libgodot_synth.android.debug.x86_64.so"
+android.release.x86_64 = "res://addons/godot_synth/bin/libgodot_synth.android.release.x86_64.so"
 
-; Only the no-threads web build (threads=no) is built, so a web export must have
-; "Thread Support" disabled. SConstruct drops godot-cpp's ".nothreads" suffix.
+; The export preset's "Thread Support" picks "threads" or "nothreads". SConstruct
+; names the threaded files ".threads"; the others have no suffix.
 web.debug.wasm32.nothreads = "res://addons/godot_synth/bin/libgodot_synth.web.debug.wasm32.wasm"
 web.release.wasm32.nothreads = "res://addons/godot_synth/bin/libgodot_synth.web.release.wasm32.wasm"
+web.debug.wasm32.threads = "res://addons/godot_synth/bin/libgodot_synth.web.debug.wasm32.threads.wasm"
+web.release.wasm32.threads = "res://addons/godot_synth/bin/libgodot_synth.web.release.wasm32.threads.wasm"
 
 [icons]
 

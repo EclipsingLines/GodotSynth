@@ -32,7 +32,9 @@ runs:
       if: inputs.platform == 'web'
       uses: mymindstorm/setup-emsdk@v14
       with:
-        version: 3.1.64
+        # The version Godot 4.7's web templates are built with
+        # (godotengine/build-containers, branch 4.7). A side module has to match.
+        version: 4.0.20
         no-cache: true
 
     - name: Verify Emscripten setup
