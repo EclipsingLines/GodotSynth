@@ -313,6 +313,10 @@ const UNHEARD: Dictionary = {
 			"KeyboardTrackingModSource/stiffness"],
 	"ResonatorSynthConfiguration modal": ["LFO/release", "SynthCurveModSource/release",
 			"SynthRandomModSource/release", "NoteDurationModSource/damping"],
+	# The hiss is silent until "hiss" is up, so its colour is not heard alone; and
+	# these three sources move it little on a note this short.
+	"SynthFormantConfiguration": ["*/hiss_tone", "KeyboardTrackingModSource/hiss",
+			"NoteDurationModSource/hiss", "SynthLevelModSource/hiss"],
 	# The kick has no snap, and a hit is over before a slow ramp has moved.
 	"SynthDrumConfiguration": ["*/snap", "KeyboardTrackingModSource/drive",
 			"NoteDurationModSource/tone", "NoteDurationModSource/fx0.resonance"],

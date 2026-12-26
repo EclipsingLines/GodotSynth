@@ -619,8 +619,14 @@ A kit holds up to 32 pieces. Several may share a key, and then play together, su
 | `breath` | 0..1 | Air. At 1 it is a whisper, and the vowel stays clear. |
 | `growl` | 0..1 | Roughness: every other period weaker and longer, none alike. |
 | `vibrato` | 0..2 semitones | About 5.5 Hz, coming in after 0.3 s. Default 0.15. |
+| `mouth` | 0..1 | How open the mouth is. Default 1, the vowel as it is. Towards 0 the first formant falls and the sound gets darker and quieter; closed lips leave a murmur 20 dB down ("b", "w"). |
+| `nasal` | 0..1 | The nose. Default 0. With the mouth closed it is a hum ("m", "n"), on an open vowel a nasal twang. |
+| `hiss` | 0..1 | Noise at the teeth, past the throat. Default 0. At 1 an "s" or "sh" is as loud as full breath, "f" about half. The voice goes on under it, so with an open mouth it is a "z". |
+| `hiss_tone` | 0..1 | The colour of the hiss: 0 flat ("f", "h"), 0.5 "sh", 1 "s". A smaller `size` raises it a little. |
 | `pitch` | semitones | Added to the note. |
 | `amplitude` | 0..1 | The envelope: a new sound has an `ADSR` on `amplitude_modulation`. |
+
+`mouth`, `nasal` and `hiss` are what consonants are made of: a jump is followed in about 12 ms, fast enough for a "b" and without a click. A closed mouth is quieter and stays so.
 
 A note above the first formant of its vowel takes the formant up with it, as a soprano opens the mouth: vowels are less distinct up there, and the level stays even. A jump of `vowel` or `size` is reached within a few hundredths of a second.
 
@@ -657,6 +663,57 @@ func roar_once() -> void:
 ```
 
 To have it come from a place in the world, see [positional sound](positional-audio.html).
+
+### A talking creature
+
+[Babbling characters](babble-voices.html) with the tone `THROAT` speak with this engine: dialogue becomes gibberish with hums, hisses, lip pops and glides. Put this on any `Node`.
+
+```gdscript
+extends Node
+
+var voice := BabbleVoice.new()
+
+func _ready() -> void:
+	var toad := BabbleCharacter.new()
+	toad.tone = BabbleCharacter.Tone.THROAT
+	toad.base_pitch = 43.0
+	toad.speed = 5.0
+	toad.size = 1.7
+	toad.growl = 0.35
+	voice.character = toad
+	add_child(voice)
+	voice.say("Mmm, who woke me? Shoo, baby bats!")
+```
+
+To move a mouth yourself, ramp the parameters of a held note. This one says "ma-sa":
+
+```gdscript
+extends Node
+
+var player := AudioSynthPlayer.new()
+
+func _ready() -> void:
+	var sound := SynthFormantConfiguration.new()
+	sound.mouth = 0.0 # Lips closed,
+	sound.nasal = 1.0 # humming through the nose.
+	player.configuration = sound
+	add_child(player)
+	var rate := int(AudioServer.get_mix_rate())
+	var on: int = player.get_mixed_frames() + rate / 10
+	player.schedule_note(48, 0.8, on, on + rate)
+	# "a": the lips open and the nose closes.
+	player.schedule_parameter("mouth", 1.0, on + rate / 6)
+	player.schedule_parameter("nasal", 0.0, on + rate / 6)
+	# "s": teeth almost shut.
+	player.schedule_parameter("mouth", 0.0, on + rate / 2)
+	player.schedule_parameter("hiss_tone", 1.0, on + rate / 2)
+	player.schedule_parameter("hiss", 0.8, on + rate / 2)
+	# "a" again.
+	player.schedule_parameter("mouth", 1.0, on + rate * 2 / 3)
+	player.schedule_parameter("hiss", 0.0, on + rate * 2 / 3)
+```
+
+`schedule_parameter()` reaches every sounding note of the player. To shape one note of several, put a `SynthExpressionModSource` on the parameter and use [`schedule_note_expression()`](modulation.html#shaping-one-note-while-it-sounds) (slots 1 to 3; slot 0 is the articulation, which a voice keeps from note to note).
 
 ### A choir in a cue
 
