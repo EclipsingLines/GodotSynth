@@ -9,7 +9,7 @@ extends Resource
 ## [SynthDrumConfiguration] and a [SynthFormantConfiguration], and for other configurations that have no voice
 ## effects. A random modulation source, an [LFO] with the noise wave, never
 ## repeats on any configuration. A [SynthRandomModSource] can: on virtual analog,
-## drums and formant sounds its [code]seed[/code] 0 follows the shot's seed. Other
+## resonator, drum and formant sounds its [code]seed[/code] 0 follows the shot's seed. Other
 ## configurations take no seed from a shot, so give the source a [code]seed[/code]
 ## of 1 or more there; it is then the same in every shot.
 ## A [code]master_effect_chain[/code] is shared by all shots and keeps what it

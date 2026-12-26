@@ -76,6 +76,26 @@ private:
 	// it, so not on every block: a ramp cuts blocks to 16 frames.
 	float tail_seconds = 0.0f;
 
+	// Note variation (synth_voice_variation.cpp). What this note has drawn, and
+	// for which context and note_on().
+	const SynthNoteContext *drawn_context = nullptr;
+	uint32_t drawn_restarts = 0;
+	float own_pitch = 0.0f; // Semitones
+	float own_tone = 1.0f; // Factor on the cutoff
+	float own_level = 1.0f; // Gain
+	// The gain of a voice without effects (one with effects has it on their
+	// input), on its way to gain_goal over gain_steps samples.
+	float gain = 1.0f;
+	float gain_goal = 1.0f;
+	float gain_step = 0.0f;
+	int gain_steps = 0;
+	bool heard = false; // The voice sounds: a new gain is not taken at once
+	bool layered = false; // The engine is a layered sound's or a kit's
+	static constexpr double GAIN_GLIDE_SECONDS = 0.003;
+
+	void roll_variation(const SynthNoteContext &p_note);
+	void aim_level(float p_gain);
+	void apply_gain(float *out, float *right, int frames);
 	void follow_tail(float *out, float *right, int frames);
 	void leave();
 
@@ -211,6 +231,8 @@ public:
 	// Audio thread, a layer's voice: as start(), but the engine has had its
 	// note_start() already and keeps what it was given since.
 	void resume(const Ref<SynthNoteContext> &p_context) {
+		heard = active;
+		drawn_context = nullptr;
 		context = p_context;
 		rung_frames = -1;
 		active = true;
@@ -235,6 +257,16 @@ public:
 		active = false;
 		rung_frames = -1;
 		level = 0.0f;
+		drawn_context = nullptr;
+		own_pitch = 0.0f;
+		own_tone = 1.0f;
+		own_level = 1.0f;
+		if (engine.is_valid() && engine->has_effects()) {
+			engine->get_effect_chain_ptr()->set_input_gain(1.0f, 0);
+		}
+		gain = gain_goal = 1.0f;
+		gain_steps = 0;
+		heard = false;
 		if (context.is_valid()) {
 			context->drop();
 			context.unref();
@@ -242,6 +274,13 @@ public:
 	}
 
 	PackedFloat32Array process_block(int buffer_size, double p_time);
+
+	// Audio thread: draws the note's variation if its note_on() has happened and
+	// this has not been done, and gives the engine and the context its pitch and
+	// tone. render() calls it; earlier only for who needs the pitch before that.
+	void draw_variation();
+	// Audio thread: for who renders the engine past the voice.
+	float get_variation_gain() const { return gain; }
 
 	// Audio thread: checks a block render() just produced, before it is mixed.
 	// NaN, inf and runaway samples (OutputStage::silence_bad) are silenced and

@@ -51,7 +51,16 @@ private:
 	std::vector<float> tail_right;
 	int tail_at = 0;
 	int tail_end = 0;
-	void update_input_altered() { input_altered = capturing || input_fade != 0 || tail_at < tail_end; }
+	// A voice chain, audio thread: the note's level (vary_volume), on its way to
+	// input_goal over input_steps samples. On the input only, so that what rings
+	// from earlier notes keeps its level.
+	float input_gain = 1.0f;
+	float input_goal = 1.0f;
+	float input_step = 0.0f;
+	int input_steps = 0;
+	void update_input_altered() {
+		input_altered = capturing || input_fade != 0 || tail_at < tail_end || input_gain != 1.0f || input_steps > 0;
+	}
 	float next_input_gain() {
 		if (input_left <= 0) {
 			return 0.0f;
@@ -60,6 +69,14 @@ private:
 	}
 	// One frame on its way in: false when it is not to go through the effects.
 	bool alter_input(float &r_left, float &r_right) {
+		if (input_steps > 0) {
+			input_gain = --input_steps == 0 ? input_goal : input_gain + input_step;
+			if (input_steps == 0) {
+				update_input_altered();
+			}
+		}
+		r_left *= input_gain;
+		r_right *= input_gain;
 		if (input_fade != 0) {
 			const float gain = next_input_gain();
 			r_left *= gain;
@@ -137,6 +154,18 @@ public:
 	// lets it through again.
 	void fade_input_out(int p_samples) {
 		input_fade = input_left = p_samples > 0 ? p_samples : 1;
+		update_input_altered();
+	}
+	// Audio thread: the input is scaled by p_gain, reached over p_samples (0: at once).
+	void set_input_gain(float p_gain, int p_samples) {
+		input_goal = p_gain;
+		if (p_samples > 0 && p_gain != input_gain) {
+			input_steps = p_samples;
+			input_step = (p_gain - input_gain) / (float)p_samples;
+		} else {
+			input_gain = p_gain;
+			input_steps = 0;
+		}
 		update_input_altered();
 	}
 	void open_input() {

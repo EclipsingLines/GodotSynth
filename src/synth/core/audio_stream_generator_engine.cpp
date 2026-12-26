@@ -138,6 +138,11 @@ void AudioStreamGeneratorEngine::note_start() {
 
 void AudioStreamGeneratorEngine::refresh_note_start_params(const Dictionary &p_parameters) {
 	note_start_params.clear();
+	seed_parameter = nullptr;
+	if (p_parameters.has("seed")) {
+		const Ref<ModulatedParameter> seed = p_parameters["seed"];
+		seed_parameter = seed.ptr();
+	}
 	const Array values = p_parameters.values();
 	for (int i = 0; i < values.size(); i++) {
 		Ref<ModulatedParameter> param = values[i];

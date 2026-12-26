@@ -811,6 +811,7 @@ Ref<AudioStreamGeneratorEngine> VAOscillatorEngine::duplicate() const {
 	new_engine->set_top_waveform(top_waveform);
 	new_engine->set_mod_update_rate(mod_update_rate);
 	new_engine->set_reset_phase_on_note(get_reset_phase_on_note());
+	new_engine->copy_note_variation(*this);
 
 	// Copy sample rate
 	new_engine->set_sample_rate(get_sample_rate());

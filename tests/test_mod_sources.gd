@@ -479,8 +479,8 @@ func test_sfx_recipes() -> void:
 			var repeats := recipe.render(5) == recipe.render(5)
 			var label := "%s, source seed %d" % ["resonator" if resonator else "virtual analog", seed_value]
 			check("sfx %s: a shot repeats" % label, repeats)
-			check("sfx %s: shots vary only where the text says" % label, varies == (not resonator and seed_value == 0))
-			check("sfx %s: get_problems" % label, told == (resonator and seed_value == 0), str(recipe.get_problems()))
+			check("sfx %s: shots vary only where the text says" % label, varies == (seed_value == 0))
+			check("sfx %s: get_problems" % label, not told, str(recipe.get_problems()))
 
 # --- Shared use, master effects, endings, fields, bad values, files ---------------
 

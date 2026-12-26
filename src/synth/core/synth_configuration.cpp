@@ -43,6 +43,18 @@ void SynthConfiguration::_bind_methods() {
 	// Ends the group.
 	ADD_GROUP("", "");
 
+	ADD_GROUP("Note Variation", "vary_");
+	ClassDB::bind_method(D_METHOD("set_vary_pitch", "cents"), &SynthConfiguration::set_vary_pitch);
+	ClassDB::bind_method(D_METHOD("get_vary_pitch"), &SynthConfiguration::get_vary_pitch);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "vary_pitch", PROPERTY_HINT_RANGE, "0,100,0.1,or_greater,suffix:cents"), "set_vary_pitch", "get_vary_pitch");
+	ClassDB::bind_method(D_METHOD("set_vary_volume", "db"), &SynthConfiguration::set_vary_volume);
+	ClassDB::bind_method(D_METHOD("get_vary_volume"), &SynthConfiguration::get_vary_volume);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "vary_volume", PROPERTY_HINT_RANGE, "0,12,0.1,suffix:dB"), "set_vary_volume", "get_vary_volume");
+	ClassDB::bind_method(D_METHOD("set_vary_tone", "octaves"), &SynthConfiguration::set_vary_tone);
+	ClassDB::bind_method(D_METHOD("get_vary_tone"), &SynthConfiguration::get_vary_tone);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "vary_tone", PROPERTY_HINT_RANGE, "0,2,0.01,suffix:oct"), "set_vary_tone", "get_vary_tone");
+	ADD_GROUP("", "");
+
 	ClassDB::bind_method(D_METHOD("set_master_effect_chain", "chain"), &SynthConfiguration::set_master_effect_chain);
 	ClassDB::bind_method(D_METHOD("get_master_effect_chain"), &SynthConfiguration::get_master_effect_chain);
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "master_effect_chain", PROPERTY_HINT_RESOURCE_TYPE, "EffectChain"), "set_master_effect_chain", "get_master_effect_chain");
@@ -180,6 +192,24 @@ void SynthConfiguration::set_reset_phase_on_note(bool p_enabled) {
 
 bool SynthConfiguration::get_reset_phase_on_note() const {
 	return reset_phase_on_note;
+}
+
+void SynthConfiguration::set_vary_pitch(float p_cents) {
+	ERR_FAIL_COND_MSG(!Math::is_finite(p_cents), "SynthConfiguration: vary_pitch must be finite.");
+	vary_pitch = CLAMP(p_cents, 0.0f, MAX_VARY_PITCH);
+	emit_changed();
+}
+
+void SynthConfiguration::set_vary_volume(float p_db) {
+	ERR_FAIL_COND_MSG(!Math::is_finite(p_db), "SynthConfiguration: vary_volume must be finite.");
+	vary_volume = CLAMP(p_db, 0.0f, MAX_VARY_VOLUME);
+	emit_changed();
+}
+
+void SynthConfiguration::set_vary_tone(float p_octaves) {
+	ERR_FAIL_COND_MSG(!Math::is_finite(p_octaves), "SynthConfiguration: vary_tone must be finite.");
+	vary_tone = CLAMP(p_octaves, 0.0f, MAX_VARY_TONE);
+	emit_changed();
 }
 
 void SynthConfiguration::set_voice_mode(VoiceMode p_mode) {

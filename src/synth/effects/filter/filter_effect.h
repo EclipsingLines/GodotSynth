@@ -44,7 +44,10 @@ protected:
 	// Audio thread: the cutoff in Hz for this note: the parameter's value moved
 	// with the pitch by key_tracking. Every filter with a cutoff reads it here.
 	float read_cutoff(const ModulatedParameter *p_param, const Ref<SynthNoteContext> &p_context) {
-		const float cutoff = p_param->get_value(p_context);
+		float cutoff = p_param->get_value(p_context);
+		if (p_context.is_valid()) {
+			cutoff *= p_context->tone_factor; // vary_tone
+		}
 		if (key_tracking == 0.0f) {
 			return cutoff;
 		}

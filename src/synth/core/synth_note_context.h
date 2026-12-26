@@ -371,6 +371,15 @@ public:
 	}
 	// The "seed" control a note was sent with, 0 for none. Set by the engine.
 	uint32_t note_seed = 0;
+	// Note variation, set by the voice before each block: semitones the note is
+	// off by, and the factor on the voice filters' cutoff. outer_*: those of the
+	// layered sound this note is a layer of (follow()).
+	float pitch_variation = 0.0f;
+	float tone_factor = 1.0f;
+	float outer_pitch_variation = 0.0f;
+	float outer_tone_factor = 1.0f;
+	float level_factor = 1.0f; // vary_volume, for the layers to take on
+	float outer_level_factor = 1.0f;
 	// The engine plays on after the release, however long: the release limit
 	// does not apply. Set by the engine (a sample's one-shot).
 	bool rings_on = false;
