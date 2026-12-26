@@ -71,6 +71,7 @@ On Linux, MIDI needs an ALSA sound device (`/dev/snd`).
 - **Polyphonic Playback**: Support for multiple simultaneous voices
 - **Preset System**: Create and save your own sound presets
 - **Sounds dock**: search every sound of the project, hear it with a click, drag it onto a player or make your own copy. See [The Sounds dock](docs/presets.md#the-sounds-dock)
+- **Record into a cue**: play on a MIDI or computer keyboard in the Cue dock and get the pattern line, on the grid. See [Record from a keyboard](docs/midi.md#record-from-a-keyboard)
 - **MIDI**: play a synth from a MIDI keyboard, and export what a cue played as a MIDI file for a DAW. See [MIDI](docs/midi.md)
 - **Live editing**: change a saved sound in the inspector, or save a `.cue`, and hear it in the game that is running, without the music stopping. See [Editing while the game runs](docs/adaptive-music.md#editing-while-the-game-runs)
 - **Positional Audio**: hear a synth, or one instrument of the music, through an `AudioStreamPlayer2D` or `3D`: an engine hum on a car, a radio in a room. See [Positional Audio](docs/positional-audio.md)
