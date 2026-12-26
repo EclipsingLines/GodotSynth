@@ -22,6 +22,7 @@ The Godot Synth Engine features a powerful modulation system that allows you to 
 - **Level**: the loudness of the synth's own sound (see [Following the level](#following-the-level))
 - **Macro**: a value the game sets by name, shared by all notes and the master effects (see [Macros](#macros))
 - **Articulation**: Freely assignable parameter. Articulation 0 to 1 maps to `min_value` to `max_value`, or with `bipolar` 0, 0.5 and 1 give `min_value`, 0 and `max_value`, as for velocity. Values outside 0 to 1 are extrapolated.
+- **Expression**: a value each note is given [while it sounds](#shaping-one-note-while-it-sounds), with the same mapping (`SynthExpressionModSource`)
 
 ## Modulation Types
 
@@ -84,7 +85,7 @@ func _ready() -> void:
 
 What the section leaves out:
 
-- The master chain plays no notes, so envelopes, velocity, key tracking, note time and articulation are not offered there.
+- The master chain plays no notes, so envelopes, velocity, key tracking, note time, articulation and expression are not offered there.
 - Settings that would do nothing are not offered: the gain of a low, high or band pass filter, the settings the resonator's other mode uses, grain settings of a sample that is not granular, and, for sources that change under a note, settings read when it starts. Some settings of a drum are not used by every model.
 - **Macro** is offered once the sound has a `SynthMacro` in `macros`. It moves nothing while the macro is 0.
 - The volume and pan of layers and drum kit pieces take no source. A layered sound or a kit lists the sounds inside with their number of modulations; click one to open it.
@@ -111,7 +112,7 @@ What the section leaves out:
 | `LFO` | `rate` (Hz), `amplitude`, `phase_offset`, `pulse_width` | At once. A new rate keeps the wave where it is. The others move the wave's value at once, so use a ramp to glide. |
 | Note duration | `attack_time`, `max_time` (seconds), `min_value`, `max_value` | The times at the next note, the values at once. Not the times on the master chain, which starts no notes. |
 | Keyboard tracking | `note_range`, `min_value`, `max_value` | At once |
-| Velocity, articulation | `min_value`, `max_value` | At once |
+| Velocity, articulation, expression | `min_value`, `max_value` | At once |
 | Curve | `duration` (seconds) | At once. The curve keeps its place and runs on at the new speed. |
 | Steps | `rate` (steps per second), `glide` (0 to 1) | At once. A new rate keeps the sequence where it is. |
 | Random | `rate` (values per second), `min_value`, `max_value` | At once. A new rate keeps its place. Rate 0 holds the value it is at. |
@@ -446,6 +447,67 @@ func _ready() -> void:
 ```
 
 A `SynthTransport` of your own tells its players the tempo too, with `beats_per_cycle` beats to a cycle (4 by default, 0 to leave their tempo alone). A tempo outside 1 to 1000 BPM is not passed on, and a stopped player is not started for it.
+
+## Shaping One Note While It Sounds
+
+`set_parameter()` and its scheduled forms reach every voice of a player. To move **one** note while the others go on, send it to the note:
+
+- **Pitch bend**, in semitones (0 by default, held within -48 to 48).
+- **Four expression values.** Slot 0 is the [articulation](#modulation-sources) (1 by default). Slots 1 to 3 are free and 0 by default. A `SynthExpressionModSource` on any parameter reads one of them (`slot`, with `min_value`, `max_value` and `bipolar` as for velocity). With `bipolar` it is a value of 0.5 that gives 0, so a slot at its start gives `min_value`.
+
+```gdscript
+# Two held notes. Only the upper one slides up and opens.
+var opening := SynthExpressionModSource.new()
+opening.slot = 1
+
+var filter := LowPassFilter.new()
+var cutoff := filter.cutoff_parameter
+cutoff.base_value = 500.0
+cutoff.source = opening
+cutoff.mod_amount = 6000.0    # up to 6500 Hz when slot 1 is 1
+var chain := EffectChain.new()
+chain.add_effect(filter)
+
+var sound := VASynthConfiguration.new()
+sound.bottom_waveform = 3     # Saw
+sound.middle_waveform = 3
+sound.top_waveform = 3
+sound.effect_chain = chain
+
+var synth := AudioSynthPlayer.new()
+synth.configuration = sound
+add_child(synth)
+
+var low := synth.get_context()
+var high := synth.get_context()
+low.note_on_deferred(45, 0.6)
+high.note_on_deferred(57, 0.6)
+
+await get_tree().create_timer(1.0).timeout
+high.bend(7.0, 0.5)         # a fifth up, over half a second
+high.express(1, 1.0, 1.5)   # its filter opens over a second and a half
+
+await get_tree().create_timer(3.0).timeout
+low.note_off_deferred()
+high.note_off_deferred()
+```
+
+`bend(semitones, seconds)` and `express(slot, value, seconds)` move from the value there is, in a straight line, also from the middle of an earlier move. They can be called every frame, with a short time such as 0.05, to follow something in the game. On the audio clock the same is `schedule_note_bend(context, semitones, frame, ramp_frames)` and `schedule_note_expression(context, slot, value, frame, ramp_frames)`, on a player and, with the track first, on `SynthOfflineMixer` (`get_last_note()` gives the note that `schedule_note()` made). A ramp that arrives late still ends on its frame.
+
+```gdscript
+var now := synth.get_mixed_frames() + 2048
+var rate := int(AudioServer.get_mix_rate())
+var note := synth.schedule_note(57, 0.8, now, now + rate * 2)
+synth.schedule_note_bend(note, -12.0)                        # starts an octave low
+synth.schedule_note_bend(note, 0.0, now, rate / 4)           # and scoops up
+synth.schedule_note_expression(note, 1, 1.0, now + rate, rate)
+```
+
+- **Which engines.** The bend goes where `pitch_scale` goes: virtual analog (unison and oscillator B too), resonator, formant, sample (in granular playback the grains that start from then on), drum hits and every layer of a layered sound. Effects that follow the pitch (a string resonator, a filter with key tracking) and `KeyboardTrackingModSource` follow it, and a glide starts from the bent pitch.
+- **Whose note.** What is sent stays with that note, through its release. A voice taken for another note does not pass it on. A context used again with `note_on()` or `note_on_deferred()` starts at bend 0 and slots 1 to 3 at 0 and gets nothing sent before that call, also not what is still queued or scheduled, so send after it; the articulation stays, as before. What is sent before a context's first `note_on`, or to a note of `schedule_note()` before it starts, is for that note.
+- **Mono and legato.** Each note keeps its own values, also while another covers it. You hear those of the note that sounds; a new note starts at the defaults, also in legato.
+- **Smoothness.** A ramp moves in steps of at most 16 frames, the same in any block size. A time of 0 is a step, which can click on a level or a filter.
+- **Stopped and paused.** A stopped player takes nothing. A paused one keeps the values for when it goes on.
 
 ## Note Starts
 

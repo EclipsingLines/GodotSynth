@@ -211,6 +211,10 @@ Velocity is hardcoded to amplitude on all patches.
 
 Articulation is a freely assignable parameter that allows controlling any modulated parameter directly from GDScript.
 
+#### Expression
+
+Each note also has a pitch bend and expression values that can be changed while it sounds, each note on its own (`note.bend(7.0, 0.5)`, `note.express(1, 1.0, 1.5)`). See [Shaping One Note While It Sounds](docs/modulation.md#shaping-one-note-while-it-sounds).
+
 #### Keyboard Tracking
 
 Uses the midi note for modulation, useful for filters and other effects.

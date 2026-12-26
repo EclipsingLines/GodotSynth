@@ -203,6 +203,27 @@
 				Queues a note (a MIDI key, fractions allowed, tuned by [member tuning]), whole or not at all, that starts at [param on_frame] and is released at [param off_frame], both counted like [method get_mixed_frames]. Pass -1 as [param off_frame] to hold the note. [param controls] maps parameter names (see [method has_parameter]) to numbers that are set on the voice this note gets, at [param on_frame]. A [code]master.[/code] name sets the master chain, which all notes share, on that frame. A control with a plain parameter name stays on that voice for later notes until it is set again, so send such a control with every note. One that reaches inside a modulation, ends in [code].note[/code] or is [code]pan[/code] lasts for this note only. A frame that has already passed takes effect at the next block. Returns the note's context, or [code]null[/code] on error or when the events do not fit in the queue.
 			</description>
 		</method>
+		<method name="schedule_note_bend">
+			<return type="bool" />
+			<param index="0" name="context" type="SynthNoteContext" />
+			<param index="1" name="semitones" type="float" />
+			<param index="2" name="frame" type="int" default="-1" />
+			<param index="3" name="ramp_frames" type="int" default="0" />
+			<description>
+				Bends the pitch of one note of this player: from [param frame] on (counted like [method get_mixed_frames]; -1 is the next block) the bend moves in a straight line to [param semitones] over [param ramp_frames] frames, from where it is then. 0 frames is a step. It is added to the note, its glide and pitch modulation, and clamped to -48..48. [param context] is from [method get_context] or [method schedule_note]; a note that has not started yet starts with what was sent ahead. NaN and infinity are refused. Returns [code]false[/code] when nothing was queued: a note of another player, a stopped player or a full queue. See also [method SynthNoteContext.bend].
+			</description>
+		</method>
+		<method name="schedule_note_expression">
+			<return type="bool" />
+			<param index="0" name="context" type="SynthNoteContext" />
+			<param index="1" name="slot" type="int" />
+			<param index="2" name="value" type="float" />
+			<param index="3" name="frame" type="int" default="-1" />
+			<param index="4" name="ramp_frames" type="int" default="0" />
+			<description>
+				As [method schedule_note_bend], for one of the note's four expression slots, which [SynthExpressionModSource] reads. Slot 0 is [member SynthNoteContext.articulation] (1 by default); slots 1 to 3 are free and 0 by default. Any finite [param value] up to 1e9 either way is accepted.
+			</description>
+		</method>
 		<method name="schedule_parameter">
 			<return type="void" />
 			<param index="0" name="name" type="String" />

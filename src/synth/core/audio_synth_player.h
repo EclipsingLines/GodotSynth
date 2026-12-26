@@ -160,6 +160,7 @@ private:
 	// Queues one SET_PARAMETER or RAMP_PARAMETER for p_name; does nothing for an unknown name.
 	void queue_parameter(int p_type, const String &p_name, float p_value, int64_t p_frame, int64_t p_ramp_frames, const char *p_what);
 	bool queue_context_event(const Ref<SynthNoteContext> &p_context, int p_type, float p_note, float p_velocity);
+	bool queue_note_expression(const Ref<SynthNoteContext> &p_context, int p_lane, float p_value, int64_t p_frame, int64_t p_ramp_frames, const char *p_what);
 
 protected:
 	static void _bind_methods();
@@ -284,6 +285,12 @@ public:
 
 	void play_note_on_context(const Ref<SynthNoteContext> &p_context, float p_note, float p_velocity);
 	void play_note_off_context(const Ref<SynthNoteContext> &p_context);
+	// Sends expression slot p_slot, or the pitch bend, of one note of this player
+	// to a value over p_ramp_frames frames from p_frame on (-1: the next block).
+	// False when nothing was queued.
+	bool schedule_note_expression(const Ref<SynthNoteContext> &p_context, int p_slot, float p_value, int64_t p_frame = -1, int64_t p_ramp_frames = 0);
+	bool schedule_note_bend(const Ref<SynthNoteContext> &p_context, float p_semitones, int64_t p_frame = -1, int64_t p_ramp_frames = 0);
+	double get_synth_sample_rate() const { return sample_rate; }
 	void stop_all_notes();
 	// Releases every voice at p_frame (-1: now), also with a host, where
 	// get_stream_playback() is not the synth's own. False when the queue is full.

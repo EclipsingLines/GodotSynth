@@ -241,6 +241,10 @@ func test_source_range() -> void:
 	var lfo := LFO.new()
 	lfo.amplitude = 0.5
 	check("LFO range follows its amplitude", Math.source_range(lfo) == Vector2(-0.5, 0.5), str(Math.source_range(lfo)))
+	var expression := SynthExpressionModSource.new()
+	expression.min_value = -1.0
+	expression.max_value = 3.0
+	check("expression range follows its limits", Math.source_range(expression) == Vector2(-1.0, 3.0), str(Math.source_range(expression)))
 	check("ADSR range", Math.source_range(ADSR.new()) == Vector2(0.0, 1.0), str(Math.source_range(ADSR.new())))
 
 # The inspectors use the stock editors, so the class hint is what they offer.

@@ -75,6 +75,10 @@ for note in [60, 64, 67]:
 
 The difference is that `note_on` changes the context immediately on the main thread, while the queued methods apply the change on the audio thread at a block boundary. Prefer the queued methods when you also send note-offs in the same frame, or when the notes must start together.
 
+## Shaping one of them
+
+Each context can be bent and given values of its own while the others go on: see [Shaping One Note While It Sounds](modulation.md#shaping-one-note-while-it-sounds).
+
 ## Older workarounds
 
 On v0.95 and earlier, the only way to play several notes in the same frame was to spread them over frames, either with `call_deferred("play_note", 60)` or with `await get_tree().create_timer(0.0).timeout` between notes. These still work but are no longer needed.

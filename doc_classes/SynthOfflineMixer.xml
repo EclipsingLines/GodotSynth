@@ -31,6 +31,12 @@
 				The longest silence, in seconds, that the tracks' delays and other effects can leave before the next echo, at the tempo and settings they have now. A render that waits for the sound to die has to wait longer than this.
 			</description>
 		</method>
+		<method name="get_last_note" qualifiers="const">
+			<return type="SynthNoteContext" />
+			<description>
+				The note the last successful [method schedule_note] made, for [method schedule_note_bend] and [method schedule_note_expression].
+			</description>
+		</method>
 		<method name="get_late_event_count" qualifiers="const">
 			<return type="int" />
 			<description>
@@ -119,6 +125,29 @@
 			<param index="5" name="controls" type="Dictionary" default="{}" />
 			<description>
 				Schedules a note on [param track] from [param on_frame] to [param off_frame] (-1 holds it). [param controls] works as in [method AudioSynthPlayer.schedule_note]. The voice is chosen when the note starts, by the same rules as in [AudioSynthPlayer], so the same schedule plays on the same voices live and offline. NaN and infinity are refused. Returns [code]false[/code] on invalid arguments.
+			</description>
+		</method>
+		<method name="schedule_note_bend">
+			<return type="bool" />
+			<param index="0" name="track" type="int" />
+			<param index="1" name="context" type="SynthNoteContext" />
+			<param index="2" name="semitones" type="float" />
+			<param index="3" name="frame" type="int" />
+			<param index="4" name="ramp_frames" type="int" default="0" />
+			<description>
+				As [method AudioSynthPlayer.schedule_note_bend], for a note of [param track]; a note of another track or mixer is refused. [param frame] must be 0 or more.
+			</description>
+		</method>
+		<method name="schedule_note_expression">
+			<return type="bool" />
+			<param index="0" name="track" type="int" />
+			<param index="1" name="context" type="SynthNoteContext" />
+			<param index="2" name="slot" type="int" />
+			<param index="3" name="value" type="float" />
+			<param index="4" name="frame" type="int" />
+			<param index="5" name="ramp_frames" type="int" default="0" />
+			<description>
+				As [method AudioSynthPlayer.schedule_note_expression], for a note of [param track]. [param frame] must be 0 or more.
 			</description>
 		</method>
 		<method name="schedule_parameter">
