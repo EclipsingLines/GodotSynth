@@ -290,7 +290,6 @@ void SynthVoice::follow_tail(float *out, float *right, int frames) {
 			}
 		}
 		if (since_end >= limit) {
-			run_on();
 			// Or the next note would start in the middle of the oscillation.
 			engine->reset_realtime();
 			leave();
@@ -300,7 +299,9 @@ void SynthVoice::follow_tail(float *out, float *right, int frames) {
 
 // The effects of a voice that is about to go run on to the next STREAM_STEP-th
 // frame of the stream, unheard: the next note that takes the voice finds them
-// there, in whatever blocks the last one ended.
+// there, in whatever blocks the last one ended. Up to 511 samples of its effects
+// for each voice that leaves, also inside a short block; a block that ends on
+// that frame pays nothing.
 void SynthVoice::run_on() {
 	EffectChain *chain = engine->get_effect_chain_ptr();
 	if (chain == nullptr) {

@@ -182,7 +182,7 @@ public:
 			return;
 		}
 		const double time = engine.is_valid() ? engine->get_next_sample_time(*context.ptr()) : context->get_absolute_time();
-		context->set_beat_clock({ p_tempo, time, p_frame, p_rate });
+		context->set_beat_clock({ p_tempo, time, p_frame, p_rate, true });
 		if (engine.is_valid()) {
 			engine->set_tempo(p_tempo.bpm);
 		}

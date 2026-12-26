@@ -156,14 +156,10 @@ private:
 	void reset_copy_phases();
 
 	void restart_note();
-	// How often a modulated pitch that is held is read, in frames of the stream.
-	static const int PITCH_STEP = SynthNoteContext::STREAM_STEP;
-	// The pitch parameter's value as it was last read.
-	float pitch_mod = 0.0f;
-	bool pitch_unread = true; // Nothing read for this note yet
-
-	// Phase increment of the note's pitch at its current time, with pitch_mod.
+	// Phase increment of the note's pitch at its current time.
 	_NO_INLINE_ float pitch_increment(const Ref<SynthNoteContext> &context, bool use_fast_pitch) const;
+	// The pitch parameter's value, where it has a modulation source.
+	SYNTH_COLD float modulated_pitch(const Ref<SynthNoteContext> &context) const;
 
 	// Phase increment of the current block, for PolyBLEP. A seeded note with a
 	// modulated pitch keeps it from block to block, not finite if that is bad.
@@ -280,6 +276,15 @@ public:
 
 	// Create a duplicate of this engine
 	virtual Ref<AudioStreamGeneratorEngine> duplicate() const override;
+
+private:
+	// See modulated_pitch(). Last, out of the way of what the render loop reads.
+	mutable const SynthNoteContext *pitch_context = nullptr;
+	mutable float pitch_held = 0.0f;
+	mutable float pitch_base = 0.0f;
+	mutable uint32_t pitch_changes = 0;
+	mutable bool pitch_note_on = false;
+	mutable bool pitch_unread = true;
 };
 
 } // namespace godot

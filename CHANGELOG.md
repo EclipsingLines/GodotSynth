@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- With several notes in one synth, a pitch sweep or vibrato (a modulated pitch) now moves as it does on a single note, in steps of 512 samples from the start of the stream. Before, each event of another note added a step of its own. The difference is not one to hear; renders of such music are not bit-identical to earlier ones. A macro, expression or articulation source on the pitch is followed as the sound goes, without steps.
+- Music with several notes in one synth and a modulated pitch (vibrato, a pitch sweep) sounds slightly different from before: the modulation now moves in steps of 512 samples from the start of the stream, where each event of another note used to add a step of its own. A single note is unchanged. Measured on test renders: the level is within 0.9 dB in any 46 ms, the loudest third-octave bands within 0.3 dB (median), and single bands of a drum hit differ by up to 6 dB, about as much as a changed attack. Nobody has compared them by ear. A macro, expression or articulation source on the pitch is now followed as the sound goes. A change of `pitch`, `pitch.amount` or a `pitch.source.*` setting is heard at once, as before.
 - A master effect tail ends on the 512-sample grid, as it did when nothing cut a block.
 
 ### Fixed

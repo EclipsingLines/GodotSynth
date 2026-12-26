@@ -311,6 +311,13 @@ func check_events() -> void:
 		m.schedule_master_effects(t, null, at(0.5), 700)
 		m.schedule_master_effects(t, chain_of([Chorus.new()]), at(0.6), 0)
 	, 1.0)
+	for type: String in ["Chorus", "Flanger", "Phaser"]:
+		same("master fade of a %s that ends in a rest" % type, func(m: SynthOfflineMixer) -> void:
+			var t := m.add_track(va(), 2)
+			m.schedule_note(t, 64.0, 0.5, 553, 1775)
+			m.schedule_note(t, 47.0, 0.5, 18763, 24605)
+			m.schedule_master_effects(t, chain_of([ClassDB.instantiate(type)]), 1664, 6540)
+		, 0.7)
 	same("silence", func(m: SynthOfflineMixer) -> void:
 		var t := m.add_track(with_master(with_voice(va(), [echo()]), [reverb()]), 4)
 		m.schedule_note(t, 52.0, 0.8, 100, at(0.3))
@@ -457,6 +464,165 @@ func check_sources() -> void:
 			m.schedule_parameter_ramp(t, "macro.wah", 0.1, at(0.3), 5555)
 		same("source " + type, build, 0.6)
 
+# --- The pitch --------------------------------------------------------------------
+
+# A sine with a steady level and `source` on its pitch.
+func sine(source: ModulationSource, amount: float) -> VASynthConfiguration:
+	var config := va()
+	config.top_waveform = 0
+	config.middle_waveform = 0
+	config.bottom_waveform = 0
+	config.waveform_modulation = param(0.0)
+	config.pulse_width_modulation = param(0.5)
+	config.amplitude_modulation = param(0.3)
+	config.pitch_modulation = param(0.0, -48.0, 48.0, source, amount)
+	return config
+
+# The first frame on which a scheduled change is heard, -1 for never.
+func heard_at(config: SynthConfiguration, change: Callable) -> int:
+	var takes: Array[PackedVector2Array] = []
+	for changed: bool in [false, true]:
+		takes.append(render(func(m: SynthOfflineMixer) -> void:
+			var t := m.add_track(config, 2)
+			m.schedule_note(t, 81.0, 0.6, 0, 30000)
+			if changed:
+				change.call(m, t)
+		, 16000, 0))
+	for i in takes[0].size():
+		if takes[0][i] != takes[1][i]:
+			return i
+	return -1
+
+# The largest step in semitones between two periods of a sine, from `from` on.
+func pitch_step(out: PackedVector2Array, from: int, to: int) -> float:
+	var crossings: Array[float] = []
+	for i in range(from + 1, to):
+		if out[i - 1].x < 0.0 and out[i].x >= 0.0:
+			crossings.append(i - 1 + out[i - 1].x / (out[i - 1].x - out[i].x))
+	var largest := 0.0
+	for i in range(2, crossings.size()):
+		var ratio := (crossings[i - 1] - crossings[i - 2]) / (crossings[i] - crossings[i - 1])
+		largest = maxf(largest, absf(12.0 * log(ratio) / log(2.0)))
+	return largest
+
+func check_heard(name: String, config: SynthConfiguration, change: Callable) -> void:
+	var first := heard_at(config, change)
+	check(name + " is heard on its frame", first >= 10241 and first <= 10241 + 16, "asked for 10241, heard at %d" % first)
+
+func check_pitch() -> void:
+	for key: String in ["pitch", "pitch.amount", "pitch.source.min_value", "pitch.source.max_value"]:
+		var config := sine(VelocityModSource.new(), 12.0)
+		check_heard(key, config, func(m: SynthOfflineMixer, t: int) -> void:
+			m.schedule_parameter(t, key, 0.5, 10241))
+		same("scheduled " + key, func(m: SynthOfflineMixer) -> void:
+			var t := m.add_track(config, 2)
+			m.schedule_note(t, 69.0, 1.0, 100, at(0.4))
+			m.schedule_parameter(t, key, 0.3, 10241)
+			m.schedule_parameter_ramp(t, key, 0.8, 12007, 3001)
+		, 0.45)
+	var ramped := render(func(m: SynthOfflineMixer) -> void:
+		var t := m.add_track(sine(VelocityModSource.new(), 0.0), 2)
+		m.schedule_note(t, 93.0, 1.0, 0, 30000)
+		m.schedule_parameter_ramp(t, "pitch.amount", 12.0, 10240, 4410)
+	, 16000, 0)
+	var step := pitch_step(ramped, 10000, 15000)
+	check("a ramp of the pitch amount is not a staircase", step > 0.0 and step < 0.15, "%.2f semitones between two periods" % step)
+
+	# A pitch envelope's release is timed from the note's end, not from the next
+	# step: two releases differ one block after it.
+	var takes: Array[PackedVector2Array] = []
+	for release: float in [0.01, 0.3]:
+		var fall := ADSR.new()
+		fall.attack = 0.001
+		fall.sustain_level = 1.0
+		fall.release = release
+		var held := ADSR.new()
+		held.sustain_level = 1.0
+		held.release = 0.5
+		var config := sine(fall, 12.0)
+		config.amplitude_modulation = param(0.0, 0.0, 0.25, held, 1.0)
+		config.amplitude_modulation.mod_type = 2
+		takes.append(render(func(m: SynthOfflineMixer) -> void:
+			var t := m.add_track(config, 2)
+			m.schedule_note(t, 69.0, 1.0, 0, 10241)
+		, 16000, 0))
+	var first := -1
+	for i in takes[0].size():
+		if takes[0][i] != takes[1][i]:
+			first = i
+			break
+	check("a pitch envelope is released with the note", first >= 10241 and first <= 10753, "differs from %d" % first)
+
+	# What something outside the note moves is followed as the sound goes.
+	var macro := SynthMacroModSource.new()
+	macro.macro = "bend"
+	var moved := sine(macro, 12.0)
+	var knob := SynthMacro.new()
+	knob.name = "bend"
+	knob.smoothing_ms = 0.0
+	var macros: Array[SynthMacro] = [knob]
+	moved.macros = macros
+	check_heard("a macro on the pitch", moved, func(m: SynthOfflineMixer, t: int) -> void:
+		m.schedule_macro(t, "bend", 1.0, 10241))
+	for source: ModulationSource in [SynthExpressionModSource.new(), ArticulationModSource.new()]:
+		if source is SynthExpressionModSource:
+			source.slot = 0
+		check_heard(source.get_class() + " on the pitch", sine(source, 12.0), func(m: SynthOfflineMixer, t: int) -> void:
+			m.schedule_note_expression(t, m.get_last_note(), 0, 0.3, 10241))
+
+	# A string rings on at the pitch of a note that has decayed to nothing.
+	var plucked := va()
+	plucked.amplitude_modulation.source.sustain_level = 0.0
+	plucked.pitch_modulation = param(0.0, -48.0, 48.0, lfo(5.0), 0.5)
+	plucked.effect_chain = chain_of([SynthStringResonator.new()])
+	same("a plucked string with vibrato", func(m: SynthOfflineMixer) -> void:
+		var t := m.add_track(plucked, 3)
+		m.schedule_note(t, 57.0, 0.8, 730, 18656)
+	, 0.7)
+
+# A block asked for by a script has no stream to count on: vibrato in any sizes.
+func check_process_block() -> void:
+	for size: int in [441, 735, 1000]:
+		var config := sine(lfo(5.0), 12.0)
+		var engine: AudioStreamGeneratorEngine = config.create_engine()
+		var context := SynthNoteContext.new()
+		context.note_on(69.0, 1.0)
+		var out := PackedVector2Array()
+		while out.size() < SR:
+			for x: float in engine.process_block(size, context, true):
+				out.append(Vector2(x, x))
+		var low := INF
+		var high := 0.0
+		for part in 20:
+			var crossings := 0
+			for i in range(part * 2000 + 1, (part + 1) * 2000):
+				if out[i - 1].x < 0.0 and out[i].x >= 0.0:
+					crossings += 1
+			low = minf(low, crossings * SR / 2000.0)
+			high = maxf(high, crossings * SR / 2000.0)
+		check("process_block(%d) keeps its vibrato" % size, high > 1.5 * low, "%.0f to %.0f Hz" % [low, high])
+
+# A source that reads the time on the master chain: its steps fall on the same
+# samples only if the time is counted, not added up block by block.
+func check_master_time() -> void:
+	var takes: Array[PackedVector2Array] = []
+	for block: int in [96000, 64, 7]:
+		var steps := SynthStepModSource.new()
+		var filter := LowPassFilter.new()
+		filter.get_parameter("cutoff").source = steps
+		filter.get_parameter("cutoff").mod_amount = 0.5
+		var mixer := SynthOfflineMixer.new()
+		mixer.init(48000)
+		var t := mixer.add_track(with_master(va(), [filter]), 2)
+		for i in 8:
+			mixer.schedule_note(t, 50.0 + i, 0.8, 100 + i * 12000, 7000 + i * 12000)
+		var out := PackedVector2Array()
+		while out.size() < 96000:
+			out.append_array(mixer.render(mini(block, 96000 - out.size())))
+		takes.append(out)
+	var found := difference(takes[0], takes[1]) + difference(takes[0], takes[2])
+	check("steps on a master effect", found == "", found)
+
 # --- The exceptions ----------------------------------------------------------------
 
 # Noise without a "seed" comes from one random sequence for the whole process, so
@@ -560,6 +726,9 @@ func _run() -> void:
 	check_events()
 	check_modulated_engines()
 	check_sources()
+	check_pitch()
+	check_process_block()
+	check_master_time()
 	check_exceptions()
 	check_effects()
 	check_renderer()

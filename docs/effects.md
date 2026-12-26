@@ -94,7 +94,7 @@ To change on an exact frame, on a beat for instance, use `schedule_master_effect
 
 ## The same sound offline
 
-`SynthOfflineMixer` gives the same samples for the same calls, however the frames are divided over `render()` calls, and `SynthOfflineRenderer` does for every `block_size`. A scheduled event that changes nothing does not change them either. What the mix decides once per block (a modulated pitch, when a master tail is over), it decides on every 512th sample from the first.
+`SynthOfflineMixer` gives the same samples for the same calls, however the frames are divided over `render()` calls, and `SynthOfflineRenderer` does for every `block_size`. A scheduled event that changes nothing does not change them either. What the mix decides once per block (a modulated pitch, when a master tail is over), it decides on every 512th sample from the first. A change of a note's own pitch settings is read at once.
 
 ```gdscript
 var sound := load("res://addons/godot_synth/presets/synth/lead_synth.tres") as SynthConfiguration

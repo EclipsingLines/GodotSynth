@@ -1,5 +1,6 @@
 #include "synth_master_bus.h"
 #include "output_stage.h"
+#include <cmath>
 #include <utility>
 
 namespace godot {
@@ -362,9 +363,10 @@ int SynthMasterBus::process(const float *p_mono, float *r_left, float *r_right, 
 
 	EffectChain *fx = chain.ptr();
 	SynthNoteContext *ctx = context.ptr();
-	double time = p_start_time;
+	// From the frame, not added up: the same in any block sizes.
+	const int64_t first = std::llround(p_start_time / p_seconds_per_frame);
 	for (int i = 0; i < p_frames; i++) {
-		ctx->update_time(time);
+		ctx->update_time((double)(first + i) * p_seconds_per_frame);
 		float left = p_mono[i];
 		float right = p_mono[i];
 		if (p_side_left != nullptr) {
@@ -374,7 +376,6 @@ int SynthMasterBus::process(const float *p_mono, float *r_left, float *r_right, 
 		fx->process_stereo(left, right, context);
 		r_left[i] = left;
 		r_right[i] = right;
-		time += p_seconds_per_frame;
 	}
 
 	count_down(p_frames, p_voices_playing, p_to_step);
@@ -393,7 +394,8 @@ int SynthMasterBus::process(const float *p_mono, float *r_left, float *r_right, 
 int SynthMasterBus::process_changing(const float *p_mono, float *r_left, float *r_right, int p_frames, double p_start_time, double p_seconds_per_frame, bool p_voices_playing,
 		const float *p_side_left, const float *p_side_right, int p_to_step) {
 	SynthNoteContext *ctx = context.ptr();
-	double time = p_start_time;
+	// From the frame, not added up: the same in any block sizes.
+	const int64_t first = std::llround(p_start_time / p_seconds_per_frame);
 	int bad = 0;
 	int done = 0;
 	while (done < p_frames) {
@@ -406,7 +408,7 @@ int SynthMasterBus::process_changing(const float *p_mono, float *r_left, float *
 		}
 		EffectChain *fx = chain.is_valid() && !screen.bypassed ? chain.ptr() : nullptr;
 		for (int i = 0; i < frames; i++) {
-			ctx->update_time(time);
+			ctx->update_time((double)(first + done + i) * p_seconds_per_frame);
 			const int at = done + i;
 			float in_left = p_mono[at];
 			float in_right = p_mono[at];
@@ -443,7 +445,6 @@ int SynthMasterBus::process_changing(const float *p_mono, float *r_left, float *
 				scratch_left[1 + k][i] = left * out;
 				scratch_right[1 + k][i] = right * out;
 			}
-			time += p_seconds_per_frame;
 		}
 
 		// Each chain is screened on its own, so that one cannot mute another.
@@ -491,6 +492,9 @@ int SynthMasterBus::process_changing(const float *p_mono, float *r_left, float *
 		// From this segment's end.
 		const int to_step = p_to_step + p_frames - done - frames;
 		count_down(frames, p_voices_playing, to_step);
+		// A change that ends in a rest must not stop the chain it brought in
+		// wherever the block happens to end.
+		tail_frames_left = MAX(tail_frames_left, (int64_t)to_step);
 		if (fade_total > 0) {
 			fade_pos += frames;
 			if (fade_pos >= fade_total) {
@@ -507,7 +511,7 @@ int SynthMasterBus::process_changing(const float *p_mono, float *r_left, float *
 					old.active = false;
 					room = true;
 				}
-			} else if (old.left <= 0 && to_step % SynthNoteContext::STREAM_STEP == 0) {
+			} else if (old.left <= 0) {
 				old.active = false;
 			}
 		}

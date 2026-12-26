@@ -368,6 +368,8 @@ public:
 	// of the stream, where it ends a block whatever it was asked for: so the
 	// sound is the same in any block sizes.
 	static const int STREAM_STEP = 512;
+	// Audio thread: false for a note that no mix has given its clock.
+	bool is_on_stream() const { return beat_clock.stream; }
 	// Audio thread: the frame of the stream at the current time, never negative.
 	int64_t get_stream_frame() const {
 		const int64_t frame = beat_clock.frame + (int64_t)std::llround((absolute_time - beat_clock.time) * beat_clock.rate);

@@ -1414,12 +1414,25 @@ void SynthAudioStreamPlayback::shed_voice(int p_index) {
 	shed_notes.fetch_add(1, std::memory_order_relaxed);
 }
 
+// Counted in frames: adding up the blocks' lengths rounds differently for each
+// way of cutting them.
+double SynthAudioStreamPlayback::time_after(int p_frames) const {
+	const double time_per_frame = 1.0 / sample_rate;
+	return (double)(std::llround(current_time.load(std::memory_order_relaxed) * sample_rate) + p_frames) * time_per_frame;
+}
+
 void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames, int64_t p_position) {
 	SynthLevelTap *tap = levels.load(std::memory_order_acquire);
 	if (tap != nullptr && tap->is_empty()) {
 		tap = nullptr;
 	}
+	const int64_t step = p_position / SynthNoteContext::STREAM_STEP;
 	if (active_voice_count == 0 && shed_pos >= shed_length && !master_bus.is_ringing()) {
+		// The time goes on to the end of a step that something was mixed in: a
+		// block of STREAM_STEP would not have stopped where the last voice did.
+		if (step == mixed_step) {
+			current_time.store(time_after(p_frames), std::memory_order_relaxed);
+		}
 		master_bus.idle(p_frames);
 		master_bypassed.store(false, std::memory_order_relaxed);
 		if (tap != nullptr) {
@@ -1441,8 +1454,9 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames, int
 	// Update current time
 	const double time_per_frame = 1.0 / sample_rate;
 	const double start = current_time.load(std::memory_order_relaxed);
-	const double now = start + time_per_frame * p_frames;
+	const double now = time_after(p_frames);
 	current_time.store(now, std::memory_order_relaxed);
+	mixed_step = step;
 
 	// How far a gliding note moves towards a new pitch in this chunk.
 	const float pitch_step = (float)(1.0 - std::exp(-p_frames / (PITCH_GLIDE_SECONDS * sample_rate)));
