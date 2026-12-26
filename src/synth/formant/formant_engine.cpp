@@ -895,6 +895,7 @@ Ref<AudioStreamGeneratorEngine> SynthFormantEngine::duplicate() const {
 	copy->set_singers(singers);
 	copy->set_mod_update_rate(mod_update_rate);
 	copy->set_reset_phase_on_note(reset_phase_on_note);
+	copy->copy_note_variation(*this);
 	copy->set_sample_rate(get_sample_rate());
 
 	const Array names = parameters.keys();

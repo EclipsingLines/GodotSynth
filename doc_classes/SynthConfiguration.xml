@@ -76,6 +76,16 @@
 		<member name="soft_clip" type="bool" setter="set_soft_clip" getter="get_soft_clip" default="false">
 			If [code]true[/code], the player's output is limited by a curve that leaves levels below 0.75 (about -2.5 dBFS) untouched and never passes full scale; it adds no latency. If [code]false[/code] (default), it is clamped at full scale. [SynthOfflineMixer] reads it in [method SynthOfflineMixer.add_track] only.
 		</member>
+		<member name="vary_pitch" type="float" setter="set_vary_pitch" getter="get_vary_pitch" default="0.0">
+			Each note is up to this many cents sharp or flat, so that repeated notes do not sound like copies. Drawn once when the note starts and kept until it ends, on top of bends, glides and tuning. Every engine follows, a drum's tuning too. [code]0[/code] (default) is off; up to 4800.
+			The draw repeats: it comes from the note's number in its player or track, or from the note's [code]seed[/code] control (every engine but the chord engine has one), so an offline render sounds the same every time and notes sent with the same seed are alike. A legato note keeps the draws of the note it takes over. In a layered sound or a drum kit this setting moves all layers together, and a layer's own adds to it. A change applies to notes started afterwards; for a layer's or a drum kit piece's own settings, assign the player's configuration again.
+		</member>
+		<member name="vary_tone" type="float" setter="set_vary_tone" getter="get_vary_tone" default="0.0">
+			The cutoff of every filter in the voice [code]effect_chain[/code] that works by one (not [FormantFilter]) is up to this many octaves higher or lower, the same way for all of them. It is a factor on top of the cutoff's value, modulation and note controls, inside the filter's own range. Without such a filter it does nothing. [code]0[/code] (default) is off; up to 2. Drawn and repeated as [member vary_pitch].
+		</member>
+		<member name="vary_volume" type="float" setter="set_vary_volume" getter="get_vary_volume" default="0.0">
+			Each note is up to this many dB quieter. Never louder; on average the sound is half this much quieter. It acts like a softer velocity, ahead of the voice effects: what still rings in them from earlier notes keeps its level, and a quieter note drives them (a distortion, say) less. [code]0[/code] (default) is off; up to 12. Drawn and repeated as [member vary_pitch].
+		</member>
 		<member name="voice_mode" type="int" setter="set_voice_mode" getter="get_voice_mode" enum="SynthConfiguration.VoiceMode" default="0">
 			How many notes sound at once: [constant VOICE_POLY] (default), [constant VOICE_MONO] or [constant VOICE_LEGATO]. A change applies to notes started afterwards, on a running player too. [SynthOfflineMixer] reads it in [method SynthOfflineMixer.add_track] only.
 		</member>

@@ -48,6 +48,10 @@ private:
 	// Restart the oscillators' phase on every note, so each hit of a drum sounds
 	// the same. Off: a reused voice's oscillators run on from where they stopped.
 	bool reset_phase_on_note = false;
+	// How much each note may differ from the last: cents, dB and octaves.
+	float vary_pitch = 0.0f;
+	float vary_volume = 0.0f;
+	float vary_tone = 0.0f;
 
 protected:
 	// Called before the parameters are read.
@@ -90,6 +94,19 @@ public:
 	float get_headroom_db() const;
 	void set_reset_phase_on_note(bool p_enabled);
 	bool get_reset_phase_on_note() const;
+
+	static constexpr float MAX_VARY_PITCH = 4800.0f; // Cents
+	static constexpr float MAX_VARY_VOLUME = 12.0f; // dB
+	static constexpr float MAX_VARY_TONE = 2.0f; // Octaves
+	// Each note is up to this much sharp or flat.
+	void set_vary_pitch(float p_cents);
+	float get_vary_pitch() const { return vary_pitch; }
+	// Each note is up to this much quieter.
+	void set_vary_volume(float p_db);
+	float get_vary_volume() const { return vary_volume; }
+	// The cutoff of the voice filters moves up to this much up or down.
+	void set_vary_tone(float p_octaves);
+	float get_vary_tone() const { return vary_tone; }
 
 	void set_voice_mode(VoiceMode p_mode);
 	VoiceMode get_voice_mode() const { return voice_mode; }
