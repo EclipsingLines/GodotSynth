@@ -423,8 +423,10 @@ func check_throat_settings() -> void:
 		check("a change of %s alone is heard in the next line" % setting[0], not same_start(one, two), "%d frames" % two.size())
 		check("and undone by the change back, %s" % setting[0], same_start(one, spoken.call(base)), "")
 	var after: PackedVector2Array = spoken.call(plain)
-	var levels := Vector2(peak(before, 0, before.size()), peak(after, 0, after.size()))
-	check("an oscillator voice is as loud after a throat as before", absf(levels.y / levels.x - 1.0) < 0.05, str(levels))
+	# By RMS: an oscillator voice's peaks depend on the frame its line starts on.
+	# A throat's gain left on the player would be 9 dB.
+	var change := linear_to_db(rms_of(after) / rms_of(before))
+	check("an oscillator voice is as loud after a throat as before", absf(change) < 1.5, "%.2f dB" % change)
 
 
 func check_melody() -> void:
@@ -780,6 +782,13 @@ func check_consonants() -> void:
 		var on: int = queued[1].on
 		burst[word] = shape_of(audio, on + int(0.035 * rate), on + int(0.06 * rate)).z
 	check("p bursts, b does not", burst["pa pa"] > 4.0 * burst["ba ba"], str(burst))
+
+
+func rms_of(samples: PackedVector2Array) -> float:
+	var energy := 0.0
+	for frame: Vector2 in samples:
+		energy += frame.x * frame.x
+	return sqrt(energy / maxi(samples.size(), 1))
 
 
 func same_start(a: PackedVector2Array, b: PackedVector2Array) -> bool:

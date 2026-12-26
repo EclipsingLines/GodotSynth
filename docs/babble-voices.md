@@ -77,6 +77,8 @@ func _ready() -> void:
 
 `brightness` sets how much of the top is let through (2.5 to 20 kHz), `breathiness` is the breath of the throat, and a throat's hisses are the same in every run.
 
+A throat's peaks grow as it gets lower, smaller or rougher. A soft limit in the voice rounds off the ones that would pass full scale, so no setting clips. The most extreme ones (a tiny or very low throat with full `growl`) sound a little more pressed and are less than 1 dB quieter.
+
 The melody moves on a pentatonic scale above `base_pitch`, mostly by repeating a note or going one step, now and then by a leap. With `pitch_variation` 0 it stays on the base pitch except at the ends of sentences. A line whose melody would leave the range where syllables can be made equally loud (MIDI 30 to 81) is moved as a whole.
 
 Neither `volume_db` goes above 0: there is no headroom, so for a louder voice turn up its audio bus. Settings outside their range, or not a finite number, are brought back into it.
