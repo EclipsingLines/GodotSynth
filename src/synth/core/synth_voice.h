@@ -77,6 +77,7 @@ private:
 	float tail_seconds = 0.0f;
 
 	void follow_tail(float *out, float *right, int frames);
+	void run_on();
 	void leave();
 
 	void clear_bad_state() {

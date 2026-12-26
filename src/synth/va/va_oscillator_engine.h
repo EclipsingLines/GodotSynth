@@ -156,7 +156,13 @@ private:
 	void reset_copy_phases();
 
 	void restart_note();
-	// Phase increment of the note's pitch at its current time.
+	// How often a modulated pitch that is held is read, in frames of the stream.
+	static const int PITCH_STEP = SynthNoteContext::STREAM_STEP;
+	// The pitch parameter's value as it was last read.
+	float pitch_mod = 0.0f;
+	bool pitch_unread = true; // Nothing read for this note yet
+
+	// Phase increment of the note's pitch at its current time, with pitch_mod.
 	_NO_INLINE_ float pitch_increment(const Ref<SynthNoteContext> &context, bool use_fast_pitch) const;
 
 	// Phase increment of the current block, for PolyBLEP. A seeded note with a

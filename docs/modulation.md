@@ -390,7 +390,7 @@ func _ready() -> void:
 | `SYNC_NOTE` | `beats` beats | From the note's start: each note has its own. A legato note goes on from the one before |
 | `SYNC_SONG` | `beats` beats | From the position of the music: all notes and the master effects move together |
 
-`beats` goes from 1/32 to 64: 0.5 is an eighth note, 1 a quarter, 4 a bar of 4/4. `phase_offset` still shifts the wave. A tempo change does not make the wave jump. While `sync` is on, `rate` is not used (setting `<param>.source.rate` changes nothing), and `beats` is not a parameter name. Change it on the resource and assign the configuration to the player again: until then the change is not heard, not even by the next note. The same holds for `delay_beats`. Thirds and other whole parts of 1/24 beat are taken as exact, so 0.33333 is a triplet that stays on the grid. In a master chain use `SYNC_SONG`. As for a free LFO, the pitch of a note is read once per block.
+`beats` goes from 1/32 to 64: 0.5 is an eighth note, 1 a quarter, 4 a bar of 4/4. `phase_offset` still shifts the wave. A tempo change does not make the wave jump. While `sync` is on, `rate` is not used (setting `<param>.source.rate` changes nothing), and `beats` is not a parameter name. Change it on the resource and assign the configuration to the player again: until then the change is not heard, not even by the next note. The same holds for `delay_beats`. Thirds and other whole parts of 1/24 beat are taken as exact, so 0.33333 is a triplet that stays on the grid. In a master chain use `SYNC_SONG`. As for a free LFO, the pitch of a note is read once every 512 samples (about 12 ms), except for a note with a `seed`.
 
 ### Delays
 

@@ -115,7 +115,8 @@ private:
 	void finish_change(); // Jumps to where the changes asked for lead
 	static int screen_block(Screen &r_screen, EffectChain *p_chain, float *r_left, float *r_right, int p_frames, double p_seconds_per_frame, bool &r_dry);
 	int process_changing(const float *p_mono, float *r_left, float *r_right, int p_frames, double p_start_time, double p_seconds_per_frame, bool p_voices_playing,
-			const float *p_side_left, const float *p_side_right);
+			const float *p_side_left, const float *p_side_right, int p_to_step);
+	void count_down(int p_frames, bool p_voices_playing, int p_to_step);
 
 public:
 	SynthMasterBus();
@@ -174,14 +175,16 @@ public:
 	void idle(int p_frames);
 
 	// Audio thread: mono voice mix in, stereo out. p_voices_playing restarts
-	// the tail countdown.
+	// the tail countdown, which ends on a STREAM_STEP-th frame of the stream
+	// whatever the blocks; p_to_step: the frames from this block's end to the
+	// next such frame.
 	// NaN/inf output samples become silence; if the chain produced any, it is
 	// reset so it cannot stay stuck. NaN or inf between two effects makes the
 	// whole block bad. A signal over OutputStage::RUNAWAY_LIMIT anywhere in the
 	// chain, or bad blocks that keep coming, resets and bypasses it. Returns how
 	// many samples were silenced or discarded, counted per channel.
 	int process(const float *p_mono, float *r_left, float *r_right, int p_frames, double p_start_time, double p_seconds_per_frame, bool p_voices_playing,
-			const float *p_side_left = nullptr, const float *p_side_right = nullptr);
+			const float *p_side_left = nullptr, const float *p_side_right = nullptr, int p_to_step = 0);
 };
 
 } // namespace godot

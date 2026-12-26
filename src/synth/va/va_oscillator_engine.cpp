@@ -415,23 +415,15 @@ void VAOscillatorEngine::render_block(float *out, float *right, int buffer_size,
 	// The sample rate can change after construction (set_sample_rate).
 	const float sample_rate_inv = 1.0f / sample_rate;
 
-	// A seeded note has to be the same wherever its blocks begin, and a block
-	// also ends at any event of another voice. So its modulated pitch is not
-	// read once per block, but with the other parameters in the loop below,
-	// which also makes a fast sweep smooth.
+	// A note has to be the same wherever its blocks begin, and a block also ends
+	// at any event of another voice. A modulated pitch is read with the other
+	// parameters in the loop below for a seeded note, which also makes a fast
+	// sweep smooth, and for a source that something outside the note moves. Else
+	// it is read on every PITCH_STEP-th frame of the stream (and when the note
+	// starts, is released or a base value changes), and held in between: what
+	// blocks of that length from the start of the stream give.
 	const ModulationSource *pitch_source = param_pitch ? param_pitch->get_mod_source_ptr() : nullptr;
 	const bool follow_pitch = pitch_source && (noise_state != 0 || pitch_source->needs_running_reads());
-	float phase_increment = follow_pitch ? phase_dt : pitch_increment(context, use_fast_pitch);
-	// A NaN or infinite pitch would stay in the phase accumulators for good, so
-	// the phases hold still and everything it covers is reported as bad (see below).
-	bool bad_pitch = OutputStage::is_non_finite(phase_increment);
-	if (bad_pitch) {
-		phase_increment = 0.0f;
-	}
-	if (!follow_pitch) {
-		phase_dt = phase_increment;
-	}
-
 	// Calculate time increment per sample
 	double time_increment = 1.0 * sample_rate_inv;
 	double current_time = ctx->get_absolute_time();
@@ -471,6 +463,26 @@ void VAOscillatorEngine::render_block(float *out, float *right, int buffer_size,
 		}
 	}
 
+	// The mix ends a block on every PITCH_STEP-th frame of the stream.
+	if (pitch_source && !follow_pitch) {
+		if (ctx->get_stream_frame() % PITCH_STEP == 0 || update_now || pitch_unread) {
+			pitch_mod = param_pitch->get_value(context);
+			pitch_unread = false;
+		}
+	} else if (param_pitch && !pitch_source) {
+		pitch_mod = param_pitch->get_value(context);
+	}
+	float phase_increment = follow_pitch ? phase_dt : pitch_increment(context, use_fast_pitch);
+	// A NaN or infinite pitch would stay in the phase accumulators for good, so
+	// the phases hold still and everything it covers is reported as bad (see below).
+	bool bad_pitch = OutputStage::is_non_finite(phase_increment);
+	if (bad_pitch) {
+		phase_increment = 0.0f;
+	}
+	if (!follow_pitch) {
+		phase_dt = phase_increment;
+	}
+
 	// One test in the loop for what a plain note never does: a bad pitch, or the
 	// noise of a seed. A test of its own for the seed measured slower.
 	const bool seeded = noise_state != 0;
@@ -494,6 +506,9 @@ void VAOscillatorEngine::render_block(float *out, float *right, int buffer_size,
 				glide_offset = glide_from * (float)(1.0 - (double)glide_pos / (double)glide_frames);
 			}
 			ctx->set_glide_offset(glide_offset);
+			if (follow_pitch) {
+				pitch_mod = param_pitch->get_value(context);
+			}
 			phase_dt = pitch_increment(context, use_fast_pitch);
 			bad_pitch = OutputStage::is_non_finite(phase_dt);
 			phase_increment = bad_pitch ? 0.0f : phase_dt;
@@ -522,6 +537,7 @@ void VAOscillatorEngine::render_block(float *out, float *right, int buffer_size,
 				cached_pulse_width = param_pulse_width->get_value(context);
 			}
 			if (follow_pitch) {
+				pitch_mod = param_pitch->get_value(context);
 				phase_dt = pitch_increment(context, use_fast_pitch);
 				bad_pitch = OutputStage::is_non_finite(phase_dt);
 				phase_increment = bad_pitch ? 0.0f : phase_dt;
@@ -548,6 +564,7 @@ void VAOscillatorEngine::render_block(float *out, float *right, int buffer_size,
 				}
 				// Read as before the end, so that block sizes do not matter.
 				if (tail_reads && step_starts) {
+					pitch_mod = param_pitch->get_value(context);
 					phase_dt = pitch_increment(context, use_fast_pitch);
 				}
 			}
@@ -655,7 +672,7 @@ float VAOscillatorEngine::pitch_increment(const Ref<SynthNoteContext> &context, 
 	// Note plus pitch modulation, in semitones relative to A4 (MIDI 69).
 	float semitones = context->get_note() - 69.0f + pitch_offset + glide_offset;
 	if (param_pitch) {
-		semitones += param_pitch->get_value(context);
+		semitones += pitch_mod;
 	}
 	context->set_sounding_note(semitones + 69.0f);
 	const float frequency = use_fast_pitch
@@ -666,6 +683,7 @@ float VAOscillatorEngine::pitch_increment(const Ref<SynthNoteContext> &context, 
 
 void VAOscillatorEngine::restart_note() {
 	ending.reset();
+	pitch_unread = true;
 	mod_counter = 0;
 	mod_note_on = false;
 	cached_morph_position = 0.5f;

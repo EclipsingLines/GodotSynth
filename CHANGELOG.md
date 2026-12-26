@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- With several notes in one synth, a pitch sweep or vibrato (a modulated pitch) now moves as it does on a single note, in steps of 512 samples from the start of the stream. Before, each event of another note added a step of its own. The difference is not one to hear; renders of such music are not bit-identical to earlier ones. A macro, expression or articulation source on the pitch is followed as the sound goes, without steps.
+- A master effect tail ends on the 512-sample grid, as it did when nothing cut a block.
+
+### Fixed
+
+- The same music sounds the same, sample for sample, whatever the block size: offline in one `render()` call or many, with `SynthOfflineRenderer` at any `block_size`, live, and with unrelated events scheduled in between. Before, a modulated pitch, chorus and flanger phases after a pause and the ends of echo tails depended on where the blocks fell. See [The same sound offline](docs/effects.md#the-same-sound-offline), which also lists what still differs, such as unseeded noise (`tests/test_block_size.gd`).
+
 ### Added
 
 - **Cue** dock, **Record**: play on a MIDI keyboard, the computer keyboard or drawn keys, along with the playing cue or a click, and insert what you played as pattern lines in a state, on the grid and in one undo step. See [Record from a keyboard](docs/midi.md#record-from-a-keyboard) (`tests/test_cue_note_recording.gd`).

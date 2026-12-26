@@ -5,7 +5,23 @@
 	</brief_description>
 	<description>
 		Call [method init], add tracks with [method add_track], schedule notes and changes, then call [method render]. Each track uses the same mixing path as an [AudioSynthPlayer], including its master effect chain and clip stage. Frames are samples at the rate given to [method init].
-		Two mixers given the same calls produce identical output unless noise is involved. Rendering in several pieces is not guaranteed to match one long render. Use one mixer from one thread.
+		The same calls give the same samples, on every run and however the frames are divided over [method render] calls: [code]render(1000)[/code] is [code]render(300)[/code] followed by [code]render(700)[/code]. A scheduled event that changes nothing does not change them either. The exceptions:
+		- Noise comes from one random sequence for the whole program, so it differs from render to render. A note with a [code]seed[/code] control repeats its noise.
+		- A sound that runs away or produces NaN is silenced a block at a time.
+		A schedule moved by some frames can differ slightly: a modulated pitch is read every 512 frames from frame 0. Use one mixer from one thread.
+		[codeblock]
+		var sound := load("res://addons/godot_synth/presets/synth/lead_synth.tres") as SynthConfiguration
+		var takes: Array[PackedVector2Array] = []
+		for block: int in [44100, 77]:
+		    var mixer := SynthOfflineMixer.new()
+		    mixer.init(44100)
+		    mixer.schedule_note(mixer.add_track(sound), 60.0, 0.8, 100, 20000)
+		    var out := PackedVector2Array()
+		    while out.size() &lt; 44100:
+		        out.append_array(mixer.render(mini(block, 44100 - out.size())))
+		    takes.append(out)
+		print(takes[0] == takes[1]) # true
+		[/codeblock]
 	</description>
 	<tutorials>
 	</tutorials>

@@ -337,12 +337,23 @@ int SynthMasterBus::screen_block(Screen &r_screen, EffectChain *p_chain, float *
 	return bad;
 }
 
+// A chain runs on to the STREAM_STEP-th frame at or after the end of its tail,
+// measured from the one at or after the last voice: that far in blocks of that
+// length, and no other way in shorter ones.
+void SynthMasterBus::count_down(int p_frames, bool p_voices_playing, int p_to_step) {
+	if (p_voices_playing) {
+		tail_frames_left = tail_frames + p_to_step;
+	} else if (tail_frames_left > 0) {
+		tail_frames_left = MAX(tail_frames_left - p_frames, (int64_t)p_to_step);
+	}
+}
+
 int SynthMasterBus::process(const float *p_mono, float *r_left, float *r_right, int p_frames, double p_start_time, double p_seconds_per_frame, bool p_voices_playing,
-		const float *p_side_left, const float *p_side_right) {
+		const float *p_side_left, const float *p_side_right, int p_to_step) {
 	count_quiet(p_mono, p_side_left, p_side_right, p_frames);
 	voices_last = p_voices_playing;
 	if (is_changing()) {
-		return process_changing(p_mono, r_left, r_right, p_frames, p_start_time, p_seconds_per_frame, p_voices_playing, p_side_left, p_side_right);
+		return process_changing(p_mono, r_left, r_right, p_frames, p_start_time, p_seconds_per_frame, p_voices_playing, p_side_left, p_side_right, p_to_step);
 	}
 	if (chain.is_null() || screen.bypassed) {
 		return copy_dry(p_mono, r_left, r_right, p_frames, p_side_left, p_side_right);
@@ -366,11 +377,7 @@ int SynthMasterBus::process(const float *p_mono, float *r_left, float *r_right, 
 		time += p_seconds_per_frame;
 	}
 
-	if (p_voices_playing) {
-		tail_frames_left = tail_frames;
-	} else {
-		tail_frames_left = MAX((int64_t)0, tail_frames_left - p_frames);
-	}
+	count_down(p_frames, p_voices_playing, p_to_step);
 
 	// Once per block, not per sample: a source that stays NaN would otherwise
 	// clear the delay lines on every sample.
@@ -384,7 +391,7 @@ int SynthMasterBus::process(const float *p_mono, float *r_left, float *r_right, 
 }
 
 int SynthMasterBus::process_changing(const float *p_mono, float *r_left, float *r_right, int p_frames, double p_start_time, double p_seconds_per_frame, bool p_voices_playing,
-		const float *p_side_left, const float *p_side_right) {
+		const float *p_side_left, const float *p_side_right, int p_to_step) {
 	SynthNoteContext *ctx = context.ptr();
 	double time = p_start_time;
 	int bad = 0;
@@ -481,11 +488,9 @@ int SynthMasterBus::process_changing(const float *p_mono, float *r_left, float *
 		}
 		bad += OutputStage::silence_non_finite(r_left + done, frames) + OutputStage::silence_non_finite(r_right + done, frames);
 
-		if (p_voices_playing) {
-			tail_frames_left = tail_frames;
-		} else {
-			tail_frames_left = MAX((int64_t)0, tail_frames_left - frames);
-		}
+		// From this segment's end.
+		const int to_step = p_to_step + p_frames - done - frames;
+		count_down(frames, p_voices_playing, to_step);
 		if (fade_total > 0) {
 			fade_pos += frames;
 			if (fade_pos >= fade_total) {
@@ -502,7 +507,7 @@ int SynthMasterBus::process_changing(const float *p_mono, float *r_left, float *
 					old.active = false;
 					room = true;
 				}
-			} else if (old.left <= 0) {
+			} else if (old.left <= 0 && to_step % SynthNoteContext::STREAM_STEP == 0) {
 				old.active = false;
 			}
 		}

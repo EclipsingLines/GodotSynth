@@ -115,6 +115,7 @@ public:
 	// _mix renders in chunks of at most this many frames into fixed buffers,
 	// so it never allocates whatever block size the mixer asks for.
 	static const int MIX_CHUNK = 512;
+	static_assert(MIX_CHUNK == SynthNoteContext::STREAM_STEP, "render() ends a chunk on every STREAM_STEP-th frame.");
 	// Output gains that ramp independently and multiply. The first is the one a
 	// plain gain ramp sets; cues use the others for layers, bound gains and ducking.
 	static const int GAIN_STAGES = 4;
