@@ -9,6 +9,8 @@ const AuditionScript = preload("res://addons/godot_synth/cue/editor/cue_audition
 const GameScript = preload("res://addons/godot_synth/live/synth_live_music_view.gd")
 const ModelScript = preload("res://addons/godot_synth/cue/editor/map/cue_map_model.gd")
 const ViewScript = preload("res://addons/godot_synth/cue/editor/map/cue_map_view.gd")
+const LayoutScript = preload("res://addons/godot_synth/cue/editor/map/cue_map_layout.gd")
+const TaskScript = preload("res://addons/godot_synth/cue/editor/timeline/cue_timeline_task.gd")
 
 const BROKEN := "The text has errors. This is the map from before them."
 const NOTHING := "No map: the text has errors."
@@ -17,15 +19,44 @@ var view: ViewScript
 var scroll: ScrollContainer
 var status_label: Label
 var note_label: Label
-## How often a model was made from a text.
+## How often a model was made from a text, and a model laid out.
 var builds := 0
+var layouts := 0
 
 var _panel: PanelScript
 var _audition: AuditionScript
 var _game: GameScript
 var _entry: PanelScript.Entry      # the tab that is shown
-var _models: Dictionary = {}       # Entry -> [text, model]: its last text without errors
+var _models: Dictionary = {}       # Entry -> {text, model, layout}: its last text without errors
+var _task := TaskScript.new()      # reads and lays out away from the main thread
 var _source := ""                  # what is lit comes from: "dock", "game" or ""
+
+
+# A model from a text.
+class Read:
+	extends TaskScript.Job
+	var entry: PanelScript.Entry
+	var source: String
+	var model: Dictionary
+
+	func run() -> void:
+		if not cancelled:
+			model = ModelScript.of_source(source)
+
+
+# Where a measured model draws what.
+class Place:
+	extends TaskScript.Job
+	var entry: PanelScript.Entry
+	var source: String
+	var model: Dictionary
+	var sizes: Dictionary
+	var scale: float
+	var layout: Dictionary
+
+	func run() -> void:
+		if not cancelled:
+			layout = LayoutScript.place(model, sizes, scale)
 
 
 func _init(panel: PanelScript, audition: AuditionScript = null, game: GameScript = null) -> void:
@@ -47,6 +78,8 @@ func _init(panel: PanelScript, audition: AuditionScript = null, game: GameScript
 	view.state_requested.connect(_on_state)
 	panel.refreshed.connect(_on_refreshed)
 	panel.entry_closed.connect(_on_entry_closed)
+	view.stale.connect(_on_stale)
+	_task.finished.connect(_on_finished)
 	set_process(false)
 
 
@@ -61,6 +94,7 @@ func _notification(what: int) -> void:
 
 ## Lets go of the tab it watches. Call it before the panel is shut down.
 func shutdown() -> void:
+	_task.stop()
 	_watch(null)
 	_models.clear()
 	set_process(false)
@@ -77,6 +111,7 @@ func _on_shown() -> void:
 		view.room = scroll.size
 		_on_refreshed()
 	else:
+		_task.cancel()
 		_watch(null)
 		view.set_live("", "", -1.0)
 
@@ -87,12 +122,18 @@ func _on_refreshed() -> void:
 	var entry := _panel.current_entry()
 	if entry == _entry:
 		return
+	_task.cancel()
 	_watch(entry)
 	view.zoom_override = 0.0
-	_show(_models[entry][1] if _models.has(entry) else {})
+	_show(_models.get(entry, {}))
 	# A check that runs reports when it is done.
 	if entry != null and not entry.editor.is_checking():
 		_update(entry.editor.diagnostics)
+
+
+## True while a map is being worked out.
+func is_busy() -> bool:
+	return _task.is_busy()
 
 
 func _watch(entry: PanelScript.Entry) -> void:
@@ -107,31 +148,88 @@ func _watch(entry: PanelScript.Entry) -> void:
 func _update(diagnostics: Array) -> void:
 	if _entry == null:
 		return
+	_task.cancel()
+	if diagnostics.any(func(d: Dictionary) -> bool: return d["severity"] == "error"):
+		_broken()
+		return
 	var text := _entry.editor.get_text()
-	var broken := diagnostics.any(func(d: Dictionary) -> bool: return d["severity"] == "error")
-	var model: Dictionary = {}
-	if not broken:
-		if _models.has(_entry) and _models[_entry][0] == text:
-			model = _models[_entry][1]
-		else:
-			builds += 1
-			model = ModelScript.of_source(text)
-			broken = not (model["errors"] as Array).is_empty()
-			if not broken:
-				_models[_entry] = [text, model]
-	if not broken:
-		_show(model)
-	view.modulate.a = 0.4 if broken else 1.0
-	_set_label(status_label, "" if not broken else (BROKEN if _models.has(_entry) else NOTHING))
+	if _models.get(_entry, {}).get("text") == text:
+		_show(_models[_entry])
+		return
+	var job := Read.new()
+	job.entry = _entry
+	job.source = text
+	_task.request(job)
 
 
-func _show(model: Dictionary) -> void:
+func _on_finished(job: TaskScript.Job) -> void:
+	# A newer text has a check of its own on the way.
+	if job.get("entry") != _entry or _entry == null or job.get("source") != _entry.editor.get_text():
+		return
+	if job is Place:
+		layouts += 1
+		_keep(job.source, job.model, job.layout)
+		return
+	var model: Dictionary = job.model
+	builds += 1
+	if not (model["errors"] as Array).is_empty():
+		_broken()
+		return
+	var had: Dictionary = _models.get(_entry, {})
+	# Lines that moved change nothing in the picture.
+	if not had.is_empty() and not had["layout"].is_empty() and LayoutScript.picture(had["model"]) == LayoutScript.picture(model):
+		_keep(job.source, model, had["layout"])
+	elif (model["nodes"] as Array).is_empty():
+		_keep(job.source, model, {})
+	else:
+		_lay_out(job.source, model)
+
+
+func _lay_out(source: String, model: Dictionary) -> void:
+	var job := Place.new()
+	job.entry = _entry
+	job.source = source
+	job.model = model
+	job.sizes = view.measure(model)
+	job.scale = get_theme_default_base_scale()
+	_task.request(job)
+
+
+func _keep(source: String, model: Dictionary, layout: Dictionary) -> void:
+	_models[_entry] = {"text": source, "model": model, "layout": layout}
+	_show(_models[_entry])
+
+
+# The theme or the editor's scale changed: every size is another.
+func _on_stale() -> void:
+	for entry: PanelScript.Entry in _models:
+		_models[entry]["layout"] = {}
+		_models[entry]["text"] = ""
+	if _entry != null and _models.has(_entry) and not _entry.editor.is_checking():
+		_update(_entry.editor.diagnostics)
+
+
+func _broken() -> void:
+	view.modulate.a = 0.4
+	_set_label(status_label, BROKEN if _models.has(_entry) else NOTHING)
+
+
+# `kept` is a value of _models, {} for none.
+func _show(kept: Dictionary) -> void:
 	view.modulate.a = 1.0
 	_set_label(status_label, "")
-	if view.model != model or view.layout.is_empty():
-		view.show_model(model)
+	var model: Dictionary = kept.get("model", {})
+	var layout: Dictionary = kept.get("layout", {})
+	if model.is_empty() or (model["nodes"] as Array).is_empty():
+		view.show_model({})
+	elif layout.is_empty():
+		return   # being laid out again
+	elif not is_same(view.layout, layout):
+		view.show_model(model, layout)
+	else:
+		view.set_lines(model)
 	var note: String = model.get("note", "")
-	if not model.is_empty() and (model["nodes"] as Array).is_empty():
+	if note == "" and not model.is_empty() and (model["nodes"] as Array).is_empty():
 		note = "This cue has no state yet."
 	_set_label(note_label, note)
 
@@ -144,6 +242,7 @@ func _on_entry_closed(entry: PanelScript.Entry) -> void:
 
 
 func _process(_delta: float) -> void:
+	_task.poll()
 	var live := _live()
 	view.set_live(live.get("state", ""), live.get("pending", ""), live.get("bars", -1.0))
 
@@ -160,7 +259,7 @@ func _live() -> Dictionary:
 	if _game != null and _game.target.is_active() and _game.target.static_data.get("cue", "") == _entry.doc.path:
 		_source = "game"
 		return {"state": _game.target.get_state(), "pending": _game.target.get_pending_state(),
-				"bars": _game.target.get_pending_bars()}
+				"bars": _game.target.get_entry_bars()}
 	return {}
 
 

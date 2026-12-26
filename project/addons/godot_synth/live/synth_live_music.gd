@@ -189,7 +189,7 @@ static func _live(player: CuePlayer, described: Dictionary) -> Dictionary:
 	var conductor := player.conductor
 	var out := {"playing": player.is_playing(), "paused": not player.can_process(),
 			"position": player.get_heard_cycle(), "tempo": player.get_tempo(),
-			"state": "", "section": "", "pending": "", "due": -1.0, "key": player.get_key()}
+			"state": "", "section": "", "pending": "", "due": -1.0, "entry": -1.0, "key": player.get_key()}
 	var values: Array = []
 	for param: Array in described["params"]:
 		values.append(player.get_param(param[0]))

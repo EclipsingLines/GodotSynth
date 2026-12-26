@@ -1080,25 +1080,30 @@ func heard_span(cycle: float) -> Dictionary:
 	return out
 
 ## The switch ahead of what is heard at `cycle`, scheduled or waiting: {"due": the cycle where it
-## is to happen, the start of the outro if the state plays one, -1 without a switch, "outro": whether
-## that outro plays at `cycle`}.
+## is to happen, the start of the outro if the state plays one, -1 without a switch, "entry": the cycle
+## where the new state comes in, after that outro, -1 without a switch, "outro": whether the outro
+## plays at `cycle`}.
 func heard_switch(cycle: float) -> Dictionary:
 	var span := heard_span(cycle)
 	var due := -1.0
+	var entry := -1.0
 	var outro := false
 	if not span.is_empty() and not span["last"]:
 		var next: Dictionary = _spans[int(span["index"]) + 1]
 		var bars := 0
 		if not _find_rule(span["state"], next["state"]).get("skip_outro", false):
 			bars = int(_section(span["state"], "outro").get("bars", 0))
-		due = _on_beat(float(next["at"]) - bars)
+		entry = float(next["at"])
+		due = _on_beat(entry - bars)
 		outro = bars > 0
 	elif _outro:
 		due = _outro_from
+		entry = float(_pending["t_sw"])
 		outro = true
 	elif not _pending.is_empty():
 		due = float(_pending["t_sw"])
-	return {"due": due, "outro": outro and cycle + ON_BEAT >= due}
+		entry = _on_beat(due + _outro_bars())
+	return {"due": due, "entry": entry, "outro": outro and cycle + ON_BEAT >= due}
 
 ## The layer groups that are on, in the order of the cue.
 func get_layers_on() -> PackedStringArray:

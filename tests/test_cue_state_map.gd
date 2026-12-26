@@ -63,10 +63,14 @@ func _run() -> void:
 	cleanup()
 	DirAccess.make_dir_recursive_absolute(DIR)
 	test_model()
+	test_every_way()
+	test_outros()
 	test_odd_cues()
 	test_layout()
+	test_large()
 	await test_view()
 	await test_panel()
+	await test_countdown()
 	cleanup()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
 	quit(0 if failures.is_empty() else 1)
@@ -127,7 +131,8 @@ func test_model() -> void:
 			and shorts(any_fight) == ["set_state"] and shorts(any_rest) == ["health < 0.2"] and any_rest["line"] == 24, str(model["any"]))
 	check("an own way is named as the exception", Array(any_fight["except"]) == ["calm"]
 			and ModelScript.edge_text(model, any_fight).begins_with("Any state to fight (calm: see the arrow)"), ModelScript.edge_text(model, any_fight))
-	check("the default switch is said once", model["note"] == ModelScript.DEFAULT_NOTE, model["note"])
+	check("the default switch is said once, with the outro", model["note"]
+			== ModelScript.DEFAULT_NOTE + ModelScript.OUTRO_NOTE + ".", model["note"])
 	var full := ModelScript.of_source("state a:\n  s(\"kick\")\nstate b:\n  s(\"hat\")\ntransition * -> a on bar\ntransition * -> b on bar\n")
 	check("and not where every pair has a transition", full["note"] == "" and full["edges"].is_empty() and full["any"].size() == 2, str(full))
 	var how := ModelScript.of_source("state a:\n  s(\"kick\")\n  outro 2:\n    s(\"kick\")\nstate b:\n  s(\"hat\")\n"
@@ -135,7 +140,51 @@ func test_model() -> void:
 	check("stutter, glide, fill and outro", edge(how, "a", "b")["how"]["text"]
 			== "on the next line of 2 beats, after the outro of 2 bars, stuttering over the last 1 bar in 8 repeats, the tempo gliding over 2 bars, with a fill",
 			str(edge(how, "a", "b")))
+	check("stutter in the label", edge(how, "a", "b")["how"]["short"] == "on 2 beats · stutter 1 · glide 2 · fill", str(edge(how, "a", "b")["how"]))
+	var single := ModelScript.of_source("state a:\n  s(\"kick\")\nstate b:\n  s(\"hat\")\ntransition a -> b on 1 bars\ntransition b -> a on 1 beats\n")
+	check("one bar is the next bar", edge(single, "a", "b")["how"]["text"] == "on the next bar"
+			and edge(single, "b", "a")["how"]["short"] == "on beat", str(single["edges"]))
 	check("stop and now", edge(how, "b", "a")["how"]["short"] == "now · stop 1", str(edge(how, "b", "a")))
+
+
+func test_every_way() -> void:
+	var model := ModelScript.of_source("""param hp 0..1 = 1
+state calm:
+  s("kick ~ ~ ~")
+state rest:
+  s("kick")
+transition calm -> rest on 4 bars fade 2
+transition * -> rest on beat
+when hp < 0.2: * -> rest
+""")
+	var own := edge(model, "calm", "rest")
+	check("an exception's arrow says the rules for any state too", shorts(own) == ["set_state", "hp < 0.2"]
+			and own["line"] == 6 and own["reasons"][1]["line"] == 8, str(own))
+	check("and how they switch there", ModelScript.edge_text(model, own).contains(
+			"calm to rest: when hp < 0.2, on the next line of 4 bars, fading over 2 bars"), ModelScript.edge_text(model, own))
+
+
+func test_outros() -> void:
+	var model := ModelScript.of_source("""state calm:
+  s("kick ~ ~ ~")
+  outro 2:
+    s("kick")
+state rest:
+  s("kick")
+state boss:
+  s("kick")
+state idle:
+  s("kick")
+transition * -> rest on beat
+transition * -> boss on beat skip outro
+""")
+	var rest := edge(model, "*", "rest")
+	var boss := edge(model, "*", "boss")
+	check("a badge says that an outro comes first", rest["how"]["short"] == "on beat · outro first"
+			and rest["how"]["text"] == "on the next beat, after the outro of the state it leaves, if it has one", str(rest["how"]))
+	check("and that one is skipped", boss["how"]["short"] == "on beat · no outro"
+			and boss["how"]["text"] == "on the next beat, skipping the outro", str(boss["how"]))
+	check("so does the line about the other pairs", model["note"].ends_with(ModelScript.OUTRO_NOTE + "."), model["note"])
 
 
 func test_odd_cues() -> void:
@@ -211,6 +260,42 @@ func test_layout() -> void:
 	check("an empty cue has an empty map", lay(ModelScript.of_source(""))["nodes"].is_empty())
 
 
+func test_large() -> void:
+	var source := "param p 0..1 = 0\n"
+	for i: int in 12:
+		source += "state s%d:\n  s(\"kick\")\n" % i
+	for i: int in 12:
+		source += "transition s%d -> s%d on bar fade 1\ntransition s%d -> s%d on beat\n" % [i, (i + 1) % 12, i, (i + 4) % 12]
+	var model := ModelScript.of_source(source)
+	var sizes := LayoutScript.measure(model, ThemeDB.fallback_font, 14, 1.0)
+	var started := Time.get_ticks_msec()
+	LayoutScript.place(model, sizes, 1.0)
+	var took := Time.get_ticks_msec() - started
+	# Generous, for a loaded machine: it was 300 ms before arrows were two points.
+	check("12 states and 24 arrows are laid out quickly", took < 200, "%d ms" % took)
+
+	var most := ""
+	for i: int in ModelScript.MAX_STATES:
+		most += "state s%d:\n  s(\"kick\")\n" % i
+	for i: int in ModelScript.MAX_STATES:
+		most += "transition s%d -> s%d\ntransition s%d -> s%d\n" % [i, (i + 1) % 100, i, (i + 7) % 100]
+	model = ModelScript.of_source(most)
+	started = Time.get_ticks_msec()
+	var layout := lay(model)
+	took = Time.get_ticks_msec() - started
+	var boxes: Array = layout["nodes"].map(func(n: Dictionary) -> Rect2: return n["area"])
+	var overlapping := 0
+	for i: int in boxes.size():
+		for k: int in range(i + 1, boxes.size()):
+			overlapping += int((boxes[i] as Rect2).intersects(boxes[k]))
+	check("the largest map that is drawn has no boxes on each other", boxes.size() == 100 and model["edges"].size() == 200
+			and overlapping == 0, "%d %d %d" % [boxes.size(), model["edges"].size(), overlapping])
+	check("and is laid out in bounded time", took < 4000, "%d ms" % took)
+	var over := ModelScript.of_source(most + "state one_more:\n  s(\"kick\")\n")
+	check("more is not drawn, and the map says so", over["nodes"].is_empty() and over["errors"].is_empty()
+			and over["note"].begins_with("This cue is too large"), str(over["note"]))
+
+
 func press(view: ViewScript, point: Vector2, double: bool = false) -> void:
 	var event := InputEventMouseButton.new()
 	event.button_index = MOUSE_BUTTON_LEFT
@@ -249,7 +334,7 @@ func test_view() -> void:
 	press(view, at.call(view.layout["any"][badge]["rect"], 0))
 	check("a click on a badge goes to its rule", lines == [24], str(lines))
 	var points: PackedVector2Array = view.layout["edges"][up]["points"]
-	var on_line := view.at(origin + points[2] * view.zoom)
+	var on_line := view.at(origin + points[points.size() - 2].lerp(points[points.size() - 1], 0.85) * view.zoom)
 	check("the arrow itself can be clicked", on_line.get("kind") == "edge" and on_line.get("index") == up, str(on_line))
 	check("hover says the sentence", view._get_tooltip(at.call(view.layout["edges"][up]["label"])).begins_with("calm to fight: when danger"),
 			view._get_tooltip(at.call(view.layout["edges"][up]["label"])))
@@ -258,6 +343,11 @@ func test_view() -> void:
 	check("a double click on a state asks for it", states == ["rest"], str(states))
 	view.room = (view.layout["size"] as Vector2) * 0.85
 	check("zoomed out to fit", is_equal_approx(view.zoom, 0.85), str(view.zoom))
+	states.clear()
+	view.size = view.custom_minimum_size
+	origin = Vector2.ZERO
+	press(view, at.call(view.layout["nodes"][3]["rect"]), true)
+	check("clicks hit what is seen when zoomed out", states == ["rest"], str(states))
 	view.room = Vector2(100, 100)
 	check("but not so far that it cannot be read", view.zoom == ViewScript.MIN_FIT
 			and view.custom_minimum_size.x > 100.0, str(view.zoom))
@@ -271,6 +361,17 @@ func checked(entry: PanelScript.Entry) -> void:
 		await process_frame
 		OS.delay_msec(2)
 	await frames(2)
+	while map_busy() and Time.get_ticks_msec() < end:
+		await process_frame
+		OS.delay_msec(2)
+	await frames(2)
+
+
+var shown_map: MapScript
+
+
+func map_busy() -> bool:
+	return shown_map != null and shown_map.is_busy()
 
 
 class Link:
@@ -304,6 +405,7 @@ func test_panel() -> void:
 	var game := GameScript.new()
 	var link := Link.new()
 	var map := MapScript.new(panel, audition, game)
+	shown_map = map
 	var map_button := panel.set_beside("Map", map)
 	var game_button := panel.set_alternate("Game", game)
 	game.set_link(link)
@@ -325,6 +427,15 @@ func test_panel() -> void:
 	map.view.line_requested.emit(8)
 	check("a click puts the caret on the line", entry.editor.code.get_caret_line() == 7, str(entry.editor.code.get_caret_line()))
 
+	var laid := map.layouts
+	var built_before := map.builds
+	entry.editor.replace_text("\n\n" + CUE)
+	await checked(entry)
+	check("lines that move are not laid out again", map.builds == built_before + 1 and map.layouts == laid, "%d %d" % [map.builds, map.layouts])
+	var box_of_fight: Rect2 = map.view.layout["nodes"][1]["rect"]
+	check("but clicks take the new lines", map.view.at((box_of_fight.get_center() * map.view.zoom)
+			+ map.view._origin()).get("line") == 10, str(map.view.model["nodes"][1]))
+
 	entry.editor.replace_text(CUE + "state extra:\n  s(\"hat\")\n")
 	await checked(entry)
 	check("it follows the text", map.view.model["nodes"].size() == 5 and map.view.modulate.a == 1.0, str(map.builds))
@@ -336,11 +447,30 @@ func test_panel() -> void:
 	await checked(entry)
 	check("and takes the next good one", map.view.model["nodes"].size() == 4 and map.view.modulate.a == 1.0 and map.status_label.text == "")
 
+	var laid_before := map.layouts
+	map.view.notification(Control.NOTIFICATION_THEME_CHANGED)
+	await checked(entry)
+	check("another theme or scale lays it out again", map.layouts == laid_before + 1, "%d %d" % [map.layouts, laid_before])
+
 	# The dock's player.
 	audition.play()
 	await frames(10)
 	check("the state that plays is lit", player.is_active() and map.view.lit == "calm" and map.view.waiting == "",
 			"'%s' '%s'" % [map.view.lit, map.view.waiting])
+	var other_path := DIR.path_join("other.cue")
+	file = FileAccess.open(other_path, FileAccess.WRITE)
+	file.store_string("state calm:\n  s(\"kick\")\nstate other:\n  s(\"hat\")\n")
+	file.close()
+	panel.open_file(other_path)
+	check("another tab does not keep the old map", map.view.model.is_empty(), str(map.view.model.get("nodes", [])))
+	var other := panel.current_entry()
+	await checked(other)
+	check("the dock's playback lights only its own tab", player.is_active() and map.view.model["nodes"].size() == 2
+			and map.view.lit == "", "'%s'" % map.view.lit)
+	panel.close(other)
+	await checked(entry)
+	check("back on the tab that plays", map.view.lit == "calm" and map.view.model["nodes"].size() == 4, map.view.lit)
+
 	map.view.state_requested.emit("boss")
 	await frames(2)
 	check("a double click asks the player for the state", player.get_pending_state() == "boss", player.get_pending_state())
@@ -361,10 +491,11 @@ func test_panel() -> void:
 	var static_data := {"cue": path, "states": PackedStringArray(["calm", "fight"]), "stingers": PackedStringArray(),
 			"params": [], "beats": 4}
 	var live := {"playing": true, "paused": false, "position": 1.0, "tempo": 120.0, "state": "fight", "section": "body",
-			"pending": "calm", "due": 2.0, "key": "", "values": []}
+			"pending": "calm", "due": 2.0, "entry": 4.0, "key": "", "values": []}
 	game.target.take(1, static_data, live)
 	await frames(2)
 	check("the game's state is lit", map.view.lit == "fight" and map.view.waiting == "calm", "'%s' '%s'" % [map.view.lit, map.view.waiting])
+	check("counting to where the new state is heard", map.view.bars > 2.0, str(map.view.bars))
 	link.sent.clear()
 	game._shown = [0, "/root/Music"]
 	map.view.state_requested.emit("calm")
@@ -396,5 +527,49 @@ func test_panel() -> void:
 	map.shutdown()
 	panel.shutdown()
 	box.queue_free()
+	player.queue_free()
+	await frames(3)
+
+
+# A 2-bar outro stands between asking and hearing.
+func test_countdown() -> void:
+	var player := PlayerScript.new()
+	root.add_child(player)
+	player.play("""tempo 240
+state calm:
+  s("kick*4")
+  outro 2:
+    s("snare*4")
+state rest:
+  s("hat*4")
+transition calm -> rest on beat
+""")
+	await frames(5)
+	player.set_state("rest")
+	var seen: Array[float] = []
+	var end := Time.get_ticks_msec() + 15000
+	var in_outro := 0.0
+	var heard: Dictionary = player.get_heard()
+	while heard["state"] != "rest" and Time.get_ticks_msec() < end:
+		seen.append(heard["bars"])
+		if player.player._heard_state()["section"] == "outro":
+			in_outro = maxf(in_outro, heard["bars"])
+			if heard["pending"] != "rest":
+				seen.append(-100.0)
+		await process_frame
+		OS.delay_msec(5)
+		heard = player.get_heard()
+	var falls := true
+	for i: int in range(1, seen.size()):
+		falls = falls and seen[i] <= seen[i - 1] + 0.01 and seen[i] >= 0.0
+	check("the countdown includes the outro", heard["state"] == "rest" and seen.size() > 20 and seen[0] > 2.0 and in_outro > 1.0,
+			"%s %f %f" % [heard, seen[0] if not seen.is_empty() else -1.0, in_outro])
+	check("and runs down to the new state", falls, str(seen.slice(-10)))
+	var game: Dictionary = preload("res://addons/godot_synth/live/synth_live_music.gd")._live(player.player, {"params": []})
+	check("the game link says where a state is heard", game.has("entry") and game["entry"] == -1.0, str(game))
+	player.set_state("calm")
+	game = preload("res://addons/godot_synth/live/synth_live_music.gd")._live(player.player, {"params": []})
+	check("as the dock's player does", game["entry"] >= 0.0 and is_equal_approx(game["entry"], player.player._heard_state()["entry"]), str(game))
+	player.stop()
 	player.queue_free()
 	await frames(3)

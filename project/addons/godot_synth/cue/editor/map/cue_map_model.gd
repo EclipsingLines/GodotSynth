@@ -11,7 +11,13 @@ extends RefCounted
 const ParserScript = preload("res://addons/godot_synth/cue/cue_parser.gd")
 const LibScript = preload("res://addons/godot_synth/cue/cue_lib.gd")
 
-const DEFAULT_NOTE := "Any other change by set_state() is made on the next bar, without a fade."
+const DEFAULT_NOTE := "Any other change by set_state() is made on the next bar, without a fade"
+## And where a state that is left this way has an outro.
+const OUTRO_NOTE := ", after the outro of the state it leaves, if that has one"
+## A cue with more is not drawn: the map would not be readable, and the editor would stall.
+const MAX_STATES := 100
+const MAX_ARROWS := 200
+const TOO_LARGE := "This cue is too large to draw: the map shows at most %d states and %d arrows."
 
 
 ## The model of a cue's text. "errors" holds what stops it: parse and compile errors, and states
@@ -20,6 +26,13 @@ static func of_source(source: String) -> Dictionary:
 	var parsed: Dictionary = ParserScript.parse(source)
 	if not bool(parsed["ok"]):
 		return _failed(parsed["diagnostics"])
+	# Before compiling: what is too much to draw is also slow to work out.
+	var sizes := {"state": 0, "transition": 0}
+	for item: Variant in parsed["ast"].get("items", []):
+		if item is Dictionary and sizes.has(item.get("type")):
+			sizes[item["type"]] += 1
+	if sizes["state"] > MAX_STATES or sizes["transition"] > MAX_ARROWS:
+		return _too_large()
 	var compiled: Dictionary = LibScript.compile(parsed["ast"], 0)
 	if not (compiled["errors"] as Array).is_empty():
 		return _failed(compiled["errors"])
@@ -97,13 +110,22 @@ static func build(ast: Dictionary, compiled: Dictionary) -> Dictionary:
 			elif from != to:
 				_entry(pairs, Vector2i(index[from], index[to]), index[from], index[to])["reasons"].append(reason)
 
+	if pairs.size() + any.size() > MAX_ARROWS or nodes.size() > MAX_STATES:
+		return _too_large()
+
 	var edges: Array[Dictionary] = []
 	for key: Vector2i in pairs:
 		var edge: Dictionary = pairs[key]
 		var from: String = nodes[key.x]["name"]
 		var to: String = nodes[key.y]["name"]
 		var found := LibScript.find_rule(transitions, from, to)
-		_finish(edge, found, nodes[key.x], nodes[key.y])
+		# A pair with its own transition is also the way of the "*" rules that lead to `to`: the
+		# badge sends the reader here.
+		if edge.has("game") and any.has(key.y) and not (any[key.y]["reasons"] as Array).is_empty():
+			if (edge["reasons"] as Array).is_empty():
+				edge["reasons"].append(_game_reason(edge["game"]))
+			edge["reasons"].append_array(any[key.y]["reasons"])
+		_finish(edge, found, int(nodes[key.x]["outro"]), false, nodes[key.y])
 		if edge.has("game"):
 			edge["line"] = edge["game"]
 		elif not found.is_empty():
@@ -115,21 +137,35 @@ static func build(ast: Dictionary, compiled: Dictionary) -> Dictionary:
 		var entry: Dictionary = any[to]
 		var name: String = nodes[to]["name"]
 		var found := LibScript.find_rule(transitions, "*", name)
-		_finish(entry, found, {}, nodes[to])
-		if entry.has("game"):
-			entry["line"] = entry["game"]
 		var except := PackedStringArray()
 		for rule: Dictionary in transitions:
 			if String(rule["to"]) == name and String(rule["from"]) != "*" and String(rule["from"]) != name:
 				except.append(rule["from"])
 		entry["except"] = except
+		# The longest outro among the states that come this way, and whether only some have one.
+		var outro := 0
+		var without := false
+		for node: Dictionary in nodes:
+			if node["name"] != name and not node["name"] in except:
+				outro = maxi(outro, int(node["outro"]))
+				without = without or int(node["outro"]) == 0
+		_finish(entry, found, outro, true, nodes[to], without)
+		if entry.has("game"):
+			entry["line"] = entry["game"]
 		entries.append(entry)
 
+	var named: Dictionary = {}   # [from, to] of the transitions
+	for rule: Dictionary in transitions:
+		named[[String(rule["from"]), String(rule["to"])]] = true
 	var note := ""
-	for a: int in nodes.size():
-		for b: int in nodes.size():
-			if a != b and LibScript.find_rule(transitions, nodes[a]["name"], nodes[b]["name"]).is_empty():
+	var outro_first := false
+	for a: Dictionary in nodes:
+		for b: Dictionary in nodes:
+			if a["name"] != b["name"] and not named.has([a["name"], b["name"]]) and not named.has(["*", b["name"]]):
 				note = DEFAULT_NOTE
+				outro_first = outro_first or a["outro"] > 0
+	if note != "":
+		note += (OUTRO_NOTE if outro_first else "") + "."
 	return {"nodes": nodes, "edges": edges, "any": entries, "note": note, "errors": errors}
 
 
@@ -174,6 +210,16 @@ static func _failed(diagnostics: Array) -> Dictionary:
 	return {"nodes": [], "edges": [], "any": [], "note": "", "errors": diagnostics}
 
 
+static func _too_large() -> Dictionary:
+	var out := _failed([])
+	out["note"] = TOO_LARGE % [MAX_STATES, MAX_ARROWS]
+	return out
+
+
+static func _game_reason(line: int) -> Dictionary:
+	return {"kind": "game", "line": line, "short": "set_state", "text": "when the game asks (set_state)"}
+
+
 static func _entry(table: Dictionary, key: Variant, from: int, to: int) -> Dictionary:
 	if not table.has(key):
 		table[key] = {"to": to, "reasons": [], "line": 0}
@@ -183,11 +229,13 @@ static func _entry(table: Dictionary, key: Variant, from: int, to: int) -> Dicti
 
 
 # Adds how the switch goes, and the game's request where a transition is the only thing there is.
-static func _finish(edge: Dictionary, rule: Dictionary, from: Dictionary, to: Dictionary) -> void:
-	edge["how"] = _how(rule, from, to)
+# `outro` is that of the state left, the longest where it may be one of several (`any_state`), of
+# which some have none (`some_without`).
+static func _finish(edge: Dictionary, rule: Dictionary, outro: int, any_state: bool, to: Dictionary, some_without: bool = false) -> void:
+	edge["how"] = _how(rule, outro, any_state, to, some_without)
 	var reasons: Array = edge["reasons"]
 	if reasons.is_empty():
-		reasons.append({"kind": "game", "line": edge["game"], "short": "set_state", "text": "when the game asks (set_state)"})
+		reasons.append(_game_reason(edge["game"]))
 	edge["line"] = reasons[0]["line"]
 
 
@@ -211,13 +259,17 @@ static func _after_reason(rule: Dictionary, line: int, choices: int, share: floa
 	return {"kind": "after", "line": line, "short": short, "text": text}
 
 
-# `rule` is the transition that applies, {} for none; `from` is {} where it may be any state.
-static func _how(rule: Dictionary, from: Dictionary, to: Dictionary) -> Dictionary:
+# `rule` is the transition that applies, {} for none.
+static func _how(rule: Dictionary, outro: int, any_state: bool, to: Dictionary, some_without: bool) -> Dictionary:
 	var quant: Dictionary = rule.get("quant", {"kind": "bar", "count": 1})
 	var count := int(quant["count"])
+	var kind_of := String(quant["kind"])
+	# "on 1 bars" is the next bar.
+	if count == 1:
+		kind_of = kind_of.trim_suffix("s")
 	var short := PackedStringArray()
 	var text := PackedStringArray()
-	match String(quant["kind"]):
+	match kind_of:
 		"now":
 			short.append("now")
 			text.append("at once")
@@ -231,12 +283,15 @@ static func _how(rule: Dictionary, from: Dictionary, to: Dictionary) -> Dictiona
 			short.append("on %d %s" % [count, kind])
 			text.append("on the next line of %d %s" % [count, kind])
 	var sync: bool = rule.get("sync", false)
-	if int(from.get("outro", 0)) > 0:
+	if outro > 0:
 		if rule.get("skip_outro", false):
 			short.append("no outro")
 			text.append("skipping the outro")
+		elif any_state:
+			short.append("outro first")
+			text.append("after the outro of the state it leaves" + (", if it has one" if some_without else ""))
 		else:
-			text.append("after the outro of %s" % _bars(from["outro"]))
+			text.append("after the outro of %s" % _bars(outro))
 	if float(rule.get("stop", 0.0)) > 0.0:
 		short.append("stop %s" % _number(rule["stop"]))
 		text.append("winding down over the last %s" % _bars(rule["stop"]))

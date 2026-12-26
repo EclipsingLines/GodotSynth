@@ -8,6 +8,8 @@ extends Control
 signal line_requested(line: int)
 ## A double click on a state's box.
 signal state_requested(state: String)
+## The theme changed: the model has to be measured and laid out again.
+signal stale
 
 const ModelScript = preload("res://addons/godot_synth/cue/editor/map/cue_map_model.gd")
 const LayoutScript = preload("res://addons/godot_synth/cue/editor/map/cue_map_layout.gd")
@@ -43,17 +45,30 @@ func _init() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_THEME_CHANGED and not model.is_empty():
-		show_model(model)
+		stale.emit()
 	elif what == NOTIFICATION_MOUSE_EXIT and not _hover.is_empty():
 		_hover = {}
 		queue_redraw()
 
 
-func show_model(p_model: Dictionary) -> void:
+## `p_layout` is the model's, made beforehand; without one it is made here.
+func show_model(p_model: Dictionary, p_layout: Dictionary = {}) -> void:
 	model = p_model
 	_hover = {}
-	layout = {} if model.is_empty() else LayoutScript.make(model, get_theme_default_font(), _font_size(), get_theme_default_base_scale())
+	layout = p_layout
+	if layout.is_empty() and not model.is_empty():
+		layout = LayoutScript.make(model, get_theme_default_font(), _font_size(), get_theme_default_base_scale())
 	_fit()
+
+
+## The same picture with new line numbers.
+func set_lines(p_model: Dictionary) -> void:
+	model = p_model
+
+
+## The sizes of a model's texts in this view's font, for LayoutScript.place().
+func measure(p_model: Dictionary) -> Dictionary:
+	return LayoutScript.measure(p_model, get_theme_default_font(), _font_size(), get_theme_default_base_scale())
 
 
 ## Lights the state that is heard and marks the one that waits.
@@ -78,11 +93,11 @@ func at(point: Vector2) -> Dictionary:
 	for i: int in (layout["any"] as Array).size():
 		var badge: Dictionary = layout["any"][i]
 		if (badge["rect"] as Rect2).has_point(p):
-			return {"kind": "any", "index": i, "line": _row_line(badge["rect"], badge["rows"], p)}
+			return {"kind": "any", "index": i, "line": _row_line(model["any"][i], badge["rect"], badge["rows"], p)}
 	for i: int in (layout["edges"] as Array).size():
 		var edge: Dictionary = layout["edges"][i]
 		if (edge["label"] as Rect2).has_point(p):
-			return {"kind": "edge", "index": i, "line": _row_line(edge["label"], edge["rows"], p)}
+			return {"kind": "edge", "index": i, "line": _row_line(model["edges"][i], edge["label"], edge["rows"], p)}
 	var reach := NEAR * get_theme_default_base_scale() / zoom
 	for i: int in (layout["edges"] as Array).size():
 		var points: PackedVector2Array = layout["edges"][i]["points"]
@@ -158,9 +173,10 @@ func _font_size() -> int:
 	return get_theme_default_font_size()
 
 
-func _row_line(rect: Rect2, rows: Array, point: Vector2) -> int:
+func _row_line(item: Dictionary, rect: Rect2, rows: Array, point: Vector2) -> int:
 	var row := clampi(int((point.y - rect.position.y) / float(layout["line_height"])), 0, rows.size() - 1)
-	return rows[row]["line"]
+	var reason: int = rows[row]["reason"]
+	return item["line"] if reason < 0 else item["reasons"][reason]["line"]
 
 
 func _theme_color(name: String, fallback: Color) -> Color:
@@ -204,7 +220,10 @@ func _draw() -> void:
 		_draw_head(points, color, scale)
 	for i: int in (layout["any"] as Array).size():
 		var badge: Dictionary = layout["any"][i]
-		var switching: bool = names[model["any"][i]["to"]] == waiting
+		# Not where the switch that waits has an arrow of its own.
+		var to: int = model["any"][i]["to"]
+		var switching: bool = names[to] == waiting and not model["edges"].any(func(e: Dictionary) -> bool:
+			return e["to"] == to and names[e["from"]] == lit)
 		var color := warning if switching else Color(ink, 0.55)
 		draw_polyline(badge["points"], color, 1.5 * scale, true)
 		_draw_head(badge["points"], color, scale)
@@ -251,8 +270,8 @@ func _draw_node(i: int, font: Font, font_size: int, scale: float, ink: Color, pa
 	if is_waiting and bars >= 0.0:
 		var text := "in %.1f bars" % bars
 		var width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x + 8.0 * scale
-		var chip := Rect2(rect.end.x - width / 2.0, rect.position.y - font.get_height(font_size) / 2.0,
-				width, font.get_height(font_size))
+		# Below the box, clear of its name.
+		var chip := Rect2(rect.get_center().x - width / 2.0, rect.end.y + 3.0 * scale, width, font.get_height(font_size))
 		draw_rect(chip, paper)
 		draw_rect(chip, warning, false, scale)
 		draw_string(font, chip.position + Vector2(4.0 * scale, font.get_ascent(font_size)), text,
@@ -276,5 +295,5 @@ func _draw_rows(rect: Rect2, rows: Array, font: Font, font_size: int, ink: Color
 	var y := rect.position.y + font.get_ascent(font_size) + 2.0
 	for row: Dictionary in rows:
 		draw_string(font, Vector2(rect.position.x, y), row["text"], HORIZONTAL_ALIGNMENT_CENTER, rect.size.x,
-				font_size, Color(ink, (0.65 if row.has("how") else 1.0) * alpha))
+				font_size, Color(ink, (0.65 if row["reason"] < 0 else 1.0) * alpha))
 		y += font.get_height(font_size)

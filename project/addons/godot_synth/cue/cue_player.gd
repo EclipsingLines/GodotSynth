@@ -1390,10 +1390,11 @@ func get_section() -> String:
 		return conductor.get_section()
 	return ""
 
-# What is heard of the state now, for the Cue dock's views: {state, section, pending, due}. "due"
-# is the cycle at which the waiting switch is heard, -1 without one.
+# What is heard of the state now, for the Cue dock's views: {state, section, pending, due, entry}.
+# "due" is the cycle where the waiting switch happens, the start of the outro if there is one, and
+# "entry" that where the new state is heard. Both are -1 without a switch.
 func _heard_state() -> Dictionary:
-	var out := {"state": "", "section": "", "pending": "", "due": -1.0}
+	var out := {"state": "", "section": "", "pending": "", "due": -1.0, "entry": -1.0}
 	if not _loaded or not _playing or conductor == null:
 		return out
 	var heard := get_heard_cycle()
@@ -1403,6 +1404,7 @@ func _heard_state() -> Dictionary:
 		out["section"] = get_section()
 		out["pending"] = get_pending_state()
 		out["due"] = conductor.get_pending_cycle()
+		out["entry"] = out["due"]
 		return out
 	var ahead := conductor.heard_switch(heard)
 	out["state"] = span["state"]
@@ -1418,6 +1420,7 @@ func _heard_state() -> Dictionary:
 	out["pending"] = pending
 	if not pending.is_empty():
 		out["due"] = ahead["due"]
+		out["entry"] = ahead["entry"]
 	return out
 
 ## The state a switch is waiting to go to, or "" when none is pending. During an outro it is the

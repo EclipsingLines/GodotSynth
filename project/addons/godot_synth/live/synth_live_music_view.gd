@@ -288,6 +288,9 @@ static func _is_live(data: Dictionary) -> bool:
 	for name: String in ["position", "tempo", "due"]:
 		if not data.get(name) is float or not is_finite(data[name]):
 			return false
+	var entry: Variant = data.get("entry", -1.0)
+	if not entry is float or not is_finite(entry):
+		return false
 	for name: String in ["state", "section", "pending", "key"]:
 		if not data.get(name) is String:
 			return false
