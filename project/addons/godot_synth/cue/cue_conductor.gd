@@ -660,6 +660,16 @@ func scale_of(text: String) -> Dictionary:
 ## or has a rest. The chords count with the lines of the part that plays: from the start of an
 ## intro, again from the start of the body, and on through an outro.
 func chord_degree_at(cycle: float) -> Variant:
+	var chord: Variant = _chord_value_at(cycle)
+	return null if chord == null else chord[0]
+
+## The colour (CueTheory.CHORD_COLOURS) of that chord, "" for a plain triad or without a chord.
+func chord_colour_at(cycle: float) -> String:
+	var chord: Variant = _chord_value_at(cycle)
+	return "" if chord == null else chord[1]
+
+# The chord at a cycle as [degree, colour], or null.
+func _chord_value_at(cycle: float) -> Variant:
 	var span := _span_at(cycle)
 	var pattern: CuePattern = (compiled.get("chords", {}) as Dictionary).get(span.get("state", ""))
 	if pattern == null:
@@ -669,17 +679,18 @@ func chord_degree_at(cycle: float) -> Variant:
 	var k := floori(at)
 	for hap: CueHap in pattern.query_arc(CueFrac.new(k), CueFrac.new(k + 1)):
 		if hap.part.begin.to_float() <= at and at < hap.part.end.to_float():
-			return floori(float(hap.value))
+			return hap.value
 	return null
 
-## What chord() in a stinger reads: [degree, parsed key] of the chord at a cycle, as
-## [method chord_degree_at] and [method key_at] have them, [] where there is no chord or no key.
+## What chord() in a stinger reads: [degree, parsed key, colour] of the chord at a cycle, as
+## [method chord_degree_at], [method key_at] and [method chord_colour_at] have them, [] where there
+## is no chord or no key.
 func chord_at(cycle: float) -> Array:
-	var degree: Variant = chord_degree_at(cycle)
+	var chord: Variant = _chord_value_at(cycle)
 	var scale := scale_of(key_at(cycle))
-	if degree == null or scale.is_empty():
+	if chord == null or scale.is_empty():
 		return []
-	return [int(degree), scale]
+	return [chord[0], scale, chord[1]]
 
 func _note_span(at: float, game: bool = false) -> void:
 	_spans.append({"at": at, "state": _current, "origin": _origin, "intro_from": _intro_from, "visit": _visit,

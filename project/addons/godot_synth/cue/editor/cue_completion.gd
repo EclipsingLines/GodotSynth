@@ -128,6 +128,9 @@ func _string_entries(out: Array, source: TextEdit, at: Dictionary) -> void:
 		"param":
 			for name: String in context.declarations(source)["params"]:
 				out.append(_entry(name, CodeEdit.KIND_VARIABLE))
+		"colour":
+			for name: String in CueTheory.chord_colour_names():
+				out.append(_entry(name, CodeEdit.KIND_ENUM))
 		"mode":
 			for name: String in CueTheory.SCALES:
 				out.append(_entry(name, CodeEdit.KIND_ENUM))
@@ -304,6 +307,9 @@ func _help_in_string(source: TextEdit, line: int, column: int, token: Array) -> 
 	var word := inner.substr(from, to - from)
 	var place: Dictionary = context.analyze(source, line, token[2] + 1 + to)
 	if word.contains(":"):
+		var colour := word.get_slice(":", 1)
+		if word.get_slice(":", 0).is_valid_int() and colour != "" and CueTheory.CHORD_COLOURS.has(colour):
+			return colour_help(colour)
 		if not CueTheory.parse_scale(word).get("ok", false):
 			return instrument_help(word.get_slice(":", 0))
 		return scale_help(word)
@@ -328,6 +334,14 @@ static func _in_name(text: String, at: int) -> bool:
 static func function_help(name: String) -> String:
 	var function: Dictionary = CueLib.FUNCTIONS[name]
 	return _join([CueReference.signature(name, function), function["help"], "Example: " + function["example"]])
+
+
+static func colour_help(colour: String) -> String:
+	var shape: Dictionary = CueTheory.CHORD_COLOURS[colour]
+	var steps := " ".join((shape.get("steps", shape.get("semitones")) as Array).map(
+			func(step: int) -> String: return str(step)))
+	var what := "Steps of the key from the degree: " if shape.has("steps") else "Semitones above the degree's note: "
+	return _join([colour + ": chord colour", shape["help"], what + steps, "Example: chords \"<0 4:%s>\"" % colour])
 
 
 static func section_help(word: String) -> String:

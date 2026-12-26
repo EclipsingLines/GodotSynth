@@ -19,6 +19,26 @@ const SCALES: Dictionary = {
 }
 const DEFAULT_OCTAVE: int = 3
 
+## What a chord can be, written after its degree as in "4:dom7"; "" is the plain triad. "steps"
+## are counted up the key from the degree, "semitones" from the note of the degree, whatever the
+## key. Both are written low to high.
+const CHORD_COLOURS: Dictionary = {
+	"": {"steps": [0, 2, 4], "help": "The plain chord of the key."},
+	"7": {"steps": [0, 2, 4, 6], "help": "The chord of the key with its seventh: softer, less settled."},
+	"9": {"steps": [0, 2, 4, 6, 8], "help": "With the seventh and ninth: wide and dreamy."},
+	"6": {"steps": [0, 2, 4, 5], "help": "With the sixth: warm, at rest."},
+	"sus2": {"steps": [0, 1, 4], "help": "The second note of the key in place of the third: light, open."},
+	"sus4": {"steps": [0, 3, 4], "help": "The fourth note of the key in place of the third: waits."},
+	"5": {"steps": [0, 4], "help": "Root and fifth only: neither happy nor sad."},
+	"maj": {"semitones": [0, 4, 7], "help": "A major chord, in any key: bright."},
+	"min": {"semitones": [0, 3, 7], "help": "A minor chord, in any key: sad."},
+	"dim": {"semitones": [0, 3, 6], "help": "A diminished chord: uneasy."},
+	"aug": {"semitones": [0, 4, 8], "help": "An augmented chord: strange, unresolved."},
+	"dom7": {"semitones": [0, 4, 7, 10], "help": "A major chord with a minor seventh: pulls on to the chord a fifth below."},
+	"maj7": {"semitones": [0, 4, 7, 11], "help": "A major chord with a major seventh: calm, glowing."},
+	"min7": {"semitones": [0, 3, 7, 10], "help": "A minor chord with a minor seventh: mellow."},
+}
+
 const _PITCH_CLASSES: Dictionary = {
 	"c": 0,
 	"d": 2,
@@ -95,6 +115,27 @@ static func parse_scale(text: String) -> Dictionary:
 
 static func _scale_error(message: String) -> Dictionary:
 	return {"ok": false, "root_midi": -1, "steps": [], "error": message}
+
+## The colours a chord can be written with, those of CHORD_COLOURS but the plain triad.
+static func chord_colour_names() -> PackedStringArray:
+	var names := PackedStringArray(CHORD_COLOURS.keys())
+	names.remove_at(names.find(""))
+	return names
+
+## The MIDI notes of the chord of a colour on [param degree] of a parsed scale, root first and each
+## higher than the one before. A step past the end of the key is in the next octave, so in a key
+## of five or six notes "6" or "7" can double the root an octave up.
+static func chord_tones(degree: int, colour: String, scale: Dictionary) -> Array[int]:
+	var shape: Dictionary = CHORD_COLOURS[colour]
+	var notes: Array[int] = []
+	if shape.has("steps"):
+		for step: int in shape["steps"]:
+			notes.append(degree_to_midi(degree + step, scale))
+	else:
+		var root := degree_to_midi(degree, scale)
+		for semitones: int in shape["semitones"]:
+			notes.append(root + semitones)
+	return notes
 
 # Map a scale degree to MIDI. Degrees wrap into octaves in both directions.
 static func degree_to_midi(degree: int, scale: Dictionary) -> int:
