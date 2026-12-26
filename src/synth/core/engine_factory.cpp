@@ -10,6 +10,15 @@
 
 namespace godot {
 
+namespace {
+
+// Here, so that engines of every kind and every layer's own get them.
+void set_note_variation(const Ref<AudioStreamGeneratorEngine> &p_engine, const Ref<SynthConfiguration> &p_config) {
+	p_engine->set_note_variation(p_config->get_vary_pitch(), p_config->get_vary_volume(), p_config->get_vary_tone());
+}
+
+} // namespace
+
 Ref<AudioStreamGeneratorEngine> EngineFactory::create_engine_from_config(const Ref<SynthConfiguration> &config) {
 	if (!config.is_valid()) {
 		return nullptr;
@@ -19,6 +28,7 @@ Ref<AudioStreamGeneratorEngine> EngineFactory::create_engine_from_config(const R
 	// mod update rate and any engine-specific settings (issue #3).
 	Ref<AudioStreamGeneratorEngine> engine = config->create_engine();
 	if (engine.is_valid()) {
+		set_note_variation(engine, config);
 		return engine;
 	}
 
@@ -56,6 +66,7 @@ Ref<AudioStreamGeneratorEngine> EngineFactory::create_engine_from_config(const R
 
 	engine->set_effect_chain(effect_chain);
 	engine->set_reset_phase_on_note(config->get_reset_phase_on_note());
+	set_note_variation(engine, config);
 
 	// Copy parameters from configuration
 	Dictionary config_params = config->get_parameters();
