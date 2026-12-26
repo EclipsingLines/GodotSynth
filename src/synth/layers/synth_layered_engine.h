@@ -51,6 +51,9 @@ public:
 
 private:
 	static constexpr int CHUNK = 512; // SynthAudioStreamPlayback::MIX_CHUNK
+	static constexpr int GLIDE_STEP = 16;
+	// How many of p_left frames the next render_chunk() takes.
+	int next_chunk(int p_left) const;
 	static constexpr double GAIN_SECONDS = 0.002;
 	static constexpr double CHOKE_SECONDS = 0.005;
 

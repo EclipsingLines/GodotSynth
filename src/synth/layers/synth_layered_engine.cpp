@@ -409,10 +409,20 @@ void SynthLayeredEngine::render_chunk(float *left, float *right, int frames, con
 			glide_offset = 0.0f;
 			glide_frames = 0;
 		} else {
-			glide_offset = glide_from * (float)(1.0 - (double)glide_pos / (double)glide_frames);
+			glide_offset = glide_from * (float)(1.0 - (double)(glide_pos - glide_pos % GLIDE_STEP) / (double)glide_frames);
 		}
 		ctx->set_glide_offset(glide_offset);
 	}
+}
+
+// A glide holds one pitch for GLIDE_STEP frames of its own count, and ends on
+// its frame: the same in any block sizes.
+int SynthLayeredEngine::next_chunk(int p_left) const {
+	int count = MIN(p_left, (int)CHUNK);
+	if (glide_frames > 0) {
+		count = (int)MIN((int64_t)count, (int64_t)MIN(GLIDE_STEP - glide_pos % GLIDE_STEP, glide_frames - glide_pos));
+	}
+	return MAX(count, 1);
 }
 
 void SynthLayeredEngine::render_stereo(float *left, float *right, int frames, const Ref<SynthNoteContext> &context, bool use_fast_pitch) {
@@ -422,8 +432,8 @@ void SynthLayeredEngine::render_stereo(float *left, float *right, int frames, co
 		return;
 	}
 	start_new_note(context.ptr());
-	for (int done = 0; done < frames; done += CHUNK) {
-		const int count = MIN(frames - done, (int)CHUNK);
+	for (int done = 0, count = 0; done < frames; done += count) {
+		count = next_chunk(frames - done);
 		render_chunk(left + done, right + done, count, context, use_fast_pitch);
 	}
 }
@@ -435,8 +445,8 @@ void SynthLayeredEngine::render(float *out, int frames, const Ref<SynthNoteConte
 	}
 	start_new_note(context.ptr());
 	const bool stereo = is_stereo();
-	for (int done = 0; done < frames; done += CHUNK) {
-		const int count = MIN(frames - done, (int)CHUNK);
+	for (int done = 0, count = 0; done < frames; done += count) {
+		count = next_chunk(frames - done);
 		render_chunk(out + done, stereo ? mean_right : nullptr, count, context, use_fast_pitch);
 		for (int i = 0; stereo && i < count; i++) {
 			out[done + i] = 0.5f * (out[done + i] + mean_right[i]);

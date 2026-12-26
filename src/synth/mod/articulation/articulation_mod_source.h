@@ -31,6 +31,8 @@ public:
 	~ArticulationModSource();
 
 	// Get the articulation value from the note context
+	// Something outside the note moves it (see ModulationSource).
+	virtual bool needs_running_reads() const override { return true; }
 	float get_value(const Ref<SynthNoteContext> &context) const override;
 	// Reset is not needed for velocity (it's stateless)
 	virtual void reset() override;
