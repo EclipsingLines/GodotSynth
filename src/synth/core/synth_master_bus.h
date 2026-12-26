@@ -3,6 +3,7 @@
 
 #include "../effects/effect_chain.h"
 #include "synth_note_context.h"
+#include <cstdint>
 
 namespace godot {
 
@@ -13,9 +14,74 @@ namespace godot {
  * and SynthOfflineRenderer so both use the same code. The chain is a private
  * copy made by prepare_chain() on the main thread; process() runs on the
  * audio thread and doesn't allocate.
+ *
+ * A change of chain is a crossfade of the inputs: every side of it (the new
+ * chain, the ones on their way out, and the dry signal where there is no
+ * chain) takes a share of the voice mix, the shares moving linearly and adding
+ * up to 1, and their outputs are added. A chain on its way out then rings on
+ * with silent input. All of it is counted in frames, so block sizes do not
+ * matter. No chain is ever released here: the Refs stay until a later change
+ * hands them back through change_chain().
  */
 class SynthMasterBus {
+public:
+	// The fade of a change that asks for none, so that it cannot click.
+	static constexpr float SWITCH_SECONDS = 0.008f;
+	// How long a chain on its way out rings at most, once its input is gone. One
+	// whose tail is longer (an endless echo) fades out over the last seconds.
+	static constexpr float MAX_RING_SECONDS = 12.0f;
+	static constexpr float CAP_FADE_SECONDS = 2.0f;
+
+private:
+	static constexpr float MIN_RING_SECONDS = 0.05f; // A filter without a tail still rings
+	static constexpr float END_FADE_SECONDS = 0.02f;
+	static constexpr float KILL_SECONDS = 0.005f; // Of the oldest, to make room
+	static constexpr int OUTGOING = 2;
+	static constexpr int SEGMENT = 512; // The longest process() takes at once
+
+	// A side's share of the input, moving from `from` to `to` over the fade.
+	struct Share {
+		float from = 0.0f;
+		float to = 0.0f;
+	};
+
+	// Audio thread: a chain that ran away, or whose bad blocks keep coming.
+	struct Screen {
+		bool bypassed = false;
+		int bad_frames = 0;
+		double clean_seconds = 0.0;
+	};
+
+	struct Outgoing {
+		Ref<EffectChain> chain; // Kept after it is done, until a change takes it
+		bool active = false;
+		Share share;
+		int64_t left = 0; // Frames until it is silent
+		int64_t ring = 0; // Of which after its input is gone
+		int64_t end_fade = 1; // The last frames of `left` fade the output out
+		int kill_left = 0; // > 0: being faded out to make room
+		uint64_t order = 0;
+		Screen screen;
+	};
+
 	Ref<EffectChain> chain;
+	Share share; // Of `chain`
+	Share dry; // Of the voice mix as it is
+	int64_t fade_pos = 0;
+	int64_t fade_total = 0; // 0: every share is at its `to`
+	Outgoing outgoing[OUTGOING];
+	uint64_t retired = 0;
+	int kill_total = 0;
+	// A change that waits for a slot to be free (see KILL_SECONDS).
+	bool has_waiting = false;
+	Ref<EffectChain> waiting;
+	float waiting_tail = 0.0f;
+	int64_t waiting_fade = 0;
+	bool ran = false; // `chain` has processed a frame
+	bool live = false; // Something has sounded since the bus was last idle
+	float rate = 44100.0f;
+	float scratch_left[1 + OUTGOING][SEGMENT];
+	float scratch_right[1 + OUTGOING][SEGMENT];
 	// Context the master effects read their modulation from. Its note is
 	// held forever (an ADSR sits at sustain, LFOs run on absolute time).
 	Ref<SynthNoteContext> context;
@@ -23,16 +89,21 @@ class SynthMasterBus {
 	int64_t tail_frames_left = 0;
 	double tail_bpm = SynthTempo::DEFAULT_BPM; // Of tail_frames
 
-	// Audio thread: a chain that ran away is left out, the voices passing
-	// through dry, until flush() or idle(), or the chain is replaced. Bad
-	// blocks add up as they do for a voice (SynthVoice::screen).
 	static constexpr int BAD_FRAMES_TO_BYPASS = 1536;
-	bool bypassed = false;
-	int bad_frames = 0;
-	double clean_seconds = 0.0;
+	Screen screen; // Of `chain`: left out until flush() or idle(), or it is replaced.
 
 	// p_side_left and p_side_right, both or neither: what the panned voices add.
 	int copy_dry(const float *p_mono, float *r_left, float *r_right, int p_frames, const float *p_side_left, const float *p_side_right) const;
+
+	static int64_t to_frames(float p_seconds, float p_rate);
+	bool is_changing() const;
+	float share_at(const Share &p_share, int64_t p_offset) const;
+	void settle_shares(); // `from` becomes what the share is now
+	void start_change(Ref<EffectChain> &p_chain, float p_tail_seconds, int64_t p_fade_frames);
+	void finish_change(); // Jumps to where the changes asked for lead
+	static int screen_block(Screen &r_screen, EffectChain *p_chain, float *r_left, float *r_right, int p_frames, double p_seconds_per_frame, bool &r_dry);
+	int process_changing(const float *p_mono, float *r_left, float *r_right, int p_frames, double p_start_time, double p_seconds_per_frame, bool p_voices_playing,
+			const float *p_side_left, const float *p_side_right);
 
 public:
 	SynthMasterBus();
@@ -42,10 +113,11 @@ public:
 	// the chain's tail length in seconds to r_tail_seconds.
 	static Ref<EffectChain> prepare_chain(const Ref<EffectChain> &p_source, float p_sample_rate, float &r_tail_seconds);
 
-	// Audio thread: installs p_chain (from prepare_chain) and hands the
-	// previous chain back through p_chain, so the caller can release it
-	// somewhere other than the audio thread.
-	void swap_chain(Ref<EffectChain> &p_chain, float p_tail_seconds, float p_sample_rate);
+	// Audio thread: moves to p_chain (from prepare_chain, or null for none) over
+	// p_fade_frames, at least SWITCH_SECONDS; at once while nothing sounds. What
+	// comes back in p_chain is for the caller to release somewhere other than
+	// the audio thread: a chain the bus is done with, or null.
+	void change_chain(Ref<EffectChain> &p_chain, float p_tail_seconds, float p_sample_rate, int64_t p_fade_frames = 0);
 
 	bool has_chain() const;
 
@@ -60,11 +132,12 @@ public:
 	// longer, and it is never made shorter.
 	void parameters_moved(float p_sample_rate);
 
-	// Audio thread: how long the chain rings after its input, in frames.
-	float get_echo_gap() const { return chain.is_valid() && !bypassed ? chain->get_echo_gap() : 0.0f; }
-	int64_t get_tail_frames() const { return chain.is_valid() && !bypassed ? tail_frames : 0; }
+	// Audio thread: how long the chains ring after their input, in frames.
+	float get_echo_gap() const;
+	int64_t get_tail_frames() const;
 
-	// True while the chain still has a tail to play after the voices stopped.
+	// True while there is something to play after the voices stopped: a tail, or
+	// a change of chain that has not finished.
 	bool is_ringing() const;
 
 	// Audio thread: true if p_frames from now there may be no tail left, so that a
@@ -75,10 +148,10 @@ public:
 	}
 
 	// Audio thread: true while a chain that ran away is left out.
-	bool is_bypassed() const { return bypassed; }
+	bool is_bypassed() const { return screen.bypassed; }
 
 	// Audio thread: clears the chain's delay lines and filter states, and takes
-	// a left out chain back.
+	// a left out chain back. A change under way is finished at once.
 	void flush();
 
 	// Audio thread: flush(), and nothing is left to ring.

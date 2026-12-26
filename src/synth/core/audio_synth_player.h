@@ -140,6 +140,12 @@ private:
 	// Sends the configuration's master effect chain (or none) to the playback.
 	// Called whenever the playback or the configuration changes.
 	void sync_master_chain();
+	// Queues p_chain for the playback, which must be valid.
+	bool send_master_chain(const Ref<EffectChain> &p_chain, int64_t p_frame, int64_t p_fade_frames);
+	// Set by crossfade_master_effects() and schedule_master_effects(), in place of
+	// the configuration's chain until a configuration is assigned.
+	Ref<EffectChain> master_override;
+	bool master_overridden = false;
 	// Sends the configuration's soft_clip and headroom_db to the playback.
 	void sync_output_stage();
 	// Connected to the configuration's "changed" signal: applies soft_clip,
@@ -151,7 +157,7 @@ private:
 	Ref<SynthNoteContext> prepare_note();
 	// The parameters a name stands for: of the pooled voices, or for "master.fx<i>.<param>"
 	// of the playback's master chain. Null for an unknown name.
-	std::shared_ptr<SynthParameterSet> resolve_targets(const String &p_name);
+	std::shared_ptr<SynthParameterSet> resolve_targets(const String &p_name, int64_t p_frame = -1);
 	// The configuration's own parameter for "fx<i>.<param>" of its master chain.
 	Ref<ModulatedParameter> resolve_master_parameter(const String &p_effect_name) const;
 	Ref<ModulatedParameter> resolve_configuration_parameter(const String &p_name) const;
@@ -263,6 +269,14 @@ public:
 	// Queues a SET_PARAMETER at p_frame for the parameter p_name on every pooled voice engine,
 	// or for "master.fx<i>.<param>" on the master chain.
 	// Unlike set_parameter() it does not change the configuration's base value.
+	// Moves from the master effects in use to p_chain (null: none) over p_seconds.
+	// The configuration is not changed: the chain is this player's until a
+	// configuration is assigned.
+	void crossfade_master_effects(const Ref<EffectChain> &p_chain, float p_seconds = 1.0f);
+	// The same from p_frame on, over p_fade_frames.
+	bool schedule_master_effects(const Ref<EffectChain> &p_chain, int64_t p_frame, int64_t p_fade_frames = 0);
+	// The chain asked for last: theirs, else the configuration's.
+	Ref<EffectChain> get_master_effects() const;
 	void schedule_parameter(const String &p_name, float p_value, int64_t p_frame);
 	// Like schedule_parameter(), but the value moves to p_value over p_ramp_frames frames from
 	// p_frame on, starting from what it is there (see SynthParameterRamps). 0 frames is a step.

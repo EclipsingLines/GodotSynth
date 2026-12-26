@@ -39,6 +39,9 @@ void AudioSynthPlayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_master_chain_bypassed"), &AudioSynthPlayer::is_master_chain_bypassed);
 	ClassDB::bind_method(D_METHOD("get_free_event_slots"), &AudioSynthPlayer::get_free_event_slots);
 	ClassDB::bind_method(D_METHOD("schedule_note", "note", "velocity", "on_frame", "off_frame", "controls"), &AudioSynthPlayer::schedule_note, DEFVAL(Dictionary()));
+	ClassDB::bind_method(D_METHOD("crossfade_master_effects", "chain", "seconds"), &AudioSynthPlayer::crossfade_master_effects, DEFVAL(1.0f));
+	ClassDB::bind_method(D_METHOD("schedule_master_effects", "chain", "frame", "fade_frames"), &AudioSynthPlayer::schedule_master_effects, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("get_master_effects"), &AudioSynthPlayer::get_master_effects);
 	ClassDB::bind_method(D_METHOD("schedule_parameter", "name", "value", "frame"), &AudioSynthPlayer::schedule_parameter);
 	ClassDB::bind_method(D_METHOD("schedule_parameter_ramp", "name", "value", "frame", "ramp_frames"), &AudioSynthPlayer::schedule_parameter_ramp);
 	ClassDB::bind_method(D_METHOD("schedule_gain_ramp", "gain", "frame", "ramp_frames", "stage"), &AudioSynthPlayer::schedule_gain_ramp, DEFVAL(0));
@@ -332,14 +335,61 @@ void AudioSynthPlayer::sync_master_chain() {
 	if (!playback.is_valid()) {
 		return;
 	}
-	Ref<EffectChain> chain;
-	if (configuration.is_valid()) {
-		chain = configuration->get_master_effect_chain();
-	}
-	if (!playback->set_master_effect_chain(chain)) {
+	send_master_chain(get_master_effects(), -1, 0);
+}
+
+bool AudioSynthPlayer::send_master_chain(const Ref<EffectChain> &p_chain, int64_t p_frame, int64_t p_fade_frames) {
+	if (!playback->set_master_effect_chain(p_chain, p_frame, p_fade_frames)) {
 		UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, master effect chain not updated.");
+		return false;
 	}
 	warn_if_level_tap_full();
+	if (p_frame < 0 && get_stream_paused()) {
+		// Taken in now, or a change asked for every frame would fill the queue.
+		AudioServer *server = AudioServer::get_singleton();
+		server->lock();
+		if (!playback->is_abandoned()) {
+			playback->apply_due_events();
+		}
+		server->unlock();
+	}
+	return true;
+}
+
+Ref<EffectChain> AudioSynthPlayer::get_master_effects() const {
+	if (master_overridden) {
+		return master_override;
+	}
+	return configuration.is_valid() ? configuration->get_master_effect_chain() : Ref<EffectChain>();
+}
+
+void AudioSynthPlayer::crossfade_master_effects(const Ref<EffectChain> &p_chain, float p_seconds) {
+	if (OutputStage::reject_non_finite(p_seconds, "seconds")) {
+		return;
+	}
+	// Stopped or never started: the next playback begins with this chain.
+	if (playback.is_valid() && !playback->is_abandoned()) {
+		const double seconds = CLAMP((double)p_seconds, 0.0, 600.0);
+		if (!send_master_chain(p_chain, -1, (int64_t)Math::round(seconds * playback->get_sample_rate()))) {
+			return;
+		}
+	}
+	master_override = p_chain;
+	master_overridden = true;
+}
+
+bool AudioSynthPlayer::schedule_master_effects(const Ref<EffectChain> &p_chain, int64_t p_frame, int64_t p_fade_frames) {
+	ERR_FAIL_COND_V_MSG(p_frame < 0, false, "AudioSynthPlayer: frame must be >= 0.");
+	if (!ensure_playback()) {
+		UtilityFunctions::push_warning("AudioSynthPlayer: no playback, master effects dropped.");
+		return false;
+	}
+	if (!send_master_chain(p_chain, p_frame, p_fade_frames)) {
+		return false;
+	}
+	master_override = p_chain;
+	master_overridden = true;
+	return true;
 }
 
 void AudioSynthPlayer::sync_output_stage() {
@@ -380,6 +430,9 @@ void AudioSynthPlayer::set_configuration(const Ref<SynthConfiguration> &p_config
 	}
 	const StringName previous_output_bus = configuration.is_valid() ? StringName(configuration->get_output_bus()) : StringName();
 	configuration = p_config;
+	// A configuration brings its own master effects.
+	master_overridden = false;
+	master_override.unref();
 	if (configuration.is_valid()) {
 		configuration->connect("changed", on_changed);
 	}
@@ -684,7 +737,7 @@ Ref<SynthNoteContext> AudioSynthPlayer::schedule_note(float p_note, float p_velo
 	for (const std::pair<String, float> &control : controls) {
 		String effect_name;
 		const bool master = AudioStreamGeneratorEngine::parse_master_name(control.first, effect_name);
-		master_targets.push_back(master ? playback->master_parameter_set(effect_name) : nullptr);
+		master_targets.push_back(master ? playback->master_parameter_set(effect_name, p_on_frame) : nullptr);
 		String macro_name;
 		int slot = -1;
 		if (synth_parse_macro_name(control.first, macro_name)) {
@@ -776,10 +829,10 @@ Ref<SynthNoteContext> AudioSynthPlayer::schedule_note(float p_note, float p_velo
 	return context;
 }
 
-std::shared_ptr<SynthParameterSet> AudioSynthPlayer::resolve_targets(const String &p_name) {
+std::shared_ptr<SynthParameterSet> AudioSynthPlayer::resolve_targets(const String &p_name, int64_t p_frame) {
 	String effect_name;
 	if (AudioStreamGeneratorEngine::parse_master_name(p_name, effect_name)) {
-		return playback.is_valid() ? playback->master_parameter_set(effect_name) : nullptr;
+		return playback.is_valid() ? playback->master_parameter_set(effect_name, p_frame) : nullptr;
 	}
 	return voice_pool.is_valid() ? voice_pool->parameter_set(p_name) : nullptr;
 }
@@ -808,7 +861,7 @@ void AudioSynthPlayer::queue_parameter(int p_type, const String &p_name, float p
 		event.type = SynthNoteEvent::SET_MACRO;
 		event.macro = (uint8_t)macro_slot;
 	} else {
-		event.targets = resolve_targets(p_name);
+		event.targets = resolve_targets(p_name, p_frame);
 		if (!event.targets) {
 			const String why = voice_pool.is_valid() && !p_name.begins_with("master.") ? ": " + voice_pool->describe_unknown(p_name) : String();
 			UtilityFunctions::push_warning(String("AudioSynthPlayer: ") + p_what + ": unknown parameter '" + p_name + "'" + why);
@@ -887,7 +940,7 @@ void AudioSynthPlayer::write_configuration(const SynthTarget &p_target, float p_
 }
 
 Ref<ModulatedParameter> AudioSynthPlayer::resolve_master_parameter(const String &p_effect_name) const {
-	const Ref<EffectChain> chain = configuration.is_valid() ? configuration->get_master_effect_chain() : Ref<EffectChain>();
+	const Ref<EffectChain> chain = get_master_effects();
 	int index = 0;
 	String param_name;
 	if (chain.is_null() || !AudioStreamGeneratorEngine::parse_effect_name(p_effect_name, index, param_name)) {

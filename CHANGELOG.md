@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `AudioSynthPlayer.crossfade_master_effects(chain, seconds)` moves from one master effect chain to another while music plays, the old one ringing out; `schedule_master_effects(chain, frame, fade_frames)` does it on an exact frame, on `SynthOfflineMixer` too, and `get_master_effects()` returns the chain in use. See [Exchanging the master effects](docs/effects.md#exchanging-the-master-effects) (`tests/test_master_crossfade.gd`).
 - **Cue** dock, **Map**: the cue's states as boxes and the ways between them as arrows, beside the text. Each arrow says what makes the switch happen (`set_state`, `when`, `after` with its shares) and how (beat or bar, fade, `sync`, fill, `stop`, `stutter`); hover gives the sentence, a click goes to the line. The state that plays and the switch that waits are lit, from the dock's playback or the running game. See [The map](docs/adaptive-music.md#the-map-the-states-and-the-ways-between-them) (`tests/test_cue_state_map.gd`).
 - Tunings: `SynthTuning` (just, Pythagorean, meantone, Werckmeister III, any number of equal steps, your own tables, Scala `.scl` files) on `AudioSynthPlayer.tuning`, a `tuning just C` statement in cues, and `CuePlayer.tuning` with `tuning_amount` to drift from the game. Drums are not tuned. See [Tunings](docs/tuning.md) (`tests/test_tuning.gd`).
 - **Cue** dock: notes light up in the text as they play. Each word of a pattern glows at the moment its note is heard; **Light notes** turns it off. A double click on a note in the timeline puts the caret on the word that made it. See [Playing a cue in the editor](docs/adaptive-music.md#playing-a-cue-in-the-editor) (`tests/test_playing_tokens.gd`).
@@ -137,6 +138,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Exchanging a player's master effects (assigning a configuration with another `master_effect_chain`) no longer cuts off the old reverb or echo tail or clicks: the two chains crossfade over 8 ms and the old one rings out, for at most 12 seconds. Assigning the same configuration again does the same, where it used to empty the effects.
 - Web exports: an `AudioSynthPlayer`, and the player it is heard through (`host_path`), now have `playback_type` **Stream**, so Godot no longer warns "trying to play a sample from a stream that cannot be sampled" each time a synth starts. The host gets its own `playback_type` back when the synth leaves it or it is given another stream.
 - Fewer chances for a rare crackle: the audio thread took a lock in the engine each time it looked at a voice, moved a voice or a queued note along, or swapped the master chain. It no longer does. Contributors can check the mix with `bash tools/rt_check.sh`.
 - Quitting while a synth was sounding, or just after, could still crash Godot now and then (about 1 or 2 of 100 times): its audio thread mixed the last bit of sound after the extension had shut down. The extension now waits for that mix first, 0.3 seconds at most.
