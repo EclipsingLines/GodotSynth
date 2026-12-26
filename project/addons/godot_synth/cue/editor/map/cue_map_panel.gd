@@ -29,6 +29,7 @@ var _game: GameScript
 var _entry: PanelScript.Entry      # the tab that is shown
 var _models: Dictionary = {}       # Entry -> {text, model, layout}: its last text without errors
 var _task := TaskScript.new()      # reads and lays out away from the main thread
+var _drawn: PanelScript.Entry      # whose picture the view holds
 var _source := ""                  # what is lit comes from: "dock", "game" or ""
 
 
@@ -117,9 +118,13 @@ func _on_shown() -> void:
 
 
 func _on_refreshed() -> void:
+	var entry := _panel.current_entry()
+	# At once, also while hidden: another tab's picture must not be there when the map comes back.
+	if _drawn != null and entry != _drawn:
+		_drawn = null
+		view.show_model({})
 	if not is_processing():
 		return
-	var entry := _panel.current_entry()
 	if entry == _entry:
 		return
 	_task.cancel()
@@ -202,10 +207,13 @@ func _keep(source: String, model: Dictionary, layout: Dictionary) -> void:
 
 # The theme or the editor's scale changed: every size is another.
 func _on_stale() -> void:
+	_task.cancel()   # it may be placing with the old sizes
 	for entry: PanelScript.Entry in _models:
 		_models[entry]["layout"] = {}
-		_models[entry]["text"] = ""
-	if _entry != null and _models.has(_entry) and not _entry.editor.is_checking():
+	if not is_processing() or _entry == null:
+		return
+	_show(_models.get(_entry, {}))
+	if not _entry.editor.is_checking():
 		_update(_entry.editor.diagnostics)
 
 
@@ -214,8 +222,10 @@ func _broken() -> void:
 	_set_label(status_label, BROKEN if _models.has(_entry) else NOTHING)
 
 
-# `kept` is a value of _models, {} for none.
+# `kept` is a value of _models, {} for none. The view never keeps another tab's picture: a kept
+# model that lost its layout is laid out here and now, as no check may follow (a text with errors).
 func _show(kept: Dictionary) -> void:
+	_drawn = _entry
 	view.modulate.a = 1.0
 	_set_label(status_label, "")
 	var model: Dictionary = kept.get("model", {})
@@ -223,7 +233,9 @@ func _show(kept: Dictionary) -> void:
 	if model.is_empty() or (model["nodes"] as Array).is_empty():
 		view.show_model({})
 	elif layout.is_empty():
-		return   # being laid out again
+		view.show_model(model)
+		kept["layout"] = view.layout
+		layouts += 1
 	elif not is_same(view.layout, layout):
 		view.show_model(model, layout)
 	else:
@@ -236,7 +248,8 @@ func _show(kept: Dictionary) -> void:
 
 func _on_entry_closed(entry: PanelScript.Entry) -> void:
 	_models.erase(entry)
-	if entry == _entry:
+	# Hidden, no tab is watched, and the picture may be the closed one's.
+	if entry == _entry or _entry == null:
 		_watch(null)
 		view.show_model({})
 

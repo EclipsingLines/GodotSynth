@@ -187,6 +187,21 @@ transition * -> boss on beat skip outro
 	check("so does the line about the other pairs", model["note"].ends_with(ModelScript.OUTRO_NOTE + "."), model["note"])
 
 
+	var excepted := ModelScript.of_source("""state calm:
+  s("kick")
+  outro 2:
+    s("kick")
+state rest:
+  s("kick")
+state boss:
+  s("kick")
+transition calm -> rest on bar
+transition * -> rest on beat
+""")
+	check("a badge leaves out the outro of a state with its own arrow", edge(excepted, "*", "rest")["how"]["short"] == "on beat",
+			str(edge(excepted, "*", "rest")["how"]))
+
+
 func test_odd_cues() -> void:
 	var one := ModelScript.of_source("state only:\n  s(\"kick\")\n")
 	check("a cue with one state", one["nodes"].size() == 1 and one["edges"].is_empty() and one["any"].is_empty() and one["note"] == "", str(one))
@@ -436,6 +451,12 @@ func test_panel() -> void:
 	check("but clicks take the new lines", map.view.at((box_of_fight.get_center() * map.view.zoom)
 			+ map.view._origin()).get("line") == 10, str(map.view.model["nodes"][1]))
 
+	laid = map.layouts
+	entry.editor.replace_text(CUE.replace("tempo 140", "tempo 150"))
+	await checked(entry)
+	check("what a box shows is laid out again", map.layouts == laid + 1
+			and Array(map.view.layout["nodes"][1]["rows"]).has("150 BPM · F:minor"), str(map.view.layout["nodes"][1]["rows"]))
+
 	entry.editor.replace_text(CUE + "state extra:\n  s(\"hat\")\n")
 	await checked(entry)
 	check("it follows the text", map.view.model["nodes"].size() == 5 and map.view.modulate.a == 1.0, str(map.builds))
@@ -467,6 +488,20 @@ func test_panel() -> void:
 	await checked(other)
 	check("the dock's playback lights only its own tab", player.is_active() and map.view.model["nodes"].size() == 2
 			and map.view.lit == "", "'%s'" % map.view.lit)
+	panel.tabs.current_tab = 0
+	await checked(entry)
+	other.editor.replace_text(other.editor.get_text() + "state :\n")
+	panel.tabs.current_tab = 1
+	await checked(other)
+	panel.tabs.current_tab = 0
+	await checked(entry)
+	map.view.notification(Control.NOTIFICATION_THEME_CHANGED)
+	await checked(entry)
+	panel.tabs.current_tab = 1
+	check("a broken tab shows its own map after a theme change, at once", map.view.model.get("nodes", []).size() == 2, str(map.view.model.get("nodes", [])))
+	await checked(other)
+	check("dimmed, with its message", map.view.model.get("nodes", []).size() == 2 and map.view.modulate.a < 1.0
+			and map.status_label.text == MapScript.BROKEN, "'%s'" % map.status_label.text)
 	panel.close(other)
 	await checked(entry)
 	check("back on the tab that plays", map.view.lit == "calm" and map.view.model["nodes"].size() == 4, map.view.lit)
@@ -509,6 +544,13 @@ func test_panel() -> void:
 	await frames(2)
 	check("another view takes its place", not map.is_visible_in_tree() and not map.is_processing() and not game.watched
 			and not map_button.button_pressed)
+	var hidden_path := DIR.path_join("hidden.cue")
+	file = FileAccess.open(hidden_path, FileAccess.WRITE)
+	file.store_string("state alone:\n  s(\"kick\")\n")
+	file.close()
+	panel.open_file(hidden_path)
+	check("a tab changed while hidden leaves no other tab's map", map.view.model.is_empty(), str(map.view.model.get("nodes", [])))
+	panel.close(panel.current_entry())
 	var built := map.builds
 	map_button.button_pressed = true
 	await frames(2)

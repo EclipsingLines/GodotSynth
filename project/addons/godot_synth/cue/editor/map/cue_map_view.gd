@@ -44,7 +44,7 @@ func _init() -> void:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_THEME_CHANGED and not model.is_empty():
+	if what == NOTIFICATION_THEME_CHANGED:
 		stale.emit()
 	elif what == NOTIFICATION_MOUSE_EXIT and not _hover.is_empty():
 		_hover = {}
