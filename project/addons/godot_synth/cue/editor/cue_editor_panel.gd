@@ -58,6 +58,7 @@ var midi_import: Node
 var _bar_buttons: Dictionary = {}
 var _stack: VBoxContainer
 var _split: SplitContainer
+var _beside: SplitContainer
 var _placeholder: Label
 var _alternates: Array[Button] = []
 var _save_button: Button
@@ -131,6 +132,12 @@ func _notification(what: int) -> void:
 func _fit_split() -> void:
 	if _split != null and size.x > 0.0:
 		_split.vertical = size.x < 640.0 * get_theme_default_base_scale()
+
+
+# Text and the view beside it: one above the other where there is no room for both side by side.
+func _fit_beside() -> void:
+	if _beside.size.x > 0.0:
+		_beside.vertical = _beside.size.x < 640.0 * get_theme_default_base_scale()
 
 
 func current_entry() -> Entry:
@@ -362,40 +369,77 @@ func request_close(index: int) -> void:
 func set_side(side: Control) -> void:
 	_split = SplitContainer.new()
 	_split.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var at := _stack.get_index()
-	remove_child(_stack)
+	var text: Control = _beside if _beside != null else _stack
+	var at := text.get_index()
+	remove_child(text)
 	add_child(_split)
 	move_child(_split, at)
-	_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_stack.size_flags_stretch_ratio = 2.0
+	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	text.size_flags_stretch_ratio = 2.0
 	side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	side.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_split.add_child(_stack)
+	_split.add_child(text)
 	_split.add_child(side)
 	_fit_split()
 
 
+## Adds a toolbar toggle that shows `view` next to the text, which stays usable.
+func set_beside(text: String, view: Control) -> Button:
+	_beside = SplitContainer.new()
+	var parent := _stack.get_parent()
+	var at := _stack.get_index()
+	_beside.size_flags_horizontal = _stack.size_flags_horizontal
+	_beside.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_beside.size_flags_stretch_ratio = _stack.size_flags_stretch_ratio
+	parent.remove_child(_stack)
+	parent.add_child(_beside)
+	parent.move_child(_beside, at)
+	_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_stack.size_flags_stretch_ratio = 1.0
+	view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	view.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	view.visible = false
+	_beside.add_child(_stack)
+	_beside.add_child(view)
+	_beside.resized.connect(_fit_beside)
+	var button := _add_toggle(text)
+	button.toggled.connect(func(on: bool) -> void:
+		if on:
+			_release_others(button)
+		view.visible = on)
+	return button
+
+
 ## Adds a toolbar toggle that shows `view` in place of the text and what is beside it.
 func set_alternate(text: String, view: Control) -> Button:
-	var button := Button.new()
-	button.text = text
-	button.toggle_mode = true
-	tabs.get_parent().add_child(button)
-	tabs.get_parent().move_child(button, tabs.get_index())
+	var button := _add_toggle(text)
 	view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	view.visible = false
 	add_child(view)
 	button.toggled.connect(func(on: bool) -> void:
 		# One view at a time.
 		if on:
-			for other: Button in _alternates:
-				if other != button:
-					other.button_pressed = false
-		var usual: Control = _split if _split != null else _stack
+			_release_others(button)
+		var usual: Control = _split if _split != null else (_beside if _beside != null else _stack)
 		usual.visible = not on
 		view.visible = on)
+	return button
+
+
+func _add_toggle(text: String) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.toggle_mode = true
+	tabs.get_parent().add_child(button)
+	tabs.get_parent().move_child(button, tabs.get_index())
 	_alternates.append(button)
 	return button
+
+
+func _release_others(button: Button) -> void:
+	for other: Button in _alternates:
+		if other != button:
+			other.button_pressed = false
 
 
 ## Closes a tab and drops whatever was not saved.

@@ -106,6 +106,46 @@ The **Cue** dock plays the open tab, so you can hear a cue without running a sce
 godot --headless --path project -s ../tools/cue_render.gd -- res://addons/godot_synth/cue/demo/forest_demo.cue --scenario scenario.json --out forest.wav
 ```
 
+### The map: the states and the ways between them
+
+**Map** in the Cue dock's toolbar draws the open cue's states as boxes, beside the text, and the ways between them as arrows. It answers "how do I get from calm to boss, and what happens on the way?". Paste this cue into a new tab and press **Map**:
+
+```cue
+tempo 120
+param danger 0..1 = 0
+param health 0..1 = 1
+
+state calm:
+  s("kick ~ ~ ~")
+  n("0 2 4 2").scale("D:minor").s("pad")
+state fight hold 4:
+  intro 1:
+    s("snare*8")
+  s("kick*4")
+state boss tempo 140:
+  s("kick*8")
+state down:
+  s("kick ~ ~ ~")
+
+transition calm -> fight on bar fade 1
+transition fight -> calm on bar fade 2
+transition fight -> boss on 4 bars fill s("snare*16")
+transition * -> down on beat
+
+when danger > 0.7 for 2: calm -> fight
+when danger < 0.3 for 4: fight -> calm
+when health < 0.2: * -> down
+after 8: boss -> calm | fight@3
+```
+
+- A box has the state's name and what is its own: tempo, key, intro, outro, `hold` and layers. The dot with an arrow marks the state `play()` starts in.
+- An arrow says what makes it happen (a `when` condition, `after` with the share of each choice, or `set_state` where only a `transition` names the pair) and how the switch goes: on the beat or bar, fade, `sync`, fill, `stop`, `stutter`, tempo glide.
+- What a `*` leads to is shown once, as a badge above that state ("any: health < 0.2"), not as an arrow from every state. A state with its own `transition` there has an arrow, which lists the `*` rules too. Pairs that no `transition` names are not drawn; a line under the map says how those switch.
+- Hover a box or an arrow for the whole sentence, such as "calm to fight: when danger > 0.7 for 2 bars, on the next bar, fading over 1 bar, through the intro of 1 bar". A click puts the caret on its line in the text (on a label, on the line of the row you click).
+- While the dock plays the tab, the state that is heard is lit, and the one a switch waits for has a dashed frame and counts the bars until it is heard, an outro included. A double click on a state calls `set_state()`, like its button. With no playback here, the same lights come from the running game, if the shown `CuePlayer` (see [Game](#see-and-steer-the-games-music)) has loaded this file.
+- The map follows your typing. While the text has errors, the last good map stays, dimmed.
+- A large map scrolls; **Ctrl** and the wheel zoom. A cue with more than 100 states or 200 arrows is not drawn. Drag the divider to give it more room; in a narrow dock it sits below the text. It is for reading: you change the cue in the text.
+
 ### Stems: one file per instrument
 
 **Export stems...** in the timeline (or `--stems <folder>` on the command line) writes one WAV per instrument, `<cue>_<instrument>.wav`, to mix in a DAW. All files have the same length and start together. An instrument that plays in several states has one file.
@@ -718,7 +758,7 @@ A state or stinger button calls `set_state()` or `stinger()`, a slider calls `se
 
 With several `CuePlayer` nodes, or several running instances of the game, choose one in the list at the top. At first it is the first one that plays. The choice holds when the same node path comes back after a change of scene.
 
-The view asks the game about ten times a second, only while it is visible and the game is not paused in the debugger. A game that nobody watches does nothing extra, no node or autoload is added to it, and an exported release build has none of it. It works whether **Editor Settings > Godot Synth > Live Editing** is on or off; that setting is about edits.
+The view asks the game about ten times a second, only while it or the [map](#the-map-the-states-and-the-ways-between-them) is visible and the game is not paused in the debugger. A game that nobody watches does nothing extra, no node or autoload is added to it, and an exported release build has none of it. It works whether **Editor Settings > Godot Synth > Live Editing** is on or off; that setting is about edits.
 
 ### Save a session
 
