@@ -10,9 +10,10 @@
 # project/addons is not touched), builds the watcher tests/rt_check/rt_watch.c,
 # and runs the headless tests with the watcher preloaded: offline renders run the
 # mix on the calling thread, and the Dummy audio driver runs a real audio thread.
-# Without script names it runs every script that tests/verify.sh runs. That takes
-# a few minutes with -j 4, after the first build (which compiles godot-cpp unless
-# the copy in the repository has been built with the same options).
+# Without script names it runs every script that tests/verify.sh runs. That took 12
+# to 16 minutes with -j 2 on a busy 4 core machine, less with more cores, after
+# the first build (which compiles godot-cpp unless the copy in the repository has
+# been built with the same options).
 #
 # Exit 0: nothing found beyond tests/rt_check/suppressions.txt. Exit 1: a
 # violation (FAIL lines), a script that failed, a suppression that matches nothing
