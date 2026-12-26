@@ -24,12 +24,16 @@ func check(name: String, ok: bool, detail: String = "") -> void:
 		failures.append(name)
 
 func check_shipped() -> void:
-	var strict := OS.get_name() == "Linux"
+	var strict := OS.get_name() == "Linux" and OS.has_feature("x86_64")
 	if not strict:
-		print("The fingerprints are from Linux: on %s differences are reported, not failed." % OS.get_name())
+		print("The fingerprints are from Linux x86_64: here (%s) differences are reported, not failed." % OS.get_name())
 	var stored: Dictionary = Prints.read()
 	var sounds: Dictionary = Prints.sounds()
 	check("there are fingerprints", not stored.is_empty(), "no readable file; run " + RENEW)
+	# Renewing by name writes back the lines it read.
+	check("the file is as the tool writes it",
+			Prints.text(stored) == FileAccess.get_file_as_string(Prints.FILE).replace("\r", ""),
+			"edited by hand, or read and written differently; run " + RENEW)
 	check("there are sounds", sounds.size() > 50, str(sounds.size()))
 	for name: String in sounds:
 		if not stored.has(name):

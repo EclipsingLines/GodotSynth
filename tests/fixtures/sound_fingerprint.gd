@@ -390,7 +390,7 @@ static func compare(before: Dictionary, after: Dictionary) -> PackedStringArray:
 		var said := _compare_partials(before.get("partials", []), after.get("partials", []))
 		if not said.is_empty():
 			out.append(said)
-	if before.has("tempo") and after.get("tempo") != before.tempo:
+	if before.has("tempo") and absf(after.get("tempo", 0.0) - before.tempo) > 0.005:
 		out.append("tempo %s, was %s" % [after.get("tempo"), before.tempo])
 	var old_events: Dictionary = before.get("events", {})
 	var new_events: Dictionary = after.get("events", {})
@@ -431,8 +431,9 @@ static func read() -> Dictionary:
 	return data if data is Dictionary else {}
 
 
-## One line per sound, sorted, so that a diff shows which sounds changed.
-static func write(prints: Dictionary) -> bool:
+## What the file holds for these fingerprints, new ones and ones it was read from alike: one line
+## per sound, sorted, so that a diff shows which sounds changed.
+static func text(prints: Dictionary) -> String:
 	var names := prints.keys()
 	names.sort()
 	var lines := PackedStringArray()
@@ -440,17 +441,22 @@ static func write(prints: Dictionary) -> bool:
 		var p: Dictionary = prints[name]
 		var line := "\"%s\": {\"length\": %.2f, \"peak\": %.1f, \"loudness\": %.1f, \"width\": %.1f, \"partials\": [%s], \"slices\": [%s], \"bands\": [%s]" % [
 				name, p.length, p.peak, p.loudness, p.width, _list(p.partials), _list(p.slices), _list(p.bands)]
-		if not p.balance.is_empty():
-			line += ", \"balance\": [%s]" % _list(p.balance)
+		var balance: Array = p.get("balance", []) # Left out of the file for a mono sound
+		if not balance.is_empty():
+			line += ", \"balance\": [%s]" % _list(balance)
 		if p.has("events"):
 			line += ", \"tempo\": %.2f, \"events\": %s" % [p.tempo, JSON.stringify(p.events)]
 		if p.get("noisy", false):
 			line += ", \"noisy\": true"
 		lines.append(line + "}")
+	return "{\n" + ",\n".join(lines) + "\n}\n"
+
+
+static func write(prints: Dictionary) -> bool:
 	var file := FileAccess.open(FILE, FileAccess.WRITE)
 	if file == null:
 		return false
-	file.store_string("{\n" + ",\n".join(lines) + "\n}\n")
+	file.store_string(text(prints))
 	return true
 
 
