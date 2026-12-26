@@ -110,6 +110,9 @@ void SynthSpeakerStream::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_previous", "stream"), &SynthSpeakerStream::set_previous);
 	ClassDB::bind_method(D_METHOD("get_previous"), &SynthSpeakerStream::get_previous);
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "previous", PROPERTY_HINT_RESOURCE_TYPE, "AudioStream", PROPERTY_USAGE_NO_EDITOR), "set_previous", "get_previous");
+	ClassDB::bind_method(D_METHOD("set_previous_playback_type", "type"), &SynthSpeakerStream::set_previous_playback_type);
+	ClassDB::bind_method(D_METHOD("get_previous_playback_type"), &SynthSpeakerStream::get_previous_playback_type);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "previous_playback_type", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR), "set_previous_playback_type", "get_previous_playback_type");
 }
 
 Ref<AudioStreamPlayback> SynthSpeakerStream::_instantiate_playback() const {

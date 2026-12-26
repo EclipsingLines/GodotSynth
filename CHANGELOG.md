@@ -135,7 +135,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Web exports: an `AudioSynthPlayer`, and the player it is heard through (`host_path`), now have `playback_type` **Stream**, so Godot no longer warns "trying to play a sample from a stream that cannot be sampled" each time a synth starts.
+- Web exports: an `AudioSynthPlayer`, and the player it is heard through (`host_path`), now have `playback_type` **Stream**, so Godot no longer warns "trying to play a sample from a stream that cannot be sampled" each time a synth starts. The host gets its own `playback_type` back when the synth leaves it or it is given another stream.
 - Fewer chances for a rare crackle: the audio thread took a lock in the engine each time it looked at a voice, moved a voice or a queued note along, or swapped the master chain. It no longer does. Contributors can check the mix with `bash tools/rt_check.sh`.
 - Quitting while a synth was sounding, or just after, could still crash Godot now and then (about 1 or 2 of 100 times): its audio thread mixed the last bit of sound after the extension had shut down. The extension now waits for that mix first, 0.3 seconds at most.
 - The `unison` property of `VASynthConfiguration` had no label in the inspector.

@@ -12,5 +12,8 @@
 		<member name="previous" type="AudioStream" setter="set_previous" getter="get_previous">
 			The host's own stream, kept while the synth is attached so that a scene saved meanwhile does not lose it.
 		</member>
+		<member name="previous_playback_type" type="int" setter="set_previous_playback_type" getter="get_previous_playback_type" default="-1">
+			The host's [code]playback_type[/code] before the synth made it stream, given back with its stream. [code]-1[/code]: not recorded, and the host's value is left as it is.
+		</member>
 	</members>
 </class>

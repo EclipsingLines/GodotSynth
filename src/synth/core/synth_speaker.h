@@ -43,8 +43,12 @@ public:
 	// The host's stream before this one. Main thread. Stored, so that a scene packed
 	// or duplicated while a synth is attached does not lose it.
 	Ref<AudioStream> previous;
-	// The host's playback_type before it was made to stream, given back with its stream.
-	int previous_playback_type = 0; // AudioServer::PLAYBACK_TYPE_DEFAULT
+	// The host's playback_type before it was made to stream, given back with its
+	// stream. Stored like `previous`. -1: not recorded (a scene saved before the
+	// host was made to stream), so the host's value is left as it is.
+	int previous_playback_type = -1;
+	void set_previous_playback_type(int p_type) { previous_playback_type = p_type; }
+	int get_previous_playback_type() const { return previous_playback_type; }
 	void set_previous(const Ref<AudioStream> &p_stream) { previous = p_stream; }
 	Ref<AudioStream> get_previous() const { return previous; }
 	// Playbacks are numbered as they are made; the newest that runs is `mixed`.

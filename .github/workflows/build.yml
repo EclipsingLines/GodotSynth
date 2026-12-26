@@ -8,6 +8,11 @@ on:
     pull_request:
         paths: [ '**' ]
     workflow_dispatch:
+env:
+  # The Emscripten version of the web rows: the one Godot 4.7's web templates are
+  # built with (godotengine/build-containers, branch 4.7). A side module has to
+  # match. Also named in README.md, "Building from source".
+  EM_VERSION: 4.0.20
 concurrency:
   group: ${{ github.ref }}
   cancel-in-progress: true
@@ -106,7 +111,9 @@ jobs:
       - name: Setup Build Cache
         uses: ./.github/actions/build-cache
         with:
-          cache-name: ${{ matrix.identifier }}-${{ matrix.target }}
+          # SCons does not notice another Emscripten (emcc is a launcher that does not
+          # change), so the version is part of the web rows' cache name.
+          cache-name: ${{ matrix.identifier }}-${{ matrix.target }}${{ matrix.platform == 'web' && format('-emsdk{0}', env.EM_VERSION) || '' }}
         continue-on-error: true
 
       - name: Build Godot Synth
@@ -164,10 +171,12 @@ jobs:
               status=1
             fi
             echo "$lib: $(file -b "$lib")"
-            # A missing ARM64 compiler must not leave an x64 DLL with an arm64 name.
+            # A wrong or missing ARM64 compiler must not leave an x64 library with an arm64 name.
             case "$lib" in
               *.windows.*.arm64.dll)
                 file -b "$lib" | grep -qiE 'aarch64|arm64' || { echo "::error file=$lib::Not an ARM64 library"; status=1; } ;;
+              *.linux.*.arm64.so | *.android.*.arm64.so)
+                file -b "$lib" | grep -q 'ARM aarch64' || { echo "::error file=$lib::Not an ARM64 library"; status=1; } ;;
             esac
             if command -v nm >/dev/null && file "$lib" | grep -qE 'ELF.*(x86-64|ARM aarch64)'; then
               nm -D --defined-only "$lib" | grep -w synth_library_init || { echo "::error file=$lib::synth_library_init is not an exported dynamic symbol"; status=1; }
