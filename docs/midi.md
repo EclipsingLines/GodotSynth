@@ -154,7 +154,7 @@ In the **Cue** dock, **Record** (in the toolbar) opens a strip above the text. W
 
 Play on a MIDI keyboard, on the drawn keys with the mouse, or on the computer keyboard: A S D F G H J K L ; are the white keys from C, W E T Y U O P the black ones, Z and X change the octave. During a take the computer keyboard does not type into the text (shortcuts with Ctrl, Alt or Cmd still work).
 
-If the cue is playing from the dock, you play along with it and the take follows its tempo and bars. If nothing plays, a click keeps the cue's tempo and meter (**Click** turns the sound off; the count is also written in the strip).
+If the cue is playing from the dock, you play along with it and the take follows its tempo and bars. If nothing plays, a click keeps the meter and the tempo of the state with the caret (else of the only state, else the file's tempo) (**Click** turns the sound off; the count is also written in the strip).
 
 A take in a cue looks like this:
 
@@ -166,11 +166,13 @@ state main:
   note("c3 ~ eb3 [g3,bb3]").s("bass")
 ```
 
-- **Grid.** `auto` picks, beat by beat, the simplest division that fits what you played: halves, triplets, sixteenths, sextuplets or 32nds. `8` and `16` are that many steps per bar, `triplet` cuts each beat in 1, 3 or 6.
+- **Grid.** `8th`, `16th`, `8th triplet` and `16th triplet` move every start to that note value, whatever the meter (in 3/4 a bar has 6 8ths and 12 16ths). `auto` reads the whole take: how loosely and how late you played, and which divisions of a quarter note (1, 2, 4 or 8 straight, 3 or 6 in triplets) explain it best. It takes a finer one only where a coarser one fits worse than loose playing would explain, and reads one quarter note unlike the rest only on clear evidence. Loose playing of fast notes stays ambiguous: pick a fixed grid then. Swung 8ths come out as triplets.
 - A note struck just before the first beat counts as that beat. A note held over the end of the loop is cut there.
 - A key held for most of the way to the next note is written up to it. Velocities that are close are written as one.
 - **Drums.** One drum per take: every key plays the chosen one.
-- The lines are added after the last line of the state with the caret, else of the state that plays, else of the only state. A cue with a syntax error must be fixed first.
+- The lines are added after the last line of the state with the caret, else of the state that plays, else of the only state. A cue with a syntax error must be fixed before recording.
+- **Listen** plays the cue with the take through the dock's playback: **Stop**, **Update** and closing the tab work as after **Play**.
+- While a take runs, the inspector's MIDI button does not sound the keys a second time.
 - Sustain pedal, pitch bend and the mod wheel are not recorded.
 
 ## Play with a MIDI keyboard

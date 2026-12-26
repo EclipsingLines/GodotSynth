@@ -85,6 +85,7 @@ func _enter_tree() -> void:
 	cue_editor = load("res://addons/godot_synth/cue/editor/cue_editor_dock.gd").new(cue_check, cue_audition_player)
 	add_dock(cue_editor)
 	cue_editor.connect_editor()
+	cue_editor.record.inspector_player = audition
 	
 	# The dock for the project's cue instruments, tabbed beside the cue editor
 	instrument_rack = load("res://addons/godot_synth/cue/rack/rack_dock.gd").new(_check_cues)

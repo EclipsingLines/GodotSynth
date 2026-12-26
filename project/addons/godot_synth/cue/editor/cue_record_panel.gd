@@ -51,6 +51,8 @@ var status: Label
 var preview: TextEdit
 var piano: Piano
 var notes_player: NotesPlayer
+## The inspector's audition player, if there is one: its MIDI keyboard is kept quiet during a take.
+var inspector_player: NotesPlayer
 
 var _panel: PanelScript
 var _audition: AuditionScript
@@ -67,6 +69,7 @@ var _offset: int = 0             # the bar of the loop at _start
 var _last_time: float = 0.0
 var _bars: int = 2
 var _midi_opened: bool = false
+var _bpm: float = 120.0
 var _mouse_note: int = -1
 var _state: String = ""          # the state that played when the take began
 
@@ -89,7 +92,7 @@ func _init(panel: PanelScript, audition: AuditionScript = null) -> void:
 	bars_box.select(1)
 	grid_box = _option(row, "Grid", Take.GRIDS)
 	grid_box.item_selected.connect(func(_index: int) -> void: _write_take())
-	grid_box.tooltip_text = "The grid the notes are moved onto. Changing it rewrites the same take."
+	grid_box.tooltip_text = "The note value the notes are moved onto, or auto. Changing it rewrites the same take."
 	click_box = CheckBox.new()
 	click_box.text = "Click"
 	click_box.button_pressed = true
@@ -165,13 +168,22 @@ func record() -> void:
 	if instrument() == "":
 		_say("There is no instrument to play.")
 		return
+	var parsed: Dictionary = ParserScript.parse(entry.editor.get_text())
+	if not parsed["ok"]:
+		# Its tempo and meter cannot be known, and the take could not be inserted.
+		_say("The cue has a syntax error on line %d. Fix it, then record." % parsed["diagnostics"][0]["line"])
+		return
 	discard()
 	_entry = entry
 	_bars = BARS[bars_box.selected]
 	var origin := 0.0
 	_state = ""
 	var playing := _audition != null and _audition.player.is_active()
-	var meter := _meter(entry.editor.get_text(), _caret_line())
+	if playing:
+		var heard_now: Dictionary = _audition.player.player.conductor.heard_span(_audition.player.player.get_heard_cycle())
+		_state = heard_now.get("state", "")
+	var meter := _meter(parsed["ast"], Insert.target_state(entry.editor.get_text(), _caret_line(), _state))
+	_bpm = meter["bpm"]
 	_beats = meter["beats"]
 	_beat_unit = meter["unit"]
 	if playing:
@@ -180,7 +192,8 @@ func record() -> void:
 		_beats = player.conductor.beats_per_bar
 		var span: Dictionary = player.conductor.heard_span(player.get_heard_cycle())
 		origin = float(span.get("origin", 0.0))
-		_state = span.get("state", "")
+		# The tempo as heard now, which the game or a glide may have moved.
+		_bpm = player.get_tempo()
 	else:
 		var diagnostics := _click.play(click_source(meter, click_box.button_pressed))
 		if not _click.is_active() and not clock_source.is_valid():
@@ -268,16 +281,19 @@ func insert() -> bool:
 	return true
 
 
-## Plays the cue with the lines in it, in the state that would get them.
+## Plays the cue with the lines in it, in the state that would get them, as Play in the dock would.
 func listen() -> void:
 	var entry := _panel.current_entry()
 	if _audition == null or entry == null or not result.get("ok", false):
 		return
 	var placed := Insert.insert(entry.editor.get_text(), result["lines"], _caret_line(), _state)
 	if not placed["ok"]:
-		_say(placed["error"])
+		_say(placed["error"].left(1).to_upper() + placed["error"].substr(1) + ".")
 		return
-	_audition.player.play(placed["source"], false, placed["state"])
+	if _audition.play_text(placed["source"], placed["state"]):
+		_say("Playing the cue with the take in state %s." % placed["state"])
+	else:
+		_say(_audition.controls.message_label.text)
 
 
 ## Stops everything: the plugin is removed or a scene is run.
@@ -301,16 +317,12 @@ static func click_source(meter: Dictionary, audible: bool) -> String:
 	return header + "s(\"hat*%d\").velocity(\"%s\")\n" % [beats, " ".join(accents)]
 
 
-func _meter(source: String, caret_line: int) -> Dictionary:
+# The file's meter, and the tempo of [param state] or else of the file.
+func _meter(ast: Dictionary, state: String) -> Dictionary:
+	var compiled: Dictionary = LibScript.compile(ast, 0)
 	var meter := {"bpm": 120.0, "beats": 4, "unit": 4}
-	var parsed: Dictionary = ParserScript.parse(source)
-	if not parsed["ok"]:
-		return meter
-	var compiled: Dictionary = LibScript.compile(parsed["ast"], 0)
 	meter.merge(compiled.get("tempo", {}), true)
-	for item: Dictionary in parsed["ast"]["items"]:
-		if item.get("type", "") == "state" and item["line"] - 1 <= caret_line and item.has("tempo"):
-			meter["bpm"] = float(item["tempo"])
+	meter["bpm"] = float((compiled.get("tempos", {}) as Dictionary).get(state, meter["bpm"]))
 	return meter
 
 
@@ -492,7 +504,7 @@ func _choose_instrument() -> void:
 	if drums:
 		_say("Drums: any key plays the %s; record one drum at a time." % name)
 	elif not is_taking():
-		_say("Keys A to ; play, W E T Y U O P the black keys, Z and X change the octave.")
+		_say("During a take, or with the drawn keys focused: A to ; play, W E T Y U O P are the black keys, Z and X change the octave.")
 	_write_take()
 
 
@@ -502,7 +514,7 @@ func _write_take() -> void:
 	var entry := _panel.current_entry()
 	var source := "" if entry == null else entry.editor.get_text()
 	result = Take.build(take, {"instrument": instrument(), "catalog": _catalog, "bars": _bars,
-			"grid": grid_box.get_item_text(grid_box.selected), "beats": _beats, "beat_unit": _beat_unit,
+			"grid": grid_box.get_item_text(grid_box.selected), "beats": _beats, "beat_unit": _beat_unit, "bpm": _bpm,
 			"offset": _offset, "flats": not RegEx.create_from_string("(?m)^\\s*key\\s+[A-Ga-g]#").search(source)})
 	preview.text = result["text"]
 	var messages := PackedStringArray()
@@ -519,17 +531,21 @@ func _write_take() -> void:
 	_refresh()
 
 
+# The inputs are shared with the inspector's MIDI button. While a take runs, its player stays quiet,
+# or every note would sound twice.
 func _open_midi() -> void:
-	# Only when nobody has them open: closing closes them for everyone.
-	if MidiDevices.can_open() and OS.get_connected_midi_inputs().is_empty():
-		OS.open_midi_inputs()
+	if inspector_player != null:
+		inspector_player.set_midi_muted(true)
+	if not _midi_opened:
+		MidiDevices.acquire()
 		_midi_opened = true
 
 
 func _close_midi() -> void:
-	# macOS cannot open them a second time, so there they stay open.
-	if _midi_opened and OS.get_name() != "macOS":
-		OS.close_midi_inputs()
+	if inspector_player != null:
+		inspector_player.set_midi_muted(false)
+	if _midi_opened:
+		MidiDevices.release()
 		_midi_opened = false
 
 

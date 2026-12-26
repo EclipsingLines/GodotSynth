@@ -21,35 +21,10 @@ static func insert(source: String, lines: PackedStringArray, caret_line: int, pl
 		return _failed("the cue has a syntax error on line %d; fix it, then insert" % first["line"])
 	var items: Array = parsed["ast"]["items"]
 	var text := source.split("\n")
-	var states: Array[Dictionary] = []
-	for i in items.size():
-		var item: Dictionary = items[i]
-		if item.get("type", "") != "state":
-			continue
-		var header: int = item["line"] - 1
-		var next: int = items[i + 1]["line"] - 1 if i + 1 < items.size() else text.size()
-		var last := header
-		for k in range(header + 1, next):
-			var code := text[k].strip_edges()
-			if code != "" and not code.begins_with("//"):
-				last = k
-		# The indented and empty lines below still count as the state for the caret.
-		var end := last
-		while end + 1 < next and (text[end + 1].strip_edges() == "" or text[end + 1][0] in [" ", "\t"]):
-			end += 1
-		states.append({"name": item["name"], "from": header, "last": last, "to": end})
+	var states := _states(items, text)
 	if states.is_empty():
 		return _failed("the cue has no state to put the notes in")
-	var target := {}
-	for state: Dictionary in states:
-		if caret_line >= state["from"] and caret_line <= state["to"]:
-			target = state
-	if target.is_empty():
-		for state: Dictionary in states:
-			if state["name"] == playing:
-				target = state
-	if target.is_empty() and states.size() == 1:
-		target = states[0]
+	var target := _choose(states, caret_line, playing)
 	if target.is_empty():
 		return _failed("put the caret in the state that should get the notes")
 
@@ -69,6 +44,48 @@ static func insert(source: String, lines: PackedStringArray, caret_line: int, pl
 		block[block.size() - 1] = block[block.size() - 1].trim_suffix("\r")
 	return {"ok": true, "error": "", "state": target["name"], "line": at, "block": "\n".join(block),
 			"source": "\n".join(result)}
+
+
+## The state [method insert] would write into for this caret line, "" where it could not tell or the
+## cue has a syntax error.
+static func target_state(source: String, caret_line: int, playing: String = "") -> String:
+	var parsed: Dictionary = ParserScript.parse(source)
+	if not parsed["ok"]:
+		return ""
+	var items: Array = parsed["ast"]["items"]
+	return _choose(_states(items, source.split("\n")), caret_line, playing).get("name", "")
+
+
+# The states with their header line, last line of code and last line that counts for the caret.
+static func _states(items: Array, text: PackedStringArray) -> Array[Dictionary]:
+	var states: Array[Dictionary] = []
+	for i in items.size():
+		var item: Dictionary = items[i]
+		if item.get("type", "") != "state":
+			continue
+		var header: int = item["line"] - 1
+		var next: int = items[i + 1]["line"] - 1 if i + 1 < items.size() else text.size()
+		var last := header
+		for k in range(header + 1, next):
+			var code := text[k].strip_edges()
+			if code != "" and not code.begins_with("//"):
+				last = k
+		# The indented and empty lines below still count as the state for the caret.
+		var end := last
+		while end + 1 < next and (text[end + 1].strip_edges() == "" or text[end + 1][0] in [" ", "\t"]):
+			end += 1
+		states.append({"name": item["name"], "from": header, "last": last, "to": end})
+	return states
+
+
+static func _choose(states: Array[Dictionary], caret_line: int, playing: String) -> Dictionary:
+	for state: Dictionary in states:
+		if caret_line >= state["from"] and caret_line <= state["to"]:
+			return state
+	for state: Dictionary in states:
+		if state["name"] == playing:
+			return state
+	return states[0] if states.size() == 1 else {}
 
 
 static func _failed(message: String) -> Dictionary:

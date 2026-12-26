@@ -15,6 +15,9 @@ const LibScript = preload("res://addons/godot_synth/cue/cue_lib.gd")
 const SchedulerScript = preload("res://addons/godot_synth/cue/cue_scheduler.gd")
 const CatalogScript = preload("res://addons/godot_synth/cue/cue_catalog.gd")
 
+const Devices = preload("res://addons/godot_synth/midi/synth_midi_devices.gd")
+const NotesPlayer = preload("res://addons/godot_synth/audition/audition_player.gd")
+
 const DIR := "user://test_cue_note_recording"
 const RANDOM_TAKES := 250
 
@@ -42,8 +45,11 @@ func _run() -> void:
 	test_grids_and_meters()
 	test_refusals()
 	test_random_takes()
+	test_loose_playing()
 	test_insert_places()
 	await test_strip()
+	await test_along_and_latency()
+	await test_dock_paths()
 	print("ALL PASS" if failures.is_empty() else "FAILED: " + ", ".join(failures))
 	quit(0 if failures.is_empty() else 1)
 
@@ -117,13 +123,22 @@ func test_grids_and_meters() -> void:
 	var triplets := notes_of([[60, 0, third], [62, third, 2 * third], [64, 2 * third, 1], [65, 1, 2]])
 	var made := build(triplets)
 	check("triplets on auto", made["ok"] and made["moved"] == 0, str(made))
-	made = build(triplets, {"grid": "triplet"})
+	made = build(triplets, {"grid": "8th triplet"})
 	check("triplet grid", made["ok"] and made["moved"] == 0, str(made))
-	made = build(triplets, {"grid": "8"})
+	made = build(triplets, {"grid": "8th"})
 	check("eighth grid", made["ok"] and made["moved"] > 0 and made["notes"].all(
 			func(n: Dictionary) -> bool: return is_equal_approx(n["on"] * 8.0, roundf(n["on"] * 8.0))), str(made))
-	made = build(notes_of([[60, 0, 1], [62, 1, 2]]), {"grid": "6"})
-	check("steps per bar", made["ok"] and made["notes"].size() == 2, str(made))
+	# Beats stay beats on the fixed grids, whatever the meter. [beats, unit, 8ths a bar]
+	for meter: Array in [[3, 4, 6], [5, 4, 10], [6, 8, 6], [7, 8, 7]]:
+		var eighths: Array = []
+		var per: float = float(meter[0]) / meter[2]
+		for i in meter[2]:
+			eighths.append([48 + i, i * per, (i + 1) * per])
+		for grid: String in ["8th", "16th", "auto"]:
+			made = build(notes_of(eighths, 0.8, meter[0]), {"grid": grid, "beats": meter[0], "beat_unit": meter[1]})
+			check("exact eighths stay, %d/%d on %s" % [meter[0], meter[1], grid], made["ok"] and made["moved"] == 0, str(made))
+	made = build(notes_of([[48, 0, 1], [52, 0, 1.2], [55, 0, 1]]), {"grid": "16th"})
+	check("a chord let go a step apart is one chord", made["ok"] and made["text"].contains("[c3,e3,g3]"), made["text"])
 	for meter: Array in [[3, 4], [6, 8], [7, 8], [5, 4]]:
 		var spec: Array = []
 		for i in meter[0]:
@@ -188,7 +203,7 @@ func test_random_takes() -> void:
 		var beats: int = [4, 4, 4, 3, 6, 5][random.randi_range(0, 5)]
 		var bars: int = [1, 2, 4, 8][random.randi_range(0, 3)]
 		var instrument: String = ["bass", "lead", "pad", "kick"][random.randi_range(0, 3)]
-		var grid: String = ["auto", "auto", "8", "16", "triplet"][random.randi_range(0, 4)]
+		var grid: String = ["auto", "auto", "auto", "8th", "16th", "8th triplet", "16th triplet"][random.randi_range(0, 6)]
 		var take: Array = []
 		var at := random.randf_range(-0.05, 1.0)
 		while at < bars * beats and take.size() < 60:
@@ -211,6 +226,44 @@ func test_random_takes() -> void:
 			break
 	check("random takes check and play what they say", bad == "", bad)
 	check("hardly any take is too much for a cue", refused <= RANDOM_TAKES / 50, str(refused))
+
+
+# Percent of bars with a wrong start on "auto", over seeded takes played 10 ms late with a normal
+# spread. parts is the parts a quarter note is cut into, 0 for any of 1 to 4 each time.
+func wrong_bars(bpm: int, spread_ms: float, parts: int) -> float:
+	var wrong := 0
+	for seed_value in 60:
+		var random := RandomNumberGenerator.new()
+		random.seed = seed_value
+		var meant: Array = []
+		var take: Array = []
+		for beat in 8:
+			var cut: int = parts if parts > 0 else random.randi_range(1, 4)
+			for i in cut:
+				if random.randf() > 0.7:
+					continue
+				var on: float = (beat + float(i) / cut) / 4.0
+				var late := random.randfn(0.01, spread_ms / 1000.0) * bpm / 240.0
+				meant.append(on)
+				take.append({"note": 41 + take.size(), "on": on + late, "off": on + late + 0.02, "velocity": 0.8})
+		var made := build(take, {"bars": 2, "bpm": bpm})
+		var on_of := {}
+		for n: Dictionary in made["notes"]:
+			on_of[n["note"]] = n["on"]
+		var bad := {}
+		for i in meant.size():
+			if absf(on_of.get(41 + i, -9.0) - fposmod(meant[i], 2.0)) > 0.001:
+				bad[int(meant[i])] = true
+		wrong += bad.size()
+	return 100.0 * wrong / 120.0
+
+
+func test_loose_playing() -> void:
+	# [bpm, spread in ms, parts, the most bars wrong in percent]
+	for row: Array in [[120, 20, 2, 8], [120, 20, 4, 32], [120, 20, 3, 18], [120, 20, 0, 42], [160, 10, 0, 16], [80, 10, 0, 6]]:
+		var got := wrong_bars(row[0], row[1], row[2])
+		check("loose playing on auto, %d bpm, %d ms, parts %d" % [row[0], row[1], row[2]], got <= row[3],
+				"%.0f %% of bars wrong, at most %d" % [got, row[3]])
 
 
 func test_insert_places() -> void:
@@ -430,3 +483,239 @@ func test_strip() -> void:
 	player.queue_free()
 	await process_frame
 	DirAccess.remove_absolute(path)
+
+
+var panel_box: PanelScript
+var player_box: PlayerScript
+var strip_box: RecordScript
+var audition_box: AuditionScript
+
+
+func open_strip(text: String, name: String) -> void:
+	DirAccess.make_dir_recursive_absolute(DIR)
+	var path := DIR.path_join(name + ".cue")
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_string(text)
+	file.close()
+	if panel_box == null:
+		panel_box = PanelScript.new()
+		panel_box.recovery_dir = DIR.path_join("recovery")
+		panel_box.size = Vector2(900, 700)
+		root.add_child(panel_box)
+		player_box = PlayerScript.new()
+		root.add_child(player_box)
+		audition_box = AuditionScript.new(panel_box, player_box)
+		strip_box = RecordScript.new(panel_box, audition_box)
+		panel_box.set_strip("Record", strip_box).button_pressed = true
+	await process_frame
+	panel_box.open_file(path)
+	panel_box.current_entry().editor.code.grab_focus()
+	strip_box.load_instruments()
+	for i in strip_box.instrument_box.item_count:
+		if strip_box.instrument_box.get_item_text(i) == "bass":
+			strip_box.instrument_box.select(i)
+	strip_box._choose_instrument()
+
+
+func close_strip() -> void:
+	strip_box.shutdown()
+	panel_box.shutdown()
+	strip_box.queue_free()
+	panel_box.queue_free()
+	player_box.stop()
+	player_box.queue_free()
+	panel_box = null
+	await process_frame
+
+
+# Makes the mix count of a CuePlayer ours, with a driver that reports `latency` seconds: what is
+# heard is then exactly the cycle in clock["heard"].
+func fake_mix(music: Node, latency: float) -> Dictionary:
+	var clock := {"heard": 0.0, "ticks": 1000000}
+	var transport: SynthTransport = music.transport
+	transport.frame_source = func() -> int:
+		return transport.origin_frame + transport.cycle_to_frame(clock["heard"]) + roundi(latency * transport.sample_rate)
+	var heard: CueMusicClock = music._music
+	heard.latency_source = func() -> float: return latency
+	heard.mix_times_source = func() -> Vector2: return Vector2(0.0, 0.001)
+	heard.ticks_source = func() -> int: return clock["ticks"]
+	heard.start_latency()
+	heard.forget_mix()
+	return clock
+
+
+func hear(clock: Dictionary, to: float) -> void:
+	while clock["heard"] < to - 1.0e-9:
+		clock["heard"] = minf(to, clock["heard"] + 0.15)
+		# Long enough after the last anchor for the clock to take a new one.
+		clock["ticks"] += 500000
+		await process_frame
+		await process_frame
+
+
+func tap(code: Key) -> void:
+	press(code, true)
+	press(code, false)
+
+
+func test_along_and_latency() -> void:
+	# 240 bpm in 4/4: a bar is a second, so the latency of 0.1 s is 0.1 bars.
+	const LATENCY := 0.1
+	await open_strip("tempo 240\nstate a:\n  s(\"kick*4\")\nstate b:\n  s(\"hat*4\")\ntransition a -> b on bar\n", "along")
+	strip_box.bars_box.select(1)
+	audition_box.play()
+	var music: Node = player_box.player
+	var clock := fake_mix(music, LATENCY)
+	await hear(clock, 0.2)
+	check("the fake mix is heard late", absf(music.get_heard_cycle() - 0.2) < 0.002
+			and absf(music.get_current_cycle() - 0.3) < 0.002, "%f %f" % [music.get_heard_cycle(), music.get_current_cycle()])
+	music.set_state("b")
+	await hear(clock, 2.2)
+	strip_box.record()
+	# State b began at bar 1, the take begins at bar 4: the second bar of the two-bar pattern.
+	await hear(clock, 4.25)
+	press(KEY_A, true)
+	await hear(clock, 4.5)
+	press(KEY_A, false)
+	await hear(clock, 6.1)
+	var notes: Array = strip_box.result.get("notes", [])
+	check("along with the cue a note lands where it was heard, in step with its state", notes.size() == 1
+			and absf(notes[0]["on"] - 1.25) < 0.001, str(notes))
+	strip_box.discard()
+	audition_box.stop()
+	await process_frame
+
+	strip_box.record()
+	clock = fake_mix(strip_box._click.player, LATENCY)
+	await hear(clock, 1.25)
+	press(KEY_A, true)
+	await hear(clock, 1.5)
+	press(KEY_A, false)
+	await hear(clock, 3.1)
+	notes = strip_box.result.get("notes", [])
+	check("with the click a note lands where it was heard", notes.size() == 1 and absf(notes[0]["on"] - 0.25) < 0.001, str(notes))
+	strip_box.discard()
+	await close_strip()
+
+
+func click_with_caret(line: int) -> Array:
+	panel_box.current_entry().editor.code.set_caret_line(line)
+	strip_box.record()
+	var music: Node = strip_box._click.player
+	var out: Array = [] if music == null else [music.get_tempo(), music.conductor.beats_per_bar]
+	strip_box.stop()
+	return out
+
+
+func test_dock_paths() -> void:
+	var opened := [0, 0]
+	Devices.open_call = func() -> void: opened[0] += 1
+	Devices.close_call = func() -> void: opened[1] += 1
+	await open_strip("tempo 400 3/4\nstate one tempo 480:\n  s(\"kick\")\nstate two:\n  s(\"hat\")\n", "tempo")
+	var two := click_with_caret(4)
+	var one := click_with_caret(2)
+	var header := click_with_caret(0)
+	check("the click has the tempo and meter of the state with the caret, else of the file",
+			two == [400.0, 3] and one == [480.0, 3] and header == [400.0, 3], str([two, one, header]))
+
+	# MIDI, shared with the inspector's button.
+	var inspector := NotesPlayer.new()
+	root.add_child(inspector)
+	inspector.activate(CatalogScript.load_default().create_configuration("lead"))
+	strip_box.inspector_player = inspector
+	opened.fill(0)
+	strip_box.record()
+	check("a take opens the MIDI inputs", opened[0] == 1 and opened[1] == 0, str(opened))
+	strip_box.stop()
+	check("and closes them", opened[0] == 1 and (opened[1] == 1 or OS.get_name() == "macOS"), str(opened))
+	inspector.set_midi_enabled(true)
+	opened.fill(0)
+	strip_box.record()
+	midi(MIDI_MESSAGE_NOTE_ON, 60, 100)
+	check("one MIDI key sounds once", strip_box.notes_player.lit_notes() == [60] and inspector.lit_notes().is_empty(),
+			str([strip_box.notes_player.lit_notes(), inspector.lit_notes()]))
+	midi(MIDI_MESSAGE_NOTE_OFF, 60, 0)
+	strip_box.stop()
+	check("the inspector's inputs are neither opened again nor closed", opened == [0, 0], str(opened))
+	midi(MIDI_MESSAGE_NOTE_ON, 61, 100)
+	check("the inspector plays again after the take", inspector.lit_notes() == [61])
+	midi(MIDI_MESSAGE_NOTE_OFF, 61, 0)
+	inspector.set_midi_enabled(false)
+	strip_box.inspector_player = null
+
+	strip_box.clock_source = func() -> float: return fake_now
+	strip_box.bars_box.select(0)
+	var code := panel_box.current_entry().editor.code
+	fake_now = 0.0
+	strip_box.record()
+	await at(1.0)
+	press(KEY_A, true)
+	var held: Dictionary = strip_box.notes_player._held.entry("key:%d" % KEY_A)
+	check("a played note sounds", held.get("voice") != null, str(held))
+	strip_box.propagate_notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	check("focus loss empties the strip's held keys", strip_box._held.is_empty() and strip_box._keys.is_empty())
+	await at(1.0 + 1.0 / 3.0)
+	var mouse := InputEventMouseButton.new()
+	mouse.button_index = MOUSE_BUTTON_LEFT
+	mouse.pressed = true
+	mouse.position = Vector2(3.0, strip_box.piano.size.y - 3.0)
+	strip_box.piano._gui_input(mouse)
+	await at(1.6)
+	mouse.pressed = false
+	strip_box.piano._gui_input(mouse)
+	code.grab_focus()
+	var select_all := InputEventKey.new()
+	select_all.keycode = KEY_A
+	select_all.physical_keycode = KEY_A
+	select_all.ctrl_pressed = true
+	select_all.command_or_control_autoremap = false
+	select_all.pressed = true
+	root.push_input(select_all)
+	check("Ctrl shortcuts reach the text", code.has_selection() and strip_box.is_taking())
+	code.deselect()
+	tap(KEY_ESCAPE)
+	check("Esc ends the take", not strip_box.is_taking() and strip_box.mode == RecordScript.Mode.PREVIEW, strip_box.status.text)
+	var notes: Array = strip_box.result.get("notes", [])
+	check("a note played with the mouse is in the take", notes.size() == 2
+			and notes.any(func(n: Dictionary) -> bool: return is_equal_approx(n["on"], 1.0 / 3.0)), str(notes))
+
+	# Listen is the dock's own playback.
+	code.set_caret_line(4)
+	strip_box.listen()
+	var entry := panel_box.current_entry()
+	check("Listen plays as this tab", audition_box.playing_entry() == entry and player_box.is_active()
+			and player_box.get_state() == "two" and audition_box.controls.message_label.text.contains("with the take"),
+			audition_box.controls.message_label.text)
+	code.insert_line_at(0, "// edited")
+	await process_frame
+	check("and offers Update for an edit", audition_box.controls.update_button.visible)
+	code.undo()
+	panel_box.close(entry)
+	check("closing the tab stops what Listen plays", not player_box.is_active() and strip_box.mode == RecordScript.Mode.IDLE)
+
+	await open_strip("tempo 240\nstate a:\n  s(\"nosuch*4\")\n", "bad")
+	fake_now = 0.0
+	strip_box.record()
+	await at(1.0)
+	tap(KEY_A)
+	await at(2.1)
+	strip_box.listen()
+	check("Listen says why a cue does not load", not player_box.is_active() and strip_box.status.text.contains("Not played"),
+			strip_box.status.text)
+	strip_box.discard()
+	fake_now = 0.0
+	strip_box.record()
+	await at(1.0)
+	press(KEY_A, true)
+	panel_box.close(panel_box.current_entry())
+	check("closing the tab ends the take", not strip_box.is_taking() and strip_box.take.is_empty()
+			and strip_box.notes_player.lit_notes().is_empty())
+	press(KEY_A, false)
+
+	await open_strip("tempo 240 3/4\nstate a\n  s(\"kick\")\n", "broken")
+	strip_box.record()
+	check("a syntax error is said before the count-in", not strip_box.is_taking()
+			and strip_box.status.text.contains("syntax error"), strip_box.status.text)
+	await close_strip()
+	Devices.open_call = Callable()
+	Devices.close_call = Callable()

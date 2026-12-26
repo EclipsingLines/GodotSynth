@@ -9,14 +9,26 @@ extends RefCounted
 const Import = preload("res://addons/godot_synth/cue/cue_midi_import.gd")
 const CheckerScript = preload("res://addons/godot_synth/cue/cue_checker.gd")
 
-const GRIDS: Array[String] = ["auto", "8", "16", "triplet"]
-## Units per beat: the grids "auto" and "triplet" choose from all divide it.
-const PER_BEAT := 24
-## For "auto" and "triplet", which parts a beat may be cut into, and what each costs (in beats).
-## The finer grid has to fit that much better to be chosen.
-const PENALTY := {1: 0.0, 2: 0.01, 3: 0.035, 4: 0.03, 6: 0.08, 8: 0.09}
-## The furthest, in beats, a note may be from the grid chosen for its beat (where one is that close).
-const REACH := 0.09
+## The grid choices. The fixed ones are note values, so beats stay on them in every meter.
+const GRIDS: Array[String] = ["auto", "8th", "16th", "8th triplet", "16th triplet"]
+## How many of each fixed grid make a whole note.
+const PER_WHOLE := {"8th": 8, "16th": 16, "8th triplet": 12, "16th triplet": 24}
+## Units per quarter note. A bar is this many times its quarters.
+const PER_QUARTER := 24
+## The parts "auto" may cut a quarter note into: 1, 2, 4, 8 straight, 3 and 6 in triplets.
+const PARTS: Array[int] = [1, 2, 3, 4, 6, 8]
+## How usual each of PARTS is in music, whatever the take says: straight before triplets, and the
+## finest rarest.
+const USUAL: Array[float] = [1.0, 1.0, 0.5, 1.0, 0.25, 0.4]
+## How loosely the player of a take may strike, in seconds (the deviation of a start), and how late
+## they may be as a whole. "auto" takes the pair that explains the take best.
+const SPREADS: Array[float] = [0.012, 0.02, 0.03]
+const LAGS: Array[float] = [0.0, 0.01]
+## How unusual a lag of this many seconds is, as one deviation.
+const LAG_DEVIATION := 0.015
+## What a grid counts for in the take before any note is looked at, in quarter notes that use it.
+const PRIOR := 0.1
+const ROUNDS := 6
 ## A note this far before recording began, in beats, is still the first downbeat on any grid.
 const EARLY := 0.25
 ## A note held for this part of the way to the next one is written up to it.
@@ -26,7 +38,7 @@ const EVEN := 20
 
 
 ## Options: instrument (needed), catalog (a [CueCatalog], needed), bars (the length of the loop),
-## grid ("auto", "triplet", or a number of steps per bar), beats and beat_unit (the meter, 4 and 4),
+## grid (one of GRIDS), beats and beat_unit (the meter, 4 and 4), bpm (its beats per minute, 120),
 ## offset (the whole bar of the loop at which recording began), flats (true).
 ##
 ## Returns {ok, error, lines: PackedStringArray, text, notes, moved, warnings}. notes are those
@@ -40,12 +52,15 @@ static func build(take: Array, options: Dictionary) -> Dictionary:
 		return _failed("there is no instrument '%s'" % instrument, warnings)
 	var bars := maxi(1, int(options.get("bars", 1)))
 	var beats := maxi(1, int(options.get("beats", 4)))
+	var beat_unit := maxi(1, int(options.get("beat_unit", 4)))
 	var grid := str(options.get("grid", "auto"))
-	var fixed := int(grid) if grid.is_valid_int() else 0
-	if grid not in ["auto", "triplet"] and (fixed < 1 or fixed > Import.MAX_STEPS):
-		return _failed("the grid is auto, triplet or a number of steps per bar, not '%s'" % grid, warnings)
-	var unit := fixed if fixed > 0 else PER_BEAT * beats
+	if grid not in GRIDS:
+		return _failed("the grid is one of %s, not '%s'" % [", ".join(GRIDS), grid], warnings)
+	var quarters := beats * 4.0 / beat_unit
+	var unit := roundi(PER_QUARTER * quarters)
 	var total := bars * unit
+	# The units between two points of a fixed grid, 0 for "auto".
+	var fixed: float = PER_QUARTER * 4.0 / PER_WHOLE[grid] if grid != "auto" else 0.0
 	var drums := catalog.role(instrument) == "drums"
 
 	var raw: Array[Dictionary] = []
@@ -55,7 +70,7 @@ static func build(take: Array, options: Dictionary) -> Dictionary:
 		var key := int(note["note"])
 		if key < 0 or key > 127:
 			out_of_range += 1
-		elif float(note["on"]) * beats < -EARLY and (fixed == 0 or roundf(float(note["on"]) * fixed) < 0.0):
+		elif float(note["on"]) * beats < -EARLY and (fixed == 0.0 or roundf(float(note["on"]) * unit / fixed) < 0.0):
 			before += 1
 		else:
 			raw.append(note)
@@ -66,36 +81,46 @@ static func build(take: Array, options: Dictionary) -> Dictionary:
 	if raw.is_empty():
 		return _failed("nothing was played, so there is nothing to insert", warnings)
 
-	var chosen := {} if fixed > 0 else _beat_grids(raw, beats, grid == "triplet")
+	var seconds_per_quarter := 60.0 / maxf(1.0, float(options.get("bpm", 120.0))) * beat_unit / 4.0
+	var fit := {"grids": {}, "lag": 0.0} if fixed > 0.0 else _auto_grids(raw, quarters, seconds_per_quarter)
 	var shift := posmod(int(options.get("offset", 0)), bars) * unit
 	var moved := 0
 	var cut := 0
 	var found := {}   # [on, key] -> {on, off, key, velocity, held}
 	for note: Dictionary in raw:
 		var position: float = float(note["on"]) * unit
-		var step := 1
-		var on := 0
-		if fixed > 0:
-			on = roundi(position)
+		var bar := 0
+		var step: float = fixed
+		if fixed == 0.0:
+			var meant: float = float(note["on"]) - fit["lag"]
+			var window := _window(meant, quarters)
+			bar = window.x
+			step = float(PER_QUARTER) / int(fit["grids"][window])
 		else:
-			var b: float = float(note["on"]) * beats
-			var beat := _beat_of(b)
-			step = PER_BEAT / int(chosen[beat])
-			on = beat * PER_BEAT + roundi((b - beat) * PER_BEAT / step) * step
+			bar = floori(float(note["on"]) + 0.5 * fixed / unit)
+		# Counted from the start of its bar, so a grid that does not divide the bar starts anew.
+		var on: int = bar * unit + mini(unit, roundi(roundf((position - fit["lag"] * unit - bar * unit) / step) * step))
 		if absf(position - on) > unit / 192.0:
 			moved += 1
 		on = posmod(maxi(on, 0) + shift, total)
 		var held: float = maxf(0.0, (float(note["off"]) - float(note["on"])) * unit)
-		var off := on + maxi(1, roundi(held / step)) * step
+		# Lengths do not depend on how coarse the starts of this quarter note are.
+		var length_step: float = step
+		if fixed == 0.0:
+			var parts := roundi(PER_QUARTER / step)
+			length_step = 4.0 if parts % 3 == 0 else minf(PER_QUARTER / 4.0, step)
+		var off: int = on + maxi(1, roundi(maxf(1.0, roundf(held / length_step)) * length_step))
 		var key := int(note["note"])
 		var velocity := clampi(roundi(float(note.get("velocity", 0.8)) * 127.0), 1, 127)
 		var same: Array = [on, 0 if drums else key]
 		if found.has(same):
-			warnings.append("two strikes of one note fell on one step: written once")
+			var twice := "two strikes of one note fell on one step: written once"
+			if twice not in warnings:
+				warnings.append(twice)
 			found[same]["off"] = maxi(found[same]["off"], off)
 			found[same]["velocity"] = maxi(found[same]["velocity"], velocity)
 		else:
-			found[same] = {"on": on, "off": off, "key": key, "velocity": velocity, "held": held, "step": step}
+			found[same] = {"on": on, "off": off, "key": key, "velocity": velocity, "held": held, "step": maxi(1, roundi(length_step))}
 	var notes: Array[Dictionary] = []
 	notes.assign(found.values())
 	notes.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
@@ -107,7 +132,7 @@ static func build(take: Array, options: Dictionary) -> Dictionary:
 		var index := onsets.bsearch(note["on"], false)
 		var next: int = onsets[index] if index < onsets.size() else total
 		var slot: int = next - note["on"]
-		var slack := maxi(note["step"], unit / (beats * 4))
+		var slack := maxi(note["step"], PER_QUARTER / 4)
 		if note["held"] >= LEGATO * slot and note["held"] <= slot + slack:
 			note["off"] = next
 		if note["off"] > total:
@@ -189,37 +214,77 @@ static func _failed(message: String, warnings: Array[String]) -> Dictionary:
 			"moved": 0, "warnings": warnings}
 
 
-# The beat a position (in beats) belongs to: just before a beat it is that beat's.
-static func _beat_of(position: float) -> int:
-	return floori(position + 0.1)
+# (bar, quarter note of the bar) a position in bars belongs to: just before one it is that one's.
+static func _window(position: float, quarters: float) -> Vector2i:
+	var bar := floori(position + 0.12 / quarters)
+	return Vector2i(bar, floori((position - bar) * quarters + 0.12))
 
 
-# beat -> the parts it is cut into, chosen by how far its notes are from each grid.
-static func _beat_grids(notes: Array[Dictionary], beats: int, triplets: bool) -> Dictionary:
-	var by_beat := {}
+# {grids: window -> the parts its quarter note is cut into, lag: how late the take is, in bars}.
+# Each grid is scored by how likely the starts are if they were meant on it: the player's own
+# looseness around its points, each point as likely as any other. A finer grid has more points, so
+# each is less likely: it wins only where a coarser one fits worse than that. The looseness and the
+# lag are those of the whole take, and so is how often each grid is used: a quarter note is read
+# unlike the rest only on evidence of its own.
+static func _auto_grids(notes: Array[Dictionary], quarters: float, seconds: float) -> Dictionary:
+	var best := {}
+	var best_score := -INF
+	for spread: float in SPREADS:
+		for lag: float in LAGS:
+			var fit := _fit(notes, quarters, spread / seconds, lag / seconds / quarters)
+			var score: float = fit["score"] - 0.5 * pow(lag / LAG_DEVIATION, 2.0)
+			if score > best_score:
+				best_score = score
+				best = fit
+	return best
+
+
+# The grids for a looseness `sigma` (in quarter notes) and a lag (in bars), and how likely the
+# starts are then, as a logarithm.
+static func _fit(notes: Array[Dictionary], quarters: float, sigma: float, lag: float) -> Dictionary:
+	var windows := {}   # window -> the likelihood of its starts on each of PARTS
 	for note: Dictionary in notes:
-		var position: float = float(note["on"]) * beats
-		(by_beat.get_or_add(_beat_of(position), []) as Array).append(position - _beat_of(position))
-	var chosen := {}
-	for beat: int in by_beat:
-		var best := 0
-		var best_cost := INF
-		for parts: int in ([1, 3, 6] if triplets else PENALTY.keys()):
+		var position: float = float(note["on"]) - lag
+		var window := _window(position, quarters)
+		var at: float = (position - window.x) * quarters - window.y
+		var scores: Array = windows.get_or_add(window, PARTS.map(func(_parts: int) -> float: return 1.0))
+		for i in PARTS.size():
+			scores[i] *= _likelihood(at, PARTS[i], sigma)
+	var share: Array = PARTS.map(func(_parts: int) -> float: return 1.0 / PARTS.size())
+	var grids := {}
+	var score := 0.0
+	for round_number in ROUNDS:
+		var used: Array = PARTS.map(func(_parts: int) -> float: return PRIOR)
+		score = 0.0
+		for window: Vector2i in windows:
+			var weighed: Array = []
 			var sum := 0.0
-			var worst := 0.0
-			for at: float in by_beat[beat]:
-				var off := absf(at - roundf(at * parts) / parts)
-				sum += off * off
-				worst = maxf(worst, off)
-			var cost: float = sqrt(sum / by_beat[beat].size()) + PENALTY[parts]
-			# A grid that leaves a note out of reach only counts where none is in reach.
-			if worst > REACH:
-				cost += 10.0
-			if cost < best_cost:
-				best_cost = cost
-				best = parts
-		chosen[beat] = best
-	return chosen
+			for i in PARTS.size():
+				weighed.append(USUAL[i] * share[i] * windows[window][i])
+				sum += weighed[i]
+			sum = maxf(sum, 1.0e-300)
+			score += log(sum)
+			var best := 0
+			for i in PARTS.size():
+				used[i] += weighed[i] / sum
+				if weighed[i] > weighed[best]:
+					best = i
+			grids[window] = PARTS[best]
+		var all := 0.0
+		for count: float in used:
+			all += count
+		share = used.map(func(count: float) -> float: return count / all)
+	return {"grids": grids, "lag": lag, "score": score}
+
+
+# The density of a start at `at` quarter notes, next to 1 for a start anywhere.
+static func _likelihood(at: float, parts: int, sigma: float) -> float:
+	var spacing := 1.0 / parts
+	var off := absf(at - roundf(at * parts) * spacing)
+	var near := 0.0
+	for k in range(-3, 4):
+		near += exp(-0.5 * pow((off + k * spacing) / sigma, 2.0))
+	return near * spacing / (sigma * sqrt(TAU)) + 0.001
 
 
 # Nobody strikes two keys alike: near velocities are one, others go to steps of 16.
