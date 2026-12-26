@@ -5,7 +5,7 @@
 	</brief_description>
 	<description>
 		Both methods are static and render on the calling thread. They do not touch any playing voice. Do not edit the configuration from another thread during a render. On invalid input they print an error and return an empty array.
-		Noise waveforms make the result vary between runs.
+		The result does not depend on [code]block_size[/code]. Noise waveforms make it vary between runs.
 	</description>
 	<tutorials>
 	</tutorials>

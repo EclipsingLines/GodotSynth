@@ -115,6 +115,7 @@ public:
 	// _mix renders in chunks of at most this many frames into fixed buffers,
 	// so it never allocates whatever block size the mixer asks for.
 	static const int MIX_CHUNK = 512;
+	static_assert(MIX_CHUNK == SynthNoteContext::STREAM_STEP, "render() ends a chunk on every STREAM_STEP-th frame.");
 	// Output gains that ramp independently and multiply. The first is the one a
 	// plain gain ramp sets; cues use the others for layers, bound gains and ducking.
 	static const int GAIN_STAGES = 4;
@@ -359,6 +360,9 @@ private:
 	void render(AudioFrame *p_buffer, float p_rate_scale, int p_frames);
 	void follow(AudioFrame *p_buffer, int p_frames);
 
+	// Audio thread: the time p_frames after current_time.
+	double time_after(int p_frames) const;
+	int64_t mixed_step = -1; // The last STREAM_STEP frames with a chunk that was not idle
 	// Renders one chunk (frames <= MIX_CHUNK) into p_buffer. p_position: the
 	// playback frame of its first sample.
 	void mix_chunk(AudioFrame *p_buffer, int p_frames, int64_t p_position);

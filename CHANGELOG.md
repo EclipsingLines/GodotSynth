@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Music with several notes in one synth and a modulated pitch (vibrato, a pitch sweep) sounds slightly different from before: the modulation now moves in steps of 512 samples from the start of the stream, where each event of another note used to add a step of its own. A single note is unchanged. Measured on test renders: the level is within 0.9 dB in any 46 ms, the loudest third-octave bands within 0.3 dB (median), and single bands of a drum hit differ by up to 6 dB, about as much as a changed attack. Nobody has compared them by ear. A macro, expression or articulation source on the pitch is now followed as the sound goes. A change of `pitch`, `pitch.amount` or a `pitch.source.*` setting is heard at once, as before.
+- The glide of a layered sound now moves in steps of 16 samples from its start, so it is smoother than before; in steps of a block, an effect on the whole sound that follows the pitch (a string resonator, key tracking) depended on the block size.
+- A master effect tail ends on the 512-sample grid, as it did when nothing cut a block.
+
+### Fixed
+
+- The same music sounds the same, sample for sample, whatever the block size: offline in one `render()` call or many, with `SynthOfflineRenderer` at any `block_size`, live, and with unrelated events scheduled in between. Before, a modulated pitch, chorus and flanger phases after a pause and the ends of echo tails depended on where the blocks fell. See [The same sound offline](docs/effects.md#the-same-sound-offline), which also lists what still differs, such as unseeded noise (`tests/test_block_size.gd`).
+
 ### Added
 
 - Chord colours in cues: `chords "<0:7 5:maj7 3:sus2 4:dom7>"`, and the same in `chord()` and `voiced()`: sevenths, ninths, sixths, suspended and power chords from the key, and major, minor, diminished and augmented shapes borrowed from outside it. `n()`, `get_chord()` and `"snap": "chord"` follow. A chord without a colour is as before. See [Chord colours](docs/cue-language.md#chord-colours) (`tests/test_cue_chords.gd`).

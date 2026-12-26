@@ -30,7 +30,7 @@ void ModulationEffect::param_range(const char *p_name, float p_fallback, float &
 	const ModulatedParameter *param = find_parameter(p_name);
 	if (!param) {
 		r_low = r_high = p_fallback;
-	} else if (param->get_mod_source().is_valid()) {
+	} else if (param->get_mod_source_ptr() != nullptr) {
 		r_low = param->get_mod_min();
 		r_high = param->get_mod_max();
 	} else {

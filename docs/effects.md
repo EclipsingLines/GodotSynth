@@ -92,6 +92,31 @@ To change on an exact frame, on a beat for instance, use `schedule_master_effect
 
 **When a bus effect is better.** A `CuePlayer` has a player of its own for each instrument and state, so a chain exchanged on one of them changes only that instrument. For the sound of a whole room over all the music and the sound effects, put Godot's `AudioEffectReverb` or `AudioEffectLowPassFilter` on an audio bus and fade it there: it is one effect instead of one per player, and much cheaper. To change one instrument of a cue, call `crossfade_master_effects()` on its entry in `CuePlayer.players`, and again when a change of cue makes new players.
 
+## The same sound offline
+
+`SynthOfflineMixer` gives the same samples for the same calls, however the frames are divided over `render()` calls, and `SynthOfflineRenderer` does for every `block_size`. A scheduled event that changes nothing does not change them either. What the mix decides once per block (a modulated pitch, when a master tail is over), it decides on every 512th sample from the first. A change of a note's own pitch settings is read at once.
+
+```gdscript
+var sound := load("res://addons/godot_synth/presets/synth/lead_synth.tres") as SynthConfiguration
+var takes: Array[PackedVector2Array] = []
+for block: int in [44100, 77]:
+	var mixer := SynthOfflineMixer.new()
+	mixer.init(44100)
+	mixer.schedule_note(mixer.add_track(sound), 60.0, 0.8, 100, 20000)
+	var out := PackedVector2Array()
+	while out.size() < 44100:
+		out.append_array(mixer.render(mini(block, 44100 - out.size())))
+	takes.append(out)
+print(takes[0] == takes[1]) # true
+```
+
+What does differ:
+
+- **Noise** comes from one random sequence for the whole program, so no two renders share it. A note with a [`seed`](modulation.html) control repeats its noise.
+- **A sound that runs away** or produces NaN is silenced a block at a time.
+- **A moved schedule.** The same notes some samples later can differ slightly, as a pitch sweep is read on the 512-sample grid.
+- **Live only:** a change of a player's `pitch_scale`, doppler and the [load limit](performance.html#set-a-limit) follow the blocks the audio server asks for.
+
 ## Output stage
 
 Each `AudioSynthPlayer` finishes its output in this order: per-voice effects, the sum of the voices, the master effect chain, headroom, the output gain (`schedule_gain_ramp`), and last the clip stage.

@@ -22,10 +22,12 @@ namespace godot {
  * same events AudioSynthPlayer does, so the output goes through the same mix path
  * and the same choice of voices: a schedule plays alike live and offline.
  *
- * Two mixers given the same calls produce bit-identical output. Splitting one
- * long render() into several calls is not guaranteed bit-identical, because the
- * master effects' block boundaries move. Frames are samples at init()'s sample
- * rate. Controls persist on the voice like in AudioSynthPlayer.
+ * Two mixers given the same calls produce bit-identical output, however render()
+ * is cut into calls: what the mix decides once per block, it decides on every
+ * SynthNoteContext::STREAM_STEP-th frame. Events that change nothing do not
+ * change it either. tests/test_block_size.gd holds this and lists what does
+ * differ. Frames are samples at init()'s sample rate. Controls persist on the
+ * voice like in AudioSynthPlayer.
  */
 class SynthOfflineMixer : public RefCounted {
 	GDCLASS(SynthOfflineMixer, RefCounted)

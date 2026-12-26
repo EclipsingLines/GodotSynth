@@ -655,7 +655,7 @@ float VAOscillatorEngine::pitch_increment(const Ref<SynthNoteContext> &context, 
 	// Note plus pitch modulation, in semitones relative to A4 (MIDI 69).
 	float semitones = context->get_note() - 69.0f + pitch_offset + glide_offset;
 	if (param_pitch) {
-		semitones += param_pitch->get_value(context);
+		semitones += param_pitch->get_mod_source_ptr() ? modulated_pitch(context) : param_pitch->get_value(context);
 	}
 	context->set_sounding_note(semitones + 69.0f);
 	const float frequency = use_fast_pitch
@@ -664,7 +664,35 @@ float VAOscillatorEngine::pitch_increment(const Ref<SynthNoteContext> &context, 
 	return frequency * (1.0f / sample_rate);
 }
 
+// A modulated pitch is read as the sound goes for a seeded note and for a
+// source that something outside the note moves: render_block() asks for those
+// often. Else a block ends at any event of another voice, so the value is not
+// the block's: it is read on every STREAM_STEP-th frame of the stream, where the
+// mix always ends a block, and at once where the schedule changes the note's
+// own pitch (a new note, the release, a new base value, amount or source
+// setting), and held in between. A block from a script has no stream to count
+// on: every call reads.
+float VAOscillatorEngine::modulated_pitch(const Ref<SynthNoteContext> &context) const {
+	const SynthNoteContext *ctx = context.ptr();
+	const bool followed = noise_state != 0 || param_pitch->get_mod_source_ptr()->needs_running_reads();
+	const float base = param_pitch->get_base_value();
+	if (followed || !ctx->is_on_stream() || pitch_unread || ctx != pitch_context ||
+			// Not the end that the envelope itself makes, which is noticed at a block.
+			(ctx->get_is_note_on() != pitch_note_on && !ending.is_ended()) ||
+			base != pitch_base || param_pitch->get_changes() != pitch_changes ||
+			ctx->get_stream_frame() % SynthNoteContext::STREAM_STEP == 0) {
+		pitch_held = param_pitch->get_value(context);
+		pitch_unread = false;
+		pitch_context = ctx;
+		pitch_note_on = ctx->get_is_note_on();
+		pitch_base = base;
+		pitch_changes = param_pitch->get_changes();
+	}
+	return pitch_held;
+}
+
 void VAOscillatorEngine::restart_note() {
+	pitch_unread = true;
 	ending.reset();
 	mod_counter = 0;
 	mod_note_on = false;

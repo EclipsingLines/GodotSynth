@@ -20,6 +20,8 @@ protected:
 	static void _bind_methods();
 
 public:
+	// Something outside the note moves it (see ModulationSource).
+	virtual bool needs_running_reads() const override { return true; }
 	float get_value(const Ref<SynthNoteContext> &context) const override;
 	bool find_field(const String &p_name, SynthSourceField &r_field) override;
 	String get_field_names() const override { return "min_value, max_value"; }
