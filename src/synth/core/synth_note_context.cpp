@@ -157,7 +157,10 @@ float SynthNoteContext::get_articulation() const {
 
 float SynthNoteContext::get_expression(int p_slot) const {
 	ERR_FAIL_INDEX_V_MSG(p_slot, EXPRESSION_SLOTS, 0.0f, "SynthNoteContext: expression slots are 0 to 3.");
-	return p_slot == 0 ? articulation : expression[p_slot - 1];
+	if (p_slot == 0) {
+		return articulation;
+	}
+	return are_values_stale() ? 0.0f : expression[p_slot - 1];
 }
 
 void SynthNoteContext::bend(float p_semitones, float p_seconds) {
@@ -176,7 +179,7 @@ void SynthNoteContext::send_to_lane(int p_lane, float p_value, float p_seconds) 
 	AudioSynthPlayer *player = player_id == 0 ? nullptr : Object::cast_to<AudioSynthPlayer>(ObjectDB::get_instance(player_id));
 	if (player == nullptr) {
 		// No clock to ramp on: as note_on_deferred(), it acts at once.
-		start_note_ramp(p_lane, p_value, 0, 0);
+		start_note_ramp(p_lane, p_value, 0, 0, get_starts_asked());
 		return;
 	}
 	const double frames = CLAMP((double)p_seconds * player->get_synth_sample_rate(), 0.0, (double)INT32_MAX);
@@ -187,9 +190,32 @@ void SynthNoteContext::send_to_lane(int p_lane, float p_value, float p_seconds) 
 	}
 }
 
-void SynthNoteContext::start_note_ramp(int p_lane, float p_value, int64_t p_position, int32_t p_frames) {
+void SynthNoteContext::clear_note_values(uint32_t p_number) {
+	bend_semitones = 0.0f;
+	std::fill(expression, expression + EXPRESSION_SLOTS - 1, 0.0f);
+	running_ramps = 0;
+	values_of = p_number;
+}
+
+void SynthNoteContext::copy_note_values(const SynthNoteContext &p_note) {
+	bend_semitones = p_note.get_bend();
+	for (int slot = 1; slot < EXPRESSION_SLOTS; slot++) {
+		expression[slot - 1] = p_note.get_expression(slot);
+	}
+	values_of = MAX(started.load(std::memory_order_relaxed), 1u);
+}
+
+void SynthNoteContext::start_note_ramp(int p_lane, float p_value, int64_t p_position, int32_t p_frames, uint32_t p_number) {
 	if (p_lane < 0 || p_lane > BEND_LANE || OutputStage::is_non_finite(p_value)) {
 		return;
+	}
+	// What is sent before a context's first note_on() is for that note.
+	const uint32_t number = MAX(p_number, 1u);
+	if (number < MAX(started.load(std::memory_order_relaxed), values_of)) {
+		return; // Of a note before this one
+	}
+	if (number > values_of) {
+		clear_note_values(number);
 	}
 	const float limit = p_lane == BEND_LANE ? MAX_BEND : MAX_EXPRESSION;
 	const float target = CLAMP(p_value, -limit, limit);
@@ -212,6 +238,11 @@ void SynthNoteContext::start_note_ramp(int p_lane, float p_value, int64_t p_posi
 }
 
 int SynthNoteContext::step_note_ramps(int64_t p_position, int p_frames) {
+	if (are_values_stale()) {
+		clear_note_values(started.load(std::memory_order_relaxed));
+		return p_frames;
+	}
+	const int64_t grid = p_position - p_position % RAMP_BLOCK;
 	for (int lane = 0; lane <= BEND_LANE; lane++) {
 		const uint8_t bit = (uint8_t)(1 << lane);
 		if ((running_ramps & bit) == 0) {
@@ -224,22 +255,11 @@ int SynthNoteContext::step_note_ramps(int64_t p_position, int p_frames) {
 			running_ramps &= (uint8_t)~bit;
 			continue;
 		}
-		const int64_t past = into % RAMP_BLOCK;
-		lane_value(lane) = (float)((double)ramp.from + ((double)ramp.to - (double)ramp.from) * (double)(into - past) / (double)ramp.length);
-		p_frames = (int)MIN((int64_t)p_frames, MIN((int64_t)RAMP_BLOCK - past, ramp.length - into));
+		const int64_t held = MAX(grid - ramp.start, (int64_t)0); // Frames into the ramp of the value heard
+		lane_value(lane) = (float)((double)ramp.from + ((double)ramp.to - (double)ramp.from) * (double)held / (double)ramp.length);
+		p_frames = (int)MIN((int64_t)p_frames, MIN(grid + RAMP_BLOCK - p_position, ramp.length - into));
 	}
 	return p_frames;
-}
-
-void SynthNoteContext::restart() {
-	// The same note again: it keeps what was sent to it.
-	const float kept_bend = bend_semitones;
-	const float kept[EXPRESSION_SLOTS - 1] = { expression[0], expression[1], expression[2] };
-	const uint8_t kept_running = running_ramps;
-	start_again(note, velocity);
-	bend_semitones = kept_bend;
-	std::copy(kept, kept + EXPRESSION_SLOTS - 1, expression);
-	running_ramps = kept_running;
 }
 
 void SynthNoteContext::set_note_active(bool p_on) {
@@ -272,6 +292,15 @@ double SynthNoteContext::get_note_off_time() const {
 }
 
 void SynthNoteContext::note_on(float p_note, float p_velocity) {
+	const uint32_t number = get_starts_asked() + 1;
+	set_starts_asked(number);
+	note_on_numbered(p_note, p_velocity, number);
+}
+
+void SynthNoteContext::note_on_numbered(float p_note, float p_velocity, uint32_t p_number) {
+	if (p_number > started.load(std::memory_order_relaxed)) {
+		started.store(p_number, std::memory_order_relaxed);
+	}
 	asked_release.store(0, std::memory_order_release); // Withdraws a note_off() that waits
 	start_again(p_note, p_velocity);
 }
@@ -491,8 +520,7 @@ void SynthNoteContext::follow(const SynthNoteContext &p_note, float p_semitones)
 	level_map = p_note.level_map;
 	note = p_note.note + p_semitones;
 	articulation = p_note.articulation;
-	bend_semitones = p_note.bend_semitones;
-	std::copy(p_note.expression, p_note.expression + EXPRESSION_SLOTS - 1, expression);
+	copy_note_values(p_note);
 	if (p_note.note_state == NOTE_STATE_FINISHED) {
 		end_note();
 	} else if (!p_note.is_note_active && is_note_active) {
@@ -510,8 +538,7 @@ void SynthNoteContext::follow_held(const SynthNoteContext &p_note) {
 	note = p_note.note;
 	velocity = p_note.velocity;
 	articulation = p_note.articulation;
-	bend_semitones = p_note.bend_semitones;
-	std::copy(p_note.expression, p_note.expression + EXPRESSION_SLOTS - 1, expression);
+	copy_note_values(p_note);
 	started_silent = p_note.started_silent;
 	voice_id = p_note.voice_id;
 	value_id = p_note.value_id;
@@ -633,14 +660,6 @@ bool SynthNoteContext::get_has_active_tail() const {
 }
 
 void SynthNoteContext::reset() {
-	// A context used again starts at the defaults. One that has not started yet
-	// keeps what was sent ahead of its note_on(). The articulation stays, as a
-	// script sets it before the note.
-	if (note_state != NOTE_STATE_READY) {
-		bend_semitones = 0.0f;
-		std::fill(expression, expression + EXPRESSION_SLOTS - 1, 0.0f);
-		running_ramps = 0;
-	}
 	rings_on = false;
 	absolute_time = 0.0;
 	note_on_time = 0.0;

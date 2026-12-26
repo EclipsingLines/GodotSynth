@@ -34,7 +34,7 @@ const DUCKS: PackedStringArray = ["SynthLevelModSource", "SynthMacroModSource", 
 		"SynthRandomModSource", "SynthExpressionModSource"]
 # Sources that change under a note. A setting read at the note's start never hears them.
 const UNDER_A_NOTE: PackedStringArray = ["ADSR", "LFO", "SynthCurveModSource", "SynthStepModSource",
-		"NoteDurationModSource", "SynthLevelModSource"]
+		"NoteDurationModSource", "SynthLevelModSource", "SynthExpressionModSource"]
 # Filters whose gain does nothing.
 const NO_GAIN: PackedStringArray = ["LowPassFilter", "HighPassFilter", "BandPassFilter", "MoogFilter",
 		"MS20Filter", "NotchFilter", "SteinerParkerFilter", "FormantFilter"]

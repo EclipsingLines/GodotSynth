@@ -81,7 +81,12 @@ func _initialize() -> void:
 	test_source()
 	test_arguments()
 	test_mono()
+	test_note_again()
+	test_covered_and_waiting()
+	test_shared_grid()
+	test_reach()
 	await test_live()
+	await test_live_note_again()
 	await create_timer(0.5).timeout # For the audio server to let go of the playbacks
 	if failures.is_empty():
 		print("All note expression checks passed.")
@@ -381,6 +386,226 @@ func test_mono() -> void:
 	note(mixer, 64.0, 8192) # Where the bent note is: nothing to slide over
 	var out := mixer.render(20000)
 	check("a glide starts where the bend left the pitch", tone(out, hertz(64.0), 9000) > 0.9 * tone(out, hertz(64.0), 0))
+
+# A context played again: nothing sent before reaches the new note.
+func test_note_again() -> void:
+	for length: int in [0, 30000]:
+		var mixer := mixer_of(sine())
+		var held := note(mixer, 57.0)
+		var what := "a running ramp" if length > 0 else "a change scheduled for later"
+		mixer.schedule_note_bend(0, held, 12.0, 1000 if length > 0 else 20000, length)
+		mixer.schedule_note_expression(0, held, 1, 1.0, 1000 if length > 0 else 20000, length)
+		mixer.render(8192)
+		held.note_on(60.0, 0.3)
+		check("%s: a new note reads the defaults at once" % what, held.get_bend() == 0.0 and held.get_expression(1) == 0.0)
+		var out := mixer.render(32768)
+		check("%s ends with its note" % what, held.get_bend() == 0.0 and held.get_expression(1) == 0.0
+				and tone(out, hertz(60.0), 20000) > 0.05, "%f %f" % [held.get_bend(), held.get_expression(1)])
+		mixer.schedule_note_bend(0, held, 5.0, 40960)
+		mixer.render(64)
+		check("%s: and the new note takes its own" % what, held.get_bend() == 5.0, str(held.get_bend()))
+
+# Ramps of notes that are not heard go by the clock too, and a glide reads them.
+func test_covered_and_waiting() -> void:
+	for mode: int in [SynthConfiguration.VOICE_MONO, SynthConfiguration.VOICE_LEGATO]:
+		var name := "mono" if mode == SynthConfiguration.VOICE_MONO else "legato"
+		var config := sine()
+		config.voice_mode = mode
+		config.glide_time = 0.1
+		var mixer := mixer_of(config)
+		var under := note(mixer, 57.0)
+		note(mixer, 62.0, 8192, 30000)
+		mixer.schedule_note_bend(0, under, 12.0, 10000, 4000)
+		mixer.render(20000)
+		check("%s: a covered note's ramp goes on" % name, under.get_bend() == 12.0, str(under.get_bend()))
+		mixer.render(10064)
+		check("%s: the glide back starts at the pitch heard" % name, absf(under.get_sounding_note() - 62.0) < 0.2,
+				str(under.get_sounding_note()))
+		mixer.render(8192)
+		check("%s: and ends at the bent pitch" % name, absf(under.get_sounding_note() - 69.0) < 0.01,
+				str(under.get_sounding_note()))
+
+		mixer = mixer_of(config)
+		note(mixer, 57.0)
+		var later := note(mixer, 62.0, 20000)
+		mixer.schedule_note_bend(0, later, 12.0, 1000, 1000)
+		mixer.render(20064)
+		check("%s: a note bent ahead is glided to from the pitch heard" % name,
+				absf(later.get_sounding_note() - 57.0) < 0.3, str(later.get_sounding_note()))
+		mixer.render(8192)
+		check("%s: up to its bent pitch" % name, absf(later.get_sounding_note() - 74.0) < 0.01,
+				str(later.get_sounding_note()))
+
+	var config := sine()
+	config.voice_mode = SynthConfiguration.VOICE_MONO
+	config.glide_time = 0.2
+	config.glide_mode = SynthConfiguration.GLIDE_ALWAYS
+	var mixer := mixer_of(config)
+	var first := note(mixer, 57.0, 0, 4096)
+	mixer.schedule_note_bend(0, first, 12.0, 0)
+	var next := note(mixer, 69.0, 20000)
+	mixer.render(20064)
+	check("after a bent note has ended, a glide starts at its bent pitch", absf(next.get_sounding_note() - 69.0) < 0.1,
+			str(next.get_sounding_note()))
+
+# All ramps step on the same frames, whatever frame they started on.
+func test_shared_grid() -> void:
+	var mixer := mixer_of(sine())
+	var a := note(mixer, 57.0)
+	var b := note(mixer, 62.0)
+	mixer.schedule_note_bend(0, a, 12.0, 1001, 4096)
+	mixer.schedule_note_bend(0, b, 12.0, 1006, 4096)
+	mixer.render(1048)
+	check("ramps step on one grid of the clock", absf(a.get_bend() - 12.0 * (1040 - 1001) / 4096.0) < 1.0e-6
+			and absf(b.get_bend() - 12.0 * (1040 - 1006) / 4096.0) < 1.0e-6, "%f %f" % [a.get_bend(), b.get_bend()])
+
+func layered(inner: SynthConfiguration) -> SynthLayeredConfiguration:
+	var layer := SynthLayer.new()
+	layer.configuration = inner
+	var layers: Array[SynthLayer] = [layer]
+	var sound := SynthLayeredConfiguration.new()
+	sound.layers = layers
+	return sound
+
+# A saw whose low pass follows the key.
+func tracked() -> VASynthConfiguration:
+	var sound := filtered(1)
+	var filter: LowPassFilter = sound.effect_chain.effects[0]
+	filter.cutoff_parameter.source = KeyboardTrackingModSource.new()
+	return sound
+
+func test_reach() -> void:
+	# A source inside a layer reads the note's slots.
+	var mixer := mixer_of(layered(filtered(1)))
+	var held := note(mixer, 45.0)
+	var shut := mixer.render(8192)
+	mixer.schedule_note_expression(0, held, 1, 1.0, 8192)
+	var opened := mixer.render(16384)
+	var high := hertz(45.0) * 20.0
+	check("expression reaches a layer", tone(opened, high, 4096) > 10.0 * tone(shut, high, 0),
+			"%f, %f" % [tone(shut, high, 0), tone(opened, high, 4096)])
+
+	var tracking := KeyboardTrackingModSource.new()
+	var bent := SynthNoteContext.new()
+	bent.note_on(48.0, 1.0)
+	bent.bend(12.0)
+	var above := SynthNoteContext.new()
+	above.note_on(60.0, 1.0)
+	check("key tracking follows the bend", tracking.get_value(bent) == tracking.get_value(above),
+			"%f, %f" % [tracking.get_value(bent), tracking.get_value(above)])
+	var shift := func(m: SynthOfflineMixer, note_context: SynthNoteContext) -> void:
+			m.schedule_note_bend(0, note_context, 12.0, 0)
+	var slid := rendered(layered(tracked()), 48.0, 8192, shift)
+	var up := rendered(layered(tracked()), 60.0, 8192)
+	var apart := 0.0
+	for i in slid.size():
+		apart = maxf(apart, absf(slid[i].x - up[i].x))
+	check("also inside a layer", apart < 0.001 and peak(up) > 0.01, str(apart))
+
+	# Cutting all notes takes the changes still to come with it.
+	mixer = mixer_of(sine())
+	held = note(mixer, 57.0)
+	mixer.schedule_note_bend(0, held, 7.0, 20000)
+	mixer.schedule_silence(0, 10000)
+	mixer.render(30000)
+	check("silence drops a change scheduled in the mixer", held.get_bend() == 0.0, str(held.get_bend()))
+
+	# The range of the source, set while it plays.
+	for field: String in ["min_value", "max_value"]:
+		mixer = mixer_of(filtered(1))
+		held = note(mixer, 45.0)
+		mixer.schedule_note_expression(0, held, 1, 1.0 if field == "max_value" else 0.0, 0)
+		var before := mixer.render(8192)
+		var took := mixer.schedule_parameter(0, "fx0.cutoff.source." + field, 0.0 if field == "max_value" else 1.0, 8192)
+		var after := mixer.render(16384)
+		var dark := before if field == "min_value" else after
+		var bright := after if field == "min_value" else before
+		check("%s of the source can be set by name" % field, took
+				and tone(bright, high, 4096 if field == "min_value" else 0) > 10.0 * tone(dark, high, 0 if field == "min_value" else 4096))
+
+	# A note of one track is not another's.
+	mixer = mixer_of(sine())
+	mixer.add_track(sine())
+	held = note(mixer, 57.0)
+	var other := mixer_of(sine())
+	check("a mixer refuses a note of another track or mixer", not mixer.schedule_note_bend(1, held, 1.0, 0)
+			and not other.schedule_note_bend(0, held, 1.0, 0) and mixer.schedule_note_bend(0, held, 1.0, 0))
+
+func test_live_note_again() -> void:
+	var player := AudioSynthPlayer.new()
+	player.configuration = sine()
+	root.add_child(player)
+	var other := AudioSynthPlayer.new()
+	other.configuration = sine()
+	root.add_child(other)
+	await process_frame
+	var a := player.get_context()
+	var foreign := other.get_context()
+	var mixer := mixer_of(sine())
+	check("a playing player refuses a note that is not its own", not player.schedule_note_bend(foreign, 1.0)
+			and not player.schedule_note_expression(note(mixer, 57.0), 1, 1.0) and player.schedule_note_bend(a, 0.0))
+
+	for deferred: bool in [false, true]:
+		var play := func(context: SynthNoteContext, pitch: float) -> void:
+			if deferred:
+				context.note_on_deferred(pitch, 0.2)
+			else:
+				context.note_on(pitch, 0.2)
+		var how := "note_on_deferred()" if deferred else "note_on()"
+		for apart: bool in [false, true]:
+			var when := "a frame later" if apart else "in the same frame"
+			var wrong := PackedStringArray()
+			for i in 5:
+				# Before the first note_on(): for that note.
+				var fresh := player.get_context()
+				fresh.bend(3.0)
+				if apart:
+					await process_frame
+				play.call(fresh, 57.0)
+				await wait_frames(player, 2048)
+				if fresh.get_bend() != 3.0:
+					wrong.append("first note %f" % fresh.get_bend())
+				# Sent to one note, then played again: not for the next.
+				fresh.bend(7.0, 0.05)
+				fresh.express(1, 1.0)
+				player.schedule_note_bend(fresh, -5.0, player.get_mixed_frames() + 8192)
+				if apart:
+					await process_frame
+				play.call(fresh, 60.0)
+				await wait_frames(player, 12000)
+				if fresh.get_bend() != 0.0 or fresh.get_expression(1) != 0.0:
+					wrong.append("next note %f %f" % [fresh.get_bend(), fresh.get_expression(1)])
+				# Sent after it: for it.
+				play.call(fresh, 62.0)
+				fresh.bend(2.0)
+				await wait_frames(player, 2048)
+				if fresh.get_bend() != 2.0:
+					wrong.append("sent after %f" % fresh.get_bend())
+				fresh.note_off_deferred()
+			check("%s, sent %s: a value stays with its note" % [how, when], wrong.is_empty(), str(wrong))
+
+	var slow := player.get_context()
+	slow.note_on_deferred(57.0, 0.2)
+	slow.bend(12.0, 1.0)
+	slow.express(1, 1.0, 1.0)
+	await wait_frames(player, SR / 4)
+	check("bend() and express() take their seconds", slow.get_bend() > 1.0 and slow.get_bend() < 11.0
+			and slow.get_expression(1) > 0.1 and slow.get_expression(1) < 0.9,
+			"%f %f" % [slow.get_bend(), slow.get_expression(1)])
+
+	var cut := player.get_context()
+	cut.note_on_deferred(57.0, 0.2)
+	await wait_frames(player, 1024)
+	player.schedule_note_bend(cut, 7.0, player.get_mixed_frames() + 20000)
+	player.schedule_silence()
+	await wait_frames(player, 24000)
+	check("silence drops a change waiting in the playback", cut.get_bend() == 0.0, str(cut.get_bend()))
+
+	player.stop()
+	other.stop()
+	player.queue_free()
+	other.queue_free()
+	await create_timer(0.5).timeout # For the audio server to let go of the playbacks
 
 func wait_frames(player: AudioSynthPlayer, frames: int) -> void:
 	var goal := player.get_mixed_frames() + frames

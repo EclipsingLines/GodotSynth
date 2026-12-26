@@ -44,8 +44,8 @@ public:
 	static constexpr int BEND_LANE = EXPRESSION_SLOTS;
 	static constexpr float MAX_BEND = 48.0f; // Semitones, either way
 	static constexpr float MAX_EXPRESSION = 1.0e9f; // So that a ramp stays finite
-	// A running ramp gives a new value every this many frames, counted from its
-	// start, so that block sizes do not matter.
+	// A running ramp gives a new value on every frame of the playback's clock that
+	// divides by this: one grid for all ramps, so that they cut the mix together.
 	static constexpr int RAMP_BLOCK = 16;
 
 	// A release still running this long after note-off is over. NoteEnding fades
@@ -88,7 +88,15 @@ private:
 	std::atomic<float> asked_time{ 0.0f };
 	uint32_t releases_asked = 0; // Of the thread that calls note_off()
 
-	// Written by the audio thread (and by bend() of a context without a player).
+	// Each note_on() a context is given has a number, so that a bend or a value
+	// stays with the note it was sent to, also while it waits in the queue.
+	std::atomic<uint32_t> starts_asked{ 0 }; // The last one asked for
+	std::atomic<uint32_t> started{ 0 }; // Of the note the context has now
+	// The lanes belong to the note with this number. Written, like them, by the
+	// audio thread (and by bend() of a context without a player).
+	uint32_t values_of = 1;
+	uint64_t mixer_id = 0; ///< Of the SynthOfflineMixer note (0 if none)
+	int mixer_track = -1;
 	float bend_semitones = 0.0f;
 	float expression[EXPRESSION_SLOTS - 1] = {}; // Slots 1 and up
 	struct NoteRamp {
@@ -101,6 +109,12 @@ private:
 	uint8_t running_ramps = 0; // A bit per lane
 
 	float &lane_value(int p_lane) { return p_lane == BEND_LANE ? bend_semitones : (p_lane == 0 ? articulation : expression[p_lane - 1]); }
+	// The lanes are still those of an earlier note.
+	bool are_values_stale() const { return started.load(std::memory_order_relaxed) > values_of; }
+	// The lanes start over for note p_number.
+	void clear_note_values(uint32_t p_number);
+	// A copy of a note reads what that was sent.
+	void copy_note_values(const SynthNoteContext &p_note);
 	// bend() and express().
 	void send_to_lane(int p_lane, float p_value, float p_seconds);
 
@@ -224,15 +238,28 @@ public:
 
 	// Semitones on top of the note, and slot p_slot (0 is the articulation), as
 	// rendered last.
-	float get_bend() const { return bend_semitones; }
+	float get_bend() const { return are_values_stale() ? 0.0f : bend_semitones; }
 	float get_expression(int p_slot) const;
 	// From a script: reach the value over p_seconds, through the player's event
 	// queue. Without a player the value is set at once.
 	void bend(float p_semitones, float p_seconds = 0.0f);
 	void express(int p_slot, float p_value, float p_seconds = 0.0f);
 	// Audio thread: from frame p_position on lane p_lane goes to p_value over
-	// p_frames frames, from what it is there.
-	void start_note_ramp(int p_lane, float p_value, int64_t p_position, int32_t p_frames);
+	// p_frames frames, from what it is there. p_number: the note it was sent to;
+	// dropped when the context has a later one.
+	void start_note_ramp(int p_lane, float p_value, int64_t p_position, int32_t p_frames, uint32_t p_number);
+	// The thread that sends notes: the number of the last note_on() asked for,
+	// and that of one queued as an event.
+	uint32_t get_starts_asked() const { return starts_asked.load(std::memory_order_relaxed); }
+	void set_starts_asked(uint32_t p_number) { starts_asked.store(p_number, std::memory_order_relaxed); }
+	// note_on() of a queued event, with the number it was given.
+	void note_on_numbered(float p_note, float p_velocity, uint32_t p_number);
+	// Which SynthOfflineMixer track made the note.
+	void set_mixer_track(uint64_t p_mixer_id, int p_track) {
+		mixer_id = p_mixer_id;
+		mixer_track = p_track;
+	}
+	bool is_of_mixer_track(uint64_t p_mixer_id, int p_track) const { return mixer_id == p_mixer_id && mixer_track == p_track; }
 	// Audio thread, before a block that starts at p_position: the values it is
 	// rendered with. Returns how many frames they hold, at most p_frames.
 	int advance_note_ramps(int64_t p_position, int p_frames) {
@@ -323,7 +350,7 @@ public:
 	// Audio thread: note_off() that does not wait.
 	void release_now(double p_time);
 	// Audio thread: the note starts over, on the way back to it in mono.
-	void restart();
+	void restart() { start_again(note, velocity); }
 
 	// What scripts read: a note_off() that waits counts as done. The C++ getters
 	// of the same names say what is being rendered.

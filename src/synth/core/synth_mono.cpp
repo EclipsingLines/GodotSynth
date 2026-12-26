@@ -52,7 +52,7 @@ float heard_pitch(const SynthVoicePool &p_pool) {
 	const MonoState &mono = p_pool.mono;
 	const AudioStreamGeneratorEngine *engine = p_pool.get_voice(mono.voice)->get_engine_ptr();
 	if (!is_playing_last(p_pool)) {
-		return mono.last_note;
+		return mono.last_note + (mono.sounding.is_valid() ? mono.sounding->get_bend() : 0.0f);
 	}
 	// The note from its context: note_on() on it again changes it.
 	return mono.sounding->get_note() + (engine != nullptr ? engine->get_glide_offset() + mono.sounding->get_bend() : 0.0f);

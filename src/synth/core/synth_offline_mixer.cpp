@@ -111,6 +111,8 @@ bool SynthOfflineMixer::schedule_note(int p_track, float p_note, float p_velocit
 	Ref<SynthNoteContext> context;
 	context.instantiate();
 	context->set_voice_id(track.next_voice_id++);
+	context->set_mixer_track(get_instance_id(), p_track);
+	context->set_starts_asked(1);
 
 	// The same events AudioSynthPlayer::schedule_note queues.
 	SynthNoteEvent event;
@@ -187,6 +189,7 @@ bool SynthOfflineMixer::schedule_note(int p_track, float p_note, float p_velocit
 	note_on.context = context;
 	note_on.note = track.tuning.is_valid() && track.uses_tuning ? track.tuning->apply(p_note) : p_note;
 	note_on.velocity = p_velocity;
+	note_on.note_start = 1;
 	track.queue.push_back(note_on);
 
 	if (p_off_frame >= 0) {
@@ -204,8 +207,7 @@ bool SynthOfflineMixer::schedule_note(int p_track, float p_note, float p_velocit
 bool SynthOfflineMixer::queue_note_expression(int p_track, const Ref<SynthNoteContext> &p_context, int p_lane, float p_value, int64_t p_frame, int64_t p_ramp_frames) {
 	ERR_FAIL_INDEX_V_MSG(p_track, (int)tracks.size(), false, "SynthOfflineMixer: invalid track index.");
 	ERR_FAIL_COND_V_MSG(p_frame < 0, false, "SynthOfflineMixer: frame must be >= 0.");
-	// A player's note belongs to the audio thread.
-	ERR_FAIL_COND_V_MSG(p_context.is_null() || p_context->get_player_id() != 0, false, "SynthOfflineMixer: needs a note of a mixer (get_last_note()).");
+	ERR_FAIL_COND_V_MSG(p_context.is_null() || !p_context->is_of_mixer_track(get_instance_id(), p_track), false, "SynthOfflineMixer: needs a note of this track (get_last_note()).");
 	if (OutputStage::reject_non_finite(p_value, "value")) {
 		return false;
 	}
@@ -213,6 +215,7 @@ bool SynthOfflineMixer::queue_note_expression(int p_track, const Ref<SynthNoteCo
 	event.type = SynthNoteEvent::NOTE_EXPRESSION;
 	event.context = p_context;
 	event.lane = (uint8_t)p_lane;
+	event.note_start = p_context->get_starts_asked();
 	event.value = p_value;
 	event.frame = p_frame;
 	event.ramp_frames = (int32_t)CLAMP(p_ramp_frames, (int64_t)0, (int64_t)INT32_MAX);

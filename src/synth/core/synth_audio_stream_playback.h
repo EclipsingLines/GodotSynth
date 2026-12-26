@@ -90,7 +90,10 @@ struct SynthNoteEvent {
 	double bpm = 0.0; // SET_TEMPO
 	double beat = 0.0; // SET_TEMPO
 	int64_t anchor_frame = 0; // SET_TEMPO: may be before the stream's start
-	uint32_t chain_number = 0; // SET_MASTER_CHAIN
+	union {
+		uint32_t chain_number = 0; // SET_MASTER_CHAIN
+		uint32_t note_start; // NOTE_ON and NOTE_EXPRESSION: see SynthNoteContext::starts_asked
+	};
 	uint8_t gain_stage = 0; // GAIN_RAMP
 	uint8_t macro = 0; // SET_MACRO: the slot
 	uint8_t lane = 0; // NOTE_EXPRESSION
@@ -353,6 +356,8 @@ private:
 	void apply_output_stage(AudioFrame *p_buffer, int p_frames, bool p_silent);
 
 	// Audio thread helpers
+	// Brings the ramps of single notes to p_position, covered and waiting ones too.
+	void follow_note_ramps(int64_t p_position);
 	void process_events(int64_t p_block_start);
 	void apply_event(SynthNoteEvent &p_event);
 	void start_note(const SynthNoteEvent &p_event);

@@ -16,7 +16,7 @@
 			<param index="0" name="semitones" type="float" />
 			<param index="1" name="seconds" type="float" default="0.0" />
 			<description>
-				Bends this note's pitch to [param semitones] (clamped to -48..48) over [param seconds], from the bend it has. Only this note moves. It goes through the player's event queue, see [method AudioSynthPlayer.schedule_note_bend]. A note used again with a new [code]note_on[/code] starts at 0, so send the bend after it. Without an [AudioSynthPlayer] (a note of [SynthOfflineMixer]) the value is set at once and [param seconds] is ignored.
+				Bends this note's pitch to [param semitones] (clamped to -48..48) over [param seconds], from the bend it has. Only this note moves. It goes through the player's event queue, see [method AudioSynthPlayer.schedule_note_bend]. What is sent belongs to the note the context has then: a later [method note_on] or [method note_on_deferred] on this context starts at bend 0 and slots 1 to 3 at 0, and gets nothing sent before it, also not what is still queued or scheduled, so send after it. What is sent before the first [code]note_on[/code] of a context, or to a note of [method AudioSynthPlayer.schedule_note] before it starts, is for that first note. Without an [AudioSynthPlayer] (a note of [SynthOfflineMixer]) the value is set at once and [param seconds] is ignored.
 			</description>
 		</method>
 		<method name="express">
@@ -25,7 +25,7 @@
 			<param index="1" name="value" type="float" />
 			<param index="2" name="seconds" type="float" default="0.0" />
 			<description>
-				Moves expression slot [param slot] (0 to 3) of this note to [param value] over [param seconds], as [method bend] does the pitch. Slot 0 is [member articulation]; while a ramp of slot 0 runs, it overwrites values set on [member articulation].
+				Moves expression slot [param slot] (0 to 3) of this note to [param value] over [param seconds], as [method bend] does the pitch, and belonging to a note the same way. Slot 0 is [member articulation]; while a ramp of slot 0 runs, it overwrites values set on [member articulation].
 			</description>
 		</method>
 		<method name="get_beat_position" qualifiers="const">
@@ -43,7 +43,7 @@
 		<method name="get_bend" qualifiers="const">
 			<return type="float" />
 			<description>
-				The pitch bend in semitones, as the audio thread rendered it last. Right after [method bend] it is still the old value.
+				The pitch bend in semitones, as the audio thread rendered it last (a note that has not started yet reads the value from before its ramp). Right after [method bend] it is still the old value.
 			</description>
 		</method>
 		<method name="get_expression" qualifiers="const">

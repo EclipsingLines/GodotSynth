@@ -504,9 +504,9 @@ synth.schedule_note_expression(note, 1, 1.0, now + rate, rate)
 ```
 
 - **Which engines.** The bend goes where `pitch_scale` goes: virtual analog (unison and oscillator B too), resonator, formant, sample (in granular playback the grains that start from then on), drum hits and every layer of a layered sound. Effects that follow the pitch (a string resonator, a filter with key tracking) and `KeyboardTrackingModSource` follow it, and a glide starts from the bent pitch.
-- **Whose note.** What is sent stays with that note, through its release. A voice taken for another note does not pass it on. A context used again with `note_on` starts at bend 0 and slots 1 to 3 at 0, so send after the `note_on`; the articulation stays, as before. A note that has not started yet (from `get_context()` or `schedule_note()`) starts with what was sent ahead.
+- **Whose note.** What is sent stays with that note, through its release. A voice taken for another note does not pass it on. A context used again with `note_on()` or `note_on_deferred()` starts at bend 0 and slots 1 to 3 at 0 and gets nothing sent before that call, also not what is still queued or scheduled, so send after it; the articulation stays, as before. What is sent before a context's first `note_on`, or to a note of `schedule_note()` before it starts, is for that note.
 - **Mono and legato.** Each note keeps its own values, also while another covers it. You hear those of the note that sounds; a new note starts at the defaults, also in legato.
-- **Smoothness.** A ramp moves in steps of 16 frames, the same in any block size. A time of 0 is a step, which can click on a level or a filter.
+- **Smoothness.** A ramp moves in steps of at most 16 frames, the same in any block size. A time of 0 is a step, which can click on a level or a filter.
 - **Stopped and paused.** A stopped player takes nothing. A paused one keeps the values for when it goes on.
 
 ## Note Starts

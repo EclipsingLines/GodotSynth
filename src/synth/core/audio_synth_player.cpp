@@ -756,6 +756,8 @@ Ref<SynthNoteContext> AudioSynthPlayer::schedule_note(float p_note, float p_velo
 	on_event.context = context;
 	on_event.note = tuned_note(p_note);
 	on_event.velocity = p_velocity;
+	on_event.note_start = 1;
+	context->set_starts_asked(1);
 	on_event.frame = p_on_frame;
 	events.push_back(on_event);
 
@@ -960,10 +962,16 @@ bool AudioSynthPlayer::queue_context_event(const Ref<SynthNoteContext> &p_contex
 	event.context = p_context;
 	event.note = p_note;
 	event.velocity = p_velocity;
+	if (event.type == SynthNoteEvent::NOTE_ON) {
+		event.note_start = p_context->get_starts_asked() + 1;
+	}
 
 	if (!playback->push_event(event)) {
 		UtilityFunctions::push_warning("AudioSynthPlayer: note event queue is full, event dropped.");
 		return false;
+	}
+	if (event.type == SynthNoteEvent::NOTE_ON) {
+		p_context->set_starts_asked(event.note_start); // What is sent from now on is for this note
 	}
 	return true;
 }
@@ -995,6 +1003,7 @@ bool AudioSynthPlayer::queue_note_expression(const Ref<SynthNoteContext> &p_cont
 	event.type = SynthNoteEvent::NOTE_EXPRESSION;
 	event.context = p_context;
 	event.lane = (uint8_t)p_lane;
+	event.note_start = p_context->get_starts_asked();
 	event.value = p_value;
 	event.frame = p_frame;
 	event.ramp_frames = (int32_t)CLAMP(p_ramp_frames, (int64_t)0, (int64_t)INT32_MAX);

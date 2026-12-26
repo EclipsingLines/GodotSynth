@@ -279,6 +279,8 @@ Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note(const Ref<SynthConfig
 	events[1].context = context;
 	events[1].note = p_note;
 	events[1].velocity = p_velocity;
+	events[1].note_start = 1;
+	context->set_starts_asked(1);
 	if (!push_events(events, 2)) {
 		return Ref<SynthNoteContext>();
 	}
@@ -326,6 +328,8 @@ Ref<SynthNoteContext> SynthAudioStreamPlayback::queue_note_at(const Ref<SynthCon
 	events[1].context = context;
 	events[1].note = p_note;
 	events[1].velocity = p_velocity;
+	events[1].note_start = 1;
+	context->set_starts_asked(1);
 	events[1].frame = p_on_frame;
 	events[2].type = SynthNoteEvent::NOTE_OFF;
 	events[2].context = context;
@@ -549,7 +553,7 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 			break;
 		case SynthNoteEvent::NOTE_ON:
 			if (p_event.context.is_valid()) {
-				p_event.context->note_on(p_event.note, p_event.velocity);
+				p_event.context->note_on_numbered(p_event.note, p_event.velocity, p_event.note_start);
 			}
 			break;
 		case SynthNoteEvent::NOTE_OFF:
@@ -619,7 +623,7 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 			break;
 		case SynthNoteEvent::NOTE_EXPRESSION:
 			if (p_event.context.is_valid()) {
-				p_event.context->start_note_ramp(p_event.lane, p_event.value, p_event.frame, p_event.ramp_frames);
+				p_event.context->start_note_ramp(p_event.lane, p_event.value, p_event.frame, p_event.ramp_frames, p_event.note_start);
 			}
 			break;
 		case SynthNoteEvent::PITCH_RAMP: {
@@ -853,6 +857,24 @@ void SynthAudioStreamPlayback::apply_pending_until(int64_t p_frame) {
 	pending_count -= n;
 	pending_count_published.store(pending_count, std::memory_order_release);
 	outstanding_events.fetch_sub(n, std::memory_order_release);
+}
+
+void SynthAudioStreamPlayback::follow_note_ramps(int64_t p_position) {
+	for (int i = 0; i < active_voice_count; i++) {
+		SynthNoteContext *note = active_voices[i]->get_context_ptr();
+		if (note != nullptr) {
+			note->advance_note_ramps(p_position, 1);
+		}
+	}
+	for (int i = 0; i < tracked_count; i++) {
+		SynthVoicePool::MonoState &mono = tracked_pools[i]->mono;
+		for (int j = 0; j < mono.held_count; j++) {
+			mono.held[j]->advance_note_ramps(p_position, 1);
+		}
+		for (int j = 0; j < mono.waiting_count; j++) {
+			mono.waiting[j].context->advance_note_ramps(p_position, 1);
+		}
+	}
 }
 
 void SynthAudioStreamPlayback::apply_due_events() {
@@ -1122,6 +1144,7 @@ void SynthAudioStreamPlayback::render(AudioFrame *p_buffer, float p_rate_scale, 
 				context->apply_asked_release();
 			}
 		}
+		follow_note_ramps(position); // Before a glide reads a bend
 		if (tracked_count > 0) {
 			update_mono();
 		}

@@ -135,7 +135,7 @@
 			<param index="3" name="frame" type="int" />
 			<param index="4" name="ramp_frames" type="int" default="0" />
 			<description>
-				As [method AudioSynthPlayer.schedule_note_bend], for a note of [param track]. [param frame] must be 0 or more.
+				As [method AudioSynthPlayer.schedule_note_bend], for a note of [param track]; a note of another track or mixer is refused. [param frame] must be 0 or more.
 			</description>
 		</method>
 		<method name="schedule_note_expression">
