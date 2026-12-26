@@ -8,9 +8,15 @@ extends SceneTree
 
 const Prints = preload("res://../tests/fixtures/sound_fingerprint.gd")
 
+## Presets on which the note changes nothing that is heard: filtered noise. In the hi-hat any tone
+## under the noise is far down behind its high-pass.
+const UNPITCHED: Array[String] = ["drums/clap", "drums/hi_hat", "sfx/wind"]
+
 const RENEW := "godot --headless --audio-driver Dummy --path project -s ../tools/sound_fingerprints.gd"
 
 var failures: Array[String] = []
+## name -> what was measured of it now.
+var measured := {}
 
 func check(name: String, ok: bool, detail: String = "") -> void:
 	print(("PASS " if ok else "FAIL ") + name + ("" if ok else ": " + detail))
@@ -29,11 +35,15 @@ func check_shipped() -> void:
 		if not stored.has(name):
 			check(name, false, "has no fingerprint; run " + RENEW + " -- " + name)
 			continue
-		var frames: PackedVector2Array = Prints.render(sounds[name])
+		var info := {}
+		var frames: PackedVector2Array = Prints.render(sounds[name], info)
 		if frames.is_empty():
 			check(name, false, "nothing was rendered")
 			continue
-		var differences: PackedStringArray = Prints.compare(stored[name], Prints.rounded(Prints.measure(frames)))
+		var now: Dictionary = Prints.rounded(Prints.measure(frames))
+		now.merge(info)
+		measured[name] = now
+		var differences: PackedStringArray = Prints.compare(stored[name], now)
 		var said := "; ".join(differences)
 		if strict or differences.is_empty():
 			check(name, differences.is_empty(), said + ". If this is meant, listen, run " + RENEW
@@ -71,8 +81,56 @@ func check_catches_effect() -> void:
 	print("  delay feedback 30 % lower: " + said)
 	check("caught: delay feedback 30 % lower", not said.is_empty(), "no difference found")
 
+# Every preset a semitone up and down is another pitch.
+func check_catches_semitones() -> void:
+	var sounds: Dictionary = Prints.sounds()
+	var missed := PackedStringArray()
+	var count := 0
+	for name: String in sounds:
+		if sounds[name].kind != "preset" or UNPITCHED.has(name.trim_prefix("preset/")):
+			continue
+		var config := load(sounds[name].path) as SynthConfiguration
+		var note := int(config.get_meta("synth_note", 60))
+		if not measured.has(name):
+			missed.append(name + " not rendered")
+			continue
+		var at_note: Dictionary = measured[name]
+		for step: int in [-1, 1]:
+			var moved: Dictionary = Prints.rounded(Prints.measure(Prints.render_note(config, note + step)))
+			var said := "; ".join(Prints.compare(at_note, moved))
+			if not said.contains("other pitch"):
+				missed.append("%s %+d" % [name, step])
+		count += 1
+	check("caught: every pitched preset a semitone up and down (%d)" % count, missed.is_empty() and count > 50,
+			", ".join(missed))
+
+func cue_print(source: String) -> Dictionary:
+	var info := {}
+	var frames: PackedVector2Array = Prints.render({"kind": "cue", "state": "combat", "source": source}, info)
+	var out: Dictionary = Prints.rounded(Prints.measure(frames))
+	out.merge(info)
+	return out
+
+# The demo cue with one line changed must be told apart by what it plays.
+func check_catches_cue() -> void:
+	var source := FileAccess.get_file_as_string(Prints.CUE)
+	var before := cue_print(source)
+	# what, the text in the cue, its replacement, what the report must say
+	var changes: Array[PackedStringArray] = [
+		["hats removed", ", s(\"hat*8\").degradeBy(0.3)", "", "combat/hat no longer plays"],
+		["lead reversed", "n(\"0 3 5 7\")", "n(\"7 5 3 0\")", "combat/lead plays other notes"],
+		["lead a tone up", "n(\"0 3 5 7\")", "n(\"1 4 6 8\")", "combat/lead plays other notes"],
+		["tempo 100", "tempo 96", "tempo 100", "tempo 100.0, was 96.0"],
+	]
+	for change: PackedStringArray in changes:
+		var said := "; ".join(Prints.compare(before, cue_print(source.replace(change[1], change[2]))))
+		print("  %s: %s" % [change[0], said])
+		check("caught: cue, " + change[0], source.contains(change[1]) and said.contains(change[3]), said)
+
 func _initialize() -> void:
 	check_shipped()
+	check_catches_semitones()
+	check_catches_cue()
 	check_catches("cutoff 20 % lower", "synth/bass.tres", func(config: SynthConfiguration) -> void:
 		var filter: SynthAudioEffect = config.effect_chain.get_effects()[0]
 		filter.get_parameter("cutoff").base_value *= 0.8)

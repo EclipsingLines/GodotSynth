@@ -42,15 +42,22 @@ func _initialize() -> void:
 		quit(2)
 		return
 	var stored: Dictionary = Prints.read()
+	# Writing over a file that cannot be read would lose every line that is not rendered now.
+	if stored.is_empty() and FileAccess.file_exists(Prints.FILE):
+		printerr("cannot read %s: mend it, or delete it to take all fingerprints anew" % Prints.FILE)
+		quit(1)
+		return
 	var prints := stored.duplicate()
 	var changed := 0
 	for name: String in chosen:
-		var frames: PackedVector2Array = Prints.render(sounds[name])
+		var info := {}
+		var frames: PackedVector2Array = Prints.render(sounds[name], info)
 		if frames.is_empty():
 			printerr("%s: nothing was rendered" % name)
 			quit(1)
 			return
 		var now: Dictionary = Prints.rounded(Prints.measure(frames))
+		now.merge(info)
 		# A second render differs only where noise cannot be seeded.
 		if Prints.render(sounds[name]) != frames:
 			now.noisy = true

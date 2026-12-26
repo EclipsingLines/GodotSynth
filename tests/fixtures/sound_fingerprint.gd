@@ -22,6 +22,16 @@ const BLOCK := 4096
 const BANDS: Array[String] = ["62 Hz", "125 Hz", "250 Hz", "500 Hz", "1 kHz", "2 kHz", "4 kHz", "8 kHz"]
 const SLICES := 8
 const FFT := 4096
+## Longer, so that two low notes a semitone apart are told apart.
+const PITCH_FFT := 16384
+## The strongest partials stored, and how many of them a comparison asks to find again. Looking for
+## these among all that are stored keeps two nearly equal ones from swapping places into an alarm.
+const PARTIALS := 8
+const LEADING := 5
+## A peak this far under the strongest one is not stored.
+const PARTIAL_RANGE_DB := 30.0
+## Steps in a bar, for the times of the cue's notes. Divides by 3, 5 and 64.
+const TICKS := 960
 ## A sound has ended when its level stays this far below its peak.
 const END_DB := -60.0
 ## Levels are not stored below this.
@@ -40,15 +50,17 @@ const RANGE_DB := 30.0
 ## The end of a long quiet tail crosses the threshold at an uncertain moment.
 const LENGTH_SEC := 0.05
 const LENGTH_PART := 0.08
-## Side against middle. Below -30 dB a sound is mono to the ear.
+## Side against middle. Below -40 dB a sound counts as mono.
 const WIDTH_DB := 2.0
-const NARROW_DB := -30.0
+const NARROW_DB := -40.0
+## Left against right, in each time slice of a stereo sound.
+const BALANCE_DB := 1.5
 ## A sixth of a semitone.
 const PITCH_PART := 0.01
 ## For a sound with noise that cannot be seeded ("noisy" in the file), every limit is this many
 ## times wider, and peak and pitch are not compared. Such noise comes from one sequence that the
 ## whole program shares, so it depends on what was rendered before. Today these are the demo cue's
-## states with drums: a cue sends no seed with its notes.
+## states with drums: a cue sends no seed with its notes. What the cue plays is compared exactly.
 const NOISY_FACTOR := 2.0
 
 
@@ -80,8 +92,9 @@ static func sounds() -> Dictionary:
 	return sorted
 
 
-## The stereo frames of one sound. Empty if it cannot be rendered.
-static func render(sound: Dictionary) -> PackedVector2Array:
+## The stereo frames of one sound. Empty if it cannot be rendered. For a cue, [param info] gets
+## what it plays, "tempo" and "events", which belong in its fingerprint.
+static func render(sound: Dictionary, info: Dictionary = {}) -> PackedVector2Array:
 	match String(sound.kind):
 		"preset":
 			var config := load(sound.path) as SynthConfiguration
@@ -96,7 +109,9 @@ static func render(sound: Dictionary) -> PackedVector2Array:
 			var recipe := load(sound.path) as SynthSfxRecipe
 			return SynthSfxRecipe.render_shot(recipe.roll(1, 0.0), SR, 4.0)
 		"cue":
-			return _render_cue(sound.state)
+			# "source" is for a test that changes the cue.
+			var source: String = sound.source if sound.has("source") else FileAccess.get_file_as_string(CUE)
+			return _render_cue(source, sound.state, info)
 	return PackedVector2Array()
 
 
@@ -154,16 +169,47 @@ static func effect_sound(type: String) -> VASynthConfiguration:
 	return config
 
 
-static func _render_cue(state: String) -> PackedVector2Array:
+static func _render_cue(source: String, state: String, info: Dictionary) -> PackedVector2Array:
 	var scenario: Dictionary = RendererScript.default_scenario()
 	scenario.sample_rate = SR
 	scenario.duration_cycles = CUE_BARS[state]
 	scenario.tail_sec = 1.0
 	if state != "explore":
 		scenario.events = [{"at": 0.0, "set_state": state}]
-	var result: Dictionary = RendererScript.render(FileAccess.get_file_as_string(CUE), scenario,
-			CatalogScript.load_default())
-	return result.frames if result.ok else PackedVector2Array()
+	var result: Dictionary = RendererScript.render(source, scenario, CatalogScript.load_default())
+	if not result.ok:
+		return PackedVector2Array()
+	info.tempo = snappedf(result.cps * result.beats * 60.0, 0.01)
+	info.events = _played(result.events, result.cps / SR * TICKS)
+	return result.frames
+
+
+# Track -> "count hash" of its notes: when, which note, how hard, how long and with what settings.
+# All is rounded, so that the same music gives the same text on every platform.
+static func _played(events: Array, ticks_per_frame: float) -> Dictionary:
+	var tracks := {}
+	for event: Dictionary in events:
+		if event.type != "note" and event.type != "muted_note":
+			continue
+		var track: String = event.track + (" (layer off)" if event.type == "muted_note" else "")
+		var line := "%d %d %d %d" % [roundi(event.on_frame * ticks_per_frame), roundi(event.note * 100.0),
+				roundi(event.velocity * 128.0), roundi((event.off_frame - event.on_frame) * ticks_per_frame)]
+		var keys: Array = event.controls.keys()
+		keys.sort()
+		for key: Variant in keys:
+			var value: Variant = event.controls[key]
+			line += " %s=%s" % [key, "%.3f" % value if value is float else str(value)]
+		if not tracks.has(track):
+			tracks[track] = PackedStringArray()
+		tracks[track].append(line)
+	var out := {}
+	var names := tracks.keys()
+	names.sort()
+	for track: String in names:
+		var lines: PackedStringArray = tracks[track]
+		lines.sort()
+		out[track] = "%d %s" % [lines.size(), "\n".join(lines).sha1_text().left(8)]
+	return out
 
 
 static func _db(power: float) -> float:
@@ -171,8 +217,9 @@ static func _db(power: float) -> float:
 
 
 ## The fingerprint of rendered frames: {length (s), peak, loudness (dB, K-weighted and ungated),
-## width (side against middle, dB), pitch (Hz of the strongest partial, 0 when none stands out),
-## slices (8 parts of the length, dB against the whole), bands (octaves, dB against the whole)}.
+## width (side against middle, dB), partials (Hz of the strongest peaks of the spectrum, strongest
+## first), slices (8 parts of the length, dB against the whole), bands (octaves, dB against the
+## whole), balance (left against right in each slice, dB; empty for a mono sound)}.
 static func measure(frames: PackedVector2Array) -> Dictionary:
 	var window := SR / 100
 	var windows := PackedFloat64Array()
@@ -201,15 +248,21 @@ static func measure(frames: PackedVector2Array) -> Dictionary:
 	for w in last:
 		total += windows[w]
 	var mean := total / maxi(length, 1)
+	var width := _db(side / maxf(mid, 1.0e-20))
 	var slices: Array[float] = []
+	var balance: Array[float] = []
 	for k in SLICES:
 		var from := k * length / SLICES
 		var to := (k + 1) * length / SLICES
-		var sum := 0.0
+		var sum_left := 0.0
+		var sum_right := 0.0
 		for i in range(from, to):
 			var frame := frames[i]
-			sum += frame.x * frame.x + frame.y * frame.y
-		slices.append(_db(sum / maxi(to - from, 1) / maxf(mean, 1.0e-20)))
+			sum_left += frame.x * frame.x
+			sum_right += frame.y * frame.y
+		slices.append(_db((sum_left + sum_right) / maxi(to - from, 1) / maxf(mean, 1.0e-20)))
+		if width > NARROW_DB:
+			balance.append(_db(sum_left / maxi(to - from, 1)) - _db(sum_right / maxi(to - from, 1)))
 
 	# Half a window of silence at both ends, so that the start of a hit counts too.
 	var left := PackedFloat32Array()
@@ -229,7 +282,6 @@ static func measure(frames: PackedVector2Array) -> Dictionary:
 	bands.resize(BANDS.size())
 	var plain := 0.0
 	var weighted := 0.0
-	var strongest := 1
 	for bin in range(1, power.size()):
 		power[bin] = pow(10.0, spectrum_left[bin] / 10.0) + pow(10.0, spectrum_right[bin] / 10.0)
 		var hz := bin * float(SR) / FFT
@@ -237,32 +289,59 @@ static func measure(frames: PackedVector2Array) -> Dictionary:
 		bands[clampi(roundi(log(hz / 62.5) / log(2.0)), 0, BANDS.size() - 1)] += power[bin]
 		plain += power[bin]
 		weighted += power[bin] * _gain(weighting.pre, hz) * _gain(weighting.rlb, hz)
-		if power[bin] > power[strongest]:
-			strongest = bin
 	var levels: Array[float] = []
 	for band in bands:
 		levels.append(_db(band / maxf(plain, 1.0e-20)))
-
-	var pitch := 0.0
-	# Below 30 Hz it is a thump or an offset, not a pitch.
-	if strongest * float(SR) / FFT > 30.0 and strongest < power.size() - 2:
-		var around := power[strongest - 2] + power[strongest - 1] + power[strongest] + power[strongest + 1] + power[strongest + 2]
-		if around > 0.3 * plain:
-			var a := log(maxf(power[strongest - 1], 1.0e-20))
-			var b := log(power[strongest])
-			var c := log(maxf(power[strongest + 1], 1.0e-20))
-			var offset := 0.5 * (a - c) / (a - 2.0 * b + c) if a - 2.0 * b + c < 0.0 else 0.0
-			pitch = (strongest + offset) * SR / FFT
 
 	return {
 		"length": length / float(SR),
 		"peak": _db(peak * peak),
 		"loudness": maxf(-0.691 + _db(mean) + _db(weighted / maxf(plain, 1.0e-20)), FLOOR_DB),
-		"width": _db(side / maxf(mid, 1.0e-20)),
-		"pitch": pitch,
+		"width": width,
+		"partials": _partials(frames, length),
 		"slices": slices,
 		"bands": levels,
+		"balance": balance,
 	}
+
+
+# The strongest peaks of the spectrum of the whole sound, in Hz, strongest first.
+static func _partials(frames: PackedVector2Array, length: int) -> Array[float]:
+	var left := PackedFloat32Array()
+	var right := PackedFloat32Array()
+	left.resize(length + PITCH_FFT)
+	right.resize(length + PITCH_FFT)
+	for i in length:
+		var frame := frames[i]
+		left[i + PITCH_FFT / 2] = frame.x
+		right[i + PITCH_FFT / 2] = frame.y
+	var spectrum_left := SynthAnalyzer.get_spectrum(left, PITCH_FFT)
+	var spectrum_right := SynthAnalyzer.get_spectrum(right, PITCH_FFT)
+	var power := PackedFloat64Array()
+	power.resize(spectrum_left.size())
+	# Below 30 Hz it is a thump or an offset, not a pitch.
+	var first := ceili(30.0 * PITCH_FFT / SR)
+	var top := 0.0
+	for bin in range(first - 2, power.size()):
+		power[bin] = pow(10.0, spectrum_left[bin] / 10.0) + pow(10.0, spectrum_right[bin] / 10.0)
+		if bin >= first:
+			top = maxf(top, power[bin])
+	var floor_power := maxf(top * pow(10.0, -PARTIAL_RANGE_DB / 10.0), 1.0e-12)
+	var peaks: Array[Vector2] = []
+	for bin in range(first, power.size() - 2):
+		var here := power[bin]
+		if here > floor_power and here >= power[bin - 1] and here >= power[bin - 2] \
+				and here > power[bin + 1] and here >= power[bin + 2]:
+			var a := log(maxf(power[bin - 1], 1.0e-20))
+			var b := log(here)
+			var c := log(maxf(power[bin + 1], 1.0e-20))
+			var offset := 0.5 * (a - c) / (a - 2.0 * b + c) if a - 2.0 * b + c < 0.0 else 0.0
+			peaks.append(Vector2((bin + offset) * SR / PITCH_FFT, here))
+	peaks.sort_custom(func(x: Vector2, y: Vector2) -> bool: return x.y > y.y)
+	var out: Array[float] = []
+	for peak: Vector2 in peaks.slice(0, PARTIALS):
+		out.append(peak.x)
+	return out
 
 
 # The power gain of a biquad at a frequency.
@@ -301,9 +380,47 @@ static func compare(before: Dictionary, after: Dictionary) -> PackedStringArray:
 	if maxf(before.width, after.width) > NARROW_DB \
 			and absf(maxf(after.width, NARROW_DB) - maxf(before.width, NARROW_DB)) > WIDTH_DB * factor:
 		out.append("stereo %s (side %.1f to %.1f dB)" % ["wider" if after.width > before.width else "narrower", before.width, after.width])
-	if not noisy and before.pitch > 0.0 and after.pitch > 0.0 and absf(after.pitch / before.pitch - 1.0) > PITCH_PART * factor:
-		out.append("strongest partial %.1f to %.1f Hz" % [before.pitch, after.pitch])
+	var old_balance: Array = before.get("balance", [])
+	var new_balance: Array = after.get("balance", [])
+	for i in mini(old_balance.size(), new_balance.size()):
+		if before.slices[i] > before.slices.max() - RANGE_DB and absf(new_balance[i] - old_balance[i]) > BALANCE_DB * factor:
+			out.append("left against right %+.1f to %+.1f dB in part %d of %d" % [old_balance[i], new_balance[i], i + 1, SLICES])
+			break
+	if not noisy:
+		var said := _compare_partials(before.get("partials", []), after.get("partials", []))
+		if not said.is_empty():
+			out.append(said)
+	if before.has("tempo") and after.get("tempo") != before.tempo:
+		out.append("tempo %s, was %s" % [after.get("tempo"), before.tempo])
+	var old_events: Dictionary = before.get("events", {})
+	var new_events: Dictionary = after.get("events", {})
+	for track: String in old_events:
+		if not new_events.has(track):
+			out.append("%s no longer plays (%s notes before)" % [track, old_events[track].get_slice(" ", 0)])
+		elif new_events[track] != old_events[track]:
+			var count: String = new_events[track].get_slice(" ", 0)
+			var old_count: String = old_events[track].get_slice(" ", 0)
+			out.append("%s plays other notes (%s)" % [track,
+					"still " + count if count == old_count else count + ", was " + old_count])
+	for track: String in new_events:
+		if not old_events.has(track):
+			out.append("%s now plays (%s notes)" % [track, new_events[track].get_slice(" ", 0)])
 	return out
+
+
+# The pitch has changed when the strongest partial of one side is not on the other, or most of the
+# leading ones are not. That also covers partials that appear or vanish.
+static func _compare_partials(old: Array, new: Array) -> String:
+	var found := func(hz: float, among: Array) -> bool:
+		return among.any(func(other: float) -> bool: return absf(other / hz - 1.0) <= PITCH_PART)
+	if old.is_empty() and new.is_empty():
+		return ""
+	if not old.is_empty() and not new.is_empty() and found.call(old[0], new) and found.call(new[0], old):
+		var lead := old.slice(0, LEADING)
+		var lost := lead.filter(func(hz: float) -> bool: return not found.call(hz, new)).size()
+		if lost * 2 <= lead.size():
+			return ""
+	return "other pitch: strongest partials %s Hz, were %s Hz" % [_list(new.slice(0, 3)), _list(old.slice(0, 3))]
 
 
 ## The committed fingerprints, name -> fingerprint. Empty if there is no file.
@@ -321,8 +438,12 @@ static func write(prints: Dictionary) -> bool:
 	var lines := PackedStringArray()
 	for name: String in names:
 		var p: Dictionary = prints[name]
-		var line := "\"%s\": {\"length\": %.2f, \"peak\": %.1f, \"loudness\": %.1f, \"width\": %.1f, \"pitch\": %.1f, \"slices\": [%s], \"bands\": [%s]" % [
-				name, p.length, p.peak, p.loudness, p.width, p.pitch, _list(p.slices), _list(p.bands)]
+		var line := "\"%s\": {\"length\": %.2f, \"peak\": %.1f, \"loudness\": %.1f, \"width\": %.1f, \"partials\": [%s], \"slices\": [%s], \"bands\": [%s]" % [
+				name, p.length, p.peak, p.loudness, p.width, _list(p.partials), _list(p.slices), _list(p.bands)]
+		if not p.balance.is_empty():
+			line += ", \"balance\": [%s]" % _list(p.balance)
+		if p.has("events"):
+			line += ", \"tempo\": %.2f, \"events\": %s" % [p.tempo, JSON.stringify(p.events)]
 		if p.get("noisy", false):
 			line += ", \"noisy\": true"
 		lines.append(line + "}")
@@ -341,8 +462,8 @@ static func _list(values: Array) -> String:
 static func rounded(print_of: Dictionary) -> Dictionary:
 	var out := print_of.duplicate()
 	out.length = snappedf(out.length, 0.01)
-	for key: String in ["peak", "loudness", "width", "pitch"]:
+	for key: String in ["peak", "loudness", "width"]:
 		out[key] = snappedf(out[key], 0.1)
-	for key: String in ["slices", "bands"]:
+	for key: String in ["partials", "slices", "bands", "balance"]:
 		out[key] = out[key].map(func(v: float) -> float: return snappedf(v, 0.1))
 	return out
