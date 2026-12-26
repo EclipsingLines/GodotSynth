@@ -86,9 +86,25 @@ void SynthMasterBus::finish_change() {
 	fade_total = 0;
 }
 
+// Something sounds, or echoes of it may be on their way.
+bool SynthMasterBus::is_live() const {
+	return is_changing() || quiet_frames <= MAX(get_tail_frames(), to_frames(SWITCH_SECONDS, rate));
+}
+
+void SynthMasterBus::count_quiet(const float *p_mono, const float *p_side_left, const float *p_side_right, int p_frames) {
+	// From the end: a sounding mix is seen at once.
+	for (int i = p_frames - 1; i >= 0; i--) {
+		if (p_mono[i] != 0.0f || (p_side_left != nullptr && (p_side_left[i] != 0.0f || p_side_right[i] != 0.0f))) {
+			quiet_frames = p_frames - 1 - i;
+			return;
+		}
+	}
+	quiet_frames = MIN(quiet_frames + p_frames, NEVER);
+}
+
 void SynthMasterBus::change_chain(Ref<EffectChain> &p_chain, float p_tail_seconds, float p_sample_rate, int64_t p_fade_frames) {
 	rate = p_sample_rate;
-	if (!live) {
+	if (!is_live()) {
 		// Nothing has sounded: there is nothing to fade from.
 		finish_change();
 		std::swap(chain, p_chain);
@@ -256,12 +272,12 @@ void SynthMasterBus::flush() {
 void SynthMasterBus::silence() {
 	flush();
 	tail_frames_left = 0;
-	live = false;
+	quiet_frames = NEVER;
 }
 
-void SynthMasterBus::idle() {
+void SynthMasterBus::idle(int p_frames) {
 	screen = Screen();
-	live = false;
+	quiet_frames = MIN(quiet_frames + p_frames, NEVER);
 }
 
 int SynthMasterBus::copy_dry(const float *p_mono, float *r_left, float *r_right, int p_frames, const float *p_side_left, const float *p_side_right) const {
@@ -316,7 +332,7 @@ int SynthMasterBus::screen_block(Screen &r_screen, EffectChain *p_chain, float *
 
 int SynthMasterBus::process(const float *p_mono, float *r_left, float *r_right, int p_frames, double p_start_time, double p_seconds_per_frame, bool p_voices_playing,
 		const float *p_side_left, const float *p_side_right) {
-	live = live || p_voices_playing;
+	count_quiet(p_mono, p_side_left, p_side_right, p_frames);
 	if (is_changing()) {
 		return process_changing(p_mono, r_left, r_right, p_frames, p_start_time, p_seconds_per_frame, p_voices_playing, p_side_left, p_side_right);
 	}

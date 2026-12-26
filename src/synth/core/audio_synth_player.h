@@ -146,6 +146,10 @@ private:
 	// the configuration's chain until a configuration is assigned.
 	Ref<EffectChain> master_override;
 	bool master_overridden = false;
+	// A playback that plays or is paused: its changes of chain are the ones that count.
+	bool has_live_playback() const;
+	// The chain whose copy is heard now, which set_parameter() writes into.
+	Ref<EffectChain> master_effects_in_use() const;
 	// Sends the configuration's soft_clip and headroom_db to the playback.
 	void sync_output_stage();
 	// Connected to the configuration's "changed" signal: applies soft_clip,
@@ -266,9 +270,6 @@ public:
 	// The voice is chosen on the audio thread at p_on_frame. A per-note control stays on that
 	// voice for later notes until it is overwritten: send a control with every note.
 	Ref<SynthNoteContext> schedule_note(float p_note, float p_velocity, int64_t p_on_frame, int64_t p_off_frame, const Dictionary &p_controls = Dictionary());
-	// Queues a SET_PARAMETER at p_frame for the parameter p_name on every pooled voice engine,
-	// or for "master.fx<i>.<param>" on the master chain.
-	// Unlike set_parameter() it does not change the configuration's base value.
 	// Moves from the master effects in use to p_chain (null: none) over p_seconds.
 	// The configuration is not changed: the chain is this player's until a
 	// configuration is assigned.
@@ -277,6 +278,9 @@ public:
 	bool schedule_master_effects(const Ref<EffectChain> &p_chain, int64_t p_frame, int64_t p_fade_frames = 0);
 	// The chain asked for last: theirs, else the configuration's.
 	Ref<EffectChain> get_master_effects() const;
+	// Queues a SET_PARAMETER at p_frame for the parameter p_name on every pooled voice engine,
+	// or for "master.fx<i>.<param>" on the master chain.
+	// Unlike set_parameter() it does not change the configuration's base value.
 	void schedule_parameter(const String &p_name, float p_value, int64_t p_frame);
 	// Like schedule_parameter(), but the value moves to p_value over p_ramp_frames frames from
 	// p_frame on, starting from what it is there (see SynthParameterRamps). 0 frames is a step.

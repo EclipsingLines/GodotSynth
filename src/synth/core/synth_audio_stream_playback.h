@@ -269,6 +269,7 @@ private:
 		int64_t frame = 0;
 		uint32_t number = 0;
 		Ref<EffectChain> chain;
+		Ref<EffectChain> source; // What `chain` is a copy of
 		std::vector<std::pair<String, std::shared_ptr<SynthParameterSet>>> sets;
 	};
 	std::vector<QueuedChain> queued_chains;
@@ -544,6 +545,9 @@ public:
 	// master chain in use on p_frame (< 0: now), or null. A change of chain that
 	// is scheduled has to be asked for before what is set on the new one.
 	std::shared_ptr<SynthParameterSet> master_parameter_set(const String &p_name, int64_t p_frame = -1);
+	// Main thread: in r_source the chain (as given, not its copy; may be null)
+	// whose copy is in use now. False before any was asked for.
+	bool get_master_source(Ref<EffectChain> &r_source);
 	// Takes in what the next mix would start with, on the calling thread: the queued
 	// events, and those due on the next frame. Events for later frames go on waiting.
 	// For a paused stream, so that a change asked for before a set_parameter() cannot

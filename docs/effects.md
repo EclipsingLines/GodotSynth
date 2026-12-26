@@ -81,11 +81,12 @@ To change on an exact frame, on a beat for instance, use `schedule_master_effect
 **How a change sounds.**
 
 - A change that asks for no time, assigning another configuration included, fades over 8 ms, so that it cannot click.
-- While nothing sounds, a change is made at once.
-- The outgoing chain gets no new input once the fade is over, and rings out for its tail, at most 12 seconds. An echo that would go on longer, or forever, fades out over the last 2 seconds of that.
+- While nothing sounds (no voice and no tail of one), a change is made at once.
+- The outgoing chain gets no new input once the fade is over, and rings out for its tail, at most 12 seconds. An echo that would take longer fades out over the last 2 seconds of that. One at a feedback of 1.0 or above (only with a raised `mod_max`) never dies away and reports a tail of just 10 delay times, after which it has been faded out: 0.5 s at a delay of 0.05 s, 2 s at 0.2 s.
 - Two chains can ring out at a time. A third change fades the oldest out over 5 ms first.
 - `master.fx<i>.<param>` names the new chain from the moment the change takes effect; the outgoing one keeps the values it had. Macros and tempo go on moving both.
-- With a scheduled change, ask for the change first and then for what you set on the new chain.
+- With a scheduled change, ask for the change first and then for what you set on the new chain. Until its frame, `set_parameter` and `has_parameter` mean the chain still in use.
+- A macro used only by a chain given to these calls is not one of the configuration's: `set_macro` moves it, `schedule_macro` refuses it. Declare it in the configuration's `macros` to schedule it.
 - A change without a frame (a crossfade, or assigning a configuration) cancels the changes still scheduled. `restart_stream()` before a scheduled frame starts with that chain at once.
 - While a change is under way and until the old chain is silent, the player runs both chains, so two reverbs cost twice as much.
 

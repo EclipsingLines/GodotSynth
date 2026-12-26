@@ -19,8 +19,10 @@ namespace godot {
  * chain, the ones on their way out, and the dry signal where there is no
  * chain) takes a share of the voice mix, the shares moving linearly and adding
  * up to 1, and their outputs are added. A chain on its way out then rings on
- * with silent input. All of it is counted in frames, so block sizes do not
- * matter. No chain is ever released here: the Refs stay until a later change
+ * with silent input. The fades and ring-outs are counted in frames, and so is
+ * whether anything has sounded lately, which decides between a fade and a change
+ * at once. (How far into silence a tail without any change is followed still
+ * depends on the block size, inaudibly.) No chain is ever released here: the Refs stay until a later change
  * hands them back through change_chain().
  */
 class SynthMasterBus {
@@ -78,7 +80,9 @@ private:
 	float waiting_tail = 0.0f;
 	int64_t waiting_fade = 0;
 	bool ran = false; // `chain` has processed a frame
-	bool live = false; // Something has sounded since the bus was last idle
+	// Frames since the voice mix last had a sample that was not silent.
+	static constexpr int64_t NEVER = INT64_MAX / 2;
+	int64_t quiet_frames = NEVER;
 	float rate = 44100.0f;
 	float scratch_left[1 + OUTGOING][SEGMENT];
 	float scratch_right[1 + OUTGOING][SEGMENT];
@@ -97,6 +101,8 @@ private:
 
 	static int64_t to_frames(float p_seconds, float p_rate);
 	bool is_changing() const;
+	bool is_live() const;
+	void count_quiet(const float *p_mono, const float *p_side_left, const float *p_side_right, int p_frames);
 	float share_at(const Share &p_share, int64_t p_offset) const;
 	void settle_shares(); // `from` becomes what the share is now
 	void start_change(Ref<EffectChain> &p_chain, float p_tail_seconds, int64_t p_fade_frames);
@@ -157,9 +163,9 @@ public:
 	// Audio thread: flush(), and nothing is left to ring.
 	void silence();
 
-	// Audio thread: no voice is playing and no tail is left. A chain that had
+	// Audio thread: p_frames without a voice or a tail to play. A chain that had
 	// been left out starts again with the next note.
-	void idle();
+	void idle(int p_frames);
 
 	// Audio thread: mono voice mix in, stereo out. p_voices_playing restarts
 	// the tail countdown.

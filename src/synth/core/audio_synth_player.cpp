@@ -356,6 +356,19 @@ bool AudioSynthPlayer::send_master_chain(const Ref<EffectChain> &p_chain, int64_
 	return true;
 }
 
+bool AudioSynthPlayer::has_live_playback() const {
+	return playback.is_valid() && !playback->is_abandoned() && (is_playing() || get_stream_paused());
+}
+
+// Not get_master_effects() while a scheduled change waits.
+Ref<EffectChain> AudioSynthPlayer::master_effects_in_use() const {
+	Ref<EffectChain> source;
+	if (has_live_playback() && playback->get_master_source(source)) {
+		return source;
+	}
+	return get_master_effects();
+}
+
 Ref<EffectChain> AudioSynthPlayer::get_master_effects() const {
 	if (master_overridden) {
 		return master_override;
@@ -940,7 +953,7 @@ void AudioSynthPlayer::write_configuration(const SynthTarget &p_target, float p_
 }
 
 Ref<ModulatedParameter> AudioSynthPlayer::resolve_master_parameter(const String &p_effect_name) const {
-	const Ref<EffectChain> chain = get_master_effects();
+	const Ref<EffectChain> chain = master_effects_in_use();
 	int index = 0;
 	String param_name;
 	if (chain.is_null() || !AudioStreamGeneratorEngine::parse_effect_name(p_effect_name, index, param_name)) {
@@ -969,7 +982,7 @@ bool AudioSynthPlayer::has_parameter(const String &p_name) const {
 
 	String effect_name;
 	if (AudioStreamGeneratorEngine::parse_master_name(p_name, effect_name)) {
-		if (playback.is_valid() && !playback->is_abandoned()) {
+		if (has_live_playback()) {
 			return playback->master_parameter_set(effect_name) != nullptr;
 		}
 		// No chain is playing yet: ask the configuration's.

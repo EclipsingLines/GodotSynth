@@ -452,7 +452,9 @@ int SynthAudioStreamPlayback::get_free_event_slots(bool p_release) const {
 void SynthAudioStreamPlayback::push_events_locked(const SynthNoteEvent *p_events, int p_count) {
 	const uint32_t write = event_write_index.load(std::memory_order_relaxed);
 	int waiting = 0;
+	bool changes_chain = false;
 	for (int i = 0; i < p_count; i++) {
+		changes_chain = changes_chain || p_events[i].type == SynthNoteEvent::SET_MASTER_CHAIN;
 		keep_locked(p_events[i]);
 		event_queue[(write + i) & (EVENT_QUEUE_SIZE - 1)] = p_events[i];
 		event_queue[(write + i) & (EVENT_QUEUE_SIZE - 1)].serial = ++push_serial;
@@ -460,7 +462,8 @@ void SynthAudioStreamPlayback::push_events_locked(const SynthNoteEvent *p_events
 	}
 	outstanding_events.fetch_add(waiting, std::memory_order_relaxed);
 	event_write_index.store(write + p_count, std::memory_order_release);
-	if (kept_contexts.size() + kept_voices.size() + kept_sets.size() >= collect_at) {
+	// A change of chain every time: a chain that is done with is large.
+	if (changes_chain || kept_contexts.size() + kept_voices.size() + kept_sets.size() >= collect_at) {
 		collect_locked();
 	}
 }
@@ -1416,7 +1419,7 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames, int
 		tap = nullptr;
 	}
 	if (active_voice_count == 0 && shed_pos >= shed_length && !master_bus.is_ringing()) {
-		master_bus.idle();
+		master_bus.idle(p_frames);
 		master_bypassed.store(false, std::memory_order_relaxed);
 		if (tap != nullptr) {
 			tap->feed(nullptr, nullptr, nullptr, p_frames, p_position, sample_rate);
@@ -1669,7 +1672,7 @@ SynthNoteEvent SynthAudioStreamPlayback::master_chain_event(const Ref<EffectChai
 	while (at != queued_chains.begin() && (at - 1)->frame > from) {
 		--at;
 	}
-	queued_chains.insert(at, QueuedChain{ from, event.chain_number, event.chain, {} });
+	queued_chains.insert(at, QueuedChain{ from, event.chain_number, event.chain, p_source, {} });
 	return event;
 }
 
@@ -1693,8 +1696,6 @@ bool SynthAudioStreamPlayback::set_master_effect_chain(const Ref<EffectChain> &p
 		}
 		return false;
 	}
-	std::unique_lock<std::mutex> lock = lock_producers();
-	collect_locked(); // Chains that have rung out
 	return true;
 }
 
@@ -1706,6 +1707,16 @@ SynthAudioStreamPlayback::QueuedChain *SynthAudioStreamPlayback::chain_on(int64_
 		}
 	}
 	return nullptr;
+}
+
+bool SynthAudioStreamPlayback::get_master_source(Ref<EffectChain> &r_source) {
+	std::unique_lock<std::mutex> lock = lock_producers();
+	const QueuedChain *queued = chain_on(-1);
+	if (queued == nullptr) {
+		return false;
+	}
+	r_source = queued->source;
+	return true;
 }
 
 std::shared_ptr<SynthParameterSet> SynthAudioStreamPlayback::master_parameter_set(const String &p_name, int64_t p_frame) {
