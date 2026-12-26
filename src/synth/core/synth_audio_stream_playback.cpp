@@ -452,7 +452,9 @@ int SynthAudioStreamPlayback::get_free_event_slots(bool p_release) const {
 void SynthAudioStreamPlayback::push_events_locked(const SynthNoteEvent *p_events, int p_count) {
 	const uint32_t write = event_write_index.load(std::memory_order_relaxed);
 	int waiting = 0;
+	bool changes_chain = false;
 	for (int i = 0; i < p_count; i++) {
+		changes_chain = changes_chain || p_events[i].type == SynthNoteEvent::SET_MASTER_CHAIN;
 		keep_locked(p_events[i]);
 		event_queue[(write + i) & (EVENT_QUEUE_SIZE - 1)] = p_events[i];
 		event_queue[(write + i) & (EVENT_QUEUE_SIZE - 1)].serial = ++push_serial;
@@ -460,12 +462,16 @@ void SynthAudioStreamPlayback::push_events_locked(const SynthNoteEvent *p_events
 	}
 	outstanding_events.fetch_add(waiting, std::memory_order_relaxed);
 	event_write_index.store(write + p_count, std::memory_order_release);
-	if (kept_contexts.size() + kept_voices.size() + kept_sets.size() >= collect_at) {
+	// A change of chain every time: a chain that is done with is large.
+	if (changes_chain || kept_contexts.size() + kept_voices.size() + kept_sets.size() >= collect_at) {
 		collect_locked();
 	}
 }
 
 void SynthAudioStreamPlayback::keep_locked(const SynthNoteEvent &p_event) {
+	if (p_event.chain.is_valid()) {
+		kept_chains.push_back(p_event.chain);
+	}
 	if (p_event.context.is_valid() && p_event.context->kept_by != serial) {
 		p_event.context->kept_by = serial;
 		kept_contexts.push_back(p_event.context);
@@ -492,6 +498,16 @@ void SynthAudioStreamPlayback::collect() {
 // An object with one reference is held by this list alone: the audio thread cannot
 // get hold of it again.
 void SynthAudioStreamPlayback::collect_locked() {
+	// The slots the audio thread has read still hold the chains it gave back.
+	const uint32_t write = event_write_index.load(std::memory_order_relaxed);
+	const uint32_t read = event_read_index.load(std::memory_order_acquire);
+	for (uint32_t i = write; i != read + EVENT_QUEUE_SIZE; i++) {
+		event_queue[i & (EVENT_QUEUE_SIZE - 1)].chain.unref();
+	}
+	kept_chains.erase(std::remove_if(kept_chains.begin(), kept_chains.end(), [](const Ref<EffectChain> &chain) {
+		return chain->get_reference_count() == 1;
+	}),
+			kept_chains.end());
 	// A pool takes its voices with it, so it stays while the mix holds one.
 	kept_pools.erase(std::remove_if(kept_pools.begin(), kept_pools.end(), [](const Ref<SynthVoicePool> &pool) {
 		if (pool->get_reference_count() > 1) {
@@ -527,9 +543,17 @@ void SynthAudioStreamPlayback::count_refused(int p_count) {
 	late_events.fetch_add(p_count, std::memory_order_relaxed);
 }
 
-// Audio thread. Applies one event's effect. Master-chain events are handled in
-// process_events so the old chain stays in the ring slot for a producer thread
-// to release.
+// Audio thread. What the bus gives back stays in the event: even a reference
+// count costs a lock, so the producers let go of it (see collect_locked()).
+void SynthAudioStreamPlayback::apply_master_chain(SynthNoteEvent &p_event) {
+	master_bus.change_chain(p_event.chain, p_event.value, sample_rate, p_event.ramp_frames);
+	master_chain_number = p_event.chain_number;
+	// The tail was measured before the chain's macros were connected.
+	master_changed = master_changed || macros.load(std::memory_order_acquire) != nullptr;
+	parameter_ramps.drop_master();
+}
+
+// Audio thread. Applies one event's effect.
 void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 	switch (p_event.type) {
 		case SynthNoteEvent::START_VOICE:
@@ -614,7 +638,7 @@ void SynthAudioStreamPlayback::apply_event(SynthNoteEvent &p_event) {
 			tempo.bpm = p_event.bpm;
 			break;
 		case SynthNoteEvent::SET_MASTER_CHAIN:
-			// Applied in process_events and never queued as pending.
+			apply_master_chain(p_event); // A scheduled one
 			break;
 		case SynthNoteEvent::SILENCE:
 			silence(p_event.serial);
@@ -713,7 +737,7 @@ void SynthAudioStreamPlayback::clear_event(SynthNoteEvent &p_event) {
 	p_event.context.unref();
 	p_event.targets.reset();
 	p_event.pool.unref();
-	p_event.chain.unref();
+	// Not the chain: see apply_master_chain().
 }
 
 void SynthAudioStreamPlayback::abandon() {
@@ -725,6 +749,7 @@ void SynthAudioStreamPlayback::abandon() {
 			p_event.context->drop();
 		}
 		clear_event(p_event);
+		p_event.chain.unref();
 	};
 
 	uint32_t read = event_read_index.load(std::memory_order_relaxed);
@@ -770,14 +795,14 @@ void SynthAudioStreamPlayback::process_events(int64_t p_block_start) {
 	while (read != write) {
 		SynthNoteEvent &event = event_queue[read & (EVENT_QUEUE_SIZE - 1)];
 
-		if (event.type == SynthNoteEvent::SET_MASTER_CHAIN) {
-			// Leaves the previous chain in event.chain (see SynthNoteEvent::chain),
-			// so it is released by the next push into this slot, not on this thread.
-			master_bus.swap_chain(event.chain, event.value, sample_rate);
-			master_chain_number = event.chain_number;
-			// The tail was measured before the chain's macros were connected.
-			master_changed = master_changed || macros.load(std::memory_order_acquire) != nullptr;
-			parameter_ramps.drop_master();
+		if (event.type == SynthNoteEvent::SET_MASTER_CHAIN && event.frame < 0) {
+			// It replaces the changes still scheduled, too.
+			for (int i = 0; i < pending_count; i++) {
+				if (pending_events[i].type == SynthNoteEvent::SET_MASTER_CHAIN) {
+					pending_events[i].type = SynthNoteEvent::DROPPED;
+				}
+			}
+			apply_master_chain(event);
 			event.voice.unref();
 			event.context.unref();
 			event.targets.reset();
@@ -1394,7 +1419,7 @@ void SynthAudioStreamPlayback::mix_chunk(AudioFrame *p_buffer, int p_frames, int
 		tap = nullptr;
 	}
 	if (active_voice_count == 0 && shed_pos >= shed_length && !master_bus.is_ringing()) {
-		master_bus.idle();
+		master_bus.idle(p_frames);
 		master_bypassed.store(false, std::memory_order_relaxed);
 		if (tap != nullptr) {
 			tap->feed(nullptr, nullptr, nullptr, p_frames, p_position, sample_rate);
@@ -1621,35 +1646,91 @@ bool SynthAudioStreamPlayback::release_all_voices(int64_t p_frame) {
 	return push_event(event);
 }
 
-bool SynthAudioStreamPlayback::set_master_effect_chain(const Ref<EffectChain> &p_source) {
+SynthNoteEvent SynthAudioStreamPlayback::master_chain_event(const Ref<EffectChain> &p_source, int64_t p_frame, int64_t p_fade_frames) {
 	SynthNoteEvent event;
 	event.type = SynthNoteEvent::SET_MASTER_CHAIN;
 	float tail_seconds = 0.0f;
 	event.chain = SynthMasterBus::prepare_chain(p_source, sample_rate, tail_seconds);
 	event.value = tail_seconds;
+	event.frame = p_frame;
+	event.ramp_frames = (int32_t)CLAMP(p_fade_frames, (int64_t)0, (int64_t)INT32_MAX);
 	synth_bind_macros(event.chain, macro_owner);
 	synth_bind_levels(event.chain, level_owner);
 
 	std::unique_lock<std::mutex> lock = lock_producers();
-	if (get_free_ring_slots() - RELEASE_RESERVE < 1) {
-		count_refused(1);
+	event.chain_number = ++chain_numbers;
+	const int64_t now = mixed_frames.load(std::memory_order_relaxed);
+	const int64_t from = MAX(p_frame, now);
+	// Those before the one in use now are done with.
+	while (queued_chains.size() > 1 && queued_chains[1].frame <= now) {
+		queued_chains.erase(queued_chains.begin());
+	}
+	while (p_frame < 0 && !queued_chains.empty() && queued_chains.back().frame > now) {
+		queued_chains.pop_back(); // Scheduled, and replaced by this one
+	}
+	auto at = queued_chains.end();
+	while (at != queued_chains.begin() && (at - 1)->frame > from) {
+		--at;
+	}
+	queued_chains.insert(at, QueuedChain{ from, event.chain_number, event.chain, p_source, {} });
+	return event;
+}
+
+bool SynthAudioStreamPlayback::set_master_effect_chain(const Ref<EffectChain> &p_source, int64_t p_frame, int64_t p_fade_frames) {
+	{
+		// Before the chain is prepared and takes over the parameter names.
+		std::unique_lock<std::mutex> lock = lock_producers();
+		if (get_free_ring_slots() - RELEASE_RESERVE < 1 || (p_frame >= 0 && get_free_pending_slots() - RELEASE_RESERVE < 1)) {
+			count_refused(1);
+			return false;
+		}
+	}
+	const SynthNoteEvent event = master_chain_event(p_source, p_frame, p_fade_frames);
+	if (!push_events(&event, 1)) {
+		std::unique_lock<std::mutex> lock = lock_producers();
+		for (auto entry = queued_chains.begin(); entry != queued_chains.end(); ++entry) {
+			if (entry->number == event.chain_number) {
+				queued_chains.erase(entry);
+				break;
+			}
+		}
 		return false;
 	}
-	event.chain_number = queued_chain_number + 1;
-	push_events_locked(&event, 1);
-	queued_chain = event.chain;
-	queued_chain_number = event.chain_number;
-	master_sets.clear();
 	return true;
 }
 
-std::shared_ptr<SynthParameterSet> SynthAudioStreamPlayback::master_parameter_set(const String &p_name) {
+SynthAudioStreamPlayback::QueuedChain *SynthAudioStreamPlayback::chain_on(int64_t p_frame) {
+	const int64_t frame = MAX(p_frame, mixed_frames.load(std::memory_order_relaxed));
+	for (auto entry = queued_chains.rbegin(); entry != queued_chains.rend(); ++entry) {
+		if (entry->frame <= frame) {
+			return &*entry;
+		}
+	}
+	return nullptr;
+}
+
+bool SynthAudioStreamPlayback::get_master_source(Ref<EffectChain> &r_source) {
 	std::unique_lock<std::mutex> lock = lock_producers();
-	for (const auto &entry : master_sets) {
+	const QueuedChain *queued = chain_on(-1);
+	if (queued == nullptr) {
+		return false;
+	}
+	r_source = queued->source;
+	return true;
+}
+
+std::shared_ptr<SynthParameterSet> SynthAudioStreamPlayback::master_parameter_set(const String &p_name, int64_t p_frame) {
+	std::unique_lock<std::mutex> lock = lock_producers();
+	QueuedChain *queued = chain_on(p_frame);
+	if (queued == nullptr) {
+		return nullptr;
+	}
+	for (const auto &entry : queued->sets) {
 		if (entry.first == p_name) {
 			return entry.second;
 		}
 	}
+	const Ref<EffectChain> &queued_chain = queued->chain;
 	int index = 0;
 	String param_name;
 	if (queued_chain.is_null() || !AudioStreamGeneratorEngine::parse_effect_name(p_name, index, param_name)) {
@@ -1675,14 +1756,14 @@ std::shared_ptr<SynthParameterSet> SynthAudioStreamPlayback::master_parameter_se
 		return nullptr;
 	}
 	std::shared_ptr<SynthParameterSet> set = std::make_shared<SynthParameterSet>();
-	set->chain = queued_chain_number;
+	set->chain = queued->number;
 	set->geometric = param_name == "cutoff";
 	set->parameters.push_back(left);
 	const Ref<SynthAudioEffect> right = queued_chain->get_right_copy(index);
 	if (right.is_valid()) {
 		set->parameters.push_back(target_in(right));
 	}
-	master_sets.emplace_back(p_name, set);
+	queued->sets.emplace_back(p_name, set);
 	return set;
 }
 

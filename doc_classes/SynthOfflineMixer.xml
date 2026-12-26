@@ -115,6 +115,16 @@
 				Like [method AudioSynthPlayer.schedule_macro], for one track. Each track has its own values, which start at the configuration's defaults. [code]false[/code] for a macro the track's configuration does not have.
 			</description>
 		</method>
+		<method name="schedule_master_effects">
+			<return type="bool" />
+			<param index="0" name="track" type="int" />
+			<param index="1" name="chain" type="EffectChain" />
+			<param index="2" name="frame" type="int" />
+			<param index="3" name="fade_frames" type="int" default="0" />
+			<description>
+				Like [method AudioSynthPlayer.schedule_master_effects], for one track.
+			</description>
+		</method>
 		<method name="schedule_note">
 			<return type="bool" />
 			<param index="0" name="track" type="int" />

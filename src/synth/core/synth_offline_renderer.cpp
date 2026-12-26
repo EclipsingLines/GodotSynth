@@ -63,7 +63,7 @@ PackedVector2Array SynthOfflineRenderer::render_note_stereo(const Ref<SynthConfi
 	// The master chain follows the same voice mix, fed as the chain goes.
 	const std::shared_ptr<SynthLevelTap> levels = std::make_shared<SynthLevelTap>();
 	synth_bind_levels(chain, levels);
-	bus.swap_chain(chain, tail_seconds, p_sample_rate);
+	bus.change_chain(chain, tail_seconds, p_sample_rate);
 
 	const float headroom = OutputStage::headroom_to_gain(p_config->get_headroom_db());
 	const bool soft = p_config->get_soft_clip();

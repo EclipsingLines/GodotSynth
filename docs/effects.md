@@ -32,7 +32,65 @@ synth.schedule_parameter_ramp("fx0.cutoff", 6000.0, now, 44100)     # each voice
 synth.schedule_parameter_ramp("master.fx0.mix", 0.8, now, 22050)    # the shared reverb
 ```
 
-A master effect without stereo processing runs as two copies, left and right, which change on the same frame. Changes that are waiting for a master chain are dropped when the chain is replaced. A change that makes a master echo longer also lengthens how long the chain is heard after the last note.
+A master effect without stereo processing runs as two copies, left and right, which change on the same frame. Changes that are waiting for a master chain are dropped when the chain is replaced (see [Exchanging the master effects](#exchanging-the-master-effects)). A change that makes a master echo longer also lengthens how long the chain is heard after the last note.
+
+## Exchanging the master effects
+
+The master effects can change while the music plays: the hero walks into a cave, dives under water, a menu opens. `crossfade_master_effects(chain, seconds)` moves from the chain in use to another one, `null` meaning none. The voice mix is faded from the old chain to the new one, and the old one then rings out, so a reverb tail or an echo is not cut off.
+
+Put this script on a `Node` and press the accept key (Enter or Space) to walk in and out of the cave:
+
+```gdscript
+extends Node
+
+var synth := AudioSynthPlayer.new()
+var cave := EffectChain.new()
+var inside := false
+
+func _ready() -> void:
+	var sound := VASynthConfiguration.new()
+	sound.set_preset(BassPreset.new())
+	synth.configuration = sound
+	add_child(synth)
+
+	var reverb := Reverb.new()
+	reverb.get_parameter("room_size").base_value = 0.9
+	reverb.get_parameter("mix").base_value = 0.5
+	cave.add_effect(reverb)
+
+	var timer := Timer.new()
+	timer.wait_time = 0.5
+	timer.autostart = true
+	timer.timeout.connect(_step)
+	add_child(timer)
+
+func _step() -> void:
+	var now := synth.get_mixed_frames()
+	synth.schedule_note(48, 0.8, now, now + 4410)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_accept"):
+		inside = not inside
+		synth.crossfade_master_effects(cave if inside else null, 1.5)
+```
+
+To change on an exact frame, on a beat for instance, use `schedule_master_effects(chain, frame, fade_frames)`; `SynthOfflineMixer.schedule_master_effects(track, chain, frame, fade_frames)` does the same offline. `get_master_effects()` returns the chain asked for last.
+
+**What the configuration says.** Neither call changes `configuration.master_effect_chain`: the configuration may be shared by several players. The chain you give is this player's until a configuration is assigned to it (the same one again counts), and `restart_stream()` keeps it. `set_parameter("master.fx0.<param>", ...)` then writes into the chain you gave, as it otherwise writes into the configuration's.
+
+**How a change sounds.**
+
+- A change that asks for no time, assigning another configuration included, fades over 8 ms, so that it cannot click.
+- A change is made at once before the first note, and once the last voice has been gone for a moment (about 50 ms) and its tail is over. A voice that plays counts even while it is silent, in a gap of a gated note or between echoes, and the change fades.
+- The outgoing chain gets no new input once the fade is over, and rings out for its tail, at most 12 seconds. An echo that would take longer fades out over the last 2 seconds of that. One at a feedback of 1.0 or above (only with a raised `mod_max`) never dies away and reports a tail of just 10 delay times, after which it has been faded out: 0.5 s at a delay of 0.05 s, 2 s at 0.2 s.
+- Two chains can ring out at a time. A third change fades the oldest out over 5 ms first.
+- `master.fx<i>.<param>` names the new chain from the moment the change takes effect; the outgoing one keeps the values it had. Macros and tempo go on moving both.
+- With a scheduled change, ask for the change first and then for what you set on the new chain. Until its frame, `set_parameter` and `has_parameter` mean the chain still in use.
+- A macro used only by a chain given to these calls is not one of the configuration's: `set_macro` moves it, `schedule_macro` refuses it. Declare it in the configuration's `macros` to schedule it.
+- A change without a frame (a crossfade, or assigning a configuration) cancels the changes still scheduled. `restart_stream()` before a scheduled frame starts with that chain at once.
+- While a change is under way and until the old chain is silent, the player runs both chains, so two reverbs cost twice as much.
+
+**When a bus effect is better.** A `CuePlayer` has a player of its own for each instrument and state, so a chain exchanged on one of them changes only that instrument. For the sound of a whole room over all the music and the sound effects, put Godot's `AudioEffectReverb` or `AudioEffectLowPassFilter` on an audio bus and fade it there: it is one effect instead of one per player, and much cheaper. To change one instrument of a cue, call `crossfade_master_effects()` on its entry in `CuePlayer.players`, and again when a change of cue makes new players.
 
 ## Output stage
 

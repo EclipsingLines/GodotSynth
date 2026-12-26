@@ -81,6 +81,8 @@ public:
 	// As AudioSynthPlayer::schedule_pitch_scale_ramp and schedule_silence.
 	bool schedule_pitch_scale_ramp(int p_track, float p_scale, int64_t p_frame, int p_ramp_frames);
 	bool schedule_silence(int p_track, int64_t p_frame);
+	// As AudioSynthPlayer::schedule_master_effects, for p_track.
+	bool schedule_master_effects(int p_track, const Ref<EffectChain> &p_chain, int64_t p_frame, int64_t p_fade_frames = 0);
 	// As AudioSynthPlayer::schedule_tempo, for every track.
 	bool schedule_tempo(double p_bpm, int64_t p_frame, double p_beat);
 	PackedVector2Array render(int p_frames);
