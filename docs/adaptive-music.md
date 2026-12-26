@@ -77,6 +77,8 @@ The **Cue** dock plays the open tab, so you can hear a cue without running a sce
 - You can go on typing while it plays. A line goes dark until **Update** (or the next **Play**) when you change it, move it with **Alt+Up** or **Alt+Down**, delete it and bring it back with undo, or add or remove a line that reads the same as it: a word lights on the right line or not at all. Other lines keep lighting up, also when you add or remove lines above them.
 - Playback stops when you run the project or a scene, close the tab that plays, hide the dock (for example by opening another bottom panel), disable the plugin or close the editor. A floating dock, or one in a side slot, keeps playing while you work elsewhere.
 
+**Record** in the dock's toolbar writes what you play on a MIDI or computer keyboard into the cue, in time with it: see [Record from a keyboard](midi.html#record-from-a-keyboard).
+
 ### The timeline: see, hear and export a cue
 
 **Timeline** in the Cue dock's toolbar swaps the text for a picture of what the open tab plays, without running a scene. **Preview** renders the text as it is, saved or not.

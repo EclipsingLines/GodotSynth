@@ -143,6 +143,38 @@ Channel 10 is drums, and so is a track with drum, drums, drumkit, percussion or 
 - **Size.** A cue has [limits](cue-language.html#10-safety-limits) on its length and on what it costs to play, and six or so busy lines in a state can reach them. A heavy file is first written with note lengths as `legato()` and fewer lines, which keeps the music, then with one velocity per line. Where the first form is far too long, the second is skipped. If that is still too much, the import says so: add markers to make shorter sections, or import fewer tracks.
 - **Files.** Formats 0 and 1 with ticks per quarter note, up to 8 MB and 200000 events. A cue holds at most 512 bars and 20000 notes, and in practice far fewer.
 
+## Record from a keyboard
+
+In the **Cue** dock, **Record** (in the toolbar) opens a strip above the text. What you play there is written into the cue as pattern lines.
+
+1. Open a `.cue` file and put the caret in the state that should get the notes.
+2. Choose the **Instrument**, the number of **Bars** (1, 2, 4 or 8) and the **Grid**.
+3. Press **Record** in the strip. After a count-in (to the end of the bar, then one whole bar) play for the chosen bars. It stops by itself, or with **Stop** or Esc.
+4. Read the lines. Change the **Grid** to rewrite the same take, **Listen** to hear them with the cue, then **Insert** or **Discard**. One undo takes an insert out again.
+
+Play on a MIDI keyboard, on the drawn keys with the mouse, or on the computer keyboard: A S D F G H J K L ; are the white keys from C, W E T Y U O P the black ones, Z and X change the octave. During a take the computer keyboard does not type into the text (shortcuts with Ctrl, Alt or Cmd still work).
+
+If the cue is playing from the dock, you play along with it and the take follows its tempo and bars. If nothing plays, a click keeps the meter and the tempo of the state with the caret (else of the only state, else the file's tempo) (**Click** turns the sound off; the count is also written in the strip).
+
+A take in a cue looks like this:
+
+```
+tempo 100
+
+state main:
+  s("kick ~ snare ~")
+  note("c3 ~ eb3 [g3,bb3]").s("bass")
+```
+
+- **Grid.** `8th`, `16th`, `8th triplet` and `16th triplet` move every start to that note value, whatever the meter (in 3/4 a bar has 6 8ths and 12 16ths). `auto` reads the whole take: how loosely and how late you played, and which divisions of a quarter note (1, 2, 4 or 8 straight, 3 or 6 in triplets) explain it best. It takes a finer one only where a coarser one fits worse than loose playing would explain, and reads one quarter note unlike the rest only on clear evidence. Loose playing of fast notes stays ambiguous: pick a fixed grid then. Swung 8ths come out as triplets.
+- A note struck just before the first beat counts as that beat. A note held over the end of the loop is cut there.
+- A key held for most of the way to the next note is written up to it. Velocities that are close are written as one.
+- **Drums.** One drum per take: every key plays the chosen one.
+- The lines are added after the last line of the state with the caret, else of the state that plays, else of the only state. A cue with a syntax error must be fixed before recording.
+- **Listen** plays the cue with the take through the dock's playback: **Stop**, **Update** and closing the tab work as after **Play**.
+- While a take runs, the inspector's MIDI button does not sound the keys a second time.
+- Sustain pedal, pitch bend and the mod wheel are not recorded.
+
 ## Play with a MIDI keyboard
 
 Add a `SynthMidiInput` as a child of an `AudioSynthPlayer`, run the scene and play. This script does it in code; attach it to a `Node` and run the scene:

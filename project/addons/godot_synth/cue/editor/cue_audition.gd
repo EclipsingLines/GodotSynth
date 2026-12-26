@@ -26,6 +26,7 @@ var lights_box: CheckBox
 var _panel: PanelScript
 var _playing: PanelScript.Entry
 var _played_text: String = ""
+var _preview: bool = false   # what plays is not the tab's text, see play_text()
 var _unchecked: bool = false   # the playing tab's text is newer than its diagnostics
 var _sounds_changed: bool = false
 var _failed: PanelScript.Entry   # the tab an error message of Play or Update is about
@@ -67,6 +68,17 @@ func play() -> void:
 	_start(entry, false)
 
 
+## Plays [param text], a version of the current tab's text that is not in the tab, from
+## [param state]. It counts as playing that tab, but no words light up. False when it did not
+## start; the controls then say why.
+func play_text(text: String, state: String) -> bool:
+	var entry := _panel.current_entry()
+	if entry == null:
+		return false
+	_start(entry, false, text, state)
+	return _preview and player.is_active()
+
+
 ## Plays the newer text of what plays, from the same state and param values.
 func update() -> void:
 	if _playing != null:
@@ -106,7 +118,7 @@ func _process(_delta: float) -> void:
 		set_process(false)
 		return
 	var heard := player.heard_sources()
-	if lights_box.button_pressed and not heard.is_empty():
+	if lights_box.button_pressed and not _preview and not heard.is_empty():
 		_playing.editor.code.playing.light(heard)
 
 
@@ -117,17 +129,17 @@ func check_instruments() -> void:
 	_refresh()
 
 
-func _start(entry: PanelScript.Entry, keep: bool) -> void:
+func _start(entry: PanelScript.Entry, keep: bool, preview_text: String = "", state: String = "") -> void:
 	if not ClassDB.class_exists("AudioSynthPlayer"):
 		controls.set_message("The Godot Synth native library is not loaded.", ControlsScript.Kind.ERROR)
 		return
 	_failed = entry
-	var text := entry.editor.get_text()
-	_failed_text = text
+	var text := entry.editor.get_text() if preview_text == "" else preview_text
+	_failed_text = entry.editor.get_text()
 	_failed_update = keep
 	if not entry.editor.diagnostics_updated.is_connected(_on_tried_text_checked):
 		entry.editor.diagnostics_updated.connect(_on_tried_text_checked.bind(entry))
-	var diagnostics := player.play(text, keep)
+	var diagnostics := player.play(text, keep, state)
 	var errors: Array[Dictionary] = []
 	for d: Dictionary in diagnostics:
 		if String(d["severity"]) == "error":
@@ -144,10 +156,14 @@ func _start(entry: PanelScript.Entry, keep: bool) -> void:
 	_failed = null
 	_sounds_changed = false
 	_watch(entry)
-	entry.editor.code.playing.load_text()
+	_preview = preview_text != ""
+	if _preview:
+		entry.editor.code.playing.forget()
+	else:
+		entry.editor.code.playing.load_text()
 	set_process(true)
 	_unchecked = entry.editor.is_checking()
-	_played_text = text
+	_played_text = entry.editor.get_text()
 	_refresh()
 
 
@@ -174,6 +190,7 @@ func _on_player_changed() -> void:
 	if not player.is_active():
 		_unwatch()
 		_played_text = ""
+		_preview = false
 		_refresh()
 
 
@@ -222,7 +239,7 @@ func _refresh() -> void:
 	var file := _playing.doc.path.get_file()
 	var text_changed := _playing.editor.get_text() != _played_text
 	var has_errors := _has_errors(_playing.editor.diagnostics)
-	var message := "Playing " + file + "."
+	var message := "Playing " + file + (" with the take." if _preview else ".")
 	var kind := ControlsScript.Kind.INFO
 	if text_changed and not _unchecked and has_errors:
 		message += " The new text has errors; the last version plays on."
