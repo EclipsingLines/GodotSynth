@@ -1390,6 +1390,36 @@ func get_section() -> String:
 		return conductor.get_section()
 	return ""
 
+# What is heard of the state now, for the Cue dock's views: {state, section, pending, due}. "due"
+# is the cycle at which the waiting switch is heard, -1 without one.
+func _heard_state() -> Dictionary:
+	var out := {"state": "", "section": "", "pending": "", "due": -1.0}
+	if not _loaded or not _playing or conductor == null:
+		return out
+	var heard := get_heard_cycle()
+	var span := conductor.heard_span(heard)
+	if span.is_empty():
+		out["state"] = get_state()
+		out["section"] = get_section()
+		out["pending"] = get_pending_state()
+		out["due"] = conductor.get_pending_cycle()
+		return out
+	var ahead := conductor.heard_switch(heard)
+	out["state"] = span["state"]
+	out["section"] = "body"
+	if ahead["outro"]:
+		out["section"] = "outro"
+	elif heard < float(span["origin"]) and float(span["intro_from"]) < float(span["origin"]):
+		out["section"] = "intro"
+	var pending := conductor.get_pending_state()
+	# A switch that is scheduled already, and not heard yet.
+	if pending.is_empty() and not span["last"]:
+		pending = conductor.get_state()
+	out["pending"] = pending
+	if not pending.is_empty():
+		out["due"] = ahead["due"]
+	return out
+
 ## The state a switch is waiting to go to, or "" when none is pending. During an outro it is the
 ## state that follows, which is the current one if it was asked for again.
 func get_pending_state() -> String:

@@ -32,6 +32,9 @@ var pending_label: Label
 var notice: TextEdit
 var notice_dialog: AcceptDialog
 var file_dialog: FileDialog
+## True while another view shows what the game plays: the game is then polled although this one is
+## hidden.
+var watched := false
 
 var _link: Object
 var _sessions: Dictionary = {}   # id -> {players: Array, sent: msec of the open poll or -1, heard: msec}
@@ -105,7 +108,7 @@ func _notification(what: int) -> void:
 
 
 func _process(delta: float) -> void:
-	if not is_visible_in_tree():
+	if not is_visible_in_tree() and not watched:
 		return
 	_wait -= delta
 	if _wait <= 0.0:
