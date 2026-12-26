@@ -60,6 +60,10 @@ const _MIX_STEP := 512
 const _MAX_PARTS := 4
 # How long the tempo map is kept behind the heard position, for judging an input that is older.
 const _KEPT_BEHIND_SEC := 1.0
+# For take_heard(): the notes of one call, how old one may be, and the windows kept unread.
+const _MAX_HEARD := 128
+const _STALE_SEC := 0.5
+const _MAX_UNHEARD := 256
 
 ## Returns Vector2(seconds since the last mix, seconds its buffer lasts). Default: AudioServer.
 ## For tests.
@@ -74,10 +78,15 @@ var latency_source: Callable = Callable()
 var mix_rate_source: Callable = Callable()
 ## Output latency of the audio driver in seconds, smoothed. It is kept from one run to the next.
 var latency_sec: float = 0.0
+## Keeps the notes a second time for [method take_heard], which the Cue dock reads to light up the
+## words they come from. Off, as in a game, nothing is kept.
+var keep_heard: bool = false
 
 var _cycle: float = -INF          # the furthest heard position of this run, negative during the count-in
 var _windows: Array[Dictionary] = []   # {to, entries}: scheduled notes, not all of them heard yet
 var _next_note: int = 0           # index into _windows[0].entries
+var _unheard: Array[Dictionary] = []   # the windows for take_heard(), with its own place in them
+var _next_unheard: int = 0
 var _next_beat: int = 0           # counted from the start of the cue
 var _bar_sent: bool = false       # the bar signal of _next_beat
 var _done_frame: int = -1         # events up to this frame were passed with nobody listening
@@ -104,6 +113,8 @@ func reset() -> void:
 	_cycle = -INF
 	_windows.clear()
 	_next_note = 0
+	_unheard.clear()
+	_next_unheard = 0
 	_next_beat = 0
 	_bar_sent = false
 	_done_frame = -1
@@ -128,6 +139,8 @@ func hand_over(shift: int, windows: Array[Dictionary]) -> void:
 	_cycle = -INF
 	_windows = windows.duplicate()
 	_next_note = 0
+	_unheard = windows.duplicate() if keep_heard else ([] as Array[Dictionary])
+	_next_unheard = 0
 	_next_beat = 0
 	_bar_sent = false
 	_done_frame = -1
@@ -175,6 +188,45 @@ func _hear_latency(now: int) -> void:
 ## Takes the notes of one scheduling window ([member CueScheduler.on_window]).
 func add_window(entries: Array[Dictionary], to_c: float) -> void:
 	_windows.append({"to": to_c, "entries": entries})
+	if keep_heard:
+		_unheard.append(_windows.back())
+		# Not read for a long time: what is that old is of no use any more.
+		if _unheard.size() > _MAX_UNHEARD:
+			_unheard.pop_front()
+			_next_unheard = 0
+
+## The notes heard since the last call, up to the position of the last [method advance], that say
+## where in the text they come from (CueHap.from): {from, seconds: how long the note is}. Muted
+## notes are left out, and what was heard long ago. Needs [member keep_heard].
+func take_heard(transport: SynthTransport, catalog: CueCatalog) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if _cycle < 0.0:
+		return out
+	var heard := transport.cycle_to_frame(_cycle)
+	var rate := float(transport.sample_rate)
+	while not _unheard.is_empty():
+		var entries: Array[Dictionary] = _unheard[0]["entries"]
+		if _next_unheard >= entries.size():
+			_unheard.pop_front()
+			_next_unheard = 0
+			continue
+		var entry: Dictionary = entries[_next_unheard]
+		var on: float = entry["on"]
+		if not _is_heard(transport, on, heard):
+			break
+		_next_unheard += 1
+		var hap: CueHap = entry["hap"]
+		var on_frame := transport.cycle_to_frame(on)
+		if hap.from == null or out.size() >= _MAX_HEARD or float(heard - on_frame) / rate > _STALE_SEC \
+				or _note_of(catalog, entry).is_empty():
+			continue
+		var off: float
+		if entry.has("off"):
+			off = entry["off"]
+		else:
+			off = on + (hap.whole.end.to_float() - hap.whole.begin.to_float()) * CueScheduler._legato_of(hap)
+		out.append({"from": hap.from, "seconds": float(transport.cycle_to_frame(off) - on_frame) / rate})
+	return out
 
 ## The heard position now in frames relative to cycle 0, not clamped. A clock of your own
 ## ([member SynthTransport.frame_source]) is taken as it is, less the latency and the calibration:

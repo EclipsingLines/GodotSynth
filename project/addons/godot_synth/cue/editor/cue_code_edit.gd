@@ -15,12 +15,14 @@ extends CodeEdit
 const CompletionScript = preload("res://addons/godot_synth/cue/editor/cue_completion.gd")
 const ContextScript = preload("res://addons/godot_synth/cue/editor/cue_context.gd")
 const UnderlineScript = preload("res://addons/godot_synth/cue/editor/cue_underlines.gd")
+const PlayingScript = preload("res://addons/godot_synth/cue/editor/cue_playing_tokens.gd")
 
 ## Keys that neither type nor act by themselves.
 const MODIFIERS: Array[Key] = [KEY_SHIFT, KEY_CTRL, KEY_ALT, KEY_META, KEY_CAPSLOCK]
 
 var completion: CompletionScript
 var underlines: UnderlineScript
+var playing: PlayingScript   # the words of the notes heard now
 
 var _typed: String = ""      # what the last key typed, "\b" for Backspace
 var _passive: bool = false   # the open list leaves Enter and Tab alone
@@ -33,6 +35,8 @@ var _listed: Array = []      # _place() the open list was made for
 func _init(catalog: CueCatalog = null) -> void:
 	completion = CompletionScript.new(catalog if catalog != null else CueCatalog.load_default())
 	underlines = UnderlineScript.new(self, completion.context)
+	playing = PlayingScript.new(self, underlines)
+	add_child(playing)   # under the underlines
 	add_child(underlines)
 	code_completion_enabled = true
 	lines_edited_from.connect(_count_edit)
@@ -41,6 +45,7 @@ func _init(catalog: CueCatalog = null) -> void:
 	resized.connect(_close_if_no_room)
 	focus_exited.connect(_drop_hint)
 	draw.connect(underlines.queue_redraw)
+	draw.connect(playing.redraw_if_lit)
 	# A moved caret and a new selection are both drawn; only one has a signal.
 	draw.connect(_close_if_left, CONNECT_DEFERRED)
 

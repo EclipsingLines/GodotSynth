@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Cue** dock: notes light up in the text as they play. Each word of a pattern glows at the moment its note is heard; **Light notes** turns it off. A double click on a note in the timeline puts the caret on the word that made it. See [Playing a cue in the editor](docs/adaptive-music.md#playing-a-cue-in-the-editor) (`tests/test_playing_tokens.gd`).
 - A load limit for weak devices: `SynthStats.set_load_limit(0.6)` makes the synths fade out voices, those missed least first, before rendering takes too long and the sound crackles, and take them back when there is room. Off by default. `AudioSynthPlayer.load_shedding = false` exempts a player; new statistics `shed_notes`, `voice_limit` and `limited_playbacks`. See [Set a limit](docs/performance.md#set-a-limit).
 - Timed switches in cues: `after 8: calm -> variation | bridge@2` leaves a state by itself once it has played that many bars, so music develops with no game code. The switch is the pair's `transition`, a `stop` or `stutter` is complete before it, weighted alternatives follow the cue's seed, and a saved position keeps both. See [Timed switches](docs/cue-language.md#timed-switches-after) (`tests/test_cue_after.gd`).
 - A **Modulation** section in the inspector of every sound: each modulated parameter as one row with its source, amount, type and invert switch, **Add modulation** with settings you can hear, copy a source by menu or drag and drop, and every change one undo step.
